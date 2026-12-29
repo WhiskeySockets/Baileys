@@ -1372,10 +1372,11 @@ describe.each(DATABASES)('a failure in %s', (_, makeDatabase) => {
 				while (!(await isDone())) await new Promise(resolve => setTimeout(resolve, 10))
 			}
 
+			const blocker = await others.connect()
+			let isBlocking = true
 			try {
 				const store = await openPostgresAuthStore({ pool, logger: silent })
 				const { state } = await store.account(FIXTURE.jid)
-				const blocker = await others.connect()
 				await blocker.query('BEGIN')
 				await blocker.query('LOCK TABLE whatsmeow_sessions IN SHARE MODE')
 
@@ -1389,12 +1390,14 @@ describe.each(DATABASES)('a failure in %s', (_, makeDatabase) => {
 				const saved = state.keys.set({ session: change })
 				await until(async () => (await count("wait_event_type = 'Lock'")) === 2)
 				await blocker.query('COMMIT')
-				blocker.release()
+				isBlocking = false
 				await saved
 				await until(async () => (await count("state <> 'idle'")) === 0)
 				expect((await state.keys.get('session', [id]))[id]).toEqual(change[id] ?? undefined)
 				await store.close()
 			} finally {
+				// closes the connection if it still holds the lock, as the others would wait for it
+				blocker.release(isBlocking)
 				await pool.end()
 				await others.end()
 			}

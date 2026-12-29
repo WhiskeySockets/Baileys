@@ -11,6 +11,7 @@ import {
 	STATUS_EXPIRY_SECONDS,
 	WA_DEFAULT_EPHEMERAL
 } from '../Defaults'
+import { lookUpSession } from '../Signal/libsignal'
 import type {
 	AnyMessageContent,
 	AuthenticationCreds,
@@ -1039,12 +1040,14 @@ export const makeMessagesSocket = (
 
 	/**
 	 * Setting up sessions pauses in between, and the app can close or clear its key store when the connection ends. The
-	 * check this returns throws from then on, also when there is a new connection already.
+	 * check this returns throws from then on, also when there is a new connection already. An app may check sessions
+	 * before it connects.
 	 */
 	const watchConnection = () => {
 		const ended = endedConnections
+		const wasOpen = sock.ws.isOpen
 		return (mode: 'open' | 'unchanged' = 'open') => {
-			if (endedConnections === ended && (mode === 'unchanged' || sock.ws.isOpen)) return
+			if (endedConnections === ended && (mode === 'unchanged' || sock.ws.isOpen || !wasOpen)) return
 			throw new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
 		}
 	}
@@ -1120,7 +1123,7 @@ export const makeMessagesSocket = (
 
 		for (const jid of uniqueJids) {
 			if (!force && joinedLids?.get(jid) !== 'fetch') {
-				const sessionValidation = await signalRepository.validateSession(jid)
+				const sessionValidation = await lookUpSession(signalRepository, 'validateSession', jid, checkConnection)
 				// Cached sessions can be checked offline, but the store may close during a read.
 				checkConnection('unchanged')
 				if (sessionValidation.exists) {
