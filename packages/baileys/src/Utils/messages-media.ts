@@ -458,14 +458,21 @@ export async function getAudioWaveform(buffer: Buffer | string | Readable, logge
 		const samples = 64 // Number of samples we want to have in our final data set
 		const blockSize = Math.floor(rawData.length / samples) // the number of samples in each subdivision
 		const filteredData: number[] = []
-		for (let i = 0; i < samples; i++) {
-			const blockStart = blockSize * i // the location of the first sample in the block
-			let sum = 0
-			for (let j = 0; j < blockSize; j++) {
-				sum = sum + Math.abs(rawData[blockStart + j]!) // find the sum of all the samples in the block
+		if (blockSize === 0) {
+			// shorter than the waveform: spread the samples we have across the bars
+			for (let i = 0; i < samples; i++) {
+				filteredData.push(Math.abs(rawData[Math.floor((i * rawData.length) / samples)]!))
 			}
+		} else {
+			for (let i = 0; i < samples; i++) {
+				const blockStart = blockSize * i // the location of the first sample in the block
+				let sum = 0
+				for (let j = 0; j < blockSize; j++) {
+					sum = sum + Math.abs(rawData[blockStart + j]!) // find the sum of all the samples in the block
+				}
 
-			filteredData.push(sum / blockSize) // divide the sum by the block size to get the average
+				filteredData.push(sum / blockSize) // divide the sum by the block size to get the average
+			}
 		}
 
 		// This guarantees that the largest data point will be set to 1, and the rest of the data will scale proportionally.
