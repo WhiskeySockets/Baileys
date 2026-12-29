@@ -36,6 +36,7 @@ const { proto } = await import('protococktail')
 const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
 const { default: makeWASocket } = await import('../../Socket')
 const { decodeBinaryNode } = await import('../../WABinary')
+const { MISSING_KEYS_ERROR_TEXT } = await import('../../Utils/decode-wa-message')
 const { makeSession } = await import('../TestUtils/session')
 
 const GROUP = '120363000000000000@g.us'
@@ -88,6 +89,11 @@ const setup = async (config: { shouldSyncHistoryMessage?: () => boolean } = {}) 
 			(await Promise.all(ws.sent.map(decodeSentFrame)))
 				.filter(node => node.tag === 'receipt')
 				.map(node => node.attrs.id),
+		/** what the socket answered a stanza with: the tag, then the type of a receipt or the error of an ack */
+		answers: async () =>
+			(await Promise.all(ws.sent.map(decodeSentFrame)))
+				.filter(({ tag }) => tag === 'receipt' || tag === 'ack')
+				.map(({ tag, attrs }) => [tag, attrs.type !== 'text' && attrs.type, attrs.error].filter(Boolean).join(' ')),
 		/** releases buffered events, then returns every upserted message */
 		upserts: async () => {
 			await new Promise(resolve => setTimeout(resolve, 50))
@@ -197,6 +203,44 @@ describe('a redelivered message stanza', () => {
 
 			ws.emit('CB:message', historyStanza())
 			await waitFor(async () => calls === 2)
+		} finally {
+			await teardown()
+		}
+	})
+})
+
+describe('a group message with a group part that opens', () => {
+	it.each([
+		{ order: ['msg', 'skmsg'], error: MISSING_KEYS_ERROR_TEXT, answer: 'receipt inactive', isRead: true },
+		{ order: ['skmsg', 'msg'], error: MISSING_KEYS_ERROR_TEXT, answer: 'receipt inactive', isRead: true },
+		{ order: ['msg', 'skmsg'], error: 'bad mac', answer: 'receipt retry', isRead: false }
+	])('is answered with "$answer" when $order.0 comes first and the other part fails with "$error"', async row => {
+		const { sock, ws, answers, upserts, teardown } = await setup()
+		sock.signalRepository.decryptMessage = async () => {
+			throw new Error(row.error)
+		}
+
+		sock.signalRepository.decryptGroupMessage = async () =>
+			Buffer.concat([proto.Message.encode({ conversation: 'hello' }).finish(), Buffer.from([1])])
+		try {
+			ws.emit('CB:message', {
+				tag: 'message',
+				attrs: {
+					id: 'PARTS',
+					from: GROUP,
+					participant: SENDER,
+					type: 'text',
+					t: Math.floor(Date.now() / 1000).toString()
+				},
+				content: row.order.map(type => ({ tag: 'enc', attrs: { v: '2', type }, content: new Uint8Array([1]) }))
+			})
+			await waitFor(async () => (await answers()).length === 1)
+			await new Promise(resolve => setTimeout(resolve, 400))
+
+			expect(await answers()).toEqual([row.answer])
+			const found = (await upserts()).filter(({ key }) => key.id === 'PARTS')
+			expect(found.map(({ message }) => message?.conversation)).toEqual(['hello'])
+			expect(found[0]!.messageStubType === proto.WebMessageInfo.StubType.CIPHERTEXT).toBe(!row.isRead)
 		} finally {
 			await teardown()
 		}

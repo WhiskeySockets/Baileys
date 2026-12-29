@@ -393,6 +393,9 @@ export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: strin
 /** The error when your Signal repository can't keep separate sessions for statuses. */
 export const UNSUPPORTED_STATUS_SESSION_ERROR_TEXT = 'Signal repository does not support status sessions'
 
+/** parts of a message that say nothing to its reader */
+const FIELDS_WITHOUT_CONTENT = new Set(['senderKeyDistributionMessage', 'messageContextInfo'])
+
 function assertStatusSessionSupport(repository: SignalRepositoryWithLIDStore, scope: 'status' | undefined) {
 	if (scope && !repository.supportsStatusSessions) throw new Error(UNSUPPORTED_STATUS_SESSION_ERROR_TEXT)
 }
@@ -427,6 +430,7 @@ export const decryptMessageNode = (
 		getRetryReason: () => firstFailure?.reason,
 		async decrypt() {
 			let decryptables = 0
+			let isGroupPartRead = false
 			if (Array.isArray(stanza.content)) {
 				for (const { tag, attrs, content } of stanza.content) {
 					if (tag === 'verified_name' && content instanceof Uint8Array) {
@@ -520,6 +524,10 @@ export const decryptMessageNode = (
 						} else {
 							fullMessage.message = msg
 						}
+
+						if (e2eType === 'skmsg') {
+							isGroupPartRead = Object.keys(msg).some(field => !FIELDS_WITHOUT_CONTENT.has(field))
+						}
 					} catch (err: unknown) {
 						const errorContext = {
 							key: fullMessage.key,
@@ -545,6 +553,13 @@ export const decryptMessageNode = (
 
 			if (msgType === 'group' && hasGroupStatusWrapper(fullMessage.message)) {
 				fullMessage.isGroupStatus = true
+			}
+
+			// Every failure was a part that had been used before, so the message is complete. Decided after all parts,
+			// because each failure replaces the stub of the one before.
+			if (isGroupPartRead && !firstFailure) {
+				delete fullMessage.messageStubType
+				delete fullMessage.messageStubParameters
 			}
 
 			// if nothing was found to decrypt
