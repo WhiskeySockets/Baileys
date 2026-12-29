@@ -242,6 +242,124 @@ describe('socket waiters and close lifecycle', () => {
 		}
 	})
 
+	describe.each(['disconnect', 'destroy'] as const)('%s()', how => {
+		it.each(['before the first connection', 'after a connection ended'])('ends a wait that started %s', async start => {
+			const { state, clear } = await makeSession()
+			const sock = makeSocket({
+				...DEFAULT_CONNECTION_CONFIG,
+				auth: state,
+				autoConnect: false,
+				defaultQueryTimeoutMs: undefined
+			})
+			try {
+				if (start === 'after a connection ended') {
+					sock.connect().catch(() => {})
+					await sock.disconnect()
+				}
+
+				const waiting = sock.waitForMessage('early-tag')
+				const reason = new Error('stopped by the app')
+				void sock[how](reason)
+				await expect(raceTimeout(waiting)).rejects.toBe(reason)
+				expect(sock.ws.listenerCount('TAG:early-tag')).toBe(0)
+			} finally {
+				await sock.destroy()
+				await clear()
+			}
+		})
+	})
+
+	it('gives an error, not the close code, to a wait that started while the connection closes', async () => {
+		const { state, clear } = await makeSession()
+		const sock = makeSocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, autoConnect: false })
+		const ws = sock.ws as unknown as FakeSocketClient
+		ws.close = async () => {
+			await new Promise(resolve => setTimeout(resolve, 10))
+			ws.state = 'closed'
+			ws.emit('close', 1005)
+		}
+
+		try {
+			sock.connect().catch(() => {})
+			void sock.disconnect()
+			await expect(raceTimeout(sock.waitForMessage('late-tag'))).rejects.toMatchObject({
+				message: 'Connection Closed',
+				output: { statusCode: DisconnectReason.connectionClosed }
+			})
+		} finally {
+			await sock.destroy()
+			await clear()
+		}
+	})
+
+	it.each(['disconnect', 'destroy'] as const)('%s() ends a wait while a reconnect is scheduled', async how => {
+		const { state, clear } = await makeSession()
+		const sock = makeSocket({
+			...DEFAULT_CONNECTION_CONFIG,
+			auth: state,
+			autoConnect: false,
+			defaultQueryTimeoutMs: undefined,
+			reconnect: () => 60_000
+		})
+		const ws = sock.ws as unknown as FakeSocketClient
+		try {
+			sock.connect().catch(() => {})
+			await ws.close()
+			await new Promise(resolve => setTimeout(resolve, 10))
+
+			const waiting = sock.waitForMessage('between')
+			void sock[how]()
+			await expect(raceTimeout(waiting)).rejects.toMatchObject({
+				output: { statusCode: DisconnectReason.connectionClosed }
+			})
+		} finally {
+			await sock.destroy()
+			await clear()
+		}
+	})
+
+	it.each(['gets its answer from the next connection', 'ends with the next disconnect()'])(
+		'a wait that starts after the connection closed, while disconnect() still runs, %s',
+		async outcome => {
+			const { state, clear } = await makeSession()
+			const sock = makeSocket({
+				...DEFAULT_CONNECTION_CONFIG,
+				auth: state,
+				autoConnect: false,
+				defaultQueryTimeoutMs: undefined
+			})
+			const ws = sock.ws as unknown as FakeSocketClient
+			let waiting: Promise<BinaryNode> | undefined
+			sock.registerConnectionEndHandler(async () => {
+				waiting ??= sock.waitForMessage<BinaryNode>('next-connection')
+				waiting.catch(() => {})
+				await new Promise(resolve => setTimeout(resolve, 5))
+			})
+			try {
+				sock.connect().catch(() => {})
+				const disconnecting = sock.disconnect()
+				sock.connect().catch(() => {})
+				await disconnecting
+				await new Promise(resolve => setTimeout(resolve, 5))
+				expect(ws.state).toBe('connecting')
+
+				if (outcome === 'ends with the next disconnect()') {
+					const reason = new Error('stopped by the app')
+					void sock.disconnect(reason)
+					await expect(raceTimeout(waiting!)).rejects.toBe(reason)
+					return
+				}
+
+				const answer: BinaryNode = { tag: 'iq', attrs: { id: 'next-connection' } }
+				ws.emit('TAG:next-connection', answer)
+				await expect(raceTimeout(waiting!)).resolves.toBe(answer)
+			} finally {
+				await sock.destroy()
+				await clear()
+			}
+		}
+	)
+
 	it('does not let a stale CB:success mark a destroyed or newer connection open', async () => {
 		const { state, clear } = await makeSession()
 		state.creds.me = { id: '15550000001:1@s.whatsapp.net', name: 'Test' }
