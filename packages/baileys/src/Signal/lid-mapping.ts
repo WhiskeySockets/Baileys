@@ -55,13 +55,29 @@ const sharesUser = (a: ReadonlyMap<string, unknown>, b: ReadonlyMap<string, unkn
 	return false
 }
 
+/** A transaction also changes rows of contacts that are not in its pairs: it removes the ones that a pair replaces. */
+const changesRow = ({ staged }: SavedPairs, pnUser: string | undefined, lidUser: string | undefined) => {
+	const rows = staged?.mutations['lid-mapping']
+	if (!rows) return false
+	return (pnUser !== undefined && pnUser in rows) || (lidUser !== undefined && `${lidUser}_reverse` in rows)
+}
+
 const hasSavedUser = (saves: Iterable<SavedPairs>, pnUser: string, lidUser: string) => {
-	for (const { byPn, byLid } of saves) if (byPn.has(pnUser) || byLid.has(lidUser)) return true
+	for (const save of saves) {
+		if (save.byPn.has(pnUser) || save.byLid.has(lidUser) || changesRow(save, pnUser, lidUser)) return true
+	}
+
 	return false
 }
 
 const hasOverlappingSave = (saves: SavedPairs[], byPn: Map<string, Pair>, byLid: Map<string, string>) => {
-	for (const other of saves) if (sharesUser(other.byPn, byPn) || sharesUser(other.byLid, byLid)) return true
+	for (const other of saves) {
+		if (sharesUser(other.byPn, byPn) || sharesUser(other.byLid, byLid)) return true
+		if (!other.staged) continue
+		for (const pnUser of byPn.keys()) if (changesRow(other, pnUser, undefined)) return true
+		for (const lidUser of byLid.keys()) if (changesRow(other, undefined, lidUser)) return true
+	}
+
 	return false
 }
 
@@ -332,7 +348,7 @@ export class LIDMappingStore {
 						// A crash can leave only one direction in stores that save record by record, so both must be there.
 						const isSaved = savedLid === lidUser && savedPn === pnUser
 						if (!stale && isSaved && (!this.hasFailed || this.mappingCache.get(`failed:${pnUser}`) !== lidUser)) {
-							if (!inTransaction && !(this.saving.size && hasSavedUser(this.saving, pnUser, lidUser))) {
+							if (!inTransaction && !(savesSince.length && hasSavedUser(savesSince, pnUser, lidUser))) {
 								this.mappingCache.set(`pn:${pnUser}`, lidUser)
 								this.mappingCache.set(`lid:${lidUser}`, pnUser)
 								if (this.hasFailed) this.mappingCache.del(`failed:${pnUser}`)
@@ -441,8 +457,10 @@ export class LIDMappingStore {
 		if (!rows || (!committed && !saveFailed)) return
 		// Somebody else may have saved a pair whose row this transaction removed.
 		for (const id in rows) {
-			if (rows[id] !== null) continue
 			const lidUser = id.endsWith('_reverse') ? id.slice(0, -'_reverse'.length) : undefined
+			// Saves that ran side by side in it can leave a row of a pair that it replaced again.
+			const user = lidUser === undefined ? saved.byPn.get(id)?.lidUser : saved.byLid.get(lidUser)
+			if (rows[id] !== null && rows[id] === user) continue
 			this.uncacheKey(lidUser === undefined ? `pn:${id}` : `lid:${lidUser}`)
 			if (this.saving.size) {
 				if (lidUser === undefined) this.supersede(id, undefined, false)
@@ -554,7 +572,7 @@ export class LIDMappingStore {
 			const ended = savesSince.filter(save => !this.saving.has(save))
 			for (const pair of pairs) {
 				if (stored[pair.pnUser] !== pair.lidUser || stored[`${pair.lidUser}_reverse`] !== pair.pnUser) continue
-				if (ended.some(({ byPn, byLid }) => byPn.has(pair.pnUser) || byLid.has(pair.lidUser))) {
+				if (hasSavedUser(ended, pair.pnUser, pair.lidUser)) {
 					changed.push(pair)
 					continue
 				}

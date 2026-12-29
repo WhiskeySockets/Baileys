@@ -71,7 +71,9 @@ const setup = () => {
 			.map(([key, { value }]) => `${key}=${value}`)
 	}
 
-	return { rows, plan, slowReads, control, events, save, lid, pn, tx, halfPairs }
+	const clearCache = () => (lids as unknown as { mappingCache: { flushAll(): void } }).mappingCache.flushAll()
+
+	return { rows, plan, slowReads, control, events, save, lid, pn, tx, halfPairs, clearCache }
 }
 
 describe('saves of one contact that overlap', () => {
@@ -277,5 +279,75 @@ describe('a save that fails after some of its rows were stored', () => {
 			['12_reverse', '1']
 		])
 		expect(k.halfPairs()).toEqual([])
+	})
+})
+
+describe('a read that began before a transaction which gives a contact two LIDs', () => {
+	const change = (k: ReturnType<typeof setup>) =>
+		k.tx('a', async () => {
+			await k.save(1, 11)
+			await k.save(1, 12)
+		})
+
+	it('does not cache the pair that the transaction removed', async () => {
+		const k = setup()
+		k.rows.set('2', '11').set('11_reverse', '2')
+		k.slowReads.push(20, 0)
+		const reads = [k.lid(2), k.pn(11)]
+		await change(k)
+		expect([...k.rows].sort()).toEqual([
+			['1', '12'],
+			['12_reverse', '1']
+		])
+		await Promise.all(reads)
+		expect(await k.lid(2)).toBeUndefined()
+		expect(await k.pn(11)).toBeUndefined()
+	})
+
+	it('does not take that pair for saved', async () => {
+		const k = setup()
+		k.rows.set('2', '11').set('11_reverse', '2')
+		k.slowReads.push(20)
+		const saving = k.save(2, 11)
+		await change(k)
+		await saving
+		expect(k.rows.get('2')).toBe('11')
+		expect(k.rows.get('11_reverse')).toBe('2')
+	})
+
+	it('does not cache the pair of a number that lost its row', async () => {
+		const k = setup()
+		k.rows.set('1', '10').set('10_reverse', '1')
+		k.slowReads.push(20)
+		const read = k.lid(1)
+		await k.tx('a', async () => {
+			await k.save(1, 11)
+			await k.save(2, 11)
+		})
+		expect(k.rows.has('1')).toBe(false)
+		await read
+		expect(await k.lid(1)).toBeUndefined()
+	})
+
+	// the transaction removes the old row of its contact, which another contact has taken over by then
+	type Numbers = [pn: number, lid: number]
+	it.each<[string, Numbers, Numbers, Numbers]>([
+		['LID', [1, 10], [1, 11], [2, 10]],
+		['number', [2, 11], [1, 11], [2, 13]]
+	])('does not cache a pair whose %s lost its row', async (_, stored, own, other) => {
+		const k = setup()
+		k.rows.set(`${stored[0]}`, `${stored[1]}`).set(`${stored[1]}_reverse`, `${stored[0]}`)
+		let reads: Promise<unknown>[] = []
+		await k.tx('a', async () => {
+			await k.save(...own)
+			await runOutside(() => k.save(...other))
+			k.clearCache()
+			k.slowReads.push(30, 30)
+			reads = runOutside(() => [k.lid(other[0]), k.pn(other[1])])
+		})
+		await Promise.all(reads)
+		await k.save(...other)
+		expect(k.rows.get(`${other[0]}`)).toBe(`${other[1]}`)
+		expect(k.rows.get(`${other[1]}_reverse`)).toBe(`${other[0]}`)
 	})
 })
