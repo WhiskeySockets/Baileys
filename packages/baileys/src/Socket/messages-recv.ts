@@ -87,6 +87,7 @@ import {
 	isGroupHistoryReceiver,
 	processGroupHistoryBundle
 } from '../Utils/group-history'
+import { destroyedEmitters, type InboundDecryption } from '../Utils/inbound-decryption'
 import { getBizNodeForMessage } from '../Utils/interactive-messages'
 import { LiveMap } from '../Utils/live-map'
 import { makeLockManager } from '../Utils/lock-manager'
@@ -3443,6 +3444,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	let onMessagesDone: (() => void) | undefined
 	/** settles when the connection ends: whether the server sends again what was not answered. Unset before the first one. */
 	let isSentAgain: Promise<boolean> | undefined
+	/** the last connection that ended with a logout; the server never sends again what came up to then */
+	let loggedOutConnection = -1
 	let setSentAgain: ((isSentAgain: boolean) => void) | undefined
 	ws.on('open', () => {
 		isConnectionOver = false
@@ -3665,6 +3668,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 	}
 
+	/** per connection: messages that are being handled, and those left for the next socket */
+	const handledMessages = new Map<number, { open: number; stopped: number }>()
+
 	const handleMessage = async (node: BinaryNode) => {
 		const encNode = getBinaryNodeChildren(node, 'enc').find(enc => enc.attrs.type === 'msmsg')
 		if (encNode) {
@@ -3674,6 +3680,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		const arrival = getArrival(node)
 		// a retry receipt, or the ack in its place, belongs to the connection that delivered the message
 		const { connection } = arrival
+		const inbound: InboundDecryption = {
+			isLeftToNextSocket: () => destroyedEmitters.has(ev) && connection > loggedOutConnection
+		}
+		const handled = handledMessages.get(connection) ?? { open: 0, stopped: 0 }
+		handledMessages.set(connection, handled)
+		handled.open++
 		let acked = false
 
 		try {
@@ -3690,7 +3702,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				authState.creds.me!.lid || '',
 				signalRepository,
 				logger,
-				statusSessionMode
+				statusSessionMode,
+				inbound
 			)
 
 			learnUsernames(getMessageKeyUsernames(msg.key))
@@ -3991,11 +4004,23 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				maybeAutoImportGroupHistory(msg)
 			})
 		} catch (error) {
+			if (inbound.isStopped) {
+				handled.stopped++
+				return
+			}
+
 			logger.error({ error: describeError(error), node: binaryNodeToString(node) }, 'error in handling message')
 			if (!acked && ws.isOpen) {
 				await sendMessageAck(node, NACK_REASONS.UnhandledError).catch(ackErr =>
 					logger.error({ ackErr }, 'failed to ack message after error')
 				)
+			}
+		} finally {
+			if (!--handled.open) {
+				handledMessages.delete(connection)
+				if (handled.stopped) {
+					logger.info({ messages: handled.stopped }, 'left undecrypted messages for the next socket')
+				}
 			}
 		}
 	}
@@ -4456,6 +4481,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		// Don't count on it for channel posts either, see `isLeftToServer`.
 		offlineNodeProcessor.clear(node => !!callHandlerAcks.get(node) || !!isJidNewsletter(node.attrs.from))
 		setSentAgain?.(!isLoggedOut)
+		if (isLoggedOut) loggedOutConnection = endedConnections - 1
 		requestedPlaceholderResends.clear()
 		sendActiveReceipts = false
 		passkeyRequiredNotified = false

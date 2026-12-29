@@ -22,6 +22,7 @@ import { isBotJid } from './bot-message'
 import { describeError } from './describe-error'
 import { unpadRandomMax16 } from './generics'
 import { hasGroupStatusWrapper, isGroupStatusStanza } from './group-status'
+import { type InboundDecryption, inboundDecryptions } from './inbound-decryption'
 import type { ILogger } from './logger'
 import { getMessageChat } from './message-chat'
 import { hasContent } from './message-fields'
@@ -395,6 +396,7 @@ function assertStatusSessionSupport(repository: SignalRepositoryWithLIDStore, sc
  * @param repository - the Signal repository, `sock.signalRepository`
  * @param logger - gets errors
  * @param statusSessionMode - the `statusSessionMode` of the config
+ * @param inbound - lets the decryption stop when the socket is destroyed; `decrypt()` then throws
  * @returns the message, and `decrypt()`, which fills in its content. If that fails, the message gets the stub type
  * `CIPHERTEXT` instead
  */
@@ -404,8 +406,20 @@ export const decryptMessageNode = (
 	meLid: string,
 	repository: SignalRepositoryWithLIDStore,
 	logger: ILogger,
-	statusSessionMode: 0 | 1 | 2 | 3 = 1
+	statusSessionMode: 0 | 1 | 2 | 3 = 1,
+	inbound?: InboundDecryption
 ) => {
+	/** The options belong to this message only during the call: an app may use the same object again. */
+	const open = async <T extends object>(options: T, call: (options: T) => Promise<Uint8Array>) => {
+		if (!inbound) return call(options)
+		inboundDecryptions.set(options, inbound)
+		try {
+			return await call(options)
+		} finally {
+			inboundDecryptions.delete(options)
+		}
+	}
+
 	const { fullMessage, author, sender, msgType } = decodeMessageNode(stanza, meId, meLid)
 	let firstFailure: { reason: RetryReason | undefined } | undefined
 	return {
@@ -462,21 +476,22 @@ export const decryptMessageNode = (
 
 						switch (e2eType) {
 							case 'skmsg':
-								msgBuffer = await repository.decryptGroupMessage({
-									group: sender,
-									authorJid: author,
-									msg: content
-								})
+								msgBuffer = await open({ group: sender, authorJid: author, msg: content }, options =>
+									repository.decryptGroupMessage(options)
+								)
 								break
 							case 'pkmsg':
 							case 'msg':
 								assertStatusSessionSupport(repository, getStatusSessionScope(stanza, statusSessionMode))
-								msgBuffer = await repository.decryptMessage({
-									jid: decryptionJid,
-									type: e2eType,
-									ciphertext: content,
-									sessionScope: getStatusSessionScope(stanza, statusSessionMode)
-								})
+								msgBuffer = await open(
+									{
+										jid: decryptionJid,
+										type: e2eType,
+										ciphertext: content,
+										sessionScope: getStatusSessionScope(stanza, statusSessionMode)
+									},
+									options => repository.decryptMessage(options)
+								)
 								break
 							case 'plaintext':
 								msgBuffer = content
@@ -518,6 +533,7 @@ export const decryptMessageNode = (
 							isGroupPartRead = hasContent(msg)
 						}
 					} catch (err: unknown) {
+						if (inbound?.isStopped) throw err
 						const errorContext = {
 							key: fullMessage.key,
 							err: describeError(err),

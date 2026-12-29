@@ -53,6 +53,7 @@ import type { SignalRepositoryWithLIDStore } from '../Types/Signal'
 import { outsideTransactions } from '../Utils/async-context'
 import { generateSignalPubKey } from '../Utils/crypto'
 import { MISSING_KEYS_ERROR_TEXT } from '../Utils/decode-wa-message'
+import { inboundDecryptions, stopIfLeft, stopWhenDestroyed } from '../Utils/inbound-decryption'
 import type { ILogger } from '../Utils/logger'
 import { bytesField, readFields, varintField } from '../Utils/proto-wire'
 import { isHostedLidUser, isHostedPnUser, isLidUser, isPnUser, jidDecode, jidEncode, WAJIDDomains } from '../WABinary'
@@ -289,8 +290,19 @@ export function makeLibSignalRepository(
 	}
 
 	const sharedStore = signalStore(auth, parsedKeys, readableRows)
-	const store = scopedSignalStore(sharedStore, 'default')
-	const statusStore = scopedSignalStore(sharedStore, 'status')
+	const scopedStores = (base: SignalStore, checkConnection?: () => void) => ({
+		store: scopedSignalStore(base, 'default'),
+		statusStore: scopedSignalStore(base, 'status'),
+		checkConnection
+	})
+	const ordinaryStores = scopedStores(sharedStore)
+	const { store, statusStore } = ordinaryStores
+	/** the stores to decrypt with; a received message gets its own, and a check before its records move */
+	const storesFor = (options: object) => {
+		const inbound = inboundDecryptions.get(options)
+		return inbound ? scopedStores(stopWhenDestroyed(sharedStore, inbound), () => stopIfLeft(inbound)) : ordinaryStores
+	}
+
 	const options: SignalOptions = {
 		logger,
 		// such a store converts the core's own records itself
@@ -301,8 +313,8 @@ export function makeLibSignalRepository(
 	 * The address the session rows live under: a PN address resolves to its
 	 * LID once a mapping exists, so PN and LID operations share one row and lock.
 	 */
-	const wireAddress = async (jid: string): Promise<SignalAddress> =>
-		parseAddress(await resolveLIDSignalAddress(addressId(jid)))
+	const wireAddress = async (jid: string, checkConnection?: () => void): Promise<SignalAddress> =>
+		parseAddress(await resolveLIDSignalAddress(addressId(jid), checkConnection))
 
 	/**
 	 * Moves the session of a device that is still under the phone number, before anything looks for it under the LID.
@@ -376,9 +388,21 @@ export function makeLibSignalRepository(
 		// whatsmeow keeps identities under the same address as sessions, Baileys finds them again without that
 		const identityIds = layout ? sessionIds.filter(id => !id.endsWith(statusSessionId(''))) : []
 		for (const id of identityIds) records.push({ type: 'identity-key', id })
+		let stopped: { error: unknown } | undefined
+		// Stopping is no failure: the transaction ends normally, and saves what others put into it.
+		const isStopped = () => {
+			try {
+				checkConnection?.()
+			} catch (error) {
+				stopped = { error }
+			}
+
+			return !!stopped
+		}
+
 		const result = await parsedKeys.transactWith({ records }, async () => {
 			if (layout && !(await isCurrentPair(pnUser, lidUser))) return undefined
-			checkConnection?.()
+			if (isStopped()) return undefined
 			const sessions = await parsedKeys.get('session', sessionIds)
 			const identities = identityIds.length ? await parsedKeys.get('identity-key', identityIds) : {}
 			const updates: NonNullable<SignalDataSet['session']> = {}
@@ -465,11 +489,14 @@ export function makeLibSignalRepository(
 			const migrated = migratedDevices.size
 			const hasIdentities = Object.keys(identityUpdates).length > 0
 			if (hasIdentities || Object.keys(updates).length) {
+				// the reads may have waited past the end of the socket
+				if (isStopped()) return undefined
 				await parsedKeys.set({ session: updates, ...(hasIdentities ? { 'identity-key': identityUpdates } : {}) })
 			}
 
 			return { migrated, skipped: total - migrated, total, taken }
 		})
+		if (stopped) throw stopped.error
 		if (!result) return undefined
 		const { taken, ...counts } = result
 		const left = layout?.sessions.get(pnUser)
@@ -492,10 +519,14 @@ export function makeLibSignalRepository(
 	}
 
 	/** Runs an operation that changes the session with a device, under the address its rows live under. */
-	const withSession = async <T>(jid: string, work: (address: SignalAddress) => Promise<T>): Promise<T> => {
+	const withSession = async <T>(
+		jid: string,
+		work: (address: SignalAddress) => Promise<T>,
+		{ store, checkConnection } = ordinaryStores
+	): Promise<T> => {
 		assertOwnTransaction()
 		for (let round = 0; round < MAX_ROUNDS; round++) {
-			const address = await wireAddress(jid)
+			const address = await wireAddress(jid, checkConnection)
 			const id = addressToString(address)
 			if (!layout || lidUserOf(address)) return work(address)
 			const done = await store.transaction!(
@@ -524,7 +555,8 @@ export function makeLibSignalRepository(
 	const withMember = async <T>(
 		group: string,
 		jid: string,
-		work: (address: SignalAddress) => Promise<T>
+		work: (address: SignalAddress) => Promise<T>,
+		{ store, checkConnection } = ordinaryStores
 	): Promise<T> => {
 		assertOwnTransaction()
 		const isPn = isPnUser(jid) || isHostedPnUser(jid)
@@ -550,6 +582,7 @@ export function makeLibSignalRepository(
 						const { [id]: byLid, [pnId]: byPn } = await parsedKeys.get('sender-key', [id, pnId])
 						if (byPn) {
 							if (!(await isCurrentPair(userOf(pnAddress!), userOf(address)))) return undefined
+							checkConnection?.()
 							const merged = byLid ? mergeSenderKeys(byLid, byPn) : byPn
 							await parsedKeys.set({ 'sender-key': { [id]: merged, [pnId]: null } })
 						}
@@ -570,7 +603,11 @@ export function makeLibSignalRepository(
 	 * began, so the absent status row cannot open it. Only that case is redirected:
 	 * no status session yet, and a handshake matching a retained chat session.
 	 */
-	const decryptStatusHandshake = async (address: SignalAddress, ciphertext: Uint8Array) => {
+	const decryptStatusHandshake = async (
+		address: SignalAddress,
+		ciphertext: Uint8Array,
+		{ store, statusStore }: typeof ordinaryStores
+	) => {
 		const id = addressToString(address)
 		const message = { type: 'pkmsg' as const, ciphertext }
 		return statusStore.transaction!(
@@ -654,9 +691,16 @@ export function makeLibSignalRepository(
 
 	const repository: SignalRepositoryWithLIDStore = {
 		supportsStatusSessions: true,
-		async decryptGroupMessage({ group, authorJid, msg }) {
+		async decryptGroupMessage(message) {
+			const { group, authorJid, msg } = message
+			const stores = storesFor(message)
 			try {
-				return await withMember(group, authorJid, address => groupDecrypt(store, group, address, msg, options))
+				return await withMember(
+					group,
+					authorJid,
+					address => groupDecrypt(stores.store, group, address, msg, options),
+					stores
+				)
 			} catch (error) {
 				throw normalizeDecryptError(error)
 			}
@@ -681,22 +725,31 @@ export function makeLibSignalRepository(
 				processSenderKeyDistribution(store, groupId, address, distribution, options)
 			)
 		},
-		async decryptMessage({ jid, type, ciphertext, sessionScope }) {
+		async decryptMessage(message) {
+			const { jid, type, ciphertext, sessionScope } = message
+			const stores = storesFor(message)
 			if (sessionScope !== undefined && sessionScope !== 'status') {
 				throw new Error('Unsupported session scope')
 			}
 
-			return withSession(jid, async address => {
+			const work = async (address: SignalAddress) => {
 				try {
 					if (sessionScope === 'status' && type === 'pkmsg') {
-						return await decryptStatusHandshake(address, ciphertext)
+						return await decryptStatusHandshake(address, ciphertext, stores)
 					}
 
-					return await decrypt(sessionScope === 'status' ? statusStore : store, address, { type, ciphertext }, options)
+					return await decrypt(
+						sessionScope === 'status' ? stores.statusStore : stores.store,
+						address,
+						{ type, ciphertext },
+						options
+					)
 				} catch (error) {
 					throw normalizeDecryptError(error)
 				}
-			})
+			}
+
+			return withSession(jid, work, stores)
 		},
 
 		async encryptMessage({ jid, data }) {

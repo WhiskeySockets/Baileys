@@ -60,6 +60,7 @@ import { captureContext, outsideTransactions } from '../Utils/async-context'
 import { describeError } from '../Utils/describe-error'
 import { makeEventBufferWith } from '../Utils/event-buffer'
 import { flushEvents } from '../Utils/flush-events'
+import { destroyedEmitters } from '../Utils/inbound-decryption'
 import { LiveMap } from '../Utils/live-map'
 import { parseLoginFailure } from '../Utils/login-failure'
 import { makeMutex } from '../Utils/make-mutex'
@@ -1631,6 +1632,7 @@ export const makeSocket = (config: SocketConfig) => {
 		settleConnect(reason)
 		signalRepository.close?.()
 		await runHandlers(socketEndHandlers, reason)
+		destroyedEmitters.add(ev)
 		ev.removeAllListeners('connection.update')
 		ev.destroy()
 	}
@@ -1697,6 +1699,7 @@ export const makeSocket = (config: SocketConfig) => {
 			})
 		}
 
+		destroyedEmitters.add(ev)
 		ev.removeAllListeners('connection.update')
 		ev.destroy()
 	}
