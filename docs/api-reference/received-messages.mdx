@@ -1,0 +1,267 @@
+---
+title: "Received messages"
+description: "The shape of a message you receive, its key and its status."
+---
+
+Guides: [Receive messages](/messaging/receiving-messages), [Delivery and retries](/concepts/message-delivery)
+
+## Types
+
+### WAMessage
+
+A message with its key, content, time and sender. Every message event carries these.
+
+```ts
+type WAMessage = proto.IWebMessageInfo & {
+  category?: string
+  editTimestampMs?: number
+  isGroupStatus?: boolean
+  key: WAMessageKey
+  messageStubParameters?: any
+  pollAddOption?: PollAddOptionMessage
+  retryCount?: number
+  statusKind?: 'personal' | 'group' | 'channel'
+}
+```
+
+<ResponseField name="category" type="string">
+  The category WhatsApp gave the message, for example `'peer'` for one between your own devices.
+</ResponseField>
+
+<ResponseField name="editTimestampMs" type="number">
+  When the message was edited, in milliseconds. Set on the `messages.update` of an edit, next to
+  `messageTimestamp`, which has the same time in seconds. `applyMessageEdit` uses it to put edits in order.
+</ResponseField>
+
+<ResponseField name="isGroupStatus" type="boolean">
+  Set when the message is a group status post, or an addon (reaction, revoke) the server
+  flagged as belonging to a group status. `key.remoteJid` is the group and `key.participant`
+  the author. Not part of the protobuf, so stores that serialise `WebMessageInfo` drop it;
+  `isGroupStatusMessage` also checks the `groupStatusMessageV2` wrapper.
+</ResponseField>
+
+<ResponseField name="pollAddOption" type="PollAddOptionMessage">
+  An option added to a poll (emitted on `messages.update`, or imported from a group history bundle).
+</ResponseField>
+
+<ResponseField name="retryCount" type="number">
+  How many times the sender had to encrypt the message again.
+</ResponseField>
+
+<ResponseField name="statusKind" type="'personal' | 'group' | 'channel'">
+  Whether a status was posted for the poster's contacts, a group or a channel. Missing for ordinary messages,
+  even ones that quote or mention a status.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L48)</div>
+
+### WAMessageKey
+
+Identifies a message: its chat, its ID and who sent it. Keep keys to reply to, react to, edit or delete messages
+later.
+
+```ts
+type WAMessageKey = proto.IMessageKey & {
+  addressingMode?: string
+  isViewOnce?: boolean
+  participantAlt?: string
+  participantUsername?: string
+  remoteJidAlt?: string
+  remoteJidUsername?: string
+  server_id?: string
+}
+```
+
+<ResponseField name="addressingMode" type="string">
+  Whether the chat uses phone numbers (`'pn'`) or LIDs (`'lid'`).
+</ResponseField>
+
+<ResponseField name="isViewOnce" type="boolean">
+  Whether it is a view-once message that only the phone can open.
+</ResponseField>
+
+<ResponseField name="participantAlt" type="string">
+  The other JID of the sender in a group: the phone number if `participant` is a LID, or the LID if it is a phone
+  number.
+</ResponseField>
+
+<ResponseField name="participantUsername" type="string">
+  The username of the sender in a group.
+</ResponseField>
+
+<ResponseField name="remoteJidAlt" type="string">
+  The other JID of the chat: the phone number if `remoteJid` is a LID, or the LID if it is a phone number.
+</ResponseField>
+
+<ResponseField name="remoteJidUsername" type="string">
+  The username of the person in the chat.
+</ResponseField>
+
+<ResponseField name="server_id" type="string">
+  The number of a channel post. Channel methods such as `newsletterReactMessage()` need it.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L85)</div>
+
+### WAMessageContent
+
+What a message says: text, an image, a poll and so on. One field is set per kind of message.
+
+```ts
+type WAMessageContent = proto.IMessage
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L76)</div>
+
+### WAMessageUpdate
+
+A change to a message.
+
+<ResponseField name="update" type="Partial<WAMessage>" required>
+  What changed.
+</ResponseField>
+
+<ResponseField name="key" type="WAMessageKey" required>
+  The message.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L1119)</div>
+
+### MessageUpsertType
+
+How messages in `messages.upsert` got there. `'notify'`: they arrived while you are online, your phone sent a
+message again that could not be read, or, usually, a scheduled message was posted. `'append'`: this socket sent them, they waited
+while you were offline, or they tell you about a group change or carry a channel post that came as a notification.
+Check `key.fromMe` to tell your own messages apart.
+
+```ts
+type MessageUpsertType = 'append' | 'notify'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L1113)</div>
+
+### MessageReceiptType
+
+What a receipt says about a message. `undefined` means it was delivered.
+
+```ts
+type MessageReceiptType =
+  | 'read'
+  | 'read-self'
+  | 'hist_sync'
+  | 'peer_msg'
+  | 'sender'
+  | 'inactive'
+  | 'played'
+  | 'played-self'
+  | undefined
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L193)</div>
+
+### MessageUserReceipt
+
+When one person received, read and played a message.
+
+```ts
+type MessageUserReceipt = proto.IUserReceipt
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L1116)</div>
+
+### MessageUserReceiptUpdate
+
+News about who received, read or played a message.
+
+<ResponseField name="key" type="WAMessageKey" required>
+  The message.
+</ResponseField>
+
+<ResponseField name="receipt" type="MessageUserReceipt" required>
+  The person, and when they received, read or played it.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L1138)</div>
+
+### WAMessageAddressingMode
+
+Whether a chat uses phone numbers or LIDs.
+
+| Name | Value | Meaning |
+| --- | --- | --- |
+| `PN` | `'pn'` | Phone numbers. |
+| `LID` | `'lid'` | LIDs, which hide phone numbers. |
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L138)</div>
+
+### WAContextInfo
+
+What a message refers to: a quote, mentions, forwarding, the disappearing timer.
+
+```ts
+type WAContextInfo = proto.IContextInfo
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L107)</div>
+
+### WATextMessage
+
+Text with formatting, a link preview or a quote.
+
+```ts
+type WATextMessage = proto.Message.IExtendedTextMessage
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L105)</div>
+
+### WAContactMessage
+
+A shared contact.
+
+```ts
+type WAContactMessage = proto.Message.IContactMessage
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L78)</div>
+
+### WAContactsArrayMessage
+
+Several shared contacts.
+
+```ts
+type WAContactsArrayMessage = proto.Message.IContactsArrayMessage
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L80)</div>
+
+### WAGenericMediaMessage
+
+An image, video, audio, file or sticker.
+
+```ts
+type WAGenericMediaMessage =
+  | proto.Message.IVideoMessage
+  | proto.Message.IImageMessage
+  | proto.Message.IAudioMessage
+  | proto.Message.IDocumentMessage
+  | proto.Message.IStickerMessage
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L111)</div>
+
+### MessageType
+
+A kind of message, by its name in [`WAMessageContent`](/api-reference/received-messages#wamessagecontent).
+
+```ts
+type MessageType = keyof proto.Message
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L135)</div>
+
+## Constants
+
+| Name | Value | Meaning |
+| --- | --- | --- |
+| `WAMessageStatus` | `proto.WebMessageInfo.Status` | How far a message got: sent, delivered, read or played. |
+| `WAMessageStubType` | `proto.WebMessageInfo.StubType` | What a system message is about, for example a group's new name or a member who left. |

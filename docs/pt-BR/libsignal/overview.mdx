@@ -1,0 +1,106 @@
+---
+title: "libsignal"
+sidebarTitle: "Visão geral"
+description: "Sessões e grupos do Signal Protocol para Node.js, sobre um armazenamento que você fornece."
+---
+
+O `libsignal` criptografa mensagens entre dispositivos com o Signal Protocol. Ele inicia sessões, criptografa, descriptografa e cuida das chaves de grupo. A criptografia roda no [`baileys-core`](/pt-BR/core/overview), em Rust e WebAssembly. Você decide onde as chaves ficam guardadas.
+
+<Note>
+**Está criando um bot? Você não precisa desta página.** O `baileys` instala este pacote e o usa por você. Comece pelo [início rápido](/pt-BR/quickstart).
+</Note>
+
+A versão 7 substitui o libsignal-node, que era o `libsignal` no npm até a 6.0.1. A API é nova e lê as sessões que a 6.x guardou. Veja [Migrar da 6.x](/pt-BR/libsignal/migrate).
+
+## Instalação
+
+<CodeGroup>
+
+```bash npm
+npm install libsignal
+```
+
+```bash yarn
+yarn add libsignal
+```
+
+```bash pnpm
+pnpm add libsignal
+```
+
+</CodeGroup>
+
+Ele precisa do Node.js 20 ou mais recente e funciona com ESM e CommonJS. Os tipos estão incluídos.
+
+## Uma primeira conversa
+
+Toda função recebe primeiro um armazenamento. `aliceStore` e `bobStore` são dois deles; [Escrever um armazenamento](/pt-BR/libsignal/store) tem um que você pode copiar.
+
+```typescript
+import { createAddress, decrypt, encrypt, processPreKeyBundle } from 'libsignal'
+
+const alice = createAddress('alice', 1)
+const bob = createAddress('bob', 1)
+
+// Alice inicia uma sessão com as chaves que Bob publicou.
+await processPreKeyBundle(aliceStore, bob, bobBundle)
+const message = await encrypt(aliceStore, bob, new TextEncoder().encode('Hello Bob'))
+message.type // 'pkmsg'
+
+// Bob descriptografa. Isso inicia a sessão do lado dele.
+const plaintext = await decrypt(bobStore, alice, message)
+new TextDecoder().decode(plaintext) // 'Hello Bob'
+
+// A resposta dele tem o tipo 'msg', assim como as próximas mensagens de Alice.
+const answer = await encrypt(bobStore, alice, new TextEncoder().encode('Hi Alice'))
+```
+
+Envie `type` e `ciphertext` juntos: quem recebe precisa dos dois. Um endereço é um nome e um número de dispositivo, porque cada dispositivo de uma pessoa tem sua própria sessão.
+
+## As chaves que Bob publica
+
+Um bundle permite que outros escrevam para você enquanto você está offline. Crie as chaves uma vez, guarde os pares e publique as partes públicas.
+
+```typescript
+import { generateIdentityKeyPair, generatePreKey, generateRegistrationId, generateSignedPreKey } from 'libsignal'
+
+const identityKeyPair = generateIdentityKeyPair()
+const registrationId = generateRegistrationId()
+const signedPreKey = generateSignedPreKey(identityKeyPair, 1)
+const preKey = generatePreKey(1)
+
+const bobBundle = {
+	registrationId,
+	identityKey: identityKeyPair.public,
+	signedPreKey: { keyId: 1, publicKey: signedPreKey.keyPair.public, signature: signedPreKey.signature },
+	preKey: { keyId: 1, publicKey: preKey.keyPair.public }
+}
+```
+
+Entregue cada pre-key de uso único a uma só pessoa. `decrypt()` a apaga do seu armazenamento quando ela é usada, então mantenha um estoque delas no seu servidor.
+
+## O que cada chamada faz
+
+1. Bloqueia os registros de que precisa, pelo `transaction()` do seu armazenamento, se houver.
+2. Lê os registros.
+3. Executa o protocolo no núcleo. Nada é gravado ainda.
+4. Passa tudo o que mudou para o `commit()` do seu armazenamento, em uma única chamada.
+
+Se um passo falhar, nada é gravado.
+
+## Próximos passos
+
+<CardGroup cols={2}>
+  <Card title="Escrever um armazenamento" icon="database" href="/pt-BR/libsignal/store">
+    O que seu armazenamento precisa fazer, com um exemplo completo.
+  </Card>
+  <Card title="Grupos" icon="users" href="/pt-BR/libsignal/groups">
+    Criptografe uma vez para muitas pessoas.
+  </Card>
+  <Card title="Tratar erros" icon="triangle-exclamation" href="/pt-BR/libsignal/errors">
+    Os códigos de erro e o que fazer com eles.
+  </Card>
+  <Card title="Referência" icon="book" href="/pt-BR/libsignal-reference/overview">
+    Todas as funções e tipos.
+  </Card>
+</CardGroup>

@@ -217,7 +217,7 @@ export type SocketConfig = {
 	auth: AuthenticationState
 	/**
 	 * Says whether to download a part of the chat history. By default everything except the `FULL` parts.
-	 * @see https://baileys.wiki/advanced/history-sync
+	 * @see https://baileys.wiki/concepts/history-sync
 	 */
 	shouldSyncHistoryMessage: (msg: proto.Message.IHistorySyncNotification) => boolean
 	/**
@@ -240,6 +240,14 @@ export type SocketConfig = {
 	 * Remembers uploaded files, so sending the same `{ url }` again skips the upload. The values are binary. None by default.
 	 */
 	mediaCache?: CacheStore
+	/**
+	 * Uploads a file once and points to that upload in later messages with the same file, for up to two days, as WhatsApp
+	 * Web does. Only the location, the keys and the thumbnail of the last 32 files are kept in memory. View-once media,
+	 * channels, bots, businesses hosted by Meta, documents with a `previewImage` and your own `upload` function always
+	 * upload.
+	 * @default true
+	 */
+	reuseUploads?: boolean
 	/**
 	 * Counts how often each message was retried. Pass your own to keep the counts when you create a new socket. In memory by
 	 * default.
@@ -266,7 +274,7 @@ export type SocketConfig = {
 	 * Ask the phone for the full chat history when you link the device. To receive all of it, `browser` and
 	 * `shouldSyncHistoryMessage` have to change too.
 	 * @default true
-	 * @see https://baileys.wiki/concepts/socket-config#receiving-full-message-history
+	 * @see https://baileys.wiki/concepts/history-sync#get-the-full-history
 	 */
 	syncFullHistory: boolean
 	/**
@@ -402,7 +410,7 @@ export type SocketConfig = {
 	/**
 	 * Returns a group's metadata from your cache, so Baileys doesn't have to ask WhatsApp each time you send to the group.
 	 * Return `undefined` when you don't have it, which is the default.
-	 * @see https://baileys.wiki/concepts/socket-config#cachedgroupmetadata
+	 * @see https://baileys.wiki/concepts/message-delivery#cachedgroupmetadata
 	 */
 	cachedGroupMetadata: (jid: string) => Promise<GroupMetadata | undefined>
 
@@ -434,6 +442,8 @@ export type ReconnectContext = {
 	attempt: number
 	/** Whether the account is paired (`creds.me` is set). */
 	isLoggedIn: boolean
+	/** How long the connection was open in ms. Not set if it closed before it opened. */
+	openForMs?: number
 }
 
 /** Returns the delay in ms before reconnecting, or `false` to stay disconnected. */

@@ -1,0 +1,114 @@
+---
+title: "Contacts"
+description: "Check whether a number is on WhatsApp, save contacts, and read names, pictures and About texts."
+---
+
+## Check if a number is on WhatsApp
+
+Pass one or more phone numbers, phone number JIDs or LIDs.
+
+```typescript
+const results = await sock.onWhatsApp('15551234567', '15557654321@s.whatsapp.net')
+for (const { jid, lid } of results ?? []) {
+    console.log(jid, lid)
+}
+```
+
+Numbers that aren't on WhatsApp are left out of the result, so an empty array means that none were found. `jid` is the phone number JID when it is known, and the LID otherwise. Baileys saves each LID and phone number pair it learns here.
+
+## Save a contact
+
+`addOrEditContact` saves a contact to your address book through app state, so your other devices get it too. `removeContact` deletes it.
+
+```typescript
+await sock.addOrEditContact('1234@s.whatsapp.net', {
+  fullName: 'Ana Souza',
+  firstName: 'Ana',
+  saveOnPrimaryAddressbook: true
+})
+
+await sock.removeContact('1234@s.whatsapp.net')
+```
+
+The second argument is a `proto.SyncActionValue.IContactAction`. Contacts saved on any device arrive as `contacts.upsert`, with `name`, `lid` and `phoneNumber` when known. A contact you save from this socket emits the event only when `emitOwnEvents` is `true`, which is the default.
+
+## Follow changes
+
+`contacts.upsert` fires for new contacts, and `contacts.update` when a name, picture or About text changes. `name` is the name you saved, and `notify` the one they chose for themselves:
+
+```typescript
+sock.ev.on('contacts.upsert', (contacts) => {
+  for (const contact of contacts) {
+    console.log(`Contact: ${contact.id}: ${contact.name ?? contact.notify}`)
+  }
+})
+
+sock.ev.on('contacts.update', async (updates) => {
+  for (const contact of updates) {
+    if (typeof contact.imgUrl !== 'undefined') {
+      const url = contact.imgUrl === 'removed'
+        ? null
+        : await sock.profilePictureUrl(contact.id!).catch(() => null)
+      console.log(`${contact.id} has a new profile picture: ${url}`)
+    }
+  }
+})
+```
+
+In this event, `imgUrl` is `'changed'` when there is a new picture and `'removed'` when it was deleted.
+
+### When someone changes their number
+
+Fires when a contact changes their phone number, or gets a new LID. Update the JIDs you store:
+
+```typescript
+sock.ev.on('contacts.number-change', ({ oldJid, newJid }) => {
+  console.log(oldJid, 'is now', newJid)
+})
+
+sock.ev.on('contacts.lid-change', ({ oldLid, newLid }) => {
+  console.log(oldLid, 'is now', newLid)
+})
+```
+
+`contacts.number-change` also has `oldLid`, `newLid` and `timestamp` when WhatsApp sends them. A new LID doesn't prove that the phone number stayed the same, so Baileys copies no data from the old LID to the new one.
+
+## Profile picture
+
+`profilePictureUrl` returns a link to the small picture. Pass `'image'` for the full size:
+
+```typescript
+// for low res picture
+const ppLowRes = await sock.profilePictureUrl(jid)
+console.log(ppLowRes)
+
+// for high res picture
+const ppHighRes = await sock.profilePictureUrl(jid, 'image')
+```
+
+## About text
+
+```typescript
+const [user] = (await sock.fetchStatus(jid)) ?? []
+console.log(user?.status) // { status: 'Hello World!', setAt: 2026-12-22T10:00:00.000Z }
+```
+
+You can pass several JIDs. In each result, `status` holds the About text (`null` when there is none or you can't see it), when it was set in `setAt`, and, if the user chose them, an `emoji` and a `duration` in seconds.
+
+## Business profile
+
+```typescript
+const profile = await sock.getBusinessProfile(jid)
+if (profile) {
+    console.log(profile.description, profile.category, profile.website, profile.business_hours)
+}
+```
+
+The result is `undefined` when the account has no business profile.
+
+## Related
+
+- [Usernames](/features/usernames): find someone by their username
+- [Privacy](/features/privacy#block-and-unblock-users): block someone
+- [JIDs and LIDs](/concepts/jids): the two kinds of ID a person has
+- [Your profile](/features/profile): change your own name, picture and About

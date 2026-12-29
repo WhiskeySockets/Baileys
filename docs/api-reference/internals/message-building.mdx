@@ -1,0 +1,1438 @@
+---
+title: "Message building"
+description: "What sendMessage() uses to turn your content into a protobuf message."
+boost: 0.3
+---
+
+<Note>
+  Baileys uses these itself. They can change in any release, and most apps never need them.
+</Note>
+
+Guides: [Interactive message internals](/advanced/interactive-internals), [Extend Baileys](/advanced/custom-functionality)
+
+## Functions
+
+<div className="ref-index">
+
+| Function | What it does |
+| --- | --- |
+| [`extractUrlFromText()`](#extracturlfromtext) | Uses a regex to test whether the string contains a URL, and returns the URL if it does. |
+| [`generateLinkPreviewIfRequired()`](#generatelinkpreviewifrequired) | Makes a preview for the first link in a text. |
+| [`prepareWAMessageMedia()`](#preparewamessagemedia) | Encrypts and uploads an image, video, audio, sticker or file. |
+| [`prepareDisappearingMessageSettingContent()`](#preparedisappearingmessagesettingcontent) | Builds the message that turns disappearing messages on or off in a chat. |
+| [`generateForwardMessageContent()`](#generateforwardmessagecontent) | Copies a message so it can be forwarded. |
+| [`hasNonNullishProperty()`](#hasnonnullishproperty) | Tells whether content for `sendMessage()` has a field that is set, and narrows its type. |
+| [`generateWAMessageContent()`](#generatewamessagecontent) | Turns what you pass to `sendMessage()` into WhatsApp's own format. |
+| [`generateWAMessageFromContent()`](#generatewamessagefromcontent) | Builds a full message from content that is already in WhatsApp's format: adds the key, the time and the quote. |
+| [`generateWAMessage()`](#generatewamessage) | Builds a full message without sending it. |
+| [`aggregateMessageKeysNotFromMe()`](#aggregatemessagekeysnotfromme) | Groups the keys of other people's messages by chat and sender, for sending receipts. |
+| [`assertMediaContent()`](#assertmediacontent) | Finds the image, video, audio, sticker or file in a message. |
+| [`buildNativeFlowButton()`](#buildnativeflowbutton) | Builds one button. |
+| [`buildInteractiveMessage()`](#buildinteractivemessage) | Builds an interactive message the way WhatsApp Web expects it. |
+| [`patchInteractiveMessageForDevice()`](#patchinteractivemessagefordevice) | Changes an interactive message so that the device it goes to can show its buttons. |
+| [`buildInteractiveContent()`](#buildinteractivecontent) | Builds the message content for `interactive`. |
+| [`replyButtonsToInteractive()`](#replybuttonstointeractive) | Turns reply buttons into an interactive message with quick replies, which every app can show. |
+| [`buildTemplateMessage()`](#buildtemplatemessage) | Builds a template message. |
+| [`buildListMessage()`](#buildlistmessage) | Builds a list where people pick one row. |
+| [`buildTemplateButtons()`](#buildtemplatebuttons) | Builds the buttons of a template. |
+| [`buildListSections()`](#buildlistsections) | Builds the sections of a list. |
+| [`buildNativeFlowResponse()`](#buildnativeflowresponse) | Builds the answer to a button. |
+| [`getNativeFlowName()`](#getnativeflowname) | The general native flow name for the `<biz>` node: `mixed` for an interactive message. |
+| [`getBizNodeForMessage()`](#getbiznodeformessage) | The `<biz>` node WhatsApp requires next to an outgoing list or interactive message, decided in one place for every send path. |
+| [`buildPollVoteMessage()`](#buildpollvotemessage) | Builds an encrypted poll vote. |
+| [`buildEventResponseMessage()`](#buildeventresponsemessage) | Builds an encrypted answer to an event. |
+| [`buildEventEditMessage()`](#buildeventeditmessage) | Builds an encrypted change to an event, or cancels it. |
+| [`buildCommentMessage()`](#buildcommentmessage) | Builds an encrypted comment on a post of an announcement group. |
+| [`getAddonMetaAttrs()`](#getaddonmetaattrs) | The `<meta>` attributes of a vote, comment, event, event answer, event edit, poll edit or event invite. |
+| [`isGroupStatusAddon()`](#isgroupstatusaddon) | True when the message is an addon or protocol message that must not be wrapped as a group status post. |
+| [`wrapGroupStatusMessage()`](#wrapgroupstatusmessage) | Wrap content as a group status post: `Message.groupStatusMessageV2 { message }` (WAE2E field 103, unwrapped by WAWebE2EProtoParser). |
+| [`hasGroupStatusWrapper()`](#hasgroupstatuswrapper) | Tells whether a message is wrapped as a group status. |
+| [`isGroupStatusStanza()`](#isgroupstatusstanza) | True when the stanza itself marks a group status: a `<status>` stanza from a group (WAWebCommsHandleMessagingStanza) or `<meta is_group_status="true">` (WAWebHandleMsgParser). |
+| [`generateStatusMentionMessage()`](#generatestatusmentionmessage) | Build the notice sent to a target mentioned in a personal status. |
+| [`getStatusMentionMetaAttrs()`](#getstatusmentionmetaattrs) | Gives the `<meta>` attributes to send with a status mention. |
+| [`getStatusAudienceMetadata()`](#getstatusaudiencemetadata) | Builds the mark that shows viewers which list a status was shared with. |
+| [`normalizeStatusAudienceSetting()`](#normalizestatusaudiencesetting) | Checks a status audience setting before it is saved, and removes device numbers and duplicates from its JIDs. |
+| [`assertPublicHttpUrl()`](#assertpublichttpurl) | Checks that a link leads to a public address, so a link preview can't reach your local network. |
+
+</div>
+
+### extractUrlFromText()
+
+Uses a regex to test whether the string contains a URL, and returns the URL if it does.
+
+```ts
+function extractUrlFromText(text: string): string | undefined
+```
+
+<ResponseField name="text" type="string" required>
+  Eg. hello https://google.com
+</ResponseField>
+
+**Returns** the URL, eg. https://google.com
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L151)</div>
+
+### generateLinkPreviewIfRequired()
+
+Makes a preview for the first link in a text.
+
+```ts
+function generateLinkPreviewIfRequired(
+  text: string,
+  getUrlInfo: ((text: string) => Promise<WAUrlInfo | undefined>) | undefined,
+  logger: ILogger | undefined
+): Promise<WAUrlInfo | undefined>
+```
+
+<ResponseField name="text" type="string" required>
+  The text
+</ResponseField>
+
+<ResponseField name="getUrlInfo" type="((text: string) => Promise<WAUrlInfo | undefined>) | undefined" required>
+  Makes the preview
+</ResponseField>
+
+<ResponseField name="logger" type="ILogger | undefined" required>
+  Gets a warning when it fails
+</ResponseField>
+
+**Returns** the preview, or `undefined` if there is no link or it failed
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L161)</div>
+
+### prepareWAMessageMedia()
+
+Encrypts and uploads an image, video, audio, sticker or file.
+
+```ts
+function prepareWAMessageMedia(
+  message: AnyMediaMessageContent,
+  options: MessageContentGenerationOptions
+): Promise<proto.Message>
+```
+
+<ResponseField name="message" type="AnyMediaMessageContent" required>
+  The media, as you would pass it to `sendMessage()`
+</ResponseField>
+
+<ResponseField name="options" type="MessageContentGenerationOptions" required>
+  How to upload it, and more
+</ResponseField>
+
+**Returns** the message content with the uploaded media
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L208)</div>
+
+### prepareDisappearingMessageSettingContent()
+
+Builds the message that turns disappearing messages on or off in a chat.
+
+```ts
+function prepareDisappearingMessageSettingContent(
+  ephemeralExpiration?: number
+): proto.Message
+```
+
+<ResponseField name="ephemeralExpiration" type="number">
+  How long messages last, in seconds; `0` turns it off
+</ResponseField>
+
+**Returns** the message content
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L622)</div>
+
+### generateForwardMessageContent()
+
+Copies a message so it can be forwarded.
+It copies every kind of message. `getForwardInfo` tells whether the WhatsApp apps would forward it.
+
+```ts
+function generateForwardMessageContent(
+  message: WAMessage,
+  forceForward?: boolean
+): proto.Message
+```
+
+<ResponseField name="message" type="WAMessage" required>
+  The message
+</ResponseField>
+
+<ResponseField name="forceForward" type="boolean">
+  Show it as forwarded even if you wrote it
+</ResponseField>
+
+**Returns** the message content
+
+**Throws** `Boom` 400 if the message has no content
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L782)</div>
+
+### hasNonNullishProperty()
+
+Tells whether content for `sendMessage()` has a field that is set, and narrows its type.
+
+```ts
+function hasNonNullishProperty<K extends PropertyKey>(
+  message: AnyMessageContent,
+  key: K
+): message is
+  | ExtractByKey<SharePhoneNumber & ViewOnce & AssociableMessage, K>
+  | ExtractByKey<RequestPhoneNumber & ViewOnce & AssociableMessage, K>
+  | ExtractByKey<RequestLocation & ViewOnce & AssociableMessage, K>
+  | ExtractByKey<
+      { caption?: string; image: WAMediaUpload; jpegThumbnail?: string } & Mentionable &
+        Contextable &
+        WithDimensions & { mimetype?: string } & Editable &
+        AssociableMessage & { albumParentKey?: WAMessageKey } & ViewOnce,
+      K
+    >
+  | ExtractByKey<
+      {
+        caption?: string
+        gifPlayback?: boolean
+        jpegThumbnail?: string
+        ptv?: boolean
+        seconds?: number
+        video: WAMediaUpload
+      } & Mentionable &
+        Contextable &
+        WithDimensions & { mimetype?: string } & Editable &
+        AssociableMessage & { albumParentKey?: WAMessageKey } & ViewOnce,
+      K
+    >
+  | ExtractByKey<
+      {
+        audio: WAMediaUpload
+        convertAudio?: boolean
+        ptt?: boolean
+        seconds?: number
+        waveform?: Uint8Array
+      } & { mimetype?: string } & Editable &
+        AssociableMessage & { albumParentKey?: WAMessageKey } & ViewOnce,
+      K
+    >
+  | ExtractByKey<
+      {
+        isAnimated?: boolean
+        sound?: WAMediaUpload
+        sticker: WAMediaUpload
+      } & WithDimensions & { mimetype?: string } & Editable &
+        AssociableMessage & { albumParentKey?: WAMessageKey } & ViewOnce,
+      K
+    >
+  | ExtractByKey<
+      {
+        caption?: string
+        document: WAMediaUpload
+        fileName?: string
+        jpegThumbnail?: string | Uint8Array
+        mimetype: string
+        pageCount?: number
+        previewImage?: WAMediaUpload
+        title?: string
+      } & Mentionable &
+        Contextable & { mimetype?: string } & Editable &
+        AssociableMessage & { albumParentKey?: WAMessageKey } & ViewOnce,
+      K
+    >
+  | ExtractByKey<
+      { replyButtons: ReplyButtonsOptions } & Mentionable &
+        Contextable &
+        ViewOnce &
+        AssociableMessage,
+      K
+    >
+  | ExtractByKey<
+      { template: TemplateOptions } & Mentionable &
+        Contextable &
+        ViewOnce &
+        AssociableMessage,
+      K
+    >
+  | ExtractByKey<
+      { list: ListOptions } & Mentionable & Contextable & ViewOnce & AssociableMessage,
+      K
+    >
+  | ExtractByKey<
+      { interactive: InteractiveMessageOptions } & Mentionable &
+        Contextable &
+        ViewOnce &
+        AssociableMessage,
+      K
+    >
+  | ExtractByKey<
+      { linkPreview?: WAUrlInfo | null; text: string } & Mentionable &
+        Contextable &
+        Editable &
+        ViewOnce &
+        AssociableMessage,
+      K
+    >
+  | ExtractByKey<{ stickerPack: StickerPackOptions } & ViewOnce & AssociableMessage, K>
+  | ExtractByKey<{ event: EventMessageOptions } & ViewOnce & AssociableMessage, K>
+  | ExtractByKey<
+      { poll: PollMessageOptions } & Mentionable &
+        Contextable &
+        Editable &
+        ViewOnce &
+        AssociableMessage,
+      K
+    >
+  | ExtractByKey<
+      { album: AlbumMessageOptions } & Contextable &
+        Mentionable &
+        ViewOnce &
+        AssociableMessage,
+      K
+    >
+  | ExtractByKey<
+      {
+        contacts: { contacts: proto.Message.IContactMessage[]; displayName?: string }
+      } & ViewOnce &
+        AssociableMessage,
+      K
+    >
+  | ExtractByKey<
+      { location: proto.Message.ILocationMessage } & ViewOnce & AssociableMessage,
+      K
+    >
+  | ExtractByKey<
+      { react: proto.Message.IReactionMessage } & ViewOnce & AssociableMessage,
+      K
+    >
+  | ExtractByKey<
+      { stickerReaction: StickerReactionContent } & ViewOnce & AssociableMessage,
+      K
+    >
+  | ExtractByKey<
+      { buttonReply: ButtonReplyInfo; type: 'template' | 'plain' } & ViewOnce &
+        AssociableMessage,
+      K
+    >
+  | ExtractByKey<
+      { groupInvite: GroupInviteInfo } & Contextable &
+        Mentionable &
+        ViewOnce &
+        AssociableMessage,
+      K
+    >
+  | ExtractByKey<
+      { nativeFlowResponse: NativeFlowResponseOptions } & Contextable &
+        ViewOnce &
+        AssociableMessage,
+      K
+    >
+  | ExtractByKey<
+      {
+        listReply: Omit<proto.Message.IListResponseMessage, 'contextInfo'>
+      } & ViewOnce &
+        AssociableMessage,
+      K
+    >
+  | ExtractByKey<
+      {
+        pin: WAMessageKey
+        time?: 86400 | 604800 | 2592000
+        type: proto.PinInChat.Type
+      } & ViewOnce &
+        AssociableMessage,
+      K
+    >
+  | ExtractByKey<
+      {
+        body?: string
+        businessOwnerJid?: string
+        footer?: string
+        product: WASendableProduct
+      } & ViewOnce &
+        AssociableMessage,
+      K
+    >
+  | ExtractByKey<{ force?: boolean; forward: WAMessage } & AssociableMessage, K>
+  | ExtractByKey<{ delete: WAMessageKey }, K>
+  | ExtractByKey<{ addPollOption: PollAddOptionOptions }, K>
+  | ExtractByKey<{ pollVote: PollVoteOptions }, K>
+  | ExtractByKey<{ eventResponse: EventResponseOptions }, K>
+  | ExtractByKey<{ editCaption: CaptionEditOptions } & Mentionable & Contextable, K>
+  | ExtractByKey<{ comment: CommentOptions }, K>
+  | ExtractByKey<{ eventEdit: EventEditOptions }, K>
+  | ExtractByKey<{ keep: WAMessageKey }, K>
+  | ExtractByKey<{ unkeep: WAMessageKey }, K>
+  | ExtractByKey<{ disappearingMessagesInChat: number | boolean }, K>
+  | ExtractByKey<{ limitSharing: boolean }, K>
+  | ExtractByKey<{ chatTheme: false | ChatThemeOptions }, K>
+```
+
+<ResponseField name="message" type="AnyMessageContent" required>
+  The content
+</ResponseField>
+
+<ResponseField name="key" type="K" required>
+  The field
+</ResponseField>
+
+**Returns** whether the field is set
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L828)</div>
+
+### generateWAMessageContent()
+
+Turns what you pass to `sendMessage()` into WhatsApp's own format. Uploads media on the way.
+
+```ts
+function generateWAMessageContent(
+  message: AnyMessageContent,
+  options: MessageContentGenerationOptions
+): Promise<proto.Message>
+```
+
+<ResponseField name="message" type="AnyMessageContent" required>
+  The content
+</ResponseField>
+
+<ResponseField name="options" type="MessageContentGenerationOptions" required>
+  How to upload media, make link previews, and more
+</ResponseField>
+
+**Returns** the message content
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L893)</div>
+
+### generateWAMessageFromContent()
+
+Builds a full message from content that is already in WhatsApp's format: adds the key, the time and the quote.
+
+```ts
+function generateWAMessageFromContent(
+  jid: string,
+  message: proto.IMessage,
+  options: MessageGenerationOptionsFromContent
+): WAMessage
+```
+
+<ResponseField name="jid" type="string" required>
+  The chat
+</ResponseField>
+
+<ResponseField name="message" type="proto.IMessage" required>
+  The content. Quotes and timers are written into this object
+</ResponseField>
+
+<ResponseField name="options" type="MessageGenerationOptionsFromContent" required>
+  Your JID, the quote and other settings
+</ResponseField>
+
+**Returns** the message, ready for `relayMessage()`
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1459)</div>
+
+### generateWAMessage()
+
+Builds a full message without sending it. Uploads media on the way.
+
+```ts
+function generateWAMessage(
+  jid: string,
+  content: AnyMessageContent,
+  options: MessageGenerationOptions
+): Promise<WAMessage>
+```
+
+<ResponseField name="jid" type="string" required>
+  The chat
+</ResponseField>
+
+<ResponseField name="content" type="AnyMessageContent" required>
+  The content, as you would pass it to `sendMessage()`
+</ResponseField>
+
+<ResponseField name="options" type="MessageGenerationOptions" required>
+  Your JID, how to upload media, the quote and other settings
+</ResponseField>
+
+**Returns** the message, ready for `relayMessage()`
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1610)</div>
+
+### aggregateMessageKeysNotFromMe()
+
+Groups the keys of other people's messages by chat and sender, for sending receipts.
+
+```ts
+function aggregateMessageKeysNotFromMe(
+  keys: WAMessageKey[]
+): { jid: string; messageIds: string[]; participant: string | undefined }[]
+```
+
+<ResponseField name="keys" type="WAMessageKey[]" required>
+  The messages
+</ResponseField>
+
+**Returns** one entry per chat and sender, with the message IDs
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1999)</div>
+
+### assertMediaContent()
+
+Finds the image, video, audio, sticker or file in a message.
+
+```ts
+function assertMediaContent(
+  content: proto.IMessage | undefined | null
+):
+  | proto.Message.IVideoMessage
+  | proto.Message.IImageMessage
+  | proto.Message.IAudioMessage
+  | proto.Message.IDocumentMessage
+  | proto.Message.IStickerMessage
+```
+
+<ResponseField name="content" type="proto.IMessage | undefined | null" required>
+  The content
+</ResponseField>
+
+**Returns** the media
+
+**Throws** `Boom` 400 if there is none
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L2122)</div>
+
+### buildNativeFlowButton()
+
+Builds one button.
+
+```ts
+function buildNativeFlowButton(
+  button: NativeFlowButton
+): proto.Message.InteractiveMessage.NativeFlowMessage.INativeFlowButton
+```
+
+<ResponseField name="button" type="NativeFlowButton" required>
+  The button
+</ResponseField>
+
+**Returns** the button in WhatsApp's format
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/interactive-messages.ts#L84)</div>
+
+### buildInteractiveMessage()
+
+Builds an interactive message the way WhatsApp Web expects it.
+
+```ts
+function buildInteractiveMessage(
+  options: InteractiveMessageOptions,
+  prepareMedia: InteractiveMediaPreparer,
+  logger?: ILogger
+): Promise<proto.Message.IInteractiveMessage>
+```
+
+<ResponseField name="options" type="InteractiveMessageOptions" required>
+  What you would pass as `interactive` to `sendMessage()`
+</ResponseField>
+
+<ResponseField name="prepareMedia" type="InteractiveMediaPreparer" required>
+  Uploads a file
+</ResponseField>
+
+<ResponseField name="logger" type="ILogger">
+  Gets warnings
+</ResponseField>
+
+**Returns** the message
+
+**Throws** `Boom` 400 if there isn't exactly one of `nativeFlow`, `form` and `carousel`, or a button or the form is invalid
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/interactive-messages.ts#L348)</div>
+
+### patchInteractiveMessageForDevice()
+
+Changes an interactive message so that the device it goes to can show its buttons. Phones and linked devices
+need different forms of copy buttons and offers.
+
+```ts
+function patchInteractiveMessageForDevice(
+  message: proto.IMessage,
+  recipientJid: string
+): proto.IMessage
+```
+
+<ResponseField name="message" type="proto.IMessage" required>
+  The content
+</ResponseField>
+
+<ResponseField name="recipientJid" type="string" required>
+  The device
+</ResponseField>
+
+**Returns** the changed content, or the same object if nothing has to change
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/interactive-messages.ts#L764)</div>
+
+### buildInteractiveContent()
+
+Builds the message content for `interactive`.
+
+With the default `copyButtonFormat: 'auto'`, this returns `{ interactiveMessage }` and 1:1 sends apply
+[`patchInteractiveMessageForDevice`](/api-reference/internals/message-building#patchinteractivemessagefordevice) per device. Explicit `'offer'`, `'wrapped'` and `'interactive'`
+modes send one uniform payload to every device instead.
+
+```ts
+function buildInteractiveContent(
+  options: InteractiveMessageOptions,
+  prepareMedia: InteractiveMediaPreparer,
+  logger?: ILogger
+): Promise<proto.IMessage>
+```
+
+<ResponseField name="options" type="InteractiveMessageOptions" required>
+  What you would pass as `interactive` to `sendMessage()`
+</ResponseField>
+
+<ResponseField name="prepareMedia" type="InteractiveMediaPreparer" required>
+  Uploads a file
+</ResponseField>
+
+<ResponseField name="logger" type="ILogger">
+  Gets warnings
+</ResponseField>
+
+**Returns** the message content
+
+**Throws** `Boom` 400 if the options are invalid, or a named `bizMode` meets a copy button that becomes an offer card
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/interactive-messages.ts#L829)</div>
+
+### replyButtonsToInteractive()
+
+Turns reply buttons into an interactive message with quick replies, which every app can show.
+
+```ts
+function replyButtonsToInteractive(
+  options: ReplyButtonsOptions
+): Omit<InteractiveMessageOptions, 'nativeFlow' | 'carousel'> & {
+  nativeFlow: Omit<NativeFlowOptions, 'buttons'> & {
+    buttons: (
+      | { id: string; text: string; type: 'quick_reply' }
+      | {
+          merchantUrl?: string
+          text: string
+          type: 'cta_url'
+          url: string
+          webview?: boolean
+        }
+      | { phoneNumber: string; text: string; type: 'cta_call' }
+      | { code: string; text: string; type: 'cta_copy' }
+      | { sections: NativeFlowListSection[]; title: string; type: 'single_select' }
+      | { text?: string; type: 'send_location' }
+      | { buttonParamsJson?: string; name: string; params?: Record<string, unknown> }
+    )[]
+  }
+}
+```
+
+<ResponseField name="options" type="ReplyButtonsOptions" required>
+  The reply buttons
+</ResponseField>
+
+**Returns** the options for [`buildInteractiveMessage`](/api-reference/internals/message-building#buildinteractivemessage)
+
+**Throws** `Boom` 400 if there are no buttons
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/interactive-messages.ts#L910)</div>
+
+### buildTemplateMessage()
+
+Builds a template message.
+
+```ts
+function buildTemplateMessage(
+  options: TemplateOptions,
+  prepareMedia: InteractiveMediaPreparer
+): Promise<proto.Message.ITemplateMessage>
+```
+
+<ResponseField name="options" type="TemplateOptions" required>
+  The text, header and buttons
+</ResponseField>
+
+<ResponseField name="prepareMedia" type="InteractiveMediaPreparer" required>
+  Uploads a file
+</ResponseField>
+
+**Returns** the message
+
+**Throws** `Boom` 400 if there are no buttons
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/interactive-messages.ts#L966)</div>
+
+### buildListMessage()
+
+Builds a list where people pick one row.
+
+```ts
+function buildListMessage(options: ListOptions): proto.Message.IListMessage
+```
+
+<ResponseField name="options" type="ListOptions" required>
+  The text and the rows
+</ResponseField>
+
+**Returns** the message
+
+**Throws** `Boom` 400 if there are no rows
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/interactive-messages.ts#L994)</div>
+
+### buildTemplateButtons()
+
+Builds the buttons of a template.
+
+```ts
+function buildTemplateButtons(
+  buttons: TemplateButton[]
+): proto.IHydratedTemplateButton[]
+```
+
+<ResponseField name="buttons" type="TemplateButton[]" required>
+  The buttons
+</ResponseField>
+
+**Returns** the buttons in WhatsApp's format
+
+**Throws** `Boom` 400 if there are none
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/interactive-messages.ts#L1010)</div>
+
+### buildListSections()
+
+Builds the sections of a list.
+
+```ts
+function buildListSections(
+  sections: ListSection[]
+): proto.Message.ListMessage.ISection[]
+```
+
+<ResponseField name="sections" type="ListSection[]" required>
+  The sections
+</ResponseField>
+
+**Returns** the sections in WhatsApp's format
+
+**Throws** `Boom` 400 if none has a row
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/interactive-messages.ts#L1038)</div>
+
+### buildNativeFlowResponse()
+
+Builds the answer to a button.
+
+```ts
+function buildNativeFlowResponse(
+  options: NativeFlowResponseOptions
+): proto.Message.IInteractiveResponseMessage
+```
+
+<ResponseField name="options" type="NativeFlowResponseOptions" required>
+  The button's flow and your answer
+</ResponseField>
+
+**Returns** the message
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/interactive-messages.ts#L1059)</div>
+
+### getNativeFlowName()
+
+The general native flow name for the `<biz>` node: `mixed` for an interactive message. WA Web accepts
+`mixed` for any button set (WAWebE2EProtoUtils.isValidNativeFlowName) and still validates each flow
+from the buttons themselves.
+
+```ts
+function getNativeFlowName(
+  content: proto.IMessage | undefined | null
+): string | undefined
+```
+
+<ResponseField name="content" type="proto.IMessage | undefined | null" required>
+  The message content
+</ResponseField>
+
+**Returns** `'mixed'`, or `undefined` if it isn't an interactive message
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/interactive-messages.ts#L1084)</div>
+
+### getBizNodeForMessage()
+
+The `<biz>` node WhatsApp requires next to an outgoing list or interactive message,
+decided in one place for every send path. Each type gets the node WA Web reads on receive
+(WAWebHandleMsgParser, WAWebHandleMsgValidate):
+
+- interactive message: `<biz><interactive type="native_flow" v="1"><native_flow v="9" name="mixed"/></interactive></biz>`,
+  named by [`getNativeFlowName`](/api-reference/internals/message-building#getnativeflowname). WA Web omits `v` on `<native_flow>`, but receivers show no buttons
+  without `v="9"`. With `nativeFlow.bizMode`, and for forms and payment buttons, the node names the flow of the
+  first button instead, in one of the two shapes of WAWebSendMsgCreateFanoutStanza.
+- list: `<biz><list type="product_list" v="2"/></biz>`, for every list type. Receivers drop a list without the
+  node, and the server does not deliver one sent with `type="single_select"` (it can answer with error 405).
+
+Returns `undefined` for every other message, templates included: they render only with an `<hsm>`
+node the server adds for Business API senders.
+
+```ts
+function getBizNodeForMessage(
+  message: proto.IMessage | undefined | null
+): BinaryNode | undefined
+```
+
+<ResponseField name="message" type="proto.IMessage | undefined | null" required>
+  The message content
+</ResponseField>
+
+**Returns** the node, or `undefined`
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/interactive-messages.ts#L1124)</div>
+
+### buildPollVoteMessage()
+
+Builds an encrypted poll vote. `sendMessage()` with `pollVote` does this for you, and finds the secret and the
+JIDs.
+
+```ts
+function buildPollVoteMessage(
+  vote: Pick<PollVoteOptions, 'key' | 'selectedOptions'>,
+  messageSecret: Uint8Array,
+  jids: AddonJidPair
+): proto.IMessage
+```
+
+<ResponseField name="vote" type="Pick<PollVoteOptions, 'key' | 'selectedOptions'>" required>
+  The poll and the chosen options. No options removes your vote
+</ResponseField>
+
+<ResponseField name="messageSecret" type="Uint8Array" required>
+  The poll's `messageContextInfo.messageSecret`
+</ResponseField>
+
+<ResponseField name="jids" type="AddonJidPair" required>
+  Who made the poll, and who votes
+</ResponseField>
+
+**Returns** the message content
+
+**Throws** `Boom` 400 if an option is invalid
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon-send.ts#L60)</div>
+
+### buildEventResponseMessage()
+
+Builds an encrypted answer to an event. `sendMessage()` with `eventResponse` does this for you, and finds the
+secret and the JIDs.
+
+```ts
+function buildEventResponseMessage(
+  answer: Pick<EventResponseOptions, 'key' | 'response' | 'extraGuestCount'>,
+  messageSecret: Uint8Array,
+  jids: AddonJidPair
+): proto.IMessage
+```
+
+<ResponseField name="answer" type="Pick<EventResponseOptions, 'key' | 'response' | 'extraGuestCount'>" required>
+  The event and your answer
+</ResponseField>
+
+<ResponseField name="messageSecret" type="Uint8Array" required>
+  The event's `messageContextInfo.messageSecret`
+</ResponseField>
+
+<ResponseField name="jids" type="AddonJidPair" required>
+  Who made the event, and who answers
+</ResponseField>
+
+**Returns** the message content
+
+**Throws** `Boom` 400 if the answer is invalid
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon-send.ts#L101)</div>
+
+### buildEventEditMessage()
+
+Builds an encrypted change to an event, or cancels it. `sendMessage()` with `eventEdit` does this for you, and
+finds the secret and the JIDs.
+
+```ts
+function buildEventEditMessage(
+  options: Pick<
+    EventEditOptions,
+    | 'location'
+    | 'name'
+    | 'key'
+    | 'description'
+    | 'startDate'
+    | 'endDate'
+    | 'reminderOffsetSec'
+    | 'joinLink'
+    | 'extraGuestsAllowed'
+    | 'isScheduleCall'
+    | 'isCancelled'
+  >,
+  messageSecret: Uint8Array,
+  jids: AddonJidPair
+): proto.IMessage
+```
+
+<ResponseField name="options" type="reference" required>
+  The event and what to change
+
+  ```ts
+  Pick<
+    EventEditOptions,
+    | 'location'
+    | 'name'
+    | 'key'
+    | 'description'
+    | 'startDate'
+    | 'endDate'
+    | 'reminderOffsetSec'
+    | 'joinLink'
+    | 'extraGuestsAllowed'
+    | 'isScheduleCall'
+    | 'isCancelled'
+  >
+  ```
+</ResponseField>
+
+<ResponseField name="messageSecret" type="Uint8Array" required>
+  The event's `messageContextInfo.messageSecret`
+</ResponseField>
+
+<ResponseField name="jids" type="AddonJidPair" required>
+  Who made the event, and who changes it
+</ResponseField>
+
+**Returns** the message content
+
+**Throws** `Boom` 400 if a value is invalid
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon-send.ts#L137)</div>
+
+### buildCommentMessage()
+
+Builds an encrypted comment on a post of an announcement group. `sendMessage()` with `comment` does this for you,
+and finds the secret and the JIDs.
+
+```ts
+function buildCommentMessage(
+  comment: CommentOptions,
+  messageSecret: Uint8Array,
+  jids: AddonJidPair,
+  content?: proto.IMessage
+): proto.IMessage
+```
+
+<ResponseField name="comment" type="CommentOptions" required>
+  The post and the text of the comment
+</ResponseField>
+
+<ResponseField name="messageSecret" type="Uint8Array" required>
+  The post's `messageContextInfo.messageSecret`
+</ResponseField>
+
+<ResponseField name="jids" type="AddonJidPair" required>
+  The LIDs of who wrote the post, and of who comments
+</ResponseField>
+
+<ResponseField name="content" type="proto.IMessage">
+  What gets encrypted. By default the text, with a new secret for reactions to the comment
+</ResponseField>
+
+**Returns** the message content
+
+**Throws** `Boom` 400 if the comment has no text, or the author of the post has no LID
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon-send.ts#L225)</div>
+
+### getAddonMetaAttrs()
+
+The `<meta>` attributes of a vote, comment, event, event answer, event edit, poll edit or event invite. Read from the message
+itself, so a retry that resends the stored message is marked like the first send.
+
+```ts
+function getAddonMetaAttrs(
+  message: proto.IMessage | undefined | null
+): { [key: string]: string } | undefined
+```
+
+<ResponseField name="message" type="proto.IMessage | undefined | null" required>
+  The message
+</ResponseField>
+
+**Returns** the attributes, or `undefined` if the message needs none
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon-send.ts#L257)</div>
+
+### isGroupStatusAddon()
+
+True when the message is an addon or protocol message that must not be wrapped as a group status
+post. Looks inside future-proof wrappers, so `ephemeralMessage { protocolMessage }` counts as an addon.
+
+```ts
+function isGroupStatusAddon(message: proto.IMessage): boolean
+```
+
+<ResponseField name="message" type="proto.IMessage" required>
+  The content
+</ResponseField>
+
+**Returns** whether it must not be wrapped
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-status.ts#L51)</div>
+
+### wrapGroupStatusMessage()
+
+Wrap content as a group status post: `Message.groupStatusMessageV2 { message }`
+(WAE2E field 103, unwrapped by WAWebE2EProtoParser). `messageContextInfo` stays on the outer
+message, as WA Web does for `deviceSentMessage`. The inner content's `contextInfo.isGroupStatus`
+(ContextInfo field 66) is set when the content carries a context info.
+
+Addons and protocol messages are returned unchanged.
+
+```ts
+function wrapGroupStatusMessage(message: proto.IMessage): proto.IMessage
+```
+
+<ResponseField name="message" type="proto.IMessage" required>
+  The content
+</ResponseField>
+
+**Returns** the wrapped content
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-status.ts#L107)</div>
+
+### hasGroupStatusWrapper()
+
+Tells whether a message is wrapped as a group status.
+
+```ts
+function hasGroupStatusWrapper(message: proto.IMessage | undefined | null): boolean
+```
+
+<ResponseField name="message" type="proto.IMessage | undefined | null" required>
+  The content
+</ResponseField>
+
+**Returns** whether it is
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-status.ts#L133)</div>
+
+### isGroupStatusStanza()
+
+True when the stanza itself marks a group status: a `<status>` stanza from a group
+(WAWebCommsHandleMessagingStanza) or `<meta is_group_status="true">` (WAWebHandleMsgParser).
+WA Web uses this stanza-level flag to pick the `status` delivery receipt class.
+
+```ts
+function isGroupStatusStanza(node: BinaryNode): boolean
+```
+
+<ResponseField name="node" type="BinaryNode" required>
+  The stanza
+</ResponseField>
+
+**Returns** whether it is a group status
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-status.ts#L144)</div>
+
+### generateStatusMentionMessage()
+
+Build the notice sent to a target mentioned in a personal status. Groups get
+`groupStatusMentionMessage` (WAE2E field 92), users `statusMentionMessage` (field 87), both
+wrapping `protocolMessage { key, type: STATUS_MENTION_MESSAGE }`.
+
+```ts
+function generateStatusMentionMessage(
+  statusKey: WAMessageKey,
+  target: string
+): proto.IMessage
+```
+
+<ResponseField name="statusKey" type="WAMessageKey" required>
+  The status
+</ResponseField>
+
+<ResponseField name="target" type="string" required>
+  Who is mentioned
+</ResponseField>
+
+**Returns** the message content
+
+**Throws** `Boom` 400 if the status has no ID
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-status.ts#L172)</div>
+
+### getStatusMentionMetaAttrs()
+
+Gives the `<meta>` attributes to send with a status mention.
+
+```ts
+function getStatusMentionMetaAttrs(target: string): Record<string, string>
+```
+
+<ResponseField name="target" type="string" required>
+  Who is mentioned
+</ResponseField>
+
+**Returns** the attributes
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-status.ts#L195)</div>
+
+### getStatusAudienceMetadata()
+
+Builds the mark that shows viewers which list a status was shared with. `sendMessage()` does this for you when
+you set `statusAudience`.
+
+```ts
+function getStatusAudienceMetadata(
+  audience: StatusAudience
+): proto.ContextInfo.IStatusAudienceMetadata
+```
+
+<ResponseField name="audience" type="StatusAudience" required>
+  The list's name and emoji
+</ResponseField>
+
+**Returns** the value for `contextInfo.statusAudienceMetadata`
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/status-audience.ts#L17)</div>
+
+### normalizeStatusAudienceSetting()
+
+Checks a status audience setting before it is saved, and removes device numbers and duplicates from its JIDs.
+`updateStatusAudience()` does this for you.
+
+```ts
+function normalizeStatusAudienceSetting(
+  setting: proto.SyncActionValue.IStatusPrivacyAction
+): proto.SyncActionValue.IStatusPrivacyAction
+```
+
+<ResponseField name="setting" type="proto.SyncActionValue.IStatusPrivacyAction" required>
+  The setting, which can come from stored JSON
+</ResponseField>
+
+**Returns** a clean copy
+
+**Throws** `Boom` 400 if `mode` is missing or unknown, a list has no `listId`, or no list is selected for a list mode
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/status-audience.ts#L35)</div>
+
+### assertPublicHttpUrl()
+
+Checks that a link leads to a public address, so a link preview can't reach your local network.
+
+```ts
+function assertPublicHttpUrl(url: string): Promise<string>
+```
+
+<ResponseField name="url" type="string" required>
+  The link
+</ResponseField>
+
+**Returns** the first address of its server
+
+**Throws** `Boom` 400 if it isn't an `http` or `https` link, or 403 if an address isn't public
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/link-preview.ts#L88)</div>
+
+## Types
+
+### InteractiveMediaPreparer
+
+Uploads one media item and returns the message content holding it.
+
+```ts
+type InteractiveMediaPreparer = (
+  media:
+    | { image: WAMediaUpload }
+    | { video: WAMediaUpload }
+    | { document: WAMediaUpload; fileName?: string; mimetype: string }
+) => Promise<WAMessageContent>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/interactive-messages.ts#L71)</div>
+
+### PollAddOptionMessage
+
+`Message.PollAddOptionMessage` (Message field 121 in WhatsApp Web): an option added to a
+poll after it was created, carried on `messages.update` (`update.pollAddOption`) and on
+group history imports.
+
+<ResponseField name="pollCreationMessageKey" type="proto.IMessageKey">
+  The poll.
+</ResponseField>
+
+<ResponseField name="addOption" type="object">
+  The new option, its hash, and when it was added.
+
+  <Expandable title="fields">
+    <ResponseField name="optionDatetime" type="number">
+      When it was added.
+    </ResponseField>
+
+    <ResponseField name="optionHash" type="string">
+      The hash of the text. Votes refer to it.
+    </ResponseField>
+
+    <ResponseField name="optionName" type="string">
+      The option's text.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="metadata" type="object">
+  The hash of the poll's name, and the ID of its last edit.
+
+  <Expandable title="fields">
+    <ResponseField name="lastEditStanzaId" type="string">
+      The ID of the poll's last edit.
+    </ResponseField>
+
+    <ResponseField name="pollNameHash" type="Uint8Array">
+      The hash of the poll's name.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L26)</div>
+
+### MessageWithContextInfo
+
+The kinds of message that can carry a quote or mentions.
+
+```ts expandable
+type MessageWithContextInfo =
+  | 'imageMessage'
+  | 'contactMessage'
+  | 'locationMessage'
+  | 'extendedTextMessage'
+  | 'documentMessage'
+  | 'audioMessage'
+  | 'videoMessage'
+  | 'call'
+  | 'contactsArrayMessage'
+  | 'liveLocationMessage'
+  | 'templateMessage'
+  | 'stickerMessage'
+  | 'groupInviteMessage'
+  | 'templateButtonReplyMessage'
+  | 'productMessage'
+  | 'listMessage'
+  | 'orderMessage'
+  | 'listResponseMessage'
+  | 'buttonsMessage'
+  | 'buttonsResponseMessage'
+  | 'interactiveMessage'
+  | 'interactiveResponseMessage'
+  | 'pollCreationMessage'
+  | 'requestPhoneNumberMessage'
+  | 'requestLocationMessage'
+  | 'messageHistoryBundle'
+  | 'eventMessage'
+  | 'newsletterAdminInviteMessage'
+  | 'albumMessage'
+  | 'stickerPackMessage'
+  | 'pollResultSnapshotMessage'
+  | 'messageHistoryNotice'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L146)</div>
+
+### GroupMetadataParticipants
+
+Only the members of a group.
+
+```ts
+type GroupMetadataParticipants = Pick<GroupMetadata, 'participants'>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L893)</div>
+
+### MessageGenerationOptionsFromContent
+
+Options for `generateWAMessageFromContent()`.
+
+```ts
+type MessageGenerationOptionsFromContent = MiscMessageGenerationOptions & {
+  logger?: ILogger
+  userJid: string
+  userLid?: string
+}
+```
+
+<ResponseField name="logger" type="ILogger">
+  Gets a warning when the quote is left out.
+</ResponseField>
+
+<ResponseField name="userJid" type="string" required>
+  Your own JID.
+</ResponseField>
+
+<ResponseField name="userLid" type="string">
+  Your own LID. Names you when you reply to your own message in a chat that uses LIDs.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L1040)</div>
+
+### MediaGenerationOptions
+
+Options for preparing a file to send.
+
+<ResponseField name="logger" type="ILogger">
+  Gets warnings and debug messages.
+</ResponseField>
+
+<ResponseField name="mediaTypeOverride" type="MediaType">
+  Encrypts and uploads the file as another kind of media.
+</ResponseField>
+
+<ResponseField name="upload" type="WAMediaUploadFunction" required>
+  Uploads the file.
+</ResponseField>
+
+<ResponseField name="mediaCache" type="CacheStore">
+  Cache media so it does not have to be uploaded again.
+</ResponseField>
+
+<ResponseField name="mediaUploadTimeoutMs" type="number">
+  How long to wait for a media upload, in milliseconds. On Node.js it is how long an upload may go without network
+  activity before the next host is tried (default 60 seconds, 0 turns it off). On other runtimes it is the total
+  time allowed (no default).
+</ResponseField>
+
+<ResponseField name="options" type="HttpRequestOptions">
+  Options for the requests that fetch files by link.
+</ResponseField>
+
+<ResponseField name="backgroundColor" type="string | number">
+  The background of a voice note status: `#RRGGBB`, `#AARRGGBB` or a number.
+</ResponseField>
+
+<ResponseField name="font" type="number">
+  The font of a text status.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L1067)</div>
+
+### MessageContentGenerationOptions
+
+Options for `generateWAMessageContent()`.
+
+```ts
+type MessageContentGenerationOptions = MediaGenerationOptions & {
+  getCallLink?: (
+    type: 'audio' | 'video',
+    event?: { startTime: number }
+  ) => Promise<string | undefined>
+  getProfilePicUrl?: (
+    jid: string,
+    type: 'image' | 'preview'
+  ) => Promise<string | undefined>
+  getUrlInfo?: (text: string) => Promise<WAUrlInfo | undefined>
+  jid?: string
+}
+```
+
+<ResponseField name="getCallLink" type="function">
+  Makes a call link, for events with a call.
+
+  ```ts
+  (
+    type: 'audio' | 'video',
+    event?: { startTime: number }
+  ) => Promise<string | undefined>
+  ```
+</ResponseField>
+
+<ResponseField name="getProfilePicUrl" type="(jid: string, type: 'image' | 'preview') => Promise<string | undefined>">
+  Finds a group's picture, for group invitations.
+</ResponseField>
+
+<ResponseField name="getUrlInfo" type="(text: string) => Promise<WAUrlInfo | undefined>">
+  Makes the preview of a link. Without it, links have no preview.
+</ResponseField>
+
+<ResponseField name="jid" type="string">
+  The chat the message goes to.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L1094)</div>
+
+### MessageGenerationOptions
+
+Options for `generateWAMessage()`.
+
+```ts
+type MessageGenerationOptions = MessageContentGenerationOptions &
+  MessageGenerationOptionsFromContent
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L1105)</div>
+
+### WAMessageCursor
+
+A place in a chat's history: before or after a message.
+
+```ts
+type WAMessageCursor =
+  | { before: WAMessageKey | undefined }
+  | { after: WAMessageKey | undefined }
+```
+
+<ResponseField name="before" type="WAMessageKey | undefined">
+  The messages before this one.
+</ResponseField>
+
+<ResponseField name="after" type="WAMessageKey | undefined">
+  The messages after this one.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L1127)</div>
+
+### MediaDecryptionKeyInfo
+
+The keys that encrypt a file, made from its `mediaKey`.
+
+<ResponseField name="iv" type="Uint8Array" required>
+  The initialization vector.
+</ResponseField>
+
+<ResponseField name="cipherKey" type="Uint8Array" required>
+  The AES key.
+</ResponseField>
+
+<ResponseField name="macKey" type="Uint8Array">
+  The key that signs the file.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L1146)</div>
+
+### WAMessageAssociationType
+
+WhatsApp association names. `HD` is a shortcut for an HD image or video copy.
+Baileys writes pass-through types as given and the receiving client decides how to handle them.
+
+```ts
+type WAMessageAssociationType = keyof typeof messageAssociationTypes | 'HD'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/MessageAssociation.ts#L10)</div>
+
+## Constants
+
+| Name | Value | Meaning |
+| --- | --- | --- |
+| `MAX_STATUS_MENTIONS` | `5` | Most targets WA accepts in one status `<mentioned_users>` list (WASmaxStatusPublishPostBroadcastStatusRPC, `REPEATED_CHILD(..., 1, 5)`) |
+
+## Deprecated
+
+- `buildButtonsMessage()`: WhatsApp no longer shows them. Send `replyButtons` instead, see [`replyButtonsToInteractive`](/api-reference/internals/message-building#replybuttonstointeractive).
+- `buildReplyButtons()`: WhatsApp no longer shows them. Send `replyButtons` instead.

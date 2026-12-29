@@ -277,16 +277,14 @@ class NodeWriter {
 			throw new Error('Invalid node: tag cannot be undefined')
 		}
 
-		const validAttributes = Object.keys(attrs || {}).filter(k => typeof attrs[k] !== 'undefined' && attrs[k] !== null)
+		const validAttributes = Object.keys(attrs || {}).filter(k => typeof attrs[k] === 'string')
 
 		this.writeListStart(2 * validAttributes.length + 1 + (typeof content !== 'undefined' ? 1 : 0))
 		this.writeString(tag)
 
 		for (const key of validAttributes) {
-			if (typeof attrs[key] === 'string') {
-				this.writeString(key)
-				this.writeString(attrs[key])
-			}
+			this.writeString(key)
+			this.writeString(attrs[key])
 		}
 
 		if (typeof content === 'string') {

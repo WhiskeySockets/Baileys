@@ -17,6 +17,7 @@ import type {
 import { DisconnectReason } from '../Types'
 import { type BinaryNode, getAllBinaryNodeChildren, getBinaryNodeChild, jidDecode } from '../WABinary'
 import { sha256 } from './crypto'
+import { describeError } from './describe-error'
 import { httpFetch } from './http-request'
 import { requestWaWebVersion, VERSION_FETCH_TIMEOUT_MS } from './wa-web-version'
 
@@ -170,8 +171,26 @@ export const encodeBigEndian = (e: number, t = 4) => {
  * @param t - the number
  * @returns the plain number, or `0` if it is missing
  */
-export const toNumber = (t: Long | number | null | undefined): number =>
-	typeof t === 'object' && t ? ('toNumber' in t ? t.toNumber() : (t as Long).low) : t || 0
+export const toNumber = (t: Long | number | null | undefined): number => {
+	if (typeof t === 'object' && t) {
+		if ('toNumber' in t && typeof t.toNumber === 'function') {
+			return t.toNumber()
+		}
+
+		const { low, high, unsigned } = t as { low?: number; high?: number; unsigned?: boolean }
+		if (typeof low === 'number') {
+			if (typeof high === 'number') {
+				return (unsigned ? high >>> 0 : high) * 0x100000000 + (low >>> 0)
+			}
+
+			return unsigned ? low >>> 0 : low
+		}
+
+		return 0
+	}
+
+	return t || 0
+}
 
 /**
  * Gives a date in Unix seconds.
@@ -395,8 +414,12 @@ export function bindWaitForEvent<EventMap extends Pick<BaileysEventMap, 'connect
 
 			ev.on('connection.update', closeListener)
 			listener = async update => {
-				if (await check(update)) {
-					resolve()
+				try {
+					if (await check(update)) {
+						resolve()
+					}
+				} catch (err) {
+					reject(err)
 				}
 			}
 
@@ -754,6 +777,6 @@ export function runDetached(
 	Promise.resolve()
 		.then(work)
 		.catch((err: unknown) => {
-			logger.error?.({ ...context, err }, 'runDetached: detached work rejected')
+			logger.error?.({ ...context, err: describeError(err) }, 'runDetached: detached work rejected')
 		})
 }
