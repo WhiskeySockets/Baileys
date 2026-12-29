@@ -99,12 +99,20 @@ export interface AuthStore {
 	close(): Promise<void>
 }
 
-/** Where the SQLite file of a store is, see {@link openSqliteAuthStore}. */
+/** Where the SQLite file of a store is and how it is written, see {@link openSqliteAuthStore}. */
 export interface SqliteAuthStoreOptions {
 	/** Path of the file, created when missing. `':memory:'` keeps nothing after `close()`, which is handy in tests. */
 	dbPath: string
 	/** Which SQLite driver to use, chosen as in {@link useSqliteAuthState} by default. */
 	driver?: SqliteAuthStateDriver
+	/**
+	 * What a save waits for. With both, a crash of the process loses nothing, and the database stays intact.
+	 *
+	 * With `'normal'`, the default, a power cut or a crash of the system can lose the last saves before it. An existing
+	 * file that isn't in WAL mode keeps SQLite's own setting. With `'full'`, each save waits until it is on the disk,
+	 * which is slower. A newly linked device and an imported account are always saved like that.
+	 */
+	synchronous?: 'normal' | 'full'
 	/** Gets warnings about records that can't be read. By default the one Baileys uses. */
 	logger?: ILogger
 }
@@ -141,9 +149,10 @@ const openStore = async (open: () => Promise<SqlDatabase>, logger: ILogger) => {
  * before you open it in the other. A file that whatsmeow made works too. Its tables are never changed, and a version that
  * Baileys doesn't know is refused.
  *
- * @param opts - where the file is, and which SQLite driver to use
+ * @param opts - where the file is, which SQLite driver to use, and whether each save waits for the disk
  * @returns the store
- * @throws `Error` if the file is from another store, or from a version of whatsmeow that this one doesn't know
+ * @throws `Error` if an option can't be used, or if the file is from another store or from a version of whatsmeow that
+ * this one doesn't know
  * @see https://baileys.wiki/authentication/sql-auth-store
  * @example
  * ```ts
@@ -154,8 +163,12 @@ const openStore = async (open: () => Promise<SqlDatabase>, logger: ILogger) => {
  * ```
  */
 export async function openSqliteAuthStore(opts: SqliteAuthStoreOptions): Promise<AuthStore> {
-	const { dbPath, driver, logger = makeLogger() } = opts
+	const { dbPath, driver, synchronous = 'normal', logger = makeLogger() } = opts
 	if (dbPath !== ':memory:') assertFilePath(dbPath)
+	if (synchronous !== 'normal' && synchronous !== 'full') {
+		throw new Error("`synchronous` must be 'normal' or 'full'")
+	}
+
 	return openStore(async () => {
 		// loaded here, so that those who use another store don't pay for this one
 		const { openSqliteDatabase } = await import('./auth-store/database')
@@ -167,7 +180,15 @@ export async function openSqliteAuthStore(opts: SqliteAuthStoreOptions): Promise
 			// how an existing file is written is the choice of whoever made it
 			if (count === 0) await enableWal(db)
 			const { journal_mode: mode } = db.prepare('PRAGMA journal_mode').get() as { journal_mode: string }
-			if (mode === 'wal') db.exec('PRAGMA synchronous = NORMAL')
+			if (synchronous === 'full') {
+				db.exec('PRAGMA synchronous = FULL')
+				// without it, macOS leaves the data in the cache of the disk, where a power cut loses it
+				db.exec('PRAGMA fullfsync = ON')
+			} else if (mode === 'wal') {
+				// in other modes it could damage the file
+				db.exec('PRAGMA synchronous = NORMAL')
+			}
+
 			return openSqliteDatabase(db)
 		} catch (error) {
 			db.close()

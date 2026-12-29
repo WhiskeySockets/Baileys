@@ -47,6 +47,8 @@ process.once('SIGTERM', async () => {
 
 Ele usa os mesmos drivers do `useSqliteAuthState`, e você pode passar `driver` para escolher um. Veja [Sessões em SQLite](/pt-BR/installation#sessões-em-sqlite). `dbPath` precisa ser o caminho de um arquivo, não uma URI `file:`. `':memory:'` também funciona, mas não guarda nada depois do `close()`.
 
+Se o seu processo cai ou é encerrado à força, nada do que já foi salvo se perde. Uma queda de energia ou uma falha do sistema pode perder o que foi salvo por último, mas o banco continua íntegro. Passe `synchronous: 'full'` se quiser que cada salvamento espere até estar no disco. Isso é mais lento.
+
 ### Postgres
 
 Instale o pacote `pg` e passe um pool. Todo o resto é igual ao SQLite:
