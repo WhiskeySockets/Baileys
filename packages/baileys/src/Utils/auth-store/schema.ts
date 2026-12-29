@@ -305,43 +305,46 @@ const SCHEMA_LOCK = 7_221_506_815
  * @returns whether it has the tables of a fork for post-quantum sessions
  */
 export const prepareSchema = (db: SqlDatabase): Promise<{ hasKyberState: boolean }> =>
-	db.transaction(async sql => {
-		// two processes can start on the same empty database
-		if (sql.dialect === 'postgres') await sql.run('SELECT pg_advisory_xact_lock(?)', [SCHEMA_LOCK])
-		const names = await readNames(sql)
-		const exists = (tables: Record<string, string>) => Object.keys(tables).some(table => names.has(table))
-		if (exists(OWN_TABLES)) {
-			const rows = names.has('baileys_sql_version') ? await sql.all('SELECT version FROM baileys_sql_version') : []
-			if (rows.length !== 1 || Number(rows[0]!.version) !== OWN_VERSION) {
-				throw refuse('The Baileys tables in this database are from another version of Baileys. Update Baileys.')
+	db.transaction(
+		async sql => {
+			// two processes can start on the same empty database
+			if (sql.dialect === 'postgres') await sql.run('SELECT pg_advisory_xact_lock(?)', [SCHEMA_LOCK])
+			const names = await readNames(sql)
+			const exists = (tables: Record<string, string>) => Object.keys(tables).some(table => names.has(table))
+			if (exists(OWN_TABLES)) {
+				const rows = names.has('baileys_sql_version') ? await sql.all('SELECT version FROM baileys_sql_version') : []
+				if (rows.length !== 1 || Number(rows[0]!.version) !== OWN_VERSION) {
+					throw refuse('The Baileys tables in this database are from another version of Baileys. Update Baileys.')
+				}
+
+				const missing = missingColumns(names, OWN_TABLES)
+				if (missing.length) throw refuse(`This database lacks ${missing.join(', ')}, which Baileys had made.`)
 			}
 
-			const missing = missingColumns(names, OWN_TABLES)
-			if (missing.length) throw refuse(`This database lacks ${missing.join(', ')}, which Baileys had made.`)
-		}
+			// it would look like a store without accounts
+			if (sql.dialect === 'sqlite' && !exists(OWN_TABLES) && OLDER_STORES.some(table => names.has(table))) {
+				throw refuse(
+					'This file is from another store of Baileys. Open a new file here, and copy each account with `importAccount()`.'
+				)
+			}
 
-		// it would look like a store without accounts
-		if (sql.dialect === 'sqlite' && !exists(OWN_TABLES) && OLDER_STORES.some(table => names.has(table))) {
-			throw refuse(
-				'This file is from another store of Baileys. Open a new file here, and copy each account with `importAccount()`.'
-			)
-		}
+			const hasWhatsmeowTables = exists(TABLES) || MARKERS.some(marker => names.has(marker))
+			if (hasWhatsmeowTables) await assertKnownSchema(sql, names)
+			if (!hasWhatsmeowTables) {
+				await createTables(sql, TABLES)
+				for (const index of INDEXES) await sql.run(index)
+				await sql.run('INSERT INTO whatsmeow_version (version, compat) VALUES (?, ?)', [NEW_VERSION, COMPAT])
+			}
 
-		const hasWhatsmeowTables = exists(TABLES) || MARKERS.some(marker => names.has(marker))
-		if (hasWhatsmeowTables) await assertKnownSchema(sql, names)
-		if (!hasWhatsmeowTables) {
-			await createTables(sql, TABLES)
-			for (const index of INDEXES) await sql.run(index)
-			await sql.run('INSERT INTO whatsmeow_version (version, compat) VALUES (?, ?)', [NEW_VERSION, COMPAT])
-		}
+			if (!exists(OWN_TABLES)) {
+				await createTables(sql, OWN_TABLES)
+				await sql.run('INSERT INTO baileys_sql_version (version, made_at) VALUES (?, ?)', [
+					OWN_VERSION,
+					hasWhatsmeowTables ? 0 : NEW_VERSION
+				])
+			}
 
-		if (!exists(OWN_TABLES)) {
-			await createTables(sql, OWN_TABLES)
-			await sql.run('INSERT INTO baileys_sql_version (version, made_at) VALUES (?, ?)', [
-				OWN_VERSION,
-				hasWhatsmeowTables ? 0 : NEW_VERSION
-			])
-		}
-
-		return { hasKyberState: names.has('whatsmeow_kyber_state') }
-	})
+			return { hasKyberState: names.has('whatsmeow_kyber_state') }
+		},
+		{ isLong: true }
+	)
