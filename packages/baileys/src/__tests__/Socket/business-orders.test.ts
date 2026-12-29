@@ -56,6 +56,7 @@ describe('getOrderDetails', () => {
 									price: '10000',
 									currency: 'INR',
 									quantity: 2,
+									variant_info: { variant_properties: [{ name: 'Size', value: 'Small' }, { name: 'Color' }] },
 									media: { images: [{ id: 'img-1', request_image_url: 'https://img/p1' }] }
 								}
 							]
@@ -87,11 +88,14 @@ describe('getOrderDetails', () => {
 			}
 		})
 		expect(details).toEqual({
-			price: { total: 20000, currency: 'INR' },
+			createdAt: 1700000000,
+			price: { total: 20000, subtotal: 20000, currency: 'INR' },
 			products: [
 				{
 					id: 'p1',
 					name: 'Sourdough',
+					properties: [{ name: 'Size', value: 'Small' }],
+					thumbnailId: 'img-1',
 					imageUrl: 'https://img/p1',
 					price: 10000,
 					currency: 'INR',

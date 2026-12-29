@@ -1,0 +1,116 @@
+---
+title: "libsignal/crypto"
+description: "AES, HMAC, SHA-512 and HKDF, on node:crypto."
+---
+
+These come from their own entry point: `import { … } from 'libsignal/crypto'`.
+
+## Functions
+
+<div className="ref-index">
+
+| Function | What it does |
+| --- | --- |
+| [`aesCbcEncrypt()`](#aescbcencrypt) | AES-256-CBC with PKCS#7 padding. |
+| [`aesCbcDecrypt()`](#aescbcdecrypt) | AES-256-CBC with PKCS#7 padding. |
+| [`hmacSha256()`](#hmacsha256) | HMAC-SHA256 of `data`, 32 bytes. |
+| [`verifyMac()`](#verifymac) | Compares `mac` against the HMAC-SHA256 of `data`, truncated to `mac.length` bytes, in constant time. |
+| [`sha512()`](#sha512) | SHA-512 of `data`, 64 bytes. |
+| [`hkdf()`](#hkdf) | HKDF-SHA256 (RFC 5869). |
+| [`deriveSecrets()`](#derivesecrets) | HKDF-SHA256 split into 32-byte chunks, the form Signal's root, chain and message keys are derived in. |
+
+</div>
+
+### aesCbcEncrypt()
+
+AES-256-CBC with PKCS#7 padding.
+
+```ts
+function aesCbcEncrypt(
+  key: Uint8Array,
+  plaintext: Uint8Array,
+  iv: Uint8Array
+): Uint8Array
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/crypto.ts#L16)</div>
+
+### aesCbcDecrypt()
+
+AES-256-CBC with PKCS#7 padding. Throws `INVALID_MESSAGE` on bad padding.
+
+```ts
+function aesCbcDecrypt(
+  key: Uint8Array,
+  ciphertext: Uint8Array,
+  iv: Uint8Array
+): Uint8Array
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/crypto.ts#L24)</div>
+
+### hmacSha256()
+
+HMAC-SHA256 of `data`, 32 bytes.
+
+```ts
+function hmacSha256(key: Uint8Array, data: Uint8Array): Uint8Array
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/crypto.ts#L35)</div>
+
+### verifyMac()
+
+Compares `mac` against the HMAC-SHA256 of `data`, truncated to `mac.length`
+bytes, in constant time.
+
+```ts
+function verifyMac(key: Uint8Array, data: Uint8Array, mac: Uint8Array): boolean
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/crypto.ts#L42)</div>
+
+### sha512()
+
+SHA-512 of `data`, 64 bytes.
+
+```ts
+function sha512(data: Uint8Array): Uint8Array
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/crypto.ts#L47)</div>
+
+### hkdf()
+
+HKDF-SHA256 (RFC 5869).
+
+```ts
+function hkdf(
+  input: Uint8Array,
+  salt: Uint8Array,
+  info: Uint8Array,
+  length: number
+): Uint8Array
+```
+
+```ts Example
+const encryptionKey = hkdf(secret, 32, { info: 'my app' })
+```
+
+<div className="ref-links">[Keys](/core/usage#keys) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/crypto.ts#L50)</div>
+
+### deriveSecrets()
+
+HKDF-SHA256 split into 32-byte chunks, the form Signal's root, chain and
+message keys are derived in. `chunks` defaults to 3.
+
+```ts
+function deriveSecrets(
+  input: Uint8Array,
+  salt: Uint8Array,
+  info: Uint8Array,
+  chunks?: number
+): Uint8Array[]
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/crypto.ts#L57)</div>

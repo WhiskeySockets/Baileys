@@ -5,6 +5,7 @@ import { AbstractSocketClient } from '../../Socket/Client/types'
 import { deviceCacheKey } from '../../Socket/device-cache'
 import type { CacheStore, GroupMetadata, SignalKeyStore } from '../../Types'
 import { WAMessageAddressingMode } from '../../Types'
+import type { ILogger } from '../../Utils/logger'
 import {
 	type BinaryNode,
 	decodeBinaryNode,
@@ -125,6 +126,7 @@ const setup = async (options?: {
 	failList?: boolean
 	/** makes writes of the store fail while it returns true */
 	failWrites?: () => boolean
+	logger?: ILogger
 }) => {
 	const creds = {
 		...initAuthCreds(),
@@ -151,7 +153,8 @@ const setup = async (options?: {
 			) as never
 		},
 		set: async data => {
-			if (options?.failWrites?.()) throw new Error('store is down')
+			if (options?.failWrites?.())
+				throw Object.assign(new Error('store is down'), { command: 'what it was told to save' })
 			for (const [type, entries] of Object.entries(data)) {
 				setCalls.push({ type, ids: Object.keys(entries) })
 				for (const [id, value] of Object.entries(entries)) {
@@ -212,7 +215,7 @@ const setup = async (options?: {
 
 	const sock = makeSocket({
 		...DEFAULT_CONNECTION_CONFIG,
-		logger: P({ level: 'silent' }),
+		logger: options?.logger ?? P({ level: 'silent' }),
 		markOnlineOnConnect: false,
 		userDevicesCache,
 		transactionOpts: { maxCommitRetries: 2, delayBetweenTriesMs: 1 },
@@ -539,6 +542,7 @@ describe('group sender key rotation (#2297)', () => {
 				tag: 'notification',
 				attrs: { id: 'gp-rem-1', from: GROUP_A, type: 'w:gp2', participant: BOB_LID, t: '1700000000' },
 				content: [
+					{ tag: 'suspended', attrs: {} },
 					{
 						tag: 'remove',
 						attrs: {},
@@ -647,12 +651,22 @@ describe('group sender key rotation (#2297)', () => {
 
 	it('still finds the group after the store failed to save a rotation', async () => {
 		let failWrites = false
-		const client = await setup({ failWrites: () => failWrites })
+		const lines: string[] = []
+		const logger = P({ level: 'trace' }, { write: line => void lines.push(line) })
+		const client = await setup({ failWrites: () => failWrites, logger })
 		try {
 			await client.sock.relayMessage(GROUP_A, { conversation: 'before' }, { messageId: 'FW1' })
 			failWrites = true
 			await client.sock.groupSenderKeys.rotateForUser([ALICE_LID])
+			await client.receiveNotification({
+				tag: 'notification',
+				attrs: { id: 'fw-1', from: GROUP_A, type: 'w:gp2', participant: ALICE_LID, t: '1700000000' },
+				content: [{ tag: 'leave', attrs: {} }]
+			})
 			expect(client.rows.get(`sender-key-memory/${GROUP_A}`)).toBeDefined()
+			const warnings = lines.map(line => JSON.parse(line)).filter(({ msg }) => /replace our group sender key/.test(msg))
+			expect(warnings.map(({ err }) => err.message)).toEqual(['store is down', 'store is down'])
+			expect(lines.join()).not.toContain('what it was told to save')
 
 			failWrites = false
 			await client.sock.groupSenderKeys.rotateForUser([ALICE_LID])

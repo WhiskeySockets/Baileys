@@ -70,6 +70,7 @@ const sendWithRefusedDevice = async (
 	refusal: 'user' | 'iq',
 	{
 		refused = [REMOVED_COMPANION],
+		code = '406',
 		to = CONTACT,
 		ownDevices = [] as number[],
 		patchMessageBeforeSending = undefined as SocketConfig['patchMessageBeforeSending'] | undefined
@@ -157,7 +158,7 @@ const sendWithRefusedDevice = async (
 				const id = node.attrs.id
 				if (node.tag !== 'iq' || !id || answered.has(id)) continue
 				answered.add(id)
-				const notAcceptable = { tag: 'error', attrs: { code: '406', text: 'not-acceptable' } }
+				const notAcceptable = { tag: 'error', attrs: { code, text: 'not-acceptable' } }
 				const users = getBinaryNodeChildren(getBinaryNodeChild(node, 'key'), 'user')
 				const isKeyFetch = node.attrs.xmlns === 'encrypt' && users.length > 0
 				sock.ws.emit(`TAG:${id}`, {
@@ -195,7 +196,7 @@ const sendWithRefusedDevice = async (
 
 		const stanza = sentNodes.find(node => node.tag === 'message' && node.attrs.id === 'MSG_1')
 		const keyFetches = sentNodes.filter(node => node.tag === 'iq' && node.attrs.xmlns === 'encrypt')
-		return { stanza, encryptedFor, keyFetches }
+		return { stanza, encryptedFor, keyFetches, devices }
 	} finally {
 		stopped = true
 		await responder
@@ -206,12 +207,23 @@ const sendWithRefusedDevice = async (
 
 describe('a send where WhatsApp refuses the pre-keys of one device', () => {
 	it.each(['user', 'iq'] as const)('still reaches the other devices (refused as %s error)', async refusal => {
-		const { stanza, encryptedFor, keyFetches } = await sendWithRefusedDevice(refusal)
+		const { stanza, encryptedFor, keyFetches, devices } = await sendWithRefusedDevice(refusal)
+		expect(devices.has(CONTACT)).toBe(false)
+		expect(devices.has(jidNormalizedUser(ME_PN))).toBe(true)
 		expect(keyFetches).toHaveLength(1)
 		expect(encryptedFor).toEqual([PRIMARY])
 		expect(stanza).toBeDefined()
 		const to = getBinaryNodeChildren(getBinaryNodeChild(stanza, 'participants'), 'to').map(node => node.attrs.jid)
 		expect(to).toEqual([PRIMARY])
+	})
+
+	it('keeps the roster for other errors and primary device refusals', async () => {
+		const other = await sendWithRefusedDevice('user', { code: '503' })
+		expect(other.devices.has(CONTACT)).toBe(true)
+		for (const refusal of ['user', 'iq'] as const) {
+			const primary = await sendWithRefusedDevice(refusal, { refused: [PRIMARY] })
+			expect(primary.devices.has(CONTACT)).toBe(true)
+		}
 	})
 
 	it('fails with the refusal when no device of the contact can be reached', async () => {

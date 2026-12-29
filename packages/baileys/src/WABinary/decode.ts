@@ -101,6 +101,8 @@ export const decodeDecompressedBinaryNode = (
 				return '-'.charCodeAt(0)
 			case 11:
 				return '.'.charCodeAt(0)
+			case 12:
+				return ':'.charCodeAt(0)
 			case 15:
 				return '\0'.charCodeAt(0)
 			default:

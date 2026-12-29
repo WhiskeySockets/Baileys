@@ -5,6 +5,7 @@ import { setImmediate } from 'node:timers/promises'
 import P from 'pino'
 import { proto } from '../../../WAProto/index.js'
 import type { AnyMessageContent, MediaConnInfo, WAMessageKey } from '../../Types'
+import { makeEventBuffer } from '../../Utils/event-buffer'
 import { unpadRandomMax16 } from '../../Utils/generics'
 import { type BinaryNode, getBinaryNodeChild, getBinaryNodeChildBuffer } from '../../WABinary'
 import { uploadThroughFetch } from '../TestUtils/runtime'
@@ -45,7 +46,7 @@ jest.unstable_mockModule('../../Socket/newsletter', () => ({
 			encryptGroupMessage: async ({ data }: { data: Uint8Array }) => ({ ciphertext: data })
 		},
 		serverProps: {},
-		ev: new EventEmitter(),
+		ev: makeEventBuffer(P({ level: 'silent' })),
 		ws: new EventEmitter(),
 		refreshMediaConn: async () => mediaConn,
 		registerSocketEndHandler,
@@ -360,6 +361,7 @@ describe('sending associated messages', () => {
 		['HD', { text: 'text' }, 'image or video'],
 		['HD_IMAGE_DUAL_UPLOAD', { video: hd }, 'image'],
 		['ORIGINAL_IMAGE_DUAL_UPLOAD', { video: hd }, 'image'],
+		['AVIF_IMAGE_DUAL_UPLOAD', { video: hd }, 'image'],
 		['HD_VIDEO_DUAL_UPLOAD', { image: hd }, 'video'],
 		['HEVC_VIDEO_DUAL_UPLOAD', { image: hd }, 'video'],
 		['AV1_VIDEO_DUAL_UPLOAD', { image: hd }, 'video'],

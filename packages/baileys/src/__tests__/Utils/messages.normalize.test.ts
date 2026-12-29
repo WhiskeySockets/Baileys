@@ -38,7 +38,8 @@ describe('normalizeMessageContent', () => {
 		['newsletterScheduledMessage', { newsletterScheduledMessage: { message: text } }, text],
 		['acp2SettingMessage', { acp2SettingMessage: { message: acp2Proto } }, acp2Proto],
 		['botGroupParticipantMessage', { botGroupParticipantMessage: { message: text } }, text],
-		['audioStickerPackMessage', { audioStickerPackMessage: { message: stickerPack } }, stickerPack]
+		['audioStickerPackMessage', { audioStickerPackMessage: { message: stickerPack } }, stickerPack],
+		['forwardedInteractiveA2UiMessage', { forwardedInteractiveA2UiMessage: { message: text } }, text]
 	])('unwraps %s', (_, wrapped, expected) => {
 		expect(normalizeMessageContent(wrapped)).toEqual(expected)
 	})

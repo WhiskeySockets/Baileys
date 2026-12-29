@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Moves protococktail to <major + 1>.<revision>.0. The update workflow runs this only when
-// scripts/gate.sh fails, meaning Baileys no longer builds or passes against the new schema.
+// the Baileys type check in scripts/gate.sh fails: WhatsApp removed or renamed something it uses.
 // A major may drop types, so the types kept from earlier revisions (scripts/carry-forward.mjs)
 // are removed and the bindings regenerated.
 

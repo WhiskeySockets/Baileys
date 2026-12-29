@@ -1,0 +1,227 @@
+---
+title: "Keys and hashes"
+description: "Curve25519 keys and signatures, HKDF and MD5."
+---
+
+Guides: [Use the core](/core/usage)
+
+## Functions
+
+<div className="ref-index">
+
+| Function | What it does |
+| --- | --- |
+| [`generateKeyPair()`](#generatekeypair) | Creates a Curve25519 key pair. |
+| [`generateIdentityKeyPair()`](#generateidentitykeypair) | Creates the long-term key pair that identifies a device. |
+| [`generatePreKey()`](#generateprekey) | Creates a one-time pre-key with the ID you give it. |
+| [`generateSignedPreKey()`](#generatesignedprekey) | Creates a pre-key and signs its public key with your identity key. |
+| [`generateRegistrationId()`](#generateregistrationid) | Creates a random 14-bit registration ID. |
+| [`getPublicFromPrivateKey()`](#getpublicfromprivatekey) | Derives a public key on the Ed25519 curve. |
+| [`calculateAgreement()`](#calculateagreement) | The X25519 shared secret of a public and a private key, 32 bytes. |
+| [`calculateSignature()`](#calculatesignature) | Signs a message with XEdDSA. |
+| [`verifySignature()`](#verifysignature) | Checks an XEdDSA signature of a message. |
+| [`hkdf()`](#hkdf) | Derives bytes from `buffer` with HKDF-SHA256, up to 8160 at a time. |
+| [`md5()`](#md5) | The MD5 hash of `buffer`, 16 bytes. |
+
+</div>
+
+### generateKeyPair()
+
+Creates a Curve25519 key pair. The public key has 33 bytes, with the type byte `0x05` in front.
+
+```ts
+function generateKeyPair(): KeyPair
+```
+
+```ts Example
+const alice = generateKeyPair()
+```
+
+<div className="ref-links">[Keys](/core/usage#keys) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/curve.rs#L25)</div>
+
+### generateIdentityKeyPair()
+
+Creates the long-term key pair that identifies a device.
+
+```ts
+function generateIdentityKeyPair(): KeyPair
+```
+
+```ts Example
+const identityKeyPair = generateIdentityKeyPair()
+```
+
+<div className="ref-links">[The keys Bob publishes](/libsignal/overview#the-keys-bob-publishes) [A full example](/libsignal/store#a-full-example) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/key_helper.rs#L47)</div>
+
+### generatePreKey()
+
+Creates a one-time pre-key with the ID you give it.
+
+```ts
+function generatePreKey(keyId: number): PreKey
+```
+
+```ts Example
+const preKey = generatePreKey(1)
+```
+
+<div className="ref-links">[The keys Bob publishes](/libsignal/overview#the-keys-bob-publishes) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/key_helper.rs#L87)</div>
+
+### generateSignedPreKey()
+
+Creates a pre-key and signs its public key with your identity key.
+
+```ts
+function generateSignedPreKey(
+  identityKeyPair: KeyPair,
+  signedKeyId: number
+): SignedPreKey
+```
+
+```ts Example
+const signedPreKey = generateSignedPreKey(identityKeyPair, 1)
+```
+
+<div className="ref-links">[The keys Bob publishes](/libsignal/overview#the-keys-bob-publishes) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/key_helper.rs#L59)</div>
+
+### generateRegistrationId()
+
+Creates a random 14-bit registration ID.
+
+```ts
+function generateRegistrationId(): number
+```
+
+```ts Example
+const registrationId = generateRegistrationId()
+```
+
+<div className="ref-links">[The keys Bob publishes](/libsignal/overview#the-keys-bob-publishes) [A full example](/libsignal/store#a-full-example) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/key_helper.rs#L52)</div>
+
+### getPublicFromPrivateKey()
+
+Derives a public key on the Ed25519 curve. It is not the `pubKey` that `generateKeyPair()` returns with this private key. For that one, use `getPublicKey()` from `libsignal/curve`.
+
+```ts
+function getPublicFromPrivateKey(privateKeyBytes: Uint8Array): Uint8Array
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/curve.rs#L142)</div>
+
+### calculateAgreement()
+
+The X25519 shared secret of a public and a private key, 32 bytes. The public key can have 32 or 33 bytes.
+
+```ts
+function calculateAgreement(
+  publicKeyBytes: Uint8Array,
+  privateKeyBytes: Uint8Array
+): Uint8Array
+```
+
+```ts Example
+const secret = calculateAgreement(bob.pubKey, alice.privKey)
+```
+
+<div className="ref-links">[Keys](/core/usage#keys) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/curve.rs#L67)</div>
+
+### calculateSignature()
+
+Signs a message with XEdDSA. The signature has 64 bytes.
+
+```ts
+function calculateSignature(
+  privateKeyBytes: Uint8Array,
+  message: Uint8Array
+): Uint8Array
+```
+
+```ts Example
+const signature = calculateSignature(alice.privKey, text)
+```
+
+<div className="ref-links">[Keys](/core/usage#keys) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/curve.rs#L89)</div>
+
+### verifySignature()
+
+Checks an XEdDSA signature of a message.
+
+```ts
+function verifySignature(
+  publicKeyBytes: Uint8Array,
+  message: Uint8Array,
+  signature: Uint8Array
+): boolean
+```
+
+```ts Example
+verifySignature(alice.pubKey, text, signature)
+```
+
+<div className="ref-links">[Keys](/core/usage#keys) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/curve.rs#L112)</div>
+
+### hkdf()
+
+Derives bytes from `buffer` with HKDF-SHA256, up to 8160 at a time.
+
+```ts
+function hkdf(buffer: Uint8Array, expandedLength: number, info: HkdfInfo): Uint8Array
+```
+
+```ts Example
+const encryptionKey = hkdf(secret, 32, { info: 'my app' })
+```
+
+<div className="ref-links">[Keys](/core/usage#keys) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/crypto.rs#L28)</div>
+
+### md5()
+
+The MD5 hash of `buffer`, 16 bytes.
+
+```ts
+function md5(buffer: Uint8Array): Uint8Array
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/crypto.rs#L9)</div>
+
+## Types
+
+### KeyPair
+
+A cryptographic key pair containing public and private keys
+
+```ts
+type KeyPair = { pubKey: Uint8Array; privKey: Uint8Array }
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/curve.rs#L16)</div>
+
+### PreKey
+
+A one-time pre-key.
+
+```ts
+type PreKey = { keyId: number; keyPair: KeyPair }
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/key_helper.rs#L27)</div>
+
+### SignedPreKey
+
+A pre-key with a signature made by the identity key.
+
+```ts
+type SignedPreKey = { keyId: number; keyPair: KeyPair; signature: Uint8Array }
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/key_helper.rs#L16)</div>
+
+### HkdfInfo
+
+The optional inputs of `hkdf()`.
+
+```ts
+type HkdfInfo = { salt?: Uint8Array; info?: string }
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/crypto.rs#L21)</div>

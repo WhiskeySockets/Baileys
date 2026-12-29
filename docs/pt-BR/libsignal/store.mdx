@@ -1,0 +1,118 @@
+---
+title: "Escrever um armazenamento"
+description: "Guarde sessões, chaves e identidades no seu próprio armazenamento."
+---
+
+Um armazenamento é um objeto que lê registros e grava mudanças. Todo método pode retornar um valor ou uma promise.
+
+## Um exemplo completo
+
+Este armazenamento guarda tudo em memória. Ele serve para testes e mostra o que um banco de dados precisa fazer.
+
+```typescript
+import type { KeyPair, SignalStore, SignedPreKeyPair, StoredSession } from 'libsignal'
+import { generateIdentityKeyPair, generateRegistrationId } from 'libsignal'
+
+function createMemoryStore() {
+	const identity = { identityKeyPair: generateIdentityKeyPair(), registrationId: generateRegistrationId() }
+	const sessions = new Map<string, StoredSession>()
+	const identities = new Map<string, Uint8Array>()
+	const senderKeys = new Map<string, Uint8Array>()
+	const preKeys = new Map<number, KeyPair>()
+	const signedPreKeys = new Map<number, SignedPreKeyPair>()
+
+	const store: SignalStore = {
+		getLocalIdentity: () => identity,
+		loadSession: address => sessions.get(address),
+		loadIdentity: address => identities.get(address),
+		loadPreKey: id => preKeys.get(id),
+		loadSignedPreKey: id => signedPreKeys.get(id),
+		loadSenderKey: id => senderKeys.get(id),
+
+		commit(writes) {
+			for (const [address, session] of Object.entries(writes.sessions ?? {})) {
+				if (session) sessions.set(address, session)
+				else sessions.delete(address)
+			}
+
+			for (const [address, key] of Object.entries(writes.identities ?? {})) identities.set(address, key)
+			for (const id of Object.keys(writes.preKeys ?? {})) preKeys.delete(Number(id))
+			for (const [id, record] of Object.entries(writes.senderKeys ?? {})) senderKeys.set(id, record)
+		}
+	}
+
+	return { store, preKeys, signedPreKeys }
+}
+```
+
+Coloque os pares de `generatePreKey()` e `generateSignedPreKey()` em `preKeys` e `signedPreKeys` ao publicá-los.
+
+Se você só usa sessões 1:1, implemente [`SessionStore`](/libsignal-reference/store#sessionstore). Para usar só grupos, [`SenderKeyStore`](/libsignal-reference/store#senderkeystore) basta.
+
+## O que são os registros
+
+| Registro | ID | Valor |
+| --- | --- | --- |
+| Sessão | `name.device`, como `bob.1` | Um objeto JSON ou bytes. Veja [Formato de armazenamento](#formato-de-armazenamento). |
+| Identidade | `name.device` | A última chave de identidade que você viu para este dispositivo |
+| Pre-key | O número dela | Um par de chaves |
+| Pre-key assinada | O número dela | Um par de chaves e sua assinatura |
+| Sender key | De [`senderKeyId()`](/libsignal-reference/groups#senderkeyid) | Bytes |
+
+O JSON da sessão só tem valores simples, então você pode salvá-lo com `JSON.stringify()`.
+
+## Gravar mudanças
+
+`commit()` recebe tudo o que uma operação mudou. Grave tudo ou nada, por exemplo em uma transação do banco de dados. Uma sessão salva sem a identidade, ou o contrário, quebra as mensagens seguintes.
+
+Um `null` significa: apague este registro. Um tipo de registro ausente no objeto não mudou.
+
+Se `commit()` lançar um erro, a operação lança o mesmo erro e não retorna mensagem.
+
+## Bloquear registros
+
+Duas operações na mesma sessão não podem rodar ao mesmo tempo. Dentro de um processo, o pacote as coloca em fila por você. Se vários processos compartilham o banco de dados, adicione `transaction()`:
+
+```typescript
+import type { SignalStore } from 'libsignal'
+
+const transaction: SignalStore['transaction'] = async (records, work) => {
+	const release = await lockRows(records.map(({ type, id }) => `${type}:${id}`))
+	try {
+		return await work()
+	} finally {
+		await release()
+	}
+}
+```
+
+`records` diz quais são os registros, e `work()` faz a leitura e a gravação.
+
+## Decidir em quais chaves confiar
+
+Na primeira vez que você fala com um dispositivo, o pacote confia na chave de identidade dele e a guarda. Quando a chave muda depois, ele aceita a nova e inicia uma nova sessão.
+
+Para decidir por conta própria, adicione `isTrustedIdentity()`. Retorne `false`, e a operação lança [`UntrustedIdentityError`](/libsignal-reference/errors#untrustedidentityerror) e não grava nada.
+
+```typescript
+import type { SignalStore } from 'libsignal'
+
+const isTrustedIdentity: SignalStore['isTrustedIdentity'] = async (address, identityKey, direction) => {
+	const known = await loadVerifiedKey(address)
+	return !known || Buffer.from(known).equals(identityKey)
+}
+```
+
+Ela só é chamada quando uma operação guardaria uma chave nova ou alterada.
+
+## Formato de armazenamento
+
+As sessões são gravadas no mesmo JSON que o libsignal 6.x gravava, então você pode voltar para a 6.x. O formato `native` são os bytes do núcleo:
+
+```typescript
+import { encrypt } from 'libsignal'
+
+await encrypt(store, bob, plaintext, { sessionFormat: 'native' })
+```
+
+Toda operação lê os dois formatos, então um armazenamento pode ter uma mistura. `senderKeyFormat` faz o mesmo para as chaves de grupo. Use as mesmas opções em todas as chamadas.

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Public API gate: fails when the package about to be released removes or narrows anything
-// that the baseline release (default: the published baileys@7.0.2) offered to consumers.
+// that the baseline release (default: the published baileys@7.3.0) offered to consumers.
 //
 // See README.md in this directory for what each check covers and what it cannot see.
 

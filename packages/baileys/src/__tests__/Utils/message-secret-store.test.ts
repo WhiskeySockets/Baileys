@@ -148,6 +148,37 @@ describe('MessageSecretStore', () => {
 		expect(await b2.get(parentKey)).toEqual({ messageSecret: secret, timestampS: 1700000000 })
 	})
 
+	it('keeps a copy that does not hold a whole buffer pool in memory', async () => {
+		const { store, data } = memoryKeys()
+		const s = new MessageSecretStore(store, () => ME_ID, silent)
+		const received = Buffer.from(secret)
+		s.remember(parentKey, pollMessage(received))
+		received.fill(0)
+		await settle()
+
+		const saved = data['message-secret']![getMessageSecretKeyId(parentKey, ME_ID)!]!.secret
+		expect(saved).toEqual(secret)
+		expect(saved.buffer.byteLength).toBe(32)
+	})
+
+	it('knows a secret it read from the key store when the message passes again', async () => {
+		const { store, data } = memoryKeys()
+		const id = getMessageSecretKeyId(parentKey, ME_ID)!
+		const expiresAtS = Math.floor(Date.now() / 1000) + 86400
+		// what a store that keeps plain JSON gives back
+		const stored = { secret: secret.toJSON(), timestampS: 1700000000, expiresAtS }
+		await store.set({ 'message-secret': { [id]: stored as unknown as MessageSecretRecord } })
+		const s = new MessageSecretStore(store, () => ME_ID, silent)
+
+		const { messageSecret } = (await s.get(parentKey))!
+		expect(messageSecret).toEqual(secret)
+		expect((messageSecret as Uint8Array).buffer.byteLength).toBe(32)
+
+		s.remember(parentKey, pollMessage(secret))
+		await settle()
+		expect(data['message-secret']![id]).toMatchObject({ timestampS: 1700000000, expiresAtS })
+	})
+
 	it('batches writes into one key store call', async () => {
 		const { store } = memoryKeys()
 		const set = jest.spyOn(store, 'set')
@@ -251,6 +282,71 @@ describe('MessageSecretStore', () => {
 		for (let i = 0; i <= 1024; i++) s.remember({ ...parentKey, id: `ID${i}` }, pollMessage(secret))
 		expect(await s.get({ ...parentKey, id: 'ID0' })).toEqual({ messageSecret: secret, timestampS: undefined })
 		await settle()
+	})
+
+	it('loses no secret that comes while earlier ones are being written, also when a write fails', async () => {
+		const { store, data } = memoryKeys()
+		const set = store.set
+		const s = new MessageSecretStore(store, () => ME_ID, silent)
+		let calls = 0
+		store.set = async d => {
+			await settle()
+			if (++calls % 3 === 0) throw new Error('write failed')
+			return set(d)
+		}
+
+		const total = 1_200 // more than the in-memory cache holds
+		const secretOf = (i: number) => Buffer.alloc(32, `secret ${i} `)
+		// collected, as an `expect` for each would take most of the time
+		const unreadable: number[] = []
+		const unsaved: number[] = []
+		for (let i = 0; i < total; i++) {
+			s.remember({ ...parentKey, id: `ID${i}` }, pollMessage(secretOf(i)))
+			// some come together, some during a write, and some when nothing is left to write
+			if (i % 7 === 0) await settle()
+			if (i % 101 === 0) for (let n = 0; n < 8; n++) await settle()
+			const past = Math.floor(i / 2)
+			const found = (await s.get({ ...parentKey, id: `ID${past}` }))?.messageSecret
+			if (!found || !secretOf(past).equals(found as Uint8Array)) unreadable.push(past)
+		}
+
+		for (let n = 0; n < 4; n++) await s.flush()
+		s.close()
+		const stored = data['message-secret']!
+		expect(Object.keys(stored)).toHaveLength(total)
+		for (let i = 0; i < total; i++) {
+			const id = getMessageSecretKeyId({ ...parentKey, id: `ID${i}` }, ME_ID)!
+			if (!stored[id] || !secretOf(i).equals(stored[id].secret)) unsaved.push(i)
+		}
+
+		expect({ unreadable, unsaved }).toEqual({ unreadable: [], unsaved: [] })
+	})
+
+	it('reads a secret that left the cache while it is being written', async () => {
+		const { store, data } = memoryKeys()
+		const set = store.set
+		let started!: () => void
+		let finish!: () => void
+		const writing = new Promise<void>(resolve => (started = resolve))
+		const gate = new Promise<void>(resolve => (finish = resolve))
+		store.set = async d => {
+			started()
+			await gate
+			return set(d)
+		}
+
+		const s = new MessageSecretStore(store, () => ME_ID, silent)
+		s.remember({ ...parentKey, id: 'OLDEST' }, pollMessage(secret))
+		await writing
+		// as many as the cache holds, so the oldest one is only in the running write now
+		for (let i = 0; i < 1024; i++) s.remember({ ...parentKey, id: `ID${i}` }, pollMessage(secret))
+		expect(data['message-secret']).toBeUndefined()
+		expect(await s.get({ ...parentKey, id: 'OLDEST' })).toEqual({ messageSecret: secret, timestampS: undefined })
+
+		finish()
+		await s.flush()
+		s.close()
+		expect(Object.keys(data['message-secret']!)).toHaveLength(1025)
 	})
 
 	it('does not retry an older record after a newer one was written', async () => {

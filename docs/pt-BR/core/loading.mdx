@@ -1,0 +1,40 @@
+---
+title: "Bundlers e carregamento"
+description: "Publique os arquivos WebAssembly com seu app e escolha entre as builds com e sem SIMD."
+---
+
+O `baileys` também carrega o núcleo. Por isso esta página ajuda quando um app com o Baileys em um bundle não inicia.
+
+## O que há no pacote
+
+| Arquivo | Finalidade |
+| --- | --- |
+| `dist/index.js`, `dist/index.cjs` | Os pontos de entrada ESM e CommonJS |
+| `dist/wasm/simd.wasm` | O núcleo para processadores com SIMD no WebAssembly |
+| `dist/wasm/nosimd.wasm` | O mesmo núcleo sem SIMD |
+
+Ao ser importado, o pacote verifica se o ambiente suporta SIMD e lê um dos dois arquivos do disco. Nada é baixado e nada é compilado.
+
+## Bundlers
+
+O ponto de entrada procura `wasm/` ao lado dele mesmo. Um bundler que copia só JavaScript quebra isso, e o app para com `Unable to read baileys-core WASM asset`.
+
+Deixar o pacote fora do bundle é a solução mais simples. No esbuild:
+
+```bash
+esbuild app.js --bundle --platform=node --external:baileys-core --outfile=dist/app.js
+```
+
+Outros bundlers têm a mesma opção, muitas vezes chamada de `external` ou `externals`. Instale o `baileys-core` na máquina que executa o bundle.
+
+Se tudo precisa ficar em uma pasta, gere um bundle ESM e copie `node_modules/baileys-core/dist/wasm` para uma pasta chamada `wasm` ao lado do arquivo gerado. Um bundle CommonJS de código que usa `import` não encontra os arquivos e para com `Invalid URL`.
+
+## Sem SIMD
+
+A escolha é automática. Para carregar a build sem SIMD, por exemplo para comparar as duas, defina uma variável:
+
+```bash
+BAILEYS_CORE_FORCE_NOSIMD=1 node app.js
+```
+
+`WHATSAPP_RUST_BRIDGE_FORCE_NOSIMD` é o nome antigo. Ele ainda funciona e mostra um aviso.

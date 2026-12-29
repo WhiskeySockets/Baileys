@@ -34,6 +34,10 @@ export interface LabelActionBody {
 	deleted?: boolean
 	/** The number of one of WhatsApp's five ready-made labels, such as "New customer" and "New order". */
 	predefinedId?: number
+	/** The kind of list to preserve on edits. Omitted on deletion. */
+	type?: proto.SyncActionValue.LabelEditAction.ListType
+	/** Whether the list is active. Omitted on deletion. */
+	isActive?: boolean
 }
 
 /** The 20 colors a label can have. */

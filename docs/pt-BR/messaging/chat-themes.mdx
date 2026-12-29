@@ -1,0 +1,98 @@
+---
+title: "Temas de conversa"
+description: "Defina as cores e o papel de parede que todos veem em um grupo ou conversa privada, e reaja quando alguém os altera."
+---
+
+Um tema de conversa são as cores e o papel de parede que todos em um grupo ou conversa privada veem. Defina um com `sendMessage` e `chatTheme`:
+
+```typescript
+await sock.sendMessage(groupJid, {
+  chatTheme: {
+    colorScheme: 'Royal-Blue',
+    wallpaper: { type: 'solid', color: { light: '#CCEBDC', dark: '#587D6B' } }
+  }
+})
+```
+
+Informe `colorScheme`, `wallpaper` ou os dois. O que você deixar de fora continua como está.
+
+## Quem vê
+
+- **Grupos:** se só administradores podem editar os dados do grupo, você precisa ser administrador. Os celulares ignoram o tema de qualquer outra pessoa e não avisam você.
+- **Conversas privadas:** os celulares só o aplicam sozinhos se a outra pessoa conhece você, por exemplo porque você está nos contatos dela.
+- **Canais, status e listas de transmissão** não têm tema de conversa, então `sendMessage` lança um erro com código de status 400.
+- O WhatsApp libera os temas compartilhados conta por conta. Quem ainda não os tem continua com a aparência antiga. O WhatsApp Web não os mostra.
+
+O `sendMessage` não consegue dizer se o celular de alguém aplicou o tema. O tema mais novo vence, pelo horário da sua máquina, então mantenha o relógio dela certo: os celulares ignoram um tema datado mais de 5 minutos à frente.
+
+## Cores
+
+`colorScheme` é o nome de uma cor: `Royal-Blue`, `Pearl-Indigo`, `Dark-Cerulean`, `Tyrian-Purple`, `Dune-Mono`, `Sunset-Orange`, `Charcoal-Green`, `Merino-Teal`, `Persian-Plum`, `Brown`, `Cream`, `Emerald`, `Lemon`, `Lime`, `Pink`, `Red`, `Sunrise-Orange` ou `Warm-Yellow`. Acrescente `@Tonal`, `@Minimal` ou `@Tonal@Minimal` para uma variante, como `Royal-Blue@Tonal`. `Default` e `WhatsApp-Green` são as cores padrão.
+
+Os celulares mostram as cores padrão quando não conhecem o nome.
+
+## Papéis de parede
+
+| `type` | O que mostra | Opções |
+|---|---|---|
+| `default` | O papel de parede padrão | `doodle` |
+| `solid` | Uma cor | `color`, `doodle`, `doodleColor` |
+| `stock` | Uma imagem que vem com o WhatsApp | `id`, `dim` |
+| `animated` | Um papel de parede animado que vem com o WhatsApp | `id`, `dim` |
+| `custom` | A sua própria imagem | `image`, `dim` |
+
+- As cores são `#RRGGBB`. `doodleColor` também pode ser `#RRGGBBAA`, para ficar transparente. Informe uma cor, ou `{ light, dark }` para o tema claro e o tema escuro do app.
+- `doodle` liga ou desliga os desenhos do WhatsApp no fundo.
+- `dim` escurece o papel de parede, de `0` a `1`.
+
+```typescript
+// a picture that comes with WhatsApp
+await sock.sendMessage(groupJid, {
+  chatTheme: { wallpaper: { type: 'stock', id: 'wallpaper_sunset_001', dim: 0.2 } }
+})
+
+// gradient, iridescent, aurora or lavaLamp
+await sock.sendMessage(groupJid, {
+  chatTheme: { wallpaper: { type: 'animated', id: 'aurora' } }
+})
+
+// your own picture, as a JPEG
+await sock.sendMessage(groupJid, {
+  chatTheme: { wallpaper: { type: 'custom', image: { url: './wallpaper.jpg' } } }
+})
+```
+
+As outras imagens têm nomes no mesmo formato, com `copper_blue`, `neon_dusk`, `fresh_rose`, `orange`, `morning`, `peach`, `bloom`, `dusk`, `laser`, `violet`, `leak`, `lilac`, `night`, `space`, `blue_gray`, `muk` ou `late_night` no lugar de `sunset`. Celulares mais antigos não mostram algumas das imagens e dos papéis de parede animados.
+
+## Remover o tema
+
+```typescript
+await sock.sendMessage(groupJid, { chatTheme: false })
+```
+
+## Quando alguém o altera
+
+O Baileys emite `chat-theme.update`. `theme` é `null` quando o tema foi removido, e deixa de fora o que não mudou.
+
+```typescript
+sock.ev.on('chat-theme.update', ({ id, author, timestamp, theme }) => {
+  console.log(id, author, new Date(timestamp), theme)
+})
+```
+
+Se você guarda o tema atual de uma conversa, faça como os celulares: ignore uma mudança mais antiga que a última que você aplicou. Nos outros casos, troque só as partes que vêm em `theme`, ou remova tudo quando ele for `null`. Em um grupo onde só administradores podem editar os dados do grupo, confira se `author` é administrador: o Baileys não confere, e os celulares ignoram a mudança se não for.
+
+Para baixar a imagem própria de alguém:
+
+```typescript
+import { downloadContentFromMessage } from 'baileys'
+
+sock.ev.on('chat-theme.update', async ({ theme }) => {
+  if (theme?.wallpaper?.type === 'custom') {
+    const stream = await downloadContentFromMessage(theme.wallpaper.media, 'chat-wallpaper-image')
+    // save the stream
+  }
+})
+```
+
+Para ler o tema de uma mensagem que você já tem, chame `getChatThemeChange(message)`. Ela retorna `undefined` para uma mensagem sem tema, ou com um tema que os celulares ignorariam.

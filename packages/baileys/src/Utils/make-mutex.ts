@@ -1,11 +1,26 @@
-import { Mutex as AsyncMutex } from 'async-mutex'
+import { LiveMap } from './live-map'
 
 export const makeMutex = () => {
-	const mutex = new AsyncMutex()
+	/** done when the latest call is; unset while nobody holds or waits for the lock */
+	let tail: Promise<void> | undefined
 
 	return {
-		mutex<T>(code: () => Promise<T> | T): Promise<T> {
-			return mutex.runExclusive(code)
+		async mutex<T>(code: () => Promise<T> | T): Promise<T> {
+			const previous = tail
+			let release!: () => void
+			const own = new Promise<void>(resolve => {
+				release = resolve
+			})
+			// taken before `code` starts, so a call from inside it waits too
+			tail = own
+
+			try {
+				await previous
+				return await code()
+			} finally {
+				if (tail === own) tail = undefined
+				release()
+			}
 		}
 	}
 }
@@ -27,10 +42,21 @@ export type KeyedMutex = {
 	exclusive<T>(task: () => Promise<T> | T): Promise<T>
 }
 
+/** A keyed mutex that can also take several keys at once, for the lock manager */
+export type MultiKeyMutex = KeyedMutex & {
+	/** whether a task with this key would start right away */
+	isFree(key: string): boolean
+	/**
+	 * Runs `task` with all these keys at once. Only call it when all are free, with no `await` in between. Later tasks
+	 * with any of the keys wait for it as for any other.
+	 */
+	withFreeKeys<T>(keys: readonly string[], task: () => Promise<T> | T): Promise<T>
+}
+
 let warnedUnkeyed = false
 
-export const makeKeyedMutex = (): KeyedMutex => {
-	const tails = new Map<string, Promise<void>>()
+export const makeMultiKeyMutex = (): MultiKeyMutex => {
+	const tails = new LiveMap<string, Promise<void>>()
 	// Tail of the latest unkeyed call; keyed calls that arrive after it wait for it.
 	let exclusiveTail: Promise<void> | undefined
 
@@ -50,6 +76,24 @@ export const makeKeyedMutex = (): KeyedMutex => {
 		} finally {
 			// Keep a later caller's tail so new arrivals queue behind it.
 			if (tails.get(key) === tail) tails.delete(key)
+			release()
+		}
+	}
+
+	const withFreeKeys = async <T>(keys: readonly string[], task: () => Promise<T> | T): Promise<T> => {
+		let release!: () => void
+		const tail = new Promise<void>(resolve => {
+			release = resolve
+		})
+		for (const key of keys) tails.set(key, tail)
+
+		try {
+			return await task()
+		} finally {
+			for (const key of keys) {
+				if (tails.get(key) === tail) tails.delete(key)
+			}
+
 			release()
 		}
 	}
@@ -88,6 +132,10 @@ export const makeKeyedMutex = (): KeyedMutex => {
 
 			return runKeyed(keyOrTask, task!)
 		},
-		exclusive: runExclusive
-	} as KeyedMutex
+		exclusive: runExclusive,
+		isFree: (key: string) => !exclusiveTail && !tails.has(key),
+		withFreeKeys
+	}
 }
+
+export const makeKeyedMutex = (): KeyedMutex => makeMultiKeyMutex()
