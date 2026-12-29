@@ -21,6 +21,7 @@ import { join } from 'path'
 import type { SignalDataSet, SignalDataTypeMap } from '../../Types'
 import { addTransactionCapability } from '../../Utils/auth-utils'
 import logger from '../../Utils/logger'
+import { memberInsert } from '../../Utils/member-pairs'
 import {
 	type BunSqliteDatabase,
 	type NodeSqliteDatabase,
@@ -194,163 +195,6 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 		expect(seen.get('c@s.whatsapp.net')).toBe(0x03)
 		close()
 	})
-
-	describe.each(['list', 'listIds'] as const)('%s', method => {
-		const RECORDS = 700
-		const idOf = (index: number) => String(index).padStart(4, '0')
-		const allIds = Array.from({ length: RECORDS }, (_, index) => idOf(index))
-
-		const openWith = async (ids: string[]) => {
-			const auth = await useSqliteAuthState({ dbPath: ':memory:' })
-			await auth.state.keys.set({ session: Object.fromEntries(ids.map(id => [id, sampleSession(1)])) })
-			async function* rows() {
-				for await (const row of auth.state.keys[method]!('session')) yield typeof row === 'string' ? row : row[0]
-			}
-
-			return { ...auth, rows }
-		}
-
-		it('allows every kind of save while the records are read', async () => {
-			const { state, saveCreds, close, rows } = await openWith(allIds)
-			const keys = addTransactionCapability(state.keys, logger, { maxCommitRetries: 1, delayBetweenTriesMs: 1 })
-			const seen: string[] = []
-			for await (const id of rows()) {
-				seen.push(id)
-				if (seen.length % 100 !== 1) continue
-				await state.keys.set({ session: { [id]: sampleSession(2) }, 'lid-mapping': { [id]: 'saved' } })
-				await keys.transaction(async () => keys.set({ 'device-list': { [id]: ['0'] } }), id)
-				await saveCreds()
-			}
-
-			expect(seen).toEqual(allIds)
-			const saved = allIds.filter((_, index) => index % 100 === 0)
-			const sessions = await state.keys.get('session', saved)
-			expect(Object.values(sessions).map(session => session[0])).toEqual(saved.map(() => 2))
-			expect(Object.keys(await state.keys.get('lid-mapping', saved))).toEqual(saved)
-			expect(Object.keys(await state.keys.get('device-list', saved))).toEqual(saved)
-			close()
-		})
-
-		it('misses and repeats no record when others are deleted meanwhile', async () => {
-			const { state, close, rows } = await openWith(allIds)
-			const seen: string[] = []
-			for await (const id of rows()) {
-				seen.push(id)
-				await state.keys.set({ session: { [id]: null } })
-			}
-
-			expect(seen).toEqual(allIds)
-			expect(await state.keys.get('session', allIds)).toEqual({})
-			close()
-		})
-
-		it('gives no more records after the state was closed', async () => {
-			const { close, rows } = await openWith(allIds)
-			const listing = rows()
-			expect(await listing.next()).toEqual({ done: false, value: '0000' })
-			close()
-			await expect(listing.next()).rejects.toThrow('This SQLite auth state is closed')
-		})
-
-		it('comes to an end with IDs that contain a NUL character', async () => {
-			const { close, rows } = await openWith(allIds.map(id => `same\0${id}`))
-			const listing = rows()
-			let count = 0
-			while (count <= RECORDS && !(await listing.next()).done) count++
-			expect(count).toBe(RECORDS)
-			close()
-		})
-	})
-
-	it('gives the error of the driver after the state was closed', async () => {
-		const { state, saveCreds, close } = await useSqliteAuthState({ dbPath: ':memory:' })
-		close()
-		const { keys } = state
-		const calls = [
-			async () => keys.get('session', ['1']),
-			async () => keys.set({ session: { '1': sampleSession(1) } }),
-			async () => keys.clear!(),
-			saveCreds
-		]
-		const messages: string[] = []
-		for (const call of calls) {
-			await call().catch((err: Error) => messages.push(err.message))
-		}
-
-		expect(messages).toHaveLength(calls.length)
-		expect(messages).not.toContain('This SQLite auth state is closed')
-	})
-
-	describe('the page cache', () => {
-		type Handle = { prepare(sql: string): { get(): unknown }; exec(sql: string): void; close(): void }
-
-		const load = sqliteDriverLoaders[driver] as () => Promise<new (path: string) => Handle>
-		const setLoader = (loader: unknown) => Object.assign(sqliteDriverLoaders, { [driver]: loader })
-		const read = (handle: Handle, name: string) =>
-			Object.values(handle.prepare(`PRAGMA ${name}`).get() as Record<string, number>)[0]
-
-		let path: string
-		beforeEach(() => {
-			path = tempDbPath('cache')
-		})
-
-		afterEach(async () => {
-			setLoader(load)
-			await removeDb(path)
-		})
-
-		it('is limited to 1,000 KB for a file it opens, but not for a big change', async () => {
-			const Database = await load()
-			let handle: Handle | undefined
-			let spill: number | undefined
-			setLoader(
-				async () =>
-					function (file: string) {
-						handle = new Database(file)
-						spill = read(handle, 'cache_spill')
-						return handle
-					}
-			)
-			const { state, close } = await useSqliteAuthState({ dbPath: path })
-			expect(read(handle!, 'cache_size')).toBe(-1000)
-			expect(read(handle!, 'cache_spill')).toBe(spill)
-
-			const session = Object.fromEntries(Array.from({ length: 3_000 }, (_, k) => [`${k * 7919}`, Buffer.alloc(600, k)]))
-			await state.keys.set({ session })
-			expect(await state.keys.get('session', ['0', '7919'])).toEqual({
-				0: Buffer.alloc(600),
-				7919: Buffer.alloc(600, 1)
-			})
-			close()
-		})
-
-		it('stays as it is for a database of the app', async () => {
-			const Database = await load()
-			const database = new Database(path)
-			database.exec('PRAGMA cache_size = -3000')
-			const spill = read(database, 'cache_spill')
-			const { close } = await useSqliteAuthState({ dbPath: '', database: database as never })
-			expect(read(database, 'cache_size')).toBe(-3000)
-			expect(read(database, 'cache_spill')).toBe(spill)
-			close()
-		})
-
-		it('stays as it is for a store with many accounts', async () => {
-			const Database = await load()
-			let handle: Handle | undefined
-			let size: number | undefined
-			setLoader(
-				async () =>
-					function (file: string) {
-						handle = new Database(file)
-						size = read(handle, 'cache_size')
-						return handle
-					}
-			)
-			const store = await openSqliteAuthStore({ dbPath: path, driver })
-			await store.account('alice')
-			expect(read(handle!, 'cache_size')).toBe(size)
-			store.close()
 
 	describe('a change of one record', () => {
 		/** Opens the same file twice, like two processes do. The first connection counts the transactions it starts. */
@@ -540,6 +384,165 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 		})
 	})
 
+	describe.each(['list', 'listIds'] as const)('%s', method => {
+		const RECORDS = 700
+		const idOf = (index: number) => String(index).padStart(4, '0')
+		const allIds = Array.from({ length: RECORDS }, (_, index) => idOf(index))
+
+		const openWith = async (ids: string[]) => {
+			const auth = await useSqliteAuthState({ dbPath: ':memory:' })
+			await auth.state.keys.set({ session: Object.fromEntries(ids.map(id => [id, sampleSession(1)])) })
+			async function* rows() {
+				for await (const row of auth.state.keys[method]!('session')) yield typeof row === 'string' ? row : row[0]
+			}
+
+			return { ...auth, rows }
+		}
+
+		it('allows every kind of save while the records are read', async () => {
+			const { state, saveCreds, close, rows } = await openWith(allIds)
+			const keys = addTransactionCapability(state.keys, logger, { maxCommitRetries: 1, delayBetweenTriesMs: 1 })
+			const seen: string[] = []
+			for await (const id of rows()) {
+				seen.push(id)
+				if (seen.length % 100 !== 1) continue
+				await state.keys.set({ session: { [id]: sampleSession(2) }, 'lid-mapping': { [id]: 'saved' } })
+				await keys.transaction(async () => keys.set({ 'device-list': { [id]: ['0'] } }), id)
+				await saveCreds()
+			}
+
+			expect(seen).toEqual(allIds)
+			const saved = allIds.filter((_, index) => index % 100 === 0)
+			const sessions = await state.keys.get('session', saved)
+			expect(Object.values(sessions).map(session => session[0])).toEqual(saved.map(() => 2))
+			expect(Object.keys(await state.keys.get('lid-mapping', saved))).toEqual(saved)
+			expect(Object.keys(await state.keys.get('device-list', saved))).toEqual(saved)
+			close()
+		})
+
+		it('misses and repeats no record when others are deleted meanwhile', async () => {
+			const { state, close, rows } = await openWith(allIds)
+			const seen: string[] = []
+			for await (const id of rows()) {
+				seen.push(id)
+				await state.keys.set({ session: { [id]: null } })
+			}
+
+			expect(seen).toEqual(allIds)
+			expect(await state.keys.get('session', allIds)).toEqual({})
+			close()
+		})
+
+		it('gives no more records after the state was closed', async () => {
+			const { close, rows } = await openWith(allIds)
+			const listing = rows()
+			expect(await listing.next()).toEqual({ done: false, value: '0000' })
+			close()
+			await expect(listing.next()).rejects.toThrow('This SQLite auth state is closed')
+		})
+
+		it('comes to an end with IDs that contain a NUL character', async () => {
+			const { close, rows } = await openWith(allIds.map(id => `same\0${id}`))
+			const listing = rows()
+			let count = 0
+			while (count <= RECORDS && !(await listing.next()).done) count++
+			expect(count).toBe(RECORDS)
+			close()
+		})
+	})
+
+	it('gives the error of the driver after the state was closed', async () => {
+		const { state, saveCreds, close } = await useSqliteAuthState({ dbPath: ':memory:' })
+		close()
+		const { keys } = state
+		const calls = [
+			async () => keys.get('session', ['1']),
+			async () => keys.set({ session: { '1': sampleSession(1) } }),
+			async () => keys.clear!(),
+			saveCreds
+		]
+		const messages: string[] = []
+		for (const call of calls) {
+			await call().catch((err: Error) => messages.push(err.message))
+		}
+
+		expect(messages).toHaveLength(calls.length)
+		expect(messages).not.toContain('This SQLite auth state is closed')
+	})
+
+	describe('the page cache', () => {
+		type Handle = { prepare(sql: string): { get(): unknown }; exec(sql: string): void; close(): void }
+
+		const load = sqliteDriverLoaders[driver] as () => Promise<new (path: string) => Handle>
+		const setLoader = (loader: unknown) => Object.assign(sqliteDriverLoaders, { [driver]: loader })
+		const read = (handle: Handle, name: string) =>
+			Object.values(handle.prepare(`PRAGMA ${name}`).get() as Record<string, number>)[0]
+
+		let path: string
+		beforeEach(() => {
+			path = tempDbPath('cache')
+		})
+
+		afterEach(async () => {
+			setLoader(load)
+			await removeDb(path)
+		})
+
+		it('is limited to 1,000 KB for a file it opens, but not for a big change', async () => {
+			const Database = await load()
+			let handle: Handle | undefined
+			let spill: number | undefined
+			setLoader(
+				async () =>
+					function (file: string) {
+						handle = new Database(file)
+						spill = read(handle, 'cache_spill')
+						return handle
+					}
+			)
+			const { state, close } = await useSqliteAuthState({ dbPath: path })
+			expect(read(handle!, 'cache_size')).toBe(-1000)
+			expect(read(handle!, 'cache_spill')).toBe(spill)
+
+			const session = Object.fromEntries(Array.from({ length: 3_000 }, (_, k) => [`${k * 7919}`, Buffer.alloc(600, k)]))
+			await state.keys.set({ session })
+			expect(await state.keys.get('session', ['0', '7919'])).toEqual({
+				0: Buffer.alloc(600),
+				7919: Buffer.alloc(600, 1)
+			})
+			close()
+		})
+
+		it('stays as it is for a database of the app', async () => {
+			const Database = await load()
+			const database = new Database(path)
+			database.exec('PRAGMA cache_size = -3000')
+			const spill = read(database, 'cache_spill')
+			const { close } = await useSqliteAuthState({ dbPath: '', database: database as never })
+			expect(read(database, 'cache_size')).toBe(-3000)
+			expect(read(database, 'cache_spill')).toBe(spill)
+			close()
+		})
+
+		it('stays as it is for a store with many accounts', async () => {
+			const Database = await load()
+			let handle: Handle | undefined
+			let size: number | undefined
+			setLoader(
+				async () =>
+					function (file: string) {
+						handle = new Database(file)
+						size = read(handle, 'cache_size')
+						return handle
+					}
+			)
+			const store = await openSqliteAuthStore({ dbPath: path, driver })
+			await store.account('alice')
+			expect(read(handle!, 'cache_size')).toBe(size)
+			store.close()
+		})
+	})
+
 	describe('when SQLite fails', () => {
 		const load = sqliteDriverLoaders[driver]
 		afterEach(() => {
@@ -596,6 +599,8 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 				failsNow = false
 				const refusal = /could not undo it/
 				await expect(save(store, 3)).rejects.toThrow(refusal)
+				const members = [{ pnUser: '111', lidUser: '222' }]
+				await expect(memberInsert(store.state.keys)!(members)).rejects.toThrow(refusal)
 				await expect(store.saveCreds()).rejects.toThrow(refusal)
 				await expect(store.state.keys.clear!()).rejects.toThrow(refusal)
 				await expect(store.state.keys.get('session', ['peer'])).rejects.toThrow(refusal)
@@ -611,6 +616,19 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 			} finally {
 				await removeDb(path)
 			}
+		})
+
+		itBuiltIn('refuses later changes after the pairs of a member list that it could not undo', async () => {
+			let failsNow = false
+			const Database = await failOn(sql =>
+				failsNow && (sql === 'COMMIT' || sql === 'ROLLBACK') ? `${sql} failed` : undefined
+			)
+			const { state, close } = await useSqliteAuthState({ dbPath: ':memory:', database: new Database(':memory:') })
+			failsNow = true
+			await expect(memberInsert(state.keys)!([{ pnUser: '111', lidUser: '222' }])).rejects.toThrow('COMMIT failed')
+			failsNow = false
+			await expect(state.keys.set({ session: { peer: sampleSession(1) } })).rejects.toThrow(/could not undo it/)
+			close()
 		})
 
 		itBuiltIn('refuses later changes after one that threw undefined and could not be undone', async () => {

@@ -789,20 +789,18 @@ export const extractGroupMetadata = (result: BinaryNode) => {
 		ephemeralTrigger: trigger ? Number(trigger) : undefined,
 		...(memberShareGroupHistoryMode ? { memberShareGroupHistoryMode } : {}),
 		participants: getBinaryNodeChildren(group, 'participant').map(({ attrs }) => {
-			return {
+			const member: GroupParticipant = {
 				id: attrs.jid!,
-				...(attrs.error ? { error: attrs.error } : {}),
-				...(attrs.join_time ? { joinTime: Number(attrs.join_time) } : {}),
-				...(attrs.group_history_sent === 'true'
-					? { historySentState: 'HISTORY_SENT' }
-					: attrs.group_history_sent === 'false'
-						? { historySentState: 'HISTORY_NOT_SENT' }
-						: {}),
 				phoneNumber: isLidJid(attrs.jid) && isPnJid(attrs.phone_number) ? attrs.phone_number : undefined,
 				lid: isPnJid(attrs.jid) && isLidJid(attrs.lid) ? attrs.lid : undefined,
 				username: attrs.participant_username || attrs.username || undefined,
 				admin: (attrs.type || null) as GroupParticipant['admin']
 			}
+			if (attrs.error) member.error = attrs.error
+			if (attrs.join_time) member.joinTime = Number(attrs.join_time)
+			if (attrs.group_history_sent === 'true') member.historySentState = 'HISTORY_SENT'
+			else if (attrs.group_history_sent === 'false') member.historySentState = 'HISTORY_NOT_SENT'
+			return member
 		}),
 		ephemeralDuration: eph ? +eph : undefined
 	}
