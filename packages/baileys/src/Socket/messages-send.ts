@@ -11,6 +11,7 @@ import {
 	STATUS_EXPIRY_SECONDS,
 	WA_DEFAULT_EPHEMERAL
 } from '../Defaults'
+import { lookUpSession } from '../Signal/libsignal'
 import type {
 	AnyMessageContent,
 	AuthenticationCreds,
@@ -106,6 +107,7 @@ import {
 	selectOutOfWindowPinnedMessages,
 	toGroupHistoryWebMessageInfo
 } from '../Utils/group-history'
+import { endHandshakeTurns, takeHandshakeTurn } from '../Utils/handshake-turns'
 import { getBizNodeForMessage, patchInteractiveMessageForDevice } from '../Utils/interactive-messages'
 import { getUrlInfo } from '../Utils/link-preview'
 import type { ILogger } from '../Utils/logger'
@@ -891,6 +893,7 @@ export const makeMessagesSocket = (
 
 						if (lidsToRefresh.length) await assertSessions(lidsToRefresh, true)
 					} catch (err) {
+						if (isConnectionClosed(err)) throw err
 						logger.warn({ err, count: newLids.length }, 'failed to assert sessions for newly mapped LIDs')
 					}
 				}
@@ -902,6 +905,7 @@ export const makeMessagesSocket = (
 					try {
 						await assertSessions(knownLids)
 					} catch (err) {
+						if (isConnectionClosed(err)) throw err
 						logger.warn({ err, count: knownLids.length }, 'failed to assert sessions for known LIDs')
 					}
 				}
@@ -1026,6 +1030,38 @@ export const makeMessagesSocket = (
 			]
 		})
 
+	let endedConnections = 0
+	/** what waits for a handshake of this connection waits under this */
+	const handshakes = {}
+	registerConnectionEndHandler(() => {
+		endedConnections++
+		endHandshakeTurns(handshakes)
+	})
+
+	/**
+	 * Setting up sessions pauses in between, and the app can close or clear its key store when the connection ends. The
+	 * check this returns throws from then on, also when there is a new connection already. An app may check sessions
+	 * before it connects.
+	 */
+	const watchConnection = () => {
+		const ended = endedConnections
+		const wasOpen = sock.ws.isOpen
+		return (mode: 'open' | 'unchanged' = 'open') => {
+			if (endedConnections === ended && (mode === 'unchanged' || sock.ws.isOpen || !wasOpen)) return
+			throw new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
+		}
+	}
+
+	/** `left` is how many handshakes there are. This throws before and after waiting when the connection has ended. */
+	const makeNextTurn = (checkConnection: () => void) => async (left: number) => {
+		checkConnection()
+		await takeHandshakeTurn(left, handshakes)
+		checkConnection()
+	}
+
+	const isConnectionClosed = (err: unknown) =>
+		err instanceof Boom && err.output.statusCode === DisconnectReason.connectionClosed
+
 	/** Lets the next send refresh the rosters of refused companions in its normal batched USync query. */
 	const forgetRefusedRosters = async (wireJids: string[], mapped: LIDMapping[], response?: BinaryNode) => {
 		const keys = refusedCompanionRosters(wireJids, mapped, response)
@@ -1045,8 +1081,10 @@ export const makeMessagesSocket = (
 		wireJids: string[],
 		mapped: LIDMapping[],
 		withoutKeys: Set<string>,
+		checkConnection: () => void,
 		refusal?: Boom
 	) => {
+		const nextTurn = makeNextTurn(checkConnection)
 		const companions = refusal ? wireJids.filter(jid => !!jidDecode(jid)?.device) : []
 		// 429 asks for fewer queries
 		const all = companions.length && refusal?.data !== 429
@@ -1054,11 +1092,13 @@ export const makeMessagesSocket = (
 		if (!mainJids.length) return
 		logger.warn({ err: refusal, count: mainJids.length }, 'asking once more for the keys of the main devices')
 		try {
+			await nextTurn(mainJids.length + 1)
 			const result = await fetchSessions(mainJids)
 			// the main devices were answered, so the refusal was about the companions
 			if (refusal?.data === 406) await forgetRefusedRosters(companions, mapped)
-			await parseAndInjectE2ESessions(result, signalRepository, true)
+			await parseAndInjectE2ESessions(result, signalRepository, true, undefined, nextTurn, checkConnection)
 		} catch (err) {
+			if (isConnectionClosed(err)) throw err
 			logger.warn({ err, count: mainJids.length }, 'could not fetch every main device session')
 			return err
 		}
@@ -1074,6 +1114,8 @@ export const makeMessagesSocket = (
 	 */
 	const ensureSessions = async (jids: string[], force?: boolean, joinedLids?: JoinedLids) => {
 		let didFetchNewSession = false
+		const checkConnection = watchConnection()
+		const nextTurn = makeNextTurn(checkConnection)
 		const uniqueJids = [...new Set(jids)]
 		const jidsRequiringFetch: string[] = []
 
@@ -1081,7 +1123,9 @@ export const makeMessagesSocket = (
 
 		for (const jid of uniqueJids) {
 			if (!force && joinedLids?.get(jid) !== 'fetch') {
-				const sessionValidation = await signalRepository.validateSession(jid)
+				const sessionValidation = await lookUpSession(signalRepository, 'validateSession', jid, checkConnection)
+				// Cached sessions can be checked offline, but the store may close during a read.
+				checkConnection('unchanged')
 				if (sessionValidation.exists) {
 					continue
 				}
@@ -1112,10 +1156,13 @@ export const makeMessagesSocket = (
 			let result: BinaryNode | undefined
 			let error: unknown
 			try {
+				// Asking is one more thing to do, so messages that have their keys already go first.
+				await nextTurn(wireJids.length + 1)
 				result = await fetchSessions(wireJids, force)
 				// another send can have asked for the same device and set up its session first
-				await parseAndInjectE2ESessions(result, signalRepository, !force, withoutKeys)
+				await parseAndInjectE2ESessions(result, signalRepository, !force, withoutKeys, nextTurn, checkConnection)
 			} catch (err) {
+				if (isConnectionClosed(err)) throw err
 				error = err
 				if (!force && (result || (err instanceof Boom && err.data === 406))) {
 					await forgetRefusedRosters(wireJids, mapped, result)
@@ -1125,10 +1172,12 @@ export const makeMessagesSocket = (
 			// only an <error> the server answered with has its code as data, a timeout or a lost connection doesn't
 			const refusal = !result && error instanceof Boom && typeof error.data === 'number' ? error : undefined
 			if (joinedLids && (result || refusal)) {
-				const again = await fetchMainDeviceSessions(wireJids, mapped, withoutKeys, refusal)
+				const again = await fetchMainDeviceSessions(wireJids, mapped, withoutKeys, checkConnection, refusal)
 				error ??= again
 			}
 
+			// The last session write can finish on a later connection, with no next turn to check it.
+			checkConnection()
 			if (error) throw error
 			didFetchNewSession = true
 		}
@@ -1141,13 +1190,14 @@ export const makeMessagesSocket = (
 	 * some devices (a removed companion still in the device cache gets an <error> in its <user>). Like
 	 * WAWebSendMsgCreateFanoutStanza, which logs a failed ensureE2ESessions and goes on, devices left without a
 	 * session fail to encrypt and are dropped from the fan-out. Returns the fetch error, so a send that then
-	 * reaches no device fails with it.
+	 * reaches no device fails with it. When the connection has ended, the send can't go out and fails right away.
 	 */
 	const assertSessionsForSend = async (jids: string[], joinedLids: JoinedLids = new Map()) => {
 		try {
 			await ensureSessions(jids, false, joinedLids)
 			return undefined
 		} catch (err) {
+			if (isConnectionClosed(err) || !sock.ws.isOpen) throw err
 			logger.warn({ err, count: jids.length }, 'could not fetch every session, sending to the devices that have one')
 			return err
 		}
@@ -1580,6 +1630,7 @@ export const makeMessagesSocket = (
 					}
 				})
 			} catch (err) {
+				if (isConnectionClosed(err)) throw err
 				logger.warn({ botJid, err }, 'Failed to encrypt inline bot copy; sending to chat without <bot>')
 				return undefined
 			}
@@ -2818,7 +2869,11 @@ export const makeMessagesSocket = (
 	const relayInOrder = (...[jid, message, options]: Parameters<typeof relayMessageInternal>) => {
 		if (isJidGroup(jid) || isJidStatusBroadcast(jid)) {
 			// Keep sender-key chain order and sender-key memory updates in wire order per group.
-			return groupRelayMutex.mutex(jid, () => relayMessageInternal(jid, message, options))
+			const checkConnection = watchConnection()
+			return groupRelayMutex.mutex(jid, () => {
+				checkConnection('unchanged')
+				return relayMessageInternal(jid, message, options)
+			})
 		}
 
 		return relayMessageInternal(jid, message, options)

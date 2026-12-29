@@ -129,6 +129,41 @@ function projectSessionForMigration(session: Uint8Array, logger: ILogger): Signa
 	return session
 }
 
+type InjectSession = SignalRepositoryWithLIDStore['injectE2ESession']
+type SetUpSession = (opts: Parameters<InjectSession>[0], beforeSetup: () => Promise<void>) => Promise<void>
+
+/** Found by the `injectE2ESession` it goes with, so an app that replaces that function is still asked. */
+const sessionSetups = new WeakMap<InjectSession, SetUpSession>()
+
+/**
+ * Like `injectE2ESession`, for an auth store that reads and saves the records of many devices as fast as those of one.
+ * It has read what it needs before it calls `beforeSetup`, and starts calculating as soon as that is done. Nothing is
+ * saved if `beforeSetup` throws. `undefined` for any other store, and when the app sets up sessions itself.
+ */
+export const sessionSetupOf = ({ injectE2ESession }: { injectE2ESession: InjectSession }) =>
+	sessionSetups.get(injectE2ESession)
+
+type SessionLookup = 'validateSession' | 'getSessionInfo'
+
+/** Found by the function each goes with, so an app that replaces one, or makes its own repository, is still asked. */
+const checkedLookups = new WeakMap<object, (jid: string, checkConnection: () => void) => Promise<unknown>>()
+
+/**
+ * Looks up a session with a function of the repository. A store with `lidLayout` can move the session to the LID then.
+ * If `checkConnection` throws before that is saved, nothing moves, and this throws the same error.
+ */
+export const lookUpSession = <T extends SessionLookup>(
+	repository: Pick<SignalRepositoryWithLIDStore, SessionLookup>,
+	lookup: T,
+	jid: string,
+	checkConnection: () => void
+) => {
+	const lookUp = checkedLookups.get(repository[lookup])
+	return (lookUp ? lookUp(jid, checkConnection) : repository[lookup](jid)) as ReturnType<
+		SignalRepositoryWithLIDStore[T]
+	>
+}
+
 export function makeLibSignalRepository(
 	auth: SignalAuthState,
 	logger: ILogger,
@@ -147,21 +182,23 @@ export function makeLibSignalRepository(
 	)
 	const layout = auth.keys.lidLayout
 	// Bound delegate so repository methods can pre-resolve before acquiring locks.
-	const resolveLIDSignalAddress = async (id: string) => {
+	const resolveLIDSignalAddress = async (id: string, checkConnection?: () => void) => {
 		for (let round = 0; round < MAX_ROUNDS; round++) {
 			const resolved = await resolveSignalAddressId(id, lidMapping)
-			if (!layout?.sessions.size || (await moveToLid(layout, id, resolved))) return resolved
+			if (!layout?.sessions.size || (await moveToLid(layout, id, resolved, checkConnection))) return resolved
 		}
 
 		throw changingLidError()
 	}
 
 	const loadRow = sessionRowLoader(auth, resolveLIDSignalAddress)
-	const loadSession = async (id: string): Promise<Uint8Array | null> => {
+	const loadSession = async (id: string, checkConnection?: () => void): Promise<Uint8Array | null> => {
 		try {
-			const row = await loadRow(id)
+			const row = await loadRow(id, false, checkConnection)
 			return isLegacySessionRecord(row) ? importOpenLegacyRow(row, auth.creds) : (row ?? null)
 		} catch {
+			// a move that was stopped doesn't mean that there is no session
+			checkConnection?.()
 			return null
 		}
 	}
@@ -277,7 +314,7 @@ export function makeLibSignalRepository(
 	 *
 	 * @returns false if the phone number has another LID by now
 	 */
-	const moveToLid = async ({ sessions }: LidLayout, id: string, resolved: string) => {
+	const moveToLid = async ({ sessions }: LidLayout, id: string, resolved: string, checkConnection?: () => void) => {
 		const address = parseAddress(resolved)
 		const lidUser = lidUserOf(address)
 		if (!lidUser) return true
@@ -287,7 +324,9 @@ export function makeLibSignalRepository(
 				? jidDecode((await lidMapping.getPNForLID(`${lidUser}@lid`)) ?? undefined)?.user
 				: userOf(parseAddress(id))
 		const device = String(address.deviceId)
-		return !pn || !sessions.get(pn)?.has(device) || !!(await moveSessions(pn, lidUser, [device]))
+		return (
+			!pn || !sessions.get(pn)?.has(device) || !!(await moveSessions(pn, lidUser, [device], false, checkConnection))
+		)
 	}
 
 	/**
@@ -305,9 +344,16 @@ export function makeLibSignalRepository(
 	 * Moves the sessions of devices to the LID, under the locks of all names they can have.
 	 *
 	 * @param onlyNew - leave those alone that have a session under the LID too
+	 * @param checkConnection - throws if nobody waits for the move any more
 	 * @returns undefined if the phone number has another LID by now
 	 */
-	const moveSessions = async (pnUser: string, lidUser: string, devices: Iterable<string>, onlyNew = false) => {
+	const moveSessions = async (
+		pnUser: string,
+		lidUser: string,
+		devices: Iterable<string>,
+		onlyNew = false,
+		checkConnection?: () => void
+	) => {
 		const sessionIds: string[] = []
 		const routes: { plain: string; hosted?: string; target: string; device: string }[] = []
 		for (const device of devices) {
@@ -334,8 +380,21 @@ export function makeLibSignalRepository(
 		// whatsmeow keeps identities under the same address as sessions, Baileys finds them again without that
 		const identityIds = layout ? sessionIds.filter(id => !id.endsWith(statusSessionId(''))) : []
 		for (const id of identityIds) records.push({ type: 'identity-key', id })
+		let stopped: { error: unknown } | undefined
+		// Stopping is no failure: the transaction ends normally, and saves what others put into it.
+		const isStopped = () => {
+			try {
+				checkConnection?.()
+			} catch (error) {
+				stopped = { error }
+			}
+
+			return !!stopped
+		}
+
 		const result = await parsedKeys.transactWith({ records }, async () => {
 			if (layout && !(await isCurrentPair(pnUser, lidUser))) return undefined
+			if (isStopped()) return undefined
 			const sessions = await parsedKeys.get('session', sessionIds)
 			const identities = identityIds.length ? await parsedKeys.get('identity-key', identityIds) : {}
 			const updates: NonNullable<SignalDataSet['session']> = {}
@@ -422,11 +481,14 @@ export function makeLibSignalRepository(
 			const migrated = migratedDevices.size
 			const hasIdentities = Object.keys(identityUpdates).length > 0
 			if (hasIdentities || Object.keys(updates).length) {
+				// the reads may have waited past the end of the socket
+				if (isStopped()) return undefined
 				await parsedKeys.set({ session: updates, ...(hasIdentities ? { 'identity-key': identityUpdates } : {}) })
 			}
 
 			return { migrated, skipped: total - migrated, total, taken }
 		})
+		if (stopped) throw stopped.error
 		if (!result) return undefined
 		const { taken, ...counts } = result
 		const left = layout?.sessions.get(pnUser)
@@ -557,6 +619,96 @@ export function makeLibSignalRepository(
 		)
 	}
 
+	const setUpSession = (
+		{ jid, session, onlyIfMissing }: Parameters<InjectSession>[0],
+		beforeSetup?: () => Promise<void>
+	) =>
+		withSession(jid, async address => {
+			const setUp = (sessionStore: SignalStore = store) => {
+				logger.trace({ jid }, 'injecting E2EE session')
+				return processPreKeyBundle(
+					sessionStore,
+					address,
+					{
+						registrationId: session.registrationId,
+						identityKey: session.identityKey,
+						preKey: session.preKey ? { keyId: session.preKey.keyId, publicKey: session.preKey.publicKey } : undefined,
+						signedPreKey: {
+							keyId: session.signedPreKey.keyId,
+							publicKey: session.signedPreKey.publicKey,
+							signature: session.signedPreKey.signature
+						}
+					},
+					options
+				)
+			}
+
+			if (!onlyIfMissing && !beforeSetup) return setUp()
+
+			// checked under the locks the setup takes, so two answers can't both set up a session
+			const id = addressToString(address)
+			await store.transaction!(
+				[
+					{ type: 'session', id },
+					{ type: 'identity', id }
+				],
+				async () => {
+					// the setup needs the identity too, and what `beforeSetup` waits for is only the calculation
+					const [row] = await Promise.all([store.loadSession(id), beforeSetup && store.loadIdentity(id)])
+					if (onlyIfMissing && hasUsableSession(row)) {
+						const identity = await store.loadIdentity(id)
+						// an answer from before an identity change can have set up a session with the old identity
+						if (!identity || sameBytes(withoutKeyType(identity), withoutKeyType(session.identityKey))) {
+							logger.debug({ jid }, 'session was set up in the meantime, keeping it')
+							return
+						}
+					}
+
+					await beforeSetup?.()
+					// The key store does not cache misses. This read belongs to this setup alone, under the same locks.
+					await setUp({ ...store, loadSession: key => (key === id ? row : store.loadSession(key)) })
+				}
+			)
+		})
+
+	const getSessionInfo = async (jid: string, checkConnection?: () => void) => {
+		assertOwnTransaction()
+		const addr = addressId(jid)
+		const serialized = await loadSession(addr, checkConnection)
+		if (!serialized) {
+			return null
+		}
+
+		try {
+			const { currentSession } = proto.RecordStructure.decode(serialized)
+			const baseKey = currentSession?.aliceBaseKey
+			const registrationId = currentSession?.remoteRegistrationId
+			if (!baseKey?.length || typeof registrationId !== 'number') {
+				return null
+			}
+
+			return { baseKey: new Uint8Array(baseKey), registrationId }
+		} catch (error) {
+			logger.debug({ jid, err: error }, 'failed to decode session record for session info')
+			return null
+		}
+	}
+
+	const validateSession = async (jid: string, sessionScope?: 'status', checkConnection?: () => void) => {
+		assertOwnTransaction()
+		try {
+			const row = await loadRow(addressId(jid), sessionScope === 'status', checkConnection).catch(() => {
+				// a move that was stopped doesn't mean that there is no session
+				checkConnection?.()
+				return undefined
+			})
+			return checkSession(row)
+		} catch (error) {
+			checkConnection?.()
+			return { exists: false, reason: 'validation error' }
+		}
+	}
+
 	const repository: SignalRepositoryWithLIDStore = {
 		supportsStatusSessions: true,
 		async decryptGroupMessage({ group, authorJid, msg }) {
@@ -625,75 +777,9 @@ export function makeLibSignalRepository(
 			return !!key
 		},
 
-		async getSessionInfo(jid) {
-			assertOwnTransaction()
-			const addr = addressId(jid)
-			const serialized = await loadSession(addr)
-			if (!serialized) {
-				return null
-			}
+		getSessionInfo: jid => getSessionInfo(jid),
 
-			try {
-				const { currentSession } = proto.RecordStructure.decode(serialized)
-				const baseKey = currentSession?.aliceBaseKey
-				const registrationId = currentSession?.remoteRegistrationId
-				if (!baseKey?.length || typeof registrationId !== 'number') {
-					return null
-				}
-
-				return { baseKey: new Uint8Array(baseKey), registrationId }
-			} catch (error) {
-				logger.debug({ jid, err: error }, 'failed to decode session record for session info')
-				return null
-			}
-		},
-
-		injectE2ESession: ({ jid, session, onlyIfMissing }) =>
-			withSession(jid, async address => {
-				const setUp = (sessionStore: SignalStore = store) => {
-					logger.trace({ jid }, 'injecting E2EE session')
-					return processPreKeyBundle(
-						sessionStore,
-						address,
-						{
-							registrationId: session.registrationId,
-							identityKey: session.identityKey,
-							preKey: session.preKey ? { keyId: session.preKey.keyId, publicKey: session.preKey.publicKey } : undefined,
-							signedPreKey: {
-								keyId: session.signedPreKey.keyId,
-								publicKey: session.signedPreKey.publicKey,
-								signature: session.signedPreKey.signature
-							}
-						},
-						options
-					)
-				}
-
-				if (!onlyIfMissing) return setUp()
-
-				// checked under the locks the setup takes, so two answers can't both set up a session
-				const id = addressToString(address)
-				await store.transaction!(
-					[
-						{ type: 'session', id },
-						{ type: 'identity', id }
-					],
-					async () => {
-						const row = await store.loadSession(id)
-						if (hasUsableSession(row)) {
-							const identity = await store.loadIdentity(id)
-							// an answer from before an identity change can have set up a session with the old identity
-							if (!identity || sameBytes(withoutKeyType(identity), withoutKeyType(session.identityKey))) {
-								logger.debug({ jid }, 'session was set up in the meantime, keeping it')
-								return
-							}
-						}
-
-						// The key store does not cache misses. This read belongs to this setup alone, under the same locks.
-						await setUp({ ...store, loadSession: key => (key === id ? row : store.loadSession(key)) })
-					}
-				)
-			}),
+		injectE2ESession: opts => setUpSession(opts),
 
 		jidToSignalProtocolAddress(jid) {
 			return addressId(jid)
@@ -702,16 +788,7 @@ export function makeLibSignalRepository(
 		// Optimized direct access to LID mapping store
 		lidMapping,
 
-		async validateSession(jid: string, sessionScope?: 'status') {
-			assertOwnTransaction()
-			try {
-				const row = await loadRow(addressId(jid), sessionScope === 'status').catch(() => undefined)
-
-				return checkSession(row)
-			} catch (error) {
-				return { exists: false, reason: 'validation error' }
-			}
-		},
+		validateSession: (jid, sessionScope) => validateSession(jid, sessionScope),
 
 		async deleteSession(jids: string[], sessionScope?: 'default' | 'status') {
 			if (!jids.length) return
@@ -808,6 +885,13 @@ export function makeLibSignalRepository(
 			devices.add(String(pn.device ?? 0))
 			return (await moveSessions(pn.user, lid.user, devices))!
 		}
+	}
+
+	if (layout) {
+		sessionSetups.set(repository.injectE2ESession, setUpSession)
+		// in other stores a lookup moves nothing
+		checkedLookups.set(repository.getSessionInfo, getSessionInfo)
+		checkedLookups.set(repository.validateSession, (jid, check) => validateSession(jid, undefined, check))
 	}
 
 	return repository
@@ -1101,9 +1185,16 @@ function scopedSignalStore(base: SignalStore, scope: 'default' | 'status'): Sign
 }
 
 /** The stored session row for an address, looked up under its LID once one is known. */
-function sessionRowLoader({ keys }: SignalAuthState, resolve: (id: string) => Promise<string>) {
-	return async (id: string, statusSession = false): Promise<StoredSession | undefined> => {
-		const resolved = await resolve(id)
+function sessionRowLoader(
+	{ keys }: SignalAuthState,
+	resolve: (id: string, checkConnection?: () => void) => Promise<string>
+) {
+	return async (
+		id: string,
+		statusSession = false,
+		checkConnection?: () => void
+	): Promise<StoredSession | undefined> => {
+		const resolved = await resolve(id, checkConnection)
 		const wireJid = statusSession ? statusSessionId(resolved) : resolved
 		const { [wireJid]: row } = await keys.get('session', [wireJid])
 		return row
