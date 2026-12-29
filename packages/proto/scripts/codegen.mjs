@@ -16,13 +16,22 @@ const PACKED = 2
 const OPTIONAL = 4
 const ONEOF = 8
 
+// These types occur in Baileys on the wire. Generate the reader and writer only, keeping
+// the less common plain-object conversions on the shared implementation.
+const WIRE_ONLY = new Set([
+	'proto.ADVDeviceIdentity', 'proto.ADVSignedDeviceIdentity', 'proto.ADVSignedDeviceIdentityHMAC',
+	'proto.CertChain', 'proto.CertChain.NoiseCertificate', 'proto.CertChain.NoiseCertificate.Details',
+	'proto.ExternalBlobReference', 'proto.MediaRetryNotification', 'proto.Message.EventResponseMessage',
+	'proto.Message.PollVoteMessage', 'proto.MessageSecretMessage', 'proto.ServerErrorReceipt',
+	'proto.SyncdMutations', 'proto.SyncdSnapshot', 'proto.VerifiedNameCertificate',
+	'proto.VerifiedNameCertificate.Details', 'proto.SessionStructure.PendingKeyExchange'
+])
+
 // The types every sent, received and synced message goes through, the common kinds of messages and the
 // app state. They get code of their own, which the engine optimizes better than the shared loops in
 // runtime.js. A type that is missing here, or renamed by WhatsApp, only loses that speed. Each one adds
-// 1 to 35 KB to index.js and has to be compiled on its first use. That does not pay for ClientPayload,
-// which is used once per connection, or for ProtocolMessage with its many nested types.
-// For large types the set names the fields worth a `case` when decoding (a function too large is never
-// optimized); the others go through the shared code.
+// code that has to be compiled on first use. For large sparse types, only generate cases for frequent
+// fields. The others use the field tables, which a specialized codec can usually avoid building.
 export const HOT_TYPES = new Map([
 	['proto.Message', new Set([
 		'conversation', 'senderKeyDistributionMessage', 'imageMessage', 'extendedTextMessage',
@@ -82,7 +91,42 @@ export const HOT_TYPES = new Map([
 	['proto.SyncdValue', null],
 	['proto.KeyId', null],
 	['proto.SyncActionData', null],
-	['proto.PreKeySignalMessage', null]
+	['proto.SyncActionValue', new Set([
+		'timestamp', 'starAction', 'contactAction', 'muteAction', 'pinAction', 'archiveChatAction',
+		'markChatAsReadAction', 'statusPrivacy'
+	])],
+	['proto.SyncActionValue.StarAction', null],
+	['proto.SyncActionValue.ContactAction', null],
+	['proto.SyncActionValue.MuteAction', null],
+	['proto.SyncActionValue.PinAction', null],
+	['proto.SyncActionValue.ArchiveChatAction', null],
+	['proto.SyncActionValue.MarkChatAsReadAction', null],
+	['proto.SyncActionValue.StatusPrivacyAction', null],
+	['proto.SyncActionValue.StatusPrivacyAction.CustomList', null],
+	['proto.Message.GroupInviteMessage', null],
+	['proto.Message.ProtocolMessage', new Set([
+		'key', 'type', 'ephemeralExpiration', 'ephemeralSettingTimestamp', 'editedMessage', 'timestampMs'
+	])],
+	['proto.ClientPayload', null],
+	['proto.ClientPayload.UserAgent', null],
+	['proto.ClientPayload.UserAgent.AppVersion', null],
+	['proto.ClientPayload.WebInfo', null],
+	['proto.ClientPayload.DevicePairingRegistrationData', null],
+	['proto.HandshakeMessage', null],
+	['proto.HandshakeMessage.ClientHello', null],
+	['proto.HandshakeMessage.ClientFinish', null],
+	['proto.HandshakeMessage.ServerHello', null],
+	['proto.RecordStructure', null],
+	['proto.SessionStructure', null],
+	['proto.SessionStructure.Chain', null],
+	['proto.SessionStructure.Chain.ChainKey', null],
+	['proto.SessionStructure.Chain.MessageKey', null],
+	['proto.SessionStructure.PendingPreKey', null],
+	['proto.SyncdVersion', null],
+	['proto.SyncActionValue.SyncActionMessageRange', null],
+	['proto.SyncActionValue.SyncActionMessage', null],
+	['proto.PreKeySignalMessage', null],
+	...Array.from(WIRE_ONLY, path => [path, null])
 ])
 
 const str = value => JSON.stringify(value)
@@ -96,7 +140,7 @@ function valueCode(field) {
 }
 
 // What the runtime has to know about a field.
-function describe(field) {
+function describe(field, ids) {
 	// The schema is proto3. These kinds of proto2 and editions need code that the runtime does not have.
 	const unsupported = field.required ? 'required' : field.delimited ? 'group' : field.options?.default !== undefined ? 'explicit default' : ''
 	if (unsupported) throw new Error(`${field.fullName}: unsupported kind of field: ${unsupported}`)
@@ -111,7 +155,8 @@ function describe(field) {
 		extra = SCALARS.indexOf(field.keyType) | (valueCode(field) << 8)
 	} else if (code === ENUM) extra = Object.values(field.resolvedType.values)[0]
 	const wire = flags & PACKED ? 2 : WIRE_TYPES[code]
-	const ref = field.resolvedType && pathOf(field.resolvedType)
+	const ref = ids.get(field.resolvedType)
+	if (field.resolvedType && !ref) throw new Error(`${field.fullName}: missing type ${field.type}`)
 	return { id: field.id, name: field.name, code, flags, ref, extra, tag: ((field.id << 3) | wire) >>> 0 }
 }
 
@@ -123,7 +168,7 @@ function emitField({ id, name, code, flags, ref, extra }) {
 }
 
 function emitEnum(type) {
-	return `$E(${str(pathOf(type))},[${Object.entries(type.values).flatMap(([name, value]) => [str(name), value])}])`
+	return `$E([${Object.entries(type.values).flatMap(([name, value]) => [str(name), value])}])`
 }
 
 // Tagged writers of the runtime, by type code. The other types are too rare here for one.
@@ -143,7 +188,7 @@ const READERS = {
 // Conversions from and to plain objects. `v` needs none where there is no entry. The other types go
 // through _fromPlain and _toPlain.
 const FROM = { 2: 'v|0', 3: 'v>>>0', 5: '$Long.fromValue(v,false)', 6: '$Long.fromValue(v,true)', 8: 'v>>>0', 12: 'Boolean(v)', 13: 'String(v)' }
-const TO = { 2: 'v', 3: 'v', 8: 'v', 12: 'v', 13: 'v' }
+const TO = { 2: 'v', 3: 'v', 5: '_toLong(v,o,false)', 6: '_toLong(v,o,true)', 8: 'v', 12: 'v', 13: 'v', 14: '_toBytes(v,o)' }
 
 // Code for the types in HOT_TYPES. It does what the same functions of `codec` in runtime.js do.
 function emitSpecialized(type, fields, hotFields) {
@@ -154,12 +199,12 @@ function emitSpecialized(type, fields, hotFields) {
 	const classes = new Map()
 	const cls = ({ ref }) => {
 		if (!classes.has(ref)) classes.set(ref, `c${classes.size}`)
-		return `(${classes.get(ref)}||(${classes.get(ref)}=_types.get(${str(ref)})()))`
+		return `(${classes.get(ref)}||(${classes.get(ref)}=_types[${ref}]()))`
 	}
 	const read = (code, end) => (READERS[code] ?? `_rValue(${code},b,p,E)`).replace('E', end)
 
-	// `fields[i]` is what the runtime knows about a field, in schema order.
-	const known = f => `fields[${fields.indexOf(f)}]`
+	// g() lazily supplies the generic codec. Its field array is in schema order.
+	const known = f => `g().fields[${fields.indexOf(f)}]`
 	const isContainer = f => f.flags & REPEATED || f.code === MAP
 	const write = (f, v) => {
 		if (f.code === MESSAGE) return `{const lp=_open(${f.tag});${cls(f)}.enc(${v},depth+1);_close(lp);}`
@@ -177,22 +222,23 @@ function emitSpecialized(type, fields, hotFields) {
 		}
 		if (!isContainer(f)) return `m.${f.name}=${read(f.code, 'end')};p=_rPos;break;`
 		if (f.code === STRING || f.code === BYTES) return `m.${f.name}.push(${read(f.code, 'end')});p=_rPos;break;`
-		const single = f.code === MAP ? '' : `if((tag&7)!==2){m.${f.name}.push(${read(f.code, 'end')});p=_rPos;break;}`
-		return `${single}p=_decField(m,byId,tag,b,p,end,depth);break;`
+		if (f.code === MAP) return 'p=_decField(m,g().byId,tag,b,p,end,depth);break;'
+		return `if((tag&7)===2){const e=_rEnd(b,p,end);for(p=_rPos;p<e;p=_rPos)m.${f.name}.push(${read(f.code, 'e')});}else{m.${f.name}.push(${read(f.code, 'end')});p=_rPos;}break;`
 	}
 
 	// Where a message has one or two of very many fields, going by its keys (as _fieldsOf does) is cheaper
 	// than asking for every field. Keys in another order than the field numbers are left to `generic`. That
 	// has to be known before anything is written, because starting over would write nested messages twice.
-	const byKeys = ordered.length > 100
+	const byKeys = ordered.length > 70 || pathOf(type) === 'proto.Message.ProtocolMessage'
+	const checkOrder = (order, fallback) => `if(keys.length>1){const byName=g().byName;for(let i=0,last=0;i<keys.length;i++){const f=byName[keys[i]];if(f===undefined)continue;if(f.${order}<last)return ${fallback};last=f.${order};}}`
 	// Lists and maps count when they are inherited, too, and the keys do not show those.
-	const inherits = otherwise => (ordered.some(isContainer) ? `if(!codec.isPlain(m))return ${otherwise};` : '')
+	const inherits = otherwise => (ordered.some(isContainer) ? `if(!g().isPlain(m))return ${otherwise};` : '')
 	let enc
 	if (byKeys) {
 		const cases = hot.map(f => `case ${str(f.name)}:if((v=m.${f.name})!=null){${encode(f)}}break;`)
-		const sorted = 'if(keys.length>1)for(let i=0,last=0;i<keys.length;i++){const f=byName[keys[i]];if(f===undefined)continue;if(f.id<last)return generic(m,depth);last=f.id;}'
-		const cold = 'const f=byName[keys[i]];if(f!==undefined&&(v=m[f.name])!=null)_encField(f,v,depth);'
-		enc = `${inherits('generic(m,depth)')}const keys=Object.getOwnPropertyNames(m);let v;${sorted}for(let i=0;i<keys.length;i++)switch(keys[i]){${cases.join('')}default:{${cold}}}`
+		const sorted = checkOrder('id', 'g().enc(m,depth)')
+		const cold = 'const f=g().byName[keys[i]];if(f!==undefined&&(v=m[f.name])!=null)_encField(f,v,depth);'
+		enc = `${inherits('g().enc(m,depth)')}const keys=Object.getOwnPropertyNames(m);let v;${sorted}for(let i=0;i<keys.length;i++)switch(keys[i]){${cases.join('')}default:{${cold}}}`
 	} else {
 		const own = f => (f.flags & REPEATED ? '' : `&&hasOwn.call(m,${str(f.name)})`)
 		enc = `let v;${ordered.map(f => `if((v=m.${f.name})!=null${own(f)}){${encode(f)}}`).join('')}`
@@ -201,53 +247,65 @@ function emitSpecialized(type, fields, hotFields) {
 
 	const set = f => {
 		const field = known(f)
-		if (f.code === MAP) return `_fromField(m,${field},v,depth,${str(pathOf(type))});`
-		if (f.flags & REPEATED && f.code === STRING) return `if(v){if(!Array.isArray(v))throw _expected(${str(pathOf(type))},${field},"array");const l=m.${f.name}=[];for(let i=0;i<v.length;i++)l[i]=String(v[i]);}`
-		if (f.flags & REPEATED) return `if(v)m.${f.name}=_fromList(${field},v,depth,${str(pathOf(type))});`
+		if (f.code === MAP) return `_fromField(m,${field},v,depth,owner);`
+		if (f.flags & REPEATED && (FROM[f.code] || f.code === MESSAGE)) {
+			const item = f.code === MESSAGE
+				? `if(!$util.isObject(x))throw _expected(owner,${field},"object");l[i]=${cls(f)}.Message.fromObject(x,depth+1);`
+				: `l[i]=${FROM[f.code].replace(/\bv\b/g, 'x')};`
+			return `if(v){if(!Array.isArray(v))throw _expected(owner,${field},"array");const l=m.${f.name}=[];for(let i=0;i<v.length;i++){const x=v[i];${item}}}`
+		}
+		if (f.flags & REPEATED) return `if(v)m.${f.name}=_fromList(${field},v,depth,owner);`
+		if (f.code === ENUM) return `if((v=_fromEnum(_types[${f.ref}],v))!==undefined)m.${f.name}=v;`
+		if (f.code === BYTES) return `if((v=_fromBytes(v))!==undefined)m.${f.name}=v;`
 		if (FROM[f.code]) return `m.${f.name}=${FROM[f.code]};`
-		if (f.code === MESSAGE) return `if(!$util.isObject(v))throw _expected(${str(pathOf(type))},${field},"object");m.${f.name}=${cls(f)}.Message.fromObject(v,depth+1);`
-		return `if((v=_fromPlain(${field},${f.code},v,depth,${str(pathOf(type))}))!==undefined)m.${f.name}=v;`
+		if (f.code === MESSAGE) return `if(!$util.isObject(v))throw _expected(owner,${field},"object");m.${f.name}=${cls(f)}.Message.fromObject(v,depth+1);`
+		return `if((v=_fromPlain(${field},${f.code},v,depth,owner))!==undefined)m.${f.name}=v;`
 	}
 	let from
 	if (byKeys) {
 		const cases = hot.map(f => `case ${str(f.name)}:if((v=d.${f.name})!=null){${set(f)}}break;`)
-		const sorted = 'if(keys.length>1)for(let i=0,last=0;i<keys.length;i++){const f=byName[keys[i]];if(f===undefined)continue;if(f.index<last)return genericFrom(d,depth);last=f.index;}'
-		const cold = `const f=byName[keys[i]];if(f!==undefined&&(v=d[f.name])!=null)_fromField(m,f,v,depth,${str(pathOf(type))});`
-		from = `if(Object.getPrototypeOf(d)!==Object.prototype)return genericFrom(d,depth);const keys=Object.getOwnPropertyNames(d);let v;${sorted}for(let i=0;i<keys.length;i++)switch(keys[i]){${cases.join('')}default:{${cold}}}`
+		const sorted = checkOrder('index', 'g().fromObject(d,depth)')
+		const cold = `const f=g().byName[keys[i]];if(f!==undefined&&(v=d[f.name])!=null)_fromField(m,f,v,depth,owner);`
+		from = `if(Object.getPrototypeOf(d)!==Object.prototype)return g().fromObject(d,depth);const keys=Object.getOwnPropertyNames(d);let v;${sorted}for(let i=0;i<keys.length;i++)switch(keys[i]){${cases.join('')}default:{${cold}}}`
 	} else from = `let v;${fields.map(f => `if((v=d.${f.name})!=null){${set(f)}}`).join('')}`
 	const put = f => {
 		const field = known(f)
 		if (f.code === MAP) return `_toField(d,${field},v,o,depth);`
-		if (f.flags & REPEATED) return `if(v.length)d.${f.name}=_toList(${field},v,o,depth);`
-		const value = f.code === MESSAGE ? `${cls(f)}.Message.toObject(v,o,depth+1)` : (TO[f.code] ?? `_toPlain(${field},${f.code},v,o,depth)`)
-		return `d.${f.name}=${value};${f.flags & OPTIONAL ? `if(oneofs)d._${f.name}=${str(f.name)};` : ''}`
+		const value = f.code === MESSAGE ? `${cls(f)}.Message.toObject(v,o,depth+1)`
+			: f.code === ENUM ? `o.enums===String?(_types[${f.ref}][v]??v):v`
+			: (TO[f.code] ?? `_toPlain(${field},${f.code},v,o,depth)`)
+		if (f.flags & REPEATED) return `if(v.length){const l=d.${f.name}=[];for(let i=0;i<v.length;i++){const x=v[i];l[i]=${value.replace(/\bv\b/g, 'x')};}}`
+		return `d.${f.name}=${value};`
 	}
 	let to
 	if (byKeys) {
 		const cases = hot.map(f => `case ${str(f.name)}:if((v=m.${f.name})!=null){${put(f)}}break;`)
-		const sorted = 'if(keys.length>1)for(let i=0,last=0;i<keys.length;i++){const f=byName[keys[i]];if(f===undefined)continue;if(f.id<last)return genericTo(m,o,depth);last=f.id;}'
-		const cold = 'const f=byName[keys[i]];if(f!==undefined&&(v=m[f.name])!=null)_toField(d,f,v,o,depth);'
-		to = `${inherits('genericTo(m,o,depth)')}const keys=Object.getOwnPropertyNames(m);${sorted}for(let i=0;i<keys.length;i++)switch(keys[i]){${cases.join('')}default:{${cold}}}`
+		const sorted = checkOrder('id', 'g().toObject(m,o,depth)')
+		const cold = 'const f=g().byName[keys[i]];if(f!==undefined&&(v=m[f.name])!=null)_toField(d,f,v,o,depth);'
+		to = `${inherits('g().toObject(m,o,depth)')}const keys=Object.getOwnPropertyNames(m);${sorted}for(let i=0;i<keys.length;i++)switch(keys[i]){${cases.join('')}default:{${cold}}}`
 	} else to = ordered.map(f => `if((v=m.${f.name})!=null${isContainer(f) ? '' : `&&hasOwn.call(m,${str(f.name)})`}){${put(f)}}`).join('')
 	const containers = fields.filter(isContainer).map(f => `this.${f.name}=${f.code === MAP ? '{}' : '[]'};`).join('')
-	const options = ['arrays', 'objects', 'defaults', ...(fields.some(f => f.flags & ONEOF) ? ['oneofs'] : [])].map(name => `o.${name}`).join('||')
+	const options = 'o.arrays||o.objects||o.defaults||o.oneofs'
 
 	const parts = [
 		`function New(){${containers}}New.prototype=M.prototype;`,
-		`const generic=codec.enc,genericFrom=codec.fromObject,genericTo=codec.toObject;`,
-		'codec.make=()=>new New();',
+		'const codec={Message:M};',
 		`codec.enc=(m,depth)=>{if(depth>$util.recursionLimit)throw Error("max depth exceeded");${enc}};`,
-		`codec.decode=(b,p,end,depth)=>{if(depth>$Reader.recursionLimit)throw Error("maximum nesting depth exceeded");const m=new New();while(p<end){const tag=_rV32(b,p,end);p=_rPos;switch(tag>>>3){${cases}default:p=_decField(m,byId,tag,b,p,end,depth);}}return m;};`
+		`codec.decode=(b,p,end,depth)=>{if(depth>$Reader.recursionLimit)throw Error("maximum nesting depth exceeded");const m=new New();while(p<end){let tag=b[p];if(tag<128)p++;else{tag=_rV32(b,p,end);p=_rPos;}switch(tag>>>3){${cases}default:p=_decField(m,g().byId,tag,b,p,end,depth);}}return m;};`
 	]
-	parts.push(`codec.fromObject=(d,depth)=>{if(d instanceof M)return d;if(!$util.isObject(d))throw TypeError(${str(`.${pathOf(type)}: object expected`)});if(depth===undefined)depth=0;if(depth>$util.recursionLimit)throw Error("maximum nesting depth exceeded");const m=new New();${from}return m;};`)
-	parts.push(`codec.toObject=(m,o,depth)=>{if(!o)o={};if(depth===undefined)depth=0;if(${options})return genericTo(m,o,depth);if(depth>$util.recursionLimit)throw Error("max depth exceeded");const d={},oneofs=o.oneofs;let v;${to}return d;};`)
+	if (WIRE_ONLY.has(pathOf(type))) {
+		parts.push('codec.fromObject=(d,n)=>g().fromObject(d,n);codec.toObject=(m,o,q)=>g().toObject(m,o,q);')
+	} else {
+		parts.push(`codec.fromObject=(d,depth)=>{if(d instanceof M)return d;if(!$util.isObject(d))throw TypeError("."+owner+": object expected");if(depth===undefined)depth=0;if(depth>$util.recursionLimit)throw Error("maximum nesting depth exceeded");const m=new New();${from}return m;};`)
+		parts.push(`codec.toObject=(m,o,depth)=>{if(!o)o={};if(depth===undefined)depth=0;if(${options})return g().toObject(m,o,depth);if(depth>$util.recursionLimit)throw Error("max depth exceeded");const d={};let v;${to}return d;};`)
+	}
 	if (classes.size) parts.unshift(`let ${[...classes.values()]};`)
-	return `(codec,M,fields,byId,byName)=>{${parts.join('')}}`
+	return `(M,g,owner)=>{${parts.join('')}return codec;}`
 }
 
-function emitMessage(type) {
+function emitMessage(type, ids) {
 	const path = pathOf(type)
-	const fields = type.fieldsArray.map(describe)
+	const fields = type.fieldsArray.map(field => describe(field, ids))
 	const oneofs = type.oneofsArray.some(oneof => !oneof.fieldsArray.every(field => field.options?.proto3_optional))
 	const args = [
 		str(path),
@@ -259,12 +317,19 @@ function emitMessage(type) {
 	return `$M(${args.join(',')})`
 }
 
-// `proto.A=...;proto.A.B=...;`, one statement per line.
-function emitTypes(parent, path) {
-	return parent.nestedArray.flatMap(type => {
-		const name = `${path}.${type.name}`
+// Assign every declaration a slot before emitting any of them so forward and recursive
+// references work. The runtime registers one entry per $M or $E call in this same order.
+function declarations(parent) {
+	return (parent.nestedArray ?? []).flatMap(type => [type, ...declarations(type)])
+}
+
+function emitTypes(parent) {
+	const types = declarations(parent)
+	const ids = new Map(types.map((type, index) => [type, index + 1]))
+	return types.map(type => {
+		const name = pathOf(type)
 		if (type instanceof protobuf.Enum) return `${name}=${emitEnum(type)};`
-		if (type instanceof protobuf.Type) return [`${name}=${emitMessage(type)};`, ...emitTypes(type, name)]
+		if (type instanceof protobuf.Type) return `${name}=${emitMessage(type, ids)};`
 		throw new Error(`${type.fullName}: only messages and enums are supported`)
 	})
 }
@@ -281,7 +346,7 @@ export function generateIndexJs(protoPath, outputPath) {
 		readFileSync(runtime, 'utf8').trim(),
 		'',
 		'export const proto = ($root.proto = {});',
-		...emitTypes(root.nestedArray[0], 'proto'),
+		...emitTypes(root.nestedArray[0]),
 		'_optional.clear();',
 		'export { $root as default };'
 	]

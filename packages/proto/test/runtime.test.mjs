@@ -53,7 +53,7 @@ describe('types with a fast path', () => {
 				continue
 			}
 			const line = lines.find(line => line.startsWith(`${path}=$M(`))
-			assert.ok(line.includes('(codec,M,fields,byId,byName)=>'), `${path} has no fast path`)
+			assert.ok(line.includes('(M,g,owner)=>'), `${path} has no fast path`)
 			for (const name of names ?? []) if (!type.fields[name]) missing.push(`${path}.${name}`)
 		}
 		assert.ok(missing.length < HOT_TYPES.size / 2, `most of HOT_TYPES is missing: ${missing.join(', ')}`)
@@ -73,6 +73,31 @@ describe('generator', () => {
 		generateIndexJs(schema, output)
 		return (await import(pathToFileURL(output))).proto
 	}
+
+	it('resolves forward and recursive references before and after a fallback to the field tables', async () => {
+		const { MessageKey } = await generate('references', `
+			repeated Child children = 1;
+			optional Child.Kind kind = 2;
+			message Child {
+				enum Kind { FIRST = 0; SECOND = 1; }
+				optional MessageKey parent = 1;
+			}
+		`, 'MessageKey')
+		const input = { children: [{ parent: { kind: 'FIRST' } }], kind: 'SECOND' }
+		const message = MessageKey.fromObject(input)
+		const bytes = MessageKey.encode(message).finish()
+		assert.equal(hex(bytes), '0a040a0210001001')
+		assert.deepEqual(message.toJSON(), input)
+
+		const decoded = MessageKey.decode(Buffer.concat([bytes, Buffer.from([24, 1])]))
+		assert.ok(decoded.children[0] instanceof MessageKey.Child)
+		assert.ok(decoded.children[0].parent instanceof MessageKey)
+		assert.deepEqual(MessageKey.toObject(decoded, { oneofs: true }), {
+			children: [{ parent: { kind: 0, _kind: 'kind' }, _parent: 'parent' }], kind: 1, _kind: 'kind'
+		})
+		assert.deepEqual(MessageKey.encode(decoded).finish(), bytes)
+		assert.deepEqual(decoded.toJSON(), input)
+	})
 
 	it('keeps the schema order of lists and maps, which no message of the current schema mixes', async () => {
 		const { Sample } = await generate('order', 'repeated int32 a = 3; map<string, int32> b = 2; repeated string c = 1;')

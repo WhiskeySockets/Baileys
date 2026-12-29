@@ -684,9 +684,9 @@ function _setKey(map, key, value) {
 
 // decode() for everything but a plain `decode(bytes)`: with a length, from a protobufjs Reader or an array,
 // or from a Buffer of another realm, which is no `Uint8Array` here.
-function _decodeFrom(codec, r, l, e, depth) {
+function _decodeFrom(codec, r, l, e, depth, generic) {
 	if (!(r instanceof $Reader)) r = $Reader.create(r);
-	if (e !== undefined || !_isStockReader(r)) return _decodeWith(codec, r, l, e, depth);
+	if (e !== undefined || !_isStockReader(r)) return _decodeWith(generic(), r, l, e, depth);
 	const end = _limit(r.pos, l, r.len);
 	const m = codec.decode(Array.isArray(r.buf) ? Uint8Array.from(r.buf) : r.buf, r.pos, end, depth);
 	r.pos = end;
@@ -845,6 +845,29 @@ function _expected(owner, f, what) {
 	return TypeError("." + owner + "." + f.name + ": " + what + " expected");
 }
 
+function _fromBytes(v) {
+	return typeof v === "string" ? _readBase64(v) : v.length >= 0 ? v : undefined;
+}
+
+function _toBytes(v, o) {
+	return o.bytes === String ? _toBase64(v) : o.bytes === Array ? Array.prototype.slice.call(v) : v;
+}
+
+function _fromEnum(values, v, fallback) {
+	// protobufjs-cli compares with known values, which turns -0 into 0 where that is one.
+	if (typeof v === "number") return v === 0 && 1 / v < 0 && values[0] !== undefined ? 0 : v;
+	if (typeof v === "string" && hasOwn.call(values, v)) return values[v];
+	// An unknown name leaves a single field unset and takes the first value in a repeated field.
+	return fallback;
+}
+
+function _toLong(v, o, unsigned) {
+	if (o.longs === String) return longToString(v, unsigned);
+	if (o.longs === Number) return longToNumber(v, unsigned);
+	if (o.longs === BigInt) return typeof v === "number" ? BigInt(v) : _toBigInt(v, unsigned);
+	return v;
+}
+
 // Returns undefined for a value that leaves the field unset. `owner` names the message in errors.
 function _fromPlain(f, tc, v, depth, owner) {
 	switch (tc) {
@@ -855,18 +878,8 @@ function _fromPlain(f, tc, v, depth, owner) {
 		case 6: case 10: return $Long.fromValue(v, true);
 		case 12: return Boolean(v);
 		case 13: return String(v);
-		case 14: {
-			if (typeof v !== "string") return v.length >= 0 ? v : undefined;
-			return _readBase64(v);
-		}
-		case 15: {
-			const values = _enum(f);
-			// protobufjs-cli's code compares with the known values, which turns -0 into 0 where that is one.
-			if (typeof v === "number") return v === 0 && 1 / v < 0 && values[0] !== undefined ? 0 : v;
-			if (typeof v === "string" && hasOwn.call(values, v)) return values[v];
-			// protobufjs ignores an unknown name in a single field and takes the first value in a repeated one.
-			return f.flags & REPEATED ? f.first : undefined;
-		}
+		case 14: return _fromBytes(v);
+		case 15: return _fromEnum(_enum(f), v, f.flags & REPEATED ? f.first : undefined);
 		case 16:
 			if (!$util.isObject(v)) throw _expected(owner, f, "object");
 			// By way of the class, where a program may have put a function of its own.
@@ -877,14 +890,8 @@ function _fromPlain(f, tc, v, depth, owner) {
 function _toPlain(f, tc, v, o, depth) {
 	switch (tc) {
 		case 0: case 1: return o.json && !isFinite(v) ? String(v) : v;
-		case 5: case 6: case 7: case 10: case 11: {
-			const unsigned = tc === 6 || tc === 10;
-			if (o.longs === String) return longToString(v, unsigned);
-			if (o.longs === Number) return longToNumber(v, unsigned);
-			if (o.longs === BigInt) return typeof v === "number" ? BigInt(v) : _toBigInt(v, unsigned);
-			return v;
-		}
-		case 14: return o.bytes === String ? _toBase64(v) : o.bytes === Array ? Array.prototype.slice.call(v) : v;
+		case 5: case 6: case 7: case 10: case 11: return _toLong(v, o, tc === 6 || tc === 10);
+		case 14: return _toBytes(v, o);
 		case 15: return o.enums === String ? _enum(f)[v] ?? v : v;
 		case 16: return _codec(f).Message.toObject(v, o, depth + 1);
 	}
@@ -967,27 +974,27 @@ function _default({ tc, flags, first }) {
 
 // --- Building classes and enums ---
 
-function $E(fullName, pairs) {
+function $E(pairs) {
 	const byId = {}, values = Object.create(byId);
 	for (let i = 0; i < pairs.length; i += 2) {
 		values[pairs[i]] = pairs[i + 1];
 		// Of several names for one number, the first is the one the number turns into.
 		if (!hasOwn.call(byId, pairs[i + 1])) byId[pairs[i + 1]] = pairs[i];
 	}
-	_types.set(fullName, values);
+	_types.push(values);
 	return values;
 }
 
-// By full name: the enums, and for each message a function that returns its codec. Fields find the type they
+// In declaration order: enums and message codec factories. Index zero means no reference. Fields find the type they
 // refer to here and not in `protobufjs.roots`, where another copy of these bindings may have put its own.
-const _types = new Map();
+const _types = [null];
 
 function _enum(f) {
-	return f.type || (f.type = _types.get(f.ref));
+	return f.type || (f.type = _types[f.ref]);
 }
 
 function _codec(f) {
-	return f.type || (f.type = _types.get(f.ref)());
+	return f.type || (f.type = _types[f.ref]());
 }
 
 // protobufjs gives every `optional` field a oneof of its own, named after the field: reading it gives that
@@ -1011,12 +1018,12 @@ function _optionalOneof(name) {
 
 // The field list of a message as codegen.mjs writes it, in schema order: "number name code flags" for each
 // field, separated by commas. After that follow, where there are any, the map key type | value type << 8 or
-// the first value of an enum, and the full name of the type. One string takes much less memory than arrays.
+// the first value of an enum, and the index of the type. One string takes much less memory than arrays.
 function _parseFields(list) {
 	if (list === "") return [];
 	return list.split(",").map((field, index) => {
-		const [id, name, code, flags, extra = 0, ref] = field.split(" ");
-		return { id: +id, name, tc: +code, flags: +flags, first: +extra, ref, index };
+		const [id, name, code, flags, extra = 0, ref = 0] = field.split(" ");
+		return { id: +id, name, tc: +code, flags: +flags, first: +extra, ref: +ref, index };
 	});
 }
 
@@ -1024,18 +1031,24 @@ const _toJSON = function toJSON() {
 	return this.constructor.toObject(this, $util.toJSONOptions);
 };
 
+// A direct field access needs no lookup tables. Only construct them on the first fallback,
+// e.g. a field outside the switch, unusual conversion options or a caller's own Reader.
+function _lazyCodec(build, Message, generic, fullName) {
+	let codec;
+	return () => codec || (codec = build(Message, generic, fullName));
+}
+
 // Builds a message class. `oneofs` has the names and fields of its oneofs, unless all of them belong to
 // `optional` fields. `specialized` replaces parts of the codec of the most used types with generated code.
 function $M(fullName, list, oneofs, specialized) {
-	let codec = null;
-	const use = () => codec || (codec = _buildCodec(Message, fullName, _parseFields(list), oneofs, specialized));
-	_types.set(fullName, use);
+	let tables;
+	const generic = () => tables || (tables = _buildCodec(Message, fullName, _parseFields(list), oneofs));
 
 	// A computed key names the function. Redefining `name` would cost about 1 KB for each class.
 	const name = fullName.slice(fullName.lastIndexOf(".") + 1);
 	const { [name]: Message } = {
 		[name]: function (p) {
-			const containers = use().containers;
+			const containers = generic().containers;
 			for (let i = 0; i < containers.length; i++) this[containers[i].name] = containers[i].tc === 17 ? {} : [];
 			if (p) {
 				for (let keys = Object.keys(p), i = 0; i < keys.length; ++i) {
@@ -1044,6 +1057,9 @@ function $M(fullName, list, oneofs, specialized) {
 			}
 		}
 	};
+
+	const use = specialized ? _lazyCodec(specialized, Message, generic, fullName) : generic;
+	_types.push(use);
 
 	const fields = _parseFields(list), prototype = Message.prototype;
 	for (const f of fields) prototype[f.name] = _default(f);
@@ -1061,7 +1077,7 @@ function $M(fullName, list, oneofs, specialized) {
 	};
 
 	Message.encode = function encode(m, w, q) {
-		if (w && !_isStockWriter(w)) return _encodeWith(use(), m, w, q === undefined ? 0 : q);
+		if (w && !_isStockWriter(w)) return _encodeWith(generic(), m, w, q === undefined ? 0 : q);
 		const start = _ep;
 		try {
 			use().enc(m, q === undefined ? 0 : q);
@@ -1074,7 +1090,7 @@ function $M(fullName, list, oneofs, specialized) {
 
 	Message.decode = function decode(r, l, e, n) {
 		if (n === undefined) n = 0;
-		return l === undefined && r instanceof Uint8Array ? use().decode(r, 0, r.length, n) : _decodeFrom(use(), r, l, e, n);
+		return l === undefined && r instanceof Uint8Array ? use().decode(r, 0, r.length, n) : _decodeFrom(use(), r, l, e, n, generic);
 	};
 
 	// Without fields, protobufjs takes anything here.
@@ -1098,7 +1114,7 @@ function $M(fullName, list, oneofs, specialized) {
 }
 
 // How this module encodes, decodes and converts messages of one class, nested ones included.
-function _buildCodec(Message, fullName, parsed, oneofs, specialized) {
+function _buildCodec(Message, fullName, parsed, oneofs) {
 	const byName = Object.create(null), byId = Object.create(null);
 	const fields = parsed.map(({ id, name, tc, flags, first, ref, index }) => {
 		const tag = ((id << 3) | (flags & PACKED ? 2 : _WIRE[tc])) >>> 0;
@@ -1128,7 +1144,7 @@ function _buildCodec(Message, fullName, parsed, oneofs, specialized) {
 		ordered,
 		byId,
 		byName,
-		make: () => new Message(),
+		fields,
 		// Writes the fields of `m` into the scratch buffer.
 		enc(m, depth) {
 			if (depth > $util.recursionLimit) throw Error("max depth exceeded");
@@ -1181,7 +1197,7 @@ function _buildCodec(Message, fullName, parsed, oneofs, specialized) {
 		if (!$util.isObject(d)) throw TypeError("." + fullName + ": object expected");
 		if (n === undefined) n = 0;
 		if (n > $util.recursionLimit) throw Error("maximum nesting depth exceeded");
-		const m = codec.make();
+		const m = new Message();
 		codec.from(m, d, n);
 		return m;
 	}
@@ -1203,6 +1219,5 @@ function _buildCodec(Message, fullName, parsed, oneofs, specialized) {
 		return d;
 	}
 
-	if (specialized) specialized(codec, Message, fields, byId, byName);
 	return codec;
 }
