@@ -75,6 +75,7 @@ import {
 	missingAfterSnapshot
 } from '../Utils/chat-assignment'
 import { startFirstSync } from '../Utils/first-sync-settings'
+import { flushEvents } from '../Utils/flush-events'
 import { decodeSyncActionData, encodeSyncActionData } from '../Utils/group-history-toggle'
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
 import { claimInboundMessage } from '../Utils/message-claim'
@@ -1509,7 +1510,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				// an unfinished sync runs again on the next connection
 				if (complete && !authState.creds.accountSyncCounter) {
 					// deliver what was synced before the counter says there is nothing left to sync
-					ev.flush()
+					flushEvents(ev, logger)
 					ev.emit('creds.update', { accountSyncCounter: 1 })
 				}
 			})
@@ -2311,7 +2312,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			} else {
 				syncState = SyncState.Online
 				logger.info('History sync skipped, transitioning to Online state and flushing buffer')
-				ev.flush()
+				flushEvents(ev, logger)
 				if (!authState.creds.accountSyncCounter) {
 					syncAppStateInBackground()
 				}
@@ -2330,7 +2331,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				// Sync is complete, go online and flush everything
 				syncState = SyncState.Online
 				logger.info('App state sync complete, transitioning to Online state and flushing buffer')
-				ev.flush()
+				flushEvents(ev, logger)
 
 				const accountSyncCounter = (authState.creds.accountSyncCounter || 0) + 1
 				ev.emit('creds.update', { accountSyncCounter })
@@ -2472,7 +2473,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		if (authState.creds.accountSyncCounter > 0) {
 			logger.info('Reconnection with existing sync data, skipping history sync wait. Transitioning to Online.')
 			syncState = SyncState.Online
-			setTimeout(() => ev.flush(), 0)
+			setTimeout(() => flushEvents(ev, logger), 0)
 			return
 		}
 
@@ -2485,7 +2486,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		if (!willSyncHistory) {
 			logger.info('History sync is disabled by config, not waiting for notification. Transitioning to Online.')
 			syncState = SyncState.Online
-			setTimeout(() => ev.flush(), 0)
+			setTimeout(() => flushEvents(ev, logger), 0)
 			syncAppStateInBackground()
 			return
 		}
@@ -2500,7 +2501,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			if (syncState === SyncState.AwaitingInitialSync) {
 				logger.warn('Timeout in AwaitingInitialSync, forcing state to Online and flushing buffer')
 				syncState = SyncState.Online
-				ev.flush()
+				flushEvents(ev, logger)
 
 				// Once complete, it raises accountSyncCounter so subsequent reconnections skip the 20s wait.
 				// Late-arriving history is still processed via processMessage
