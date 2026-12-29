@@ -211,6 +211,40 @@ describe('w:gp2 notification push name', () => {
 			announce: true
 		})
 	})
+	it('keeps the known subject owner when a new subject comes without one', async () => {
+		const stored = {
+			subjectOwner: ADMIN_LID,
+			subjectOwnerPn: '15550000003@s.whatsapp.net',
+			subjectOwnerUsername: 'admin',
+			subjectTime: 1
+		}
+		await client.receive(
+			groupNotification(
+				{ participant: REQUESTER_LID },
+				{ tag: 'subject', attrs: { subject: 'Without owner', s_t: '2' } }
+			)
+		)
+		expect(Object.assign({}, stored, ...client.groupUpdates)).toMatchObject({
+			...stored,
+			subject: 'Without owner',
+			subjectTime: 2
+		})
+
+		await client.receive(
+			groupNotification(
+				{ id: 'gp2-2', participant: REQUESTER_LID },
+				{ tag: 'subject', attrs: { subject: 'With owner', s_o: REQUESTER_LID } }
+			)
+		)
+		expect(Object.assign({}, stored, ...client.groupUpdates)).toMatchObject({
+			subject: 'With owner',
+			subjectOwner: REQUESTER_LID,
+			subjectOwnerPn: undefined,
+			subjectOwnerUsername: undefined,
+			subjectTime: 2
+		})
+	})
+
 	it('only falls back to the actor for a childless creation', async () => {
 		const node = groupNotification(
 			{ participant: REQUESTER_LID, participant_pn: REQUESTER_PN },
