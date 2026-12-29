@@ -56,6 +56,7 @@ import {
 	unixTimestampSeconds,
 	xmppSignedPreKey
 } from '../Utils'
+import { captureContext } from '../Utils/async-context'
 import { flushEvents } from '../Utils/flush-events'
 import { LiveMap } from '../Utils/live-map'
 import { parseLoginFailure } from '../Utils/login-failure'
@@ -1044,6 +1045,8 @@ export const makeSocket = (config: SocketConfig) => {
 			}
 		}
 
+		const runOutside = captureContext()
+		const reportCreds = (update: Partial<AuthenticationCreds>) => runOutside(() => ev.emit('creds.update', update))
 		const makeNode = () =>
 			keys.transaction(async () => {
 				logger.debug({ requestedCount: count }, 'generating pre-keys with requested count')
@@ -1056,13 +1059,13 @@ export const makeSocket = (config: SocketConfig) => {
 					assertCurrent()
 					// a batch with a missing key can't be sent again, so the repair starts at a random ID like the others
 					const firstUnuploadedPreKeyId = Object.keys(waiting).length === count ? first : nextPreKeyId
-					ev.emit('creds.update', reserveRepairPreKeyIds({ ...creds, firstUnuploadedPreKeyId }, count))
+					reportCreds(reserveRepairPreKeyIds({ ...creds, firstUnuploadedPreKeyId }, count))
 				}
 
 				const generated = await getNextPreKeysNode({ creds, keys }, count)
 				assertCurrent()
 				// right away, so another allocation never gets the same IDs
-				ev.emit('creds.update', generated.allocUpdate)
+				reportCreds(generated.allocUpdate)
 				return generated
 			}, creds?.me?.id || 'upload-pre-keys')
 
