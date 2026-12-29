@@ -1905,7 +1905,7 @@ export const makeMessagesSocket = (
 					}
 
 					const groupDevices = await lookUpDevices(
-						[...recipients, meForGroup],
+						[...new Set([...recipients, meForGroup])],
 						!!useUserDevicesCache,
 						false,
 						joinedLids
@@ -2270,8 +2270,11 @@ export const makeMessagesSocket = (
 							? jidEncode(jidDecode(meLid)?.user!, 'lid', undefined)
 							: jidEncode(jidDecode(meId)?.user!, 's.whatsapp.net', undefined)
 
-						// Enumerate devices for sender and target with consistent addressing
-						const sessionDevices = await lookUpDevices([senderIdentity, jid], true, false, joinedLids)
+						// Enumerate devices for sender and target with consistent addressing.
+						// In the chat with ourselves they are the same user, and each device gets one copy
+						// (WAWebDBDeviceListFanout).
+						const users = user === ownUser ? [senderIdentity] : [senderIdentity, jid]
+						const sessionDevices = await lookUpDevices(users, true, false, joinedLids)
 						devices.push(...sessionDevices)
 
 						logger.debug(
