@@ -639,6 +639,19 @@ describe('a group message with one part that opens and others that fail', () => 
 		expect(rest).not.toHaveProperty('messageStubParameters')
 	})
 
+	it.each([
+		'senderKeyDistributionMessage',
+		'fastRatchetKeySenderKeyDistributionMessage',
+		'groupRootKeyShare',
+		'rootSecretDistributeMessage',
+		'messageContextInfo',
+		'statusLinkPreviewMetadata'
+	])('still counts as failed when the group part holds only a %s', async field => {
+		const message = await read(['msg', MISSING_KEYS_ERROR_TEXT], ['skmsg', { [field]: {} }])
+		expect(message.message).toHaveProperty(field)
+		expect(message.messageStubParameters).toEqual([MISSING_KEYS_ERROR_TEXT])
+	})
+
 	it('is read when the group part holds a history notice', async () => {
 		const message = await read(['msg', MISSING_KEYS_ERROR_TEXT], ['skmsg', { messageHistoryNotice: {} }])
 		expect(message.message?.messageHistoryNotice).toBeDefined()
