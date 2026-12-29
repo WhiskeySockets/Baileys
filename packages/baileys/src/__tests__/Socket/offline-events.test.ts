@@ -390,14 +390,14 @@ describe('messages that waited for a reconnect', () => {
 			sock.ev.on('messages.upsert', ({ messages }) => seen.push(...messages.map(({ key }) => key.id!)))
 			sock.ev.on('connection.update', ({ connection }) => connection === 'close' && seen.push('close'))
 			try {
-				receive(450)
+				receive(700)
 				for (let i = 0; i < turns; i++) await new Promise(resolve => setImmediate(resolve))
 				ws.drop()
 				await until(() => seen.includes('close'))
 				await new Promise(resolve => setTimeout(resolve, 20))
 				// what was decrypted can't come again; the rest was not answered, so the server still has it
 				expect(decrypted.length).toBeGreaterThan(0)
-				expect(decrypted.length).toBeLessThan(450)
+				expect(decrypted.length).toBeLessThan(700)
 				expect(seen).toEqual([...decrypted, 'close'])
 			} finally {
 				await teardown()
@@ -522,6 +522,32 @@ describe('messages that waited for a reconnect', () => {
 			expect(decrypted).toEqual(all)
 			expect(seen).toEqual(all)
 		} finally {
+			await teardown()
+		}
+	})
+
+	it('use one setImmediate per pause after the first one', async () => {
+		const { decrypted, receive, teardown } = await setup(1)
+		// a batch that takes 10 ms ends early, which would add pauses on a slow machine
+		const clock = jest.spyOn(performance, 'now').mockReturnValue(performance.now())
+		let immediates = 0
+		const realSetImmediate = globalThis.setImmediate
+		const spy = jest.spyOn(globalThis, 'setImmediate').mockImplementation(((
+			fn: (...args: unknown[]) => void,
+			...args: unknown[]
+		) => {
+			immediates++
+			return realSetImmediate(fn, ...args)
+		}) as typeof setImmediate)
+		try {
+			receive(60)
+			await until(() => decrypted.length === 60)
+			// 60 messages / batchSize 10 = 6 yields: 1 full nextTurn (2 immediates) + 5 single immediates = 7.
+			expect(immediates).toBeGreaterThanOrEqual(6)
+			expect(immediates).toBeLessThanOrEqual(9)
+		} finally {
+			spy.mockRestore()
+			clock.mockRestore()
 			await teardown()
 		}
 	})
