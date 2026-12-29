@@ -136,7 +136,15 @@ const hold = async (
 		auth: { creds, keys },
 		logger: silent,
 		markOnlineOnConnect: false,
-		getMessage: async () => ({ conversation: 'hello' })
+		getMessage: async () => ({ conversation: 'hello' }),
+		userDevicesCache: {
+			// a message goes to one device
+			get: <T>(key: string) =>
+				(key.startsWith('222') ? [{ user: '222', device: 0, server: 's.whatsapp.net' }] : []) as T,
+			set: async () => {},
+			del: async () => {},
+			flushAll: async () => {}
+		}
 	})
 	await new Promise(resolve => setTimeout(resolve, 5))
 	isStarted = true
@@ -159,12 +167,19 @@ const checkTwo = (sock: ReturnType<typeof makeWASocket>) =>
 		(error: Error) => error.message
 	)
 
+const relay = (sock: ReturnType<typeof makeWASocket>) =>
+	sock.relayMessage(PN, { conversation: 'x' }, { messageId: 'S1' }).then(
+		() => 'done',
+		(error: Error) => error.message
+	)
+
 describe('a lookup that waits for the store until the socket has ended', () => {
 	it.each<[string, (sock: ReturnType<typeof makeWASocket>) => unknown, number, boolean?]>([
 		['of a changed identity', receive(identityChange), 1],
 		['of a request to send a message again', receive(retryRequest), 1],
 		['before a send', checkTwo, 2],
-		['before a send, one by one', checkTwo, 2, false]
+		['before a send, one by one', checkTwo, 2, false],
+		['of a message to send', relay, 1]
 	])('moves no session (%s)', async (_, work, moves, readsLidsTogether = true) => {
 		const { usedBefore, rowsBefore } = await hold(work, undefined, readsLidsTogether)
 		expect(rowsBefore).toContain('9222_1.0')
@@ -176,7 +191,7 @@ describe('a lookup that waits for the store until the socket has ended', () => {
 			const held = await hold(work, i, readsLidsTogether)
 			expect([i, held.usedAfter.filter(use => use.startsWith('save'))]).toEqual([i, []])
 			expect([i, held.rowsAfter]).toEqual([i, held.rowsBefore])
-			if (moves === 2) expect(await held.result).toBe('Connection Closed')
+			if (held.result) expect(await held.result).toBe('Connection Closed')
 		}
 	})
 })
