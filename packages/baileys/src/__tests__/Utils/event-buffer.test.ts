@@ -801,6 +801,10 @@ describe('event-buffer', () => {
 		it.each<[string, WAMessage]>([
 			['without content', failed],
 			['with only a sender key', { ...failed, message: { senderKeyDistributionMessage: { groupId: GROUP_ID } } }],
+			[
+				'with only a fast ratchet key',
+				{ ...failed, message: { fastRatchetKeySenderKeyDistributionMessage: { groupId: GROUP_ID } } }
+			],
 			['with an alternate address', { ...failed, key: { ...key, participantAlt: '15550000001@s.whatsapp.net' } }]
 		])('keeps the readable one from a copy %s', (_, copy) => {
 			const { give, finish } = start()
@@ -845,7 +849,7 @@ describe('event-buffer', () => {
 			expect(finish().message).toEqual({ conversation: 'second' })
 		})
 
-		it('lowers the unread count once', () => {
+		it('lowers the unread count once when it is read again after the failed copy', () => {
 			const { ev, give, chats, finish } = start()
 			ev.emit('chats.update', [{ id: GROUP_ID, unreadCount: 1 }])
 			ev.emit('messages.update', read)
@@ -857,10 +861,21 @@ describe('event-buffer', () => {
 			expect(chats).toEqual([expect.objectContaining({ id: GROUP_ID, unreadCount: 1 })])
 		})
 
-		it('lowers the unread count for a read that comes after the failed copy', () => {
+		it('leaves the unread count of a newer message when it had been read before', () => {
+			const { ev, give, chats, finish } = start({ status: WAMessageStatus.READ })
+			give({ key: { ...key, id: 'TWO' }, message: { conversation: 'second' } })
+			ev.emit('chats.update', [{ id: GROUP_ID, unreadCount: 1 }])
+			give(failed)
+			ev.emit('messages.update', read)
+			finish()
+			expect(chats[0]!.unreadCount).toBe(1)
+		})
+
+		it('lowers the unread count again for a readable copy', () => {
 			const { ev, give, chats, finish } = start()
 			ev.emit('chats.update', [{ id: GROUP_ID, unreadCount: 2 }])
 			give(failed)
+			give({ key, message: { conversation: 'second' } })
 			ev.emit('messages.update', read)
 			finish()
 			expect(chats[0]!.unreadCount).toBe(1)
@@ -896,6 +911,34 @@ describe('event-buffer', () => {
 			give({ ...failed, messageTimestamp: 200 })
 			expect(finish()).toMatchObject({ messageStubType: CIPHERTEXT, messageTimestamp: 200 })
 		})
+	})
+
+	it.each(['buffer', 'socket'])('counts a read of the same message object again in the next %s', next => {
+		const key = { id: 'ONE', remoteJid: '12345@lid', fromMe: false }
+		const message = { key, message: { conversation: 'one' } }
+		const counts: (number | null | undefined)[] = []
+		const open = () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			ev.on('chats.update', ([chat]) => counts.push(chat!.unreadCount))
+			return ev
+		}
+
+		let ev = open()
+		for (const isSecond of [false, true]) {
+			if (isSecond && next === 'socket') {
+				ev.destroy()
+				ev = open()
+			}
+
+			ev.buffer()
+			ev.emit('messages.upsert', { messages: [message], type: 'append' })
+			ev.emit('chats.update', [{ id: key.remoteJid, unreadCount: 2 }])
+			ev.emit('messages.update', [{ key, update: { status: WAMessageStatus.READ } }])
+			ev.flush()
+		}
+
+		ev.destroy()
+		expect(counts).toEqual([1, 1])
 	})
 
 	describe('buffered contact updates', () => {

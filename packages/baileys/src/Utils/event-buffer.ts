@@ -19,6 +19,7 @@ import { NO_MESSAGE_FOUND_ERROR_TEXT } from './decode-wa-message'
 import { getKeyAuthor, toNumber, trimUndefined, unixTimestampSeconds } from './generics'
 import type { ILogger } from './logger'
 import {
+	getContentType,
 	updateMessageWithEventResponse,
 	updateMessageWithPollUpdate,
 	updateMessageWithReaction,
@@ -76,10 +77,7 @@ const mergePendingMessageUpdate = (target: Partial<WAMessage>, update: Partial<W
 	}
 }
 
-const FIELDS_WITHOUT_CONTENT = new Set(['senderKeyDistributionMessage', 'messageContextInfo'])
-
-const hasContent = ({ message }: WAMessage) =>
-	Object.entries(message || {}).some(([field, value]) => !!value && !FIELDS_WITHOUT_CONTENT.has(field))
+const hasContent = ({ message }: WAMessage) => !!getContentType(message || undefined)
 
 /** Whether `copy` only says that a message could not be decrypted, while the held one was read or revoked. */
 const isFailedCopyOf = (held: WAMessage, copy: WAMessage) => {
@@ -96,9 +94,6 @@ const isFailedCopyOf = (held: WAMessage, copy: WAMessage) => {
 		(!hasSenders || held.key.participant === participant)
 	)
 }
-
-/** buffered messages that already lowered the unread count of their chat */
-const countedAsRead = new WeakSet<WAMessage>()
 
 type BufferableEvent = (typeof BUFFERABLE_EVENT)[number]
 
@@ -117,7 +112,13 @@ type PendingChatUpdates = Map<string, ChatUpdate[]>
 /** updates, reactions and receipts merged into a buffered message, so a recovered copy of it can keep them */
 type AbsorbedMessageChanges = Map<
 	string,
-	{ update: Partial<WAMessage>; reactions: proto.IReaction[]; receipts: proto.IUserReceipt[] }
+	{
+		update: Partial<WAMessage>
+		reactions: proto.IReaction[]
+		receipts: proto.IUserReceipt[]
+		/** the held message, if it was kept from a copy that failed to decrypt */
+		keptMessage?: WAMessage
+	}
 >
 
 /** past participants held for one group, and the keys of those people once the group came a second time */
@@ -819,6 +820,7 @@ function append<E extends BufferableEvent>(
 					!!existing?.message?.conditionalRevealMessage && !message.message?.conditionalRevealMessage
 				if (existing && !isScheduledReveal && isFailedCopyOf(existing, message)) {
 					message = existing
+					absorbedChanges(key).keptMessage = existing
 				}
 
 				if (existing && !isScheduledReveal) {
@@ -863,7 +865,9 @@ function append<E extends BufferableEvent>(
 					// if the message was received & read by us
 					// the chat counter must have been incremented
 					// so we need to decrement it
-					if (update.status === WAMessageStatus.READ && !key.fromMe) {
+					// unless a failed copy came: whether the message was counted, or read before, is not known then
+					const isKept = absorbedChanges(keyStr).keptMessage === existing
+					if (update.status === WAMessageStatus.READ && !key.fromMe && !isKept) {
 						decrementChatReadCounterIfMsgDidUnread(existing)
 					}
 				} else {
@@ -1042,14 +1046,12 @@ function append<E extends BufferableEvent>(
 		const chatId = message.key.remoteJid!
 		const chat = data.chatUpdates[chatId] || data.chatUpserts[chatId]
 		if (
-			!countedAsRead.has(message) &&
 			isRealMessage(message) &&
 			shouldIncrementChatUnread(message) &&
 			typeof chat?.unreadCount === 'number' &&
 			chat.unreadCount > 0
 		) {
 			logger.debug({ chatId: chat.id }, 'decrementing chat counter')
-			countedAsRead.add(message)
 			chat.unreadCount -= 1
 			if (chat.unreadCount === 0) {
 				delete chat.unreadCount
