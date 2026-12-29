@@ -70,6 +70,37 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 		return account
 	}
 
+	it('replace a damaged group key, and count nobody as having the new one', async () => {
+		const store = await open()
+		const group = '120363000000000001@g.us'
+		const [me, member] = await Promise.all([
+			openPaired(store),
+			openPaired(store, 'bob', '555:5@s.whatsapp.net', '9555:5@lid')
+		])
+		const mine = baileysSide(me.state.creds, me.state.keys)
+		const theirs = baileysSide(member.state.creds, member.state.keys)
+		const damage = async (sender: string) =>
+			current.database.query(
+				`UPDATE whatsmeow_sender_keys SET sender_key = '${JSON.stringify({ SenderKeyStates: [{ KeyID: 1 }] })}' WHERE our_jid = '${sender}'`
+			)
+		expect(await theirs.decryptGroup(group, LID, await mine.encryptGroup(group, 'one'))).toBe('one')
+		await me.state.keys.set({ 'sender-key-memory': { [group]: { '9555:5@lid': true } } })
+
+		// the copy of a member
+		await damage('555:5@s.whatsapp.net')
+		const second = await mine.encryptGroup(group, 'two')
+		await expect(theirs.decryptGroup(group, LID, { data: second.data })).rejects.toThrow()
+		expect(await theirs.decryptGroup(group, LID, second)).toBe('two')
+
+		await damage(JID)
+		const request = { group, meId: LID, data: Buffer.from('three\x01') }
+		await expect(mine.repository.getSenderKeyDistributionMessage(request)).rejects.toThrow('damaged')
+		const { senderKeyReplaced } = await mine.repository.encryptGroupMessage(request)
+		expect(senderKeyReplaced).toBe(true)
+		expect(await me.state.keys.get('sender-key-memory', [group])).toEqual({})
+		expect(await theirs.decryptGroup(group, LID, await mine.encryptGroup(group, 'four'))).toBe('four')
+	})
+
 	describe('that whatsmeow made', () => {
 		beforeEach(() => insertFixture(current.database))
 

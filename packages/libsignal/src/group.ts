@@ -45,7 +45,32 @@ export const senderKeyId = (groupId: string, sender: SignalAddress): string => {
 	}
 }
 
-type Context = { storage: CoreStorage; handle: ProtocolAddress; name: () => SenderKeyName }
+type Context = {
+	storage: CoreStorage
+	handle: ProtocolAddress
+	name: () => SenderKeyName
+	build: <R>(own: boolean, work: () => Promise<R>) => Promise<R>
+}
+
+// Only these failures identify the stored record. A failure to encrypt or to process a message
+// says nothing about whether the key can still open other messages.
+const unreadable = (error: unknown, row: Uint8Array) => {
+	const message = error instanceof Error ? error.message : String(error)
+	if (message === 'invalid state in load_sender_key' || message === 'invalid state in migrate_sender_key') return true
+	// Core 0.6.1 forwards the JSON parser's error for a truncated legacy array.
+	if (message.startsWith('JsValue(SyntaxError:') && row instanceof Uint8Array) {
+		const json = Buffer.from(row).toString().trimStart()
+		if (json.startsWith('[')) {
+			try {
+				JSON.parse(json)
+			} catch {
+				return true
+			}
+		}
+	}
+
+	return false
+}
 
 /**
  * Locks the sender's record, lets the core read it through an in-memory
@@ -62,29 +87,59 @@ const runGroup = <T>(
 		const id = nameOf(groupId, handle)
 		return withLock(store, [{ type: 'sender-key', id }], async () => {
 			const pending = new Map<string, Uint8Array>()
+			let stored: Uint8Array | null | undefined
+			let ignoreStored = false
+			let replaced = false
 			const storage: CoreStorage = {
 				legacySenderKeyWrites: (options.senderKeyFormat ?? 'legacy') === 'legacy',
-				loadSenderKey: async key => pending.get(key) ?? (await store.loadSenderKey(key)),
+				loadSenderKey: async key => {
+					if (pending.has(key) || ignoreStored) return pending.get(key)
+					stored = await store.loadSenderKey(key)
+					return stored
+				},
 				storeSenderKey: (key, record) => {
 					pending.set(key, new Uint8Array(record))
 				}
 			}
 
+			const build: Context['build'] = async (own, work) => {
+				let result
+				try {
+					result = await work()
+				} catch (error) {
+					if (!stored || pending.size || !unreadable(error, stored)) throw error
+					ignoreStored = true
+					result = await work()
+				}
+
+				// create() only writes when it made a key. This also covers rows the core treats as missing.
+				if (own && stored !== undefined && stored !== null && pending.has(id)) replaced = true
+				return result
+			}
+
 			let result: T
 			try {
-				result = await work({ storage, handle, name: () => new SenderKeyName(groupId, handle) })
+				result = await work({
+					storage,
+					handle,
+					build,
+					name: () => new SenderKeyName(groupId, handle)
+				})
 			} catch (error) {
 				throw fromCoreError(error, 'SENDER_KEY_ERROR')
 			}
 
+			if (replaced) await options.onSenderKeyReplaced?.()
 			if (pending.size) await store.commit({ senderKeys: Object.fromEntries(pending) })
 			return result
 		})
 	})
 
-const distribute = ({ storage, name }: Context) =>
+const distribute = ({ storage, name, build }: Context) =>
 	using(new GroupSessionBuilder(storage), builder =>
-		using(name(), async senderKeyName => using(await builder.create(senderKeyName), message => view(message.serialize())))
+		using(name(), async senderKeyName =>
+			using(await build(true, () => builder.create(senderKeyName)), message => view(message.serialize()))
+		)
 	)
 
 /**
@@ -106,10 +161,10 @@ export const processSenderKeyDistribution = (
 	distribution: Uint8Array,
 	options: SignalOptions = {}
 ): Promise<void> =>
-	runGroup(store, groupId, sender, options, ({ storage, name }) =>
+	runGroup(store, groupId, sender, options, ({ storage, name, build }) =>
 		using(SenderKeyDistributionMessage.deserialize(distribution), message =>
 			using(new GroupSessionBuilder(storage), builder =>
-				using(name(), senderKeyName => builder.process(senderKeyName, message))
+				using(name(), senderKeyName => build(false, () => builder.process(senderKeyName, message)))
 			)
 		)
 	)

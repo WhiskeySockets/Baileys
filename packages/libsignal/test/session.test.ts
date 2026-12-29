@@ -80,6 +80,25 @@ describe('sessions', () => {
 		expect(isLegacySessionRecord(alice.sessions.get('bob.2'))).toBe(true)
 	})
 
+	it('recovers unreadable native sessions from a bundle and its prekey message', async () => {
+		const { alice, bob } = await pair()
+		const native = { sessionFormat: 'native' } as const
+		const damaged = new Uint8Array([255, 255, 255])
+		alice.sessions.set('bob.2', damaged)
+		bob.sessions.set('alice.1', damaged)
+		const bad = bob.bundle(2)
+		bad.signedPreKey.signature = new Uint8Array(64)
+		await expect(processPreKeyBundle(alice.store(), bobAddress, bad, native)).rejects.toThrow()
+		expect(alice.sessions.get('bob.2')).toBe(damaged)
+
+		await processPreKeyBundle(alice.store(), bobAddress, bob.bundle(2), native)
+		const sent = await encrypt(alice.store(), bobAddress, text('again'), native)
+		expect(read(await decrypt(bob.store(), aliceAddress, sent, native))).toBe('again')
+		expect(bob.preKeys.has(2)).toBe(false)
+		const reply = await encrypt(bob.store(), aliceAddress, text('reply'), native)
+		expect(read(await decrypt(alice.store(), bobAddress, reply, native))).toBe('reply')
+	})
+
 	it('reports, deletes and re-creates sessions', async () => {
 		const { alice } = await pair()
 		expect(await hasSession(alice.store(), bobAddress)).toBe(true)

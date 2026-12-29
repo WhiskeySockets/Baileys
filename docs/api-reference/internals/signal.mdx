@@ -789,12 +789,16 @@ Encrypts and decrypts messages with the Signal protocol.
   ```ts
   (
     opts: EncryptGroupMessageOpts
-  ) => Promise<{ ciphertext: Uint8Array; senderKeyDistributionMessage: Uint8Array }>
+  ) => Promise<{
+    ciphertext: Uint8Array
+    senderKeyDistributionMessage: Uint8Array
+    senderKeyReplaced?: boolean
+  }>
   ```
 </ResponseField>
 
 <ResponseField name="getSenderKeyDistributionMessage" type="(opts: GetSenderKeyDistributionMessageOpts) => Promise<Uint8Array>" required>
-  Makes the message that carries this device's key for a group.
+  Makes the message that carries this device's key for a group. Rejects if the stored key is damaged.
 </ResponseField>
 
 <ResponseField name="hasSenderKey" type="(opts: GetSenderKeyDistributionMessageOpts) => Promise<boolean>" required>
@@ -870,7 +874,7 @@ Has everything in [`SignalRepository`](/api-reference/internals/signal#signalrep
   Stops the caches it uses.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L108)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L113)</div>
 
 ### LidLayout
 

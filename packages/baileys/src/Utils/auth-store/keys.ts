@@ -209,6 +209,9 @@ const sharedTable = <T extends KeyType>(type: T, layout: Layout<T>): KeyTable<T>
 					// As if it did not exist, so that the contact is asked for a new session or key. The messages of these
 					// errors have nothing of the record in them.
 					owner.logger.warn({ type, reason: (error as Error).message }, 'ignoring a stored key that cannot be used')
+					// An empty record opens nothing either, but tells that there was a key. If it was our own, all members of the
+					// group need the new one.
+					if (type === 'sender-key') found.set(id, new Uint8Array() as SignalDataTypeMap[T])
 				}
 			}
 

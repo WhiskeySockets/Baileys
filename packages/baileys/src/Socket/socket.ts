@@ -73,6 +73,7 @@ import {
 	reserveRepairPreKeyIds
 } from '../Utils/prekey-digest'
 import {
+	areJidsSameUser,
 	assertNodeErrorFree,
 	type BinaryNode,
 	binaryNodeToString,
@@ -598,7 +599,11 @@ export const makeSocket = (config: SocketConfig) => {
 
 	const saveAndMove = async (pairs: LIDMapping[]) => {
 		const { lidMapping } = signalRepository
-		if (pairs.length > 2 && storesMemberPairs(lidMapping)) {
+		// A two-entry reply can also displace a pair. Resolve it before moving either session.
+		const [first, second] = pairs
+		const overlapping =
+			first && second && areJidsSameUser(first.pn, second.pn) !== areJidsSameUser(first.lid, second.lid)
+		if ((pairs.length > 2 || overlapping) && storesMemberPairs(lidMapping)) {
 			const fresh =
 				makeSignalRepository === makeLibSignalRepository &&
 				signalRepository.pnsWithSession === preflight &&
