@@ -877,7 +877,9 @@ describe.each(DATABASES)('one %s database in both libraries', (_, makeDatabase) 
 				const message = await bob.encrypt(ALICE_LID, 'hello', bundle)
 				const last = await runReceiver(database, 'alice', contact, message, statements)
 				const reading = (await openWhatsmeow()).decrypt(contact, message)
-				if (last === undefined || last === 'COMMIT') await expect(reading).rejects.toThrow()
+				// the second one saves everything at once
+				const isSaved = last === undefined || last === 'COMMIT' || last.startsWith('WITH account')
+				if (isSaved) await expect(reading).rejects.toThrow()
 				else expect([last, await reading]).toEqual([last, 'hello'])
 				await whatsmeow.call('close')
 				if (last === undefined) break

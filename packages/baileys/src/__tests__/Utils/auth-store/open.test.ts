@@ -197,8 +197,10 @@ describe.each(DRIVERS)('the file of a store (%s)', driver => {
 		await saveCreds()
 		expect(watched.commits.at(-1)).toEqual(FULL)
 		expect(watched.now()).toEqual(expected)
-		await state.keys.set({ 'device-list': { '222': ['0'] } })
-		expect(watched.commits.at(-1)).toEqual(expected)
+		watched.commits = []
+		// a single key would be saved without a transaction
+		await state.keys.set({ 'device-list': { '222': ['0'] }, 'lid-mapping': { '222': '9222', '9222_reverse': '222' } })
+		expect(watched.commits).toEqual([expected])
 	})
 
 	it.each([undefined, 'normal', 'full'] as const)(
