@@ -296,7 +296,6 @@ describe('makeOfflineNodeProcessor', () => {
 		})
 
 		it('waits a full turn again when a later batch resumes from a store read', async () => {
-			jest.restoreAllMocks()
 			let handled = 0
 			const turns: string[] = []
 			const handler = async () => {
@@ -331,7 +330,12 @@ describe('makeOfflineNodeProcessor', () => {
 		})
 
 		it('uses yieldAgain after the first yield and still lets due timers run after a poll callback', async () => {
-			jest.restoreAllMocks()
+			// performance.now() stands still in these tests
+			const block = (ms: number) => {
+				const until = process.hrtime.bigint() + BigInt(ms * 1_000_000)
+				while (process.hrtime.bigint() < until);
+			}
+
 			let firstYields = 0
 			let laterYields = 0
 			let timerRanOnFirst = false
@@ -344,12 +348,10 @@ describe('makeOfflineNodeProcessor', () => {
 						handled++
 						if (handled === 3) {
 							setTimeout(() => (timerRanOnFirst = true), 1)
-							const until = performance.now() + 5
-							while (performance.now() < until);
+							block(5)
 						} else if (handled === 6) {
 							setTimeout(() => (timerRanOnSecond = true), 1)
-							const until = performance.now() + 5
-							while (performance.now() < until);
+							block(5)
 						}
 					}
 
