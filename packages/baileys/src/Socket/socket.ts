@@ -55,6 +55,7 @@ import {
 	unixTimestampSeconds,
 	xmppSignedPreKey
 } from '../Utils'
+import { destroyedEmitters } from '../Utils/inbound-decryption'
 import { LiveMap } from '../Utils/live-map'
 import { parseLoginFailure } from '../Utils/login-failure'
 import { makeMutex } from '../Utils/make-mutex'
@@ -1458,6 +1459,7 @@ export const makeSocket = (config: SocketConfig) => {
 		settleConnect(reason)
 		signalRepository.close?.()
 		await runHandlers(socketEndHandlers, reason)
+		destroyedEmitters.add(ev)
 		ev.removeAllListeners('connection.update')
 		ev.destroy()
 	}
@@ -1523,6 +1525,7 @@ export const makeSocket = (config: SocketConfig) => {
 			})
 		}
 
+		destroyedEmitters.add(ev)
 		ev.removeAllListeners('connection.update')
 		ev.destroy()
 	}

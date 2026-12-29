@@ -51,6 +51,7 @@ import type {
 import type { SignalRepositoryWithLIDStore } from '../Types/Signal'
 import { generateSignalPubKey } from '../Utils/crypto'
 import { MISSING_KEYS_ERROR_TEXT } from '../Utils/decode-wa-message'
+import { inboundDecryptions, stopWhenDestroyed } from '../Utils/inbound-decryption'
 import type { ILogger } from '../Utils/logger'
 import { isHostedLidUser, isHostedPnUser, isLidUser, isPnUser, jidDecode, jidEncode, WAJIDDomains } from '../WABinary'
 import { LIDMappingStore } from './lid-mapping'
@@ -222,8 +223,18 @@ export function makeLibSignalRepository(
 	}
 
 	const sharedStore = signalStore(auth, parsedKeys, readableRows)
-	const store = scopedSignalStore(sharedStore, 'default')
-	const statusStore = scopedSignalStore(sharedStore, 'status')
+	const scopedStores = (base: SignalStore) => ({
+		store: scopedSignalStore(base, 'default'),
+		statusStore: scopedSignalStore(base, 'status')
+	})
+	const ordinaryStores = scopedStores(sharedStore)
+	const { store, statusStore } = ordinaryStores
+	/** the stores to decrypt with; a received message gets its own */
+	const storesFor = (options: object) => {
+		const inbound = inboundDecryptions.get(options)
+		return inbound ? scopedStores(stopWhenDestroyed(sharedStore, inbound)) : ordinaryStores
+	}
+
 	const options: SignalOptions = { logger }
 
 	/**
@@ -239,7 +250,11 @@ export function makeLibSignalRepository(
 	 * began, so the absent status row cannot open it. Only that case is redirected:
 	 * no status session yet, and a handshake matching a retained chat session.
 	 */
-	const decryptStatusHandshake = async (address: SignalAddress, ciphertext: Uint8Array) => {
+	const decryptStatusHandshake = async (
+		address: SignalAddress,
+		ciphertext: Uint8Array,
+		{ store, statusStore }: typeof ordinaryStores
+	) => {
 		const id = addressToString(address)
 		const message = { type: 'pkmsg' as const, ciphertext }
 		return statusStore.transaction!(
@@ -271,7 +286,9 @@ export function makeLibSignalRepository(
 
 	const repository: SignalRepositoryWithLIDStore = {
 		supportsStatusSessions: true,
-		async decryptGroupMessage({ group, authorJid, msg }) {
+		async decryptGroupMessage(message) {
+			const { group, authorJid, msg } = message
+			const { store } = storesFor(message)
 			try {
 				return await groupDecrypt(store, group, jidToSignalProtocolAddress(authorJid), msg, options)
 			} catch (error) {
@@ -296,7 +313,9 @@ export function makeLibSignalRepository(
 
 			return processSenderKeyDistribution(store, groupId, jidToSignalProtocolAddress(authorJid), distribution, options)
 		},
-		async decryptMessage({ jid, type, ciphertext, sessionScope }) {
+		async decryptMessage(message) {
+			const { jid, type, ciphertext, sessionScope } = message
+			const stores = storesFor(message)
 			if (sessionScope !== undefined && sessionScope !== 'status') {
 				throw new Error('Unsupported session scope')
 			}
@@ -304,10 +323,15 @@ export function makeLibSignalRepository(
 			const address = await wireAddress(jid)
 			try {
 				if (sessionScope === 'status' && type === 'pkmsg') {
-					return await decryptStatusHandshake(address, ciphertext)
+					return await decryptStatusHandshake(address, ciphertext, stores)
 				}
 
-				return await decrypt(sessionScope === 'status' ? statusStore : store, address, { type, ciphertext }, options)
+				return await decrypt(
+					sessionScope === 'status' ? stores.statusStore : stores.store,
+					address,
+					{ type, ciphertext },
+					options
+				)
 			} catch (error) {
 				throw normalizeDecryptError(error)
 			}
