@@ -54,7 +54,13 @@ import { outsideTransactions, sealedTransaction } from '../Utils/async-context'
 import { generateSignalPubKey } from '../Utils/crypto'
 import { MISSING_KEYS_ERROR_TEXT } from '../Utils/decode-wa-message'
 import { describeError } from '../Utils/describe-error'
-import { inboundDecryptions, stopIfLeft, stopWhenDestroyed } from '../Utils/inbound-decryption'
+import {
+	type InboundDecryption,
+	inboundDecryptions,
+	inboundMigrations,
+	stopIfLeft,
+	stopWhenDestroyed
+} from '../Utils/inbound-decryption'
 import type { ILogger } from '../Utils/logger'
 import { sessionMoves } from '../Utils/member-pairs'
 import { bytesField, readFields, varintField } from '../Utils/proto-wire'
@@ -501,6 +507,11 @@ export function makeLibSignalRepository(
 		return counts
 	}
 
+	let isClosed = false
+	const assertOpen = () => {
+		if (isClosed) throw new Error('The socket has ended')
+	}
+
 	if (layout) {
 		layout.onLid = (pnUser, lidUser) => {
 			keepOnlyLidPair(lidMapping, pnUser, lidUser)
@@ -508,7 +519,7 @@ export function makeLibSignalRepository(
 			if (!devices.length) return
 			// What saved the LID can hold the locks that this waits for. Nobody has used the pair yet, and it can still turn
 			// out to be wrong, so it replaces no session that works.
-			outsideTransactions(auth.keys, () => moveSessions(pnUser, lidUser, devices, true)).catch(error =>
+			outsideTransactions(auth.keys, () => moveSessions(pnUser, lidUser, devices, true, assertOpen)).catch(error =>
 				logger.debug({ err: describeError(error) }, 'sessions stay under the phone number until they are used')
 			)
 		}
@@ -858,6 +869,7 @@ export function makeLibSignalRepository(
 		},
 
 		close() {
+			isClosed = true
 			lidMapping.close()
 		},
 
@@ -932,7 +944,8 @@ export function makeLibSignalRepository(
 
 		async migrateSession(
 			fromJid: string,
-			toJid: string
+			toJid: string,
+			inbound?: InboundDecryption
 		): Promise<{ migrated: number; skipped: number; total: number }> {
 			if (!fromJid || (!isLidUser(toJid) && !isHostedLidUser(toJid))) return { migrated: 0, skipped: 0, total: 0 }
 			if (!isPnUser(fromJid) && !isHostedPnUser(fromJid)) return { migrated: 0, skipped: 0, total: 1 }
@@ -940,13 +953,14 @@ export function makeLibSignalRepository(
 			const pn = jidDecode(fromJid)!
 			const lid = jidDecode(toJid)!
 			assertOwnTransaction()
+			const checkConnection = inbound && (() => stopIfLeft(inbound))
 			if (layout) {
 				for (let round = 0; round < MAX_ROUNDS; round++) {
 					// The other way round, nobody would find the sessions until the pair is saved.
-					await lidMapping.storeLIDPNMappings([{ lid: toJid, pn: fromJid }])
+					await lidMapping.storeLIDPNMappings([{ lid: toJid, pn: fromJid }], { checkConnection })
 					const devices = [...(layout.sessions.get(pn.user) ?? [])]
 					if (!devices.length) return { migrated: 0, skipped: 0, total: 0 }
-					const moved = await moveSessions(pn.user, lid.user, devices)
+					const moved = await moveSessions(pn.user, lid.user, devices, false, checkConnection)
 					if (moved) return moved
 				}
 
@@ -969,7 +983,7 @@ export function makeLibSignalRepository(
 			devices.add(String(pn.device ?? 0))
 			// The device lookup can outlive a transaction that was also saving the pair.
 			if (sealedTransaction(parsedKeys)) return { migrated: 0, skipped: devices.size, total: devices.size }
-			return (await moveSessions(pn.user, lid.user, devices))!
+			return (await moveSessions(pn.user, lid.user, devices, false, checkConnection))!
 		}
 	}
 
@@ -979,6 +993,7 @@ export function makeLibSignalRepository(
 		checkedLookups.set(repository.validateSession, (jid, check) => validateSession(jid, undefined, check))
 	}
 
+	inboundMigrations.add(repository.migrateSession)
 	return repository
 }
 

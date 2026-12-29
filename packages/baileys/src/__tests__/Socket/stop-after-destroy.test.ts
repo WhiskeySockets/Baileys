@@ -1,5 +1,6 @@
 import { Boom } from '@hapi/boom'
 import { jest } from '@jest/globals'
+import { isDeepStrictEqual } from 'node:util'
 import P from 'pino'
 import { proto } from '../../../WAProto/index.js'
 import { AbstractSocketClient } from '../../Socket/Client/types'
@@ -260,15 +261,23 @@ const establish = async () => {
 }
 
 const aliceJid = '5511900000001@lid'
+const alicePn = '15550000002@s.whatsapp.net'
 const group = '120363000000000001@g.us'
 const loggedOut = new Boom('logged out', { statusCode: 401 })
 
 /** a socket whose reads of one key type wait behind another read, and a message that needs such a read */
-const prepare = async (kind: 'direct' | 'group' | 'both', config: Record<string, unknown> = {}) => {
+const prepare = async (kind: 'direct' | 'group' | 'both' | 'migration', config: Record<string, unknown> = {}) => {
 	const { alice, bob } = await establish()
 	const body = encodeWAMessage({ conversation: 'text' })
 	const post =
-		kind === 'direct' ? undefined : await alice.repository.encryptGroupMessage({ group, meId: aliceJid, data: body })
+		kind === 'direct' || kind === 'migration'
+			? undefined
+			: await alice.repository.encryptGroupMessage({ group, meId: aliceJid, data: body })
+	if (kind === 'migration') {
+		const first = await alice.repository.encryptMessage({ jid: bobJid, data: body })
+		await bob.repository.decryptMessage({ jid: alicePn, ...first })
+	}
+
 	const pairwise = await alice.repository.encryptMessage({
 		jid: bobJid,
 		data: post
@@ -319,8 +328,9 @@ const prepare = async (kind: 'direct' | 'group' | 'both', config: Record<string,
 
 				if (store.isBroken) throw new Error('store failed')
 				reads.push(t)
-				store.onRead?.(t)
-				return bob.auth.keys.get(t as never, ids)
+				const rows = await bob.auth.keys.get(t as never, ids)
+				await store.onRead?.(t)
+				return rows
 			},
 			set: async (update: object) => {
 				await bob.auth.keys.set(update as never)
@@ -344,7 +354,7 @@ const prepare = async (kind: 'direct' | 'group' | 'both', config: Record<string,
 
 	const errors: unknown[] = []
 	const infos: unknown[][] = []
-	const store: { isBroken: boolean; onRead?: (type: string) => void } = { isBroken: false }
+	const store: { isBroken: boolean; onRead?: (type: string) => void | Promise<void> } = { isBroken: false }
 	const first = await open()
 	first.logger.error = ((...args: unknown[]) => errors.push(args[1])) as never
 	first.logger.info = ((...args: unknown[]) => infos.push(args)) as never
@@ -378,9 +388,9 @@ const prepare = async (kind: 'direct' | 'group' | 'both', config: Record<string,
 			for (let i = 0; i < 20; i++) await turn()
 			await sleep(20)
 		},
-		redeliver: async () => {
+		redeliver: async (attrs = {}) => {
 			next = await open()
-			await next.ws.listeners('CB:message')[0]!(node())
+			await next.ws.listeners('CB:message')[0]!(node(attrs))
 			await sleep(30)
 			next.sock.ev.flush()
 			return next
@@ -396,6 +406,45 @@ const prepare = async (kind: 'direct' | 'group' | 'both', config: Record<string,
 }
 
 describe('a message that still waits for a key when its socket is destroyed', () => {
+	it.each([
+		{ from: aliceJid, sender_pn: alicePn },
+		{ from: alicePn, sender_lid: aliceJid }
+	])('does not move a stale session over the one saved by the next socket ($from)', async attrs => {
+		const test = await prepare('migration')
+		let resume!: () => void
+		const paused = new Promise<void>(resolve => (resume = resolve))
+		try {
+			await test.release()
+			test.store.onRead = async type => {
+				if (type !== 'session') return
+				test.store.onRead = undefined
+				await paused
+			}
+
+			const old = test.receive(attrs)
+			await until(() => !test.store.onRead)
+			await test.first.sock.end(undefined)
+			const next = await test.redeliver(attrs)
+			expect(test.visible).toEqual(['text'])
+			expect(test.replies(next)).toEqual(['receipt inactive'])
+			const id = test.bob.repository.jidToSignalProtocolAddress(aliceJid)
+			const session = async () => (await test.bob.auth.keys.get('session', [id]))[id]
+			const saved = await session()
+			expect(saved).toBeDefined()
+			test.saved.length = 0
+			resume()
+			await old
+			expect(isDeepStrictEqual(await session(), saved)).toBe(true)
+			expect(test.saved).toEqual([])
+			expect(test.replies(test.first)).toEqual([])
+			expect(test.errors).toEqual([])
+			expect(test.visible).toEqual(['text'])
+		} finally {
+			resume()
+			await test.teardown()
+		}
+	})
+
 	it.each(['direct', 'group'] as const)('is left unanswered for the next socket (%s)', async kind => {
 		const test = await prepare(kind)
 		try {

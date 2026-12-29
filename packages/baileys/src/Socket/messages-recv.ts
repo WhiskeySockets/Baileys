@@ -89,7 +89,7 @@ import {
 	isGroupHistoryReceiver,
 	processGroupHistoryBundle
 } from '../Utils/group-history'
-import { destroyedEmitters, type InboundDecryption } from '../Utils/inbound-decryption'
+import { destroyedEmitters, type InboundDecryption, inboundMigrations } from '../Utils/inbound-decryption'
 import { getBizNodeForMessage } from '../Utils/interactive-messages'
 import { LiveMap } from '../Utils/live-map'
 import { makeLockManager } from '../Utils/lock-manager'
@@ -3684,16 +3684,25 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 	// A different device can still have a usable session at the known LID. A failed move
 	// must not bypass normal decryption and retry, unless the sender's mapping is uncertain.
-	const moveSender = async (pn: string, lid: string, known: boolean) => {
+	const moveSender = async (pn: string, lid: string, known: boolean, inbound: InboundDecryption) => {
+		if (inbound.isLeftToNextSocket()) {
+			inbound.isStopped = true
+			return
+		}
+
 		try {
-			await signalRepository.migrateSession(pn, lid)
+			const migrate: (pn: string, lid: string, inbound: InboundDecryption) => Promise<unknown> =
+				signalRepository.migrateSession
+			if (inboundMigrations.has(migrate)) await migrate(pn, lid, inbound)
+			else await signalRepository.migrateSession(pn, lid)
 		} catch (err) {
+			if (inbound.isStopped) return
 			if (!known) throw err
 			logger.warn({ err: describeError(err) }, 'failed to move sessions of a known sender')
 			return
 		}
 
-		await signalRepository.lidMapping.storeLIDPNMappings([{ lid, pn }])
+		if (!inbound.isStopped) await signalRepository.lidMapping.storeLIDPNMappings([{ lid, pn }])
 	}
 
 	/** per connection: messages that are being handled, and those left for the next socket */
@@ -3757,16 +3766,17 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					if (isLidUser(alt) || isHostedLidUser(alt)) {
 						const existingPn = await signalRepository.lidMapping.getPNForLID(alt)
 						if (existingPn !== primaryJid) {
-							await moveSender(primaryJid, alt, sameAddress(existingPn ?? undefined, primaryJid))
+							await moveSender(primaryJid, alt, sameAddress(existingPn ?? undefined, primaryJid), inbound)
 						}
 					} else {
 						// a USync lookup would store the mapping itself, and the session would never move
 						const existingLid = await signalRepository.lidMapping.getLIDForPN(alt, { useUSync: false })
 						if (existingLid !== primaryJid) {
-							await moveSender(alt, primaryJid, sameAddress(existingLid ?? undefined, primaryJid))
+							await moveSender(alt, primaryJid, sameAddress(existingLid ?? undefined, primaryJid), inbound)
 						}
 					}
 				})
+				if (inbound.isStopped) return
 			}
 
 			// Per-chat decrypt + side-effect serialization: keyed
@@ -4027,10 +4037,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				maybeAutoImportGroupHistory(msg)
 			})
 		} catch (error) {
-			if (inbound.isStopped) {
-				handled.stopped++
-				return
-			}
+			if (inbound.isStopped) return
 
 			logger.error({ error: describeError(error), node: binaryNodeToString(node) }, 'error in handling message')
 			if (!acked && ws.isOpen) {
@@ -4039,6 +4046,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				)
 			}
 		} finally {
+			if (inbound.isStopped) handled.stopped++
 			if (!--handled.open) {
 				handledMessages.delete(connection)
 				if (handled.stopped) {

@@ -106,7 +106,13 @@ export class LIDMappingStore {
 
 	async storeLIDPNMappings(
 		pairs: LIDMapping[],
-		options?: { emit?: boolean; moveSessions?: (pairs: LIDMapping[]) => Promise<boolean>; fresh?: boolean }
+		options?: {
+			emit?: boolean
+			moveSessions?: (pairs: LIDMapping[]) => Promise<boolean>
+			fresh?: boolean
+			/** throws if nobody waits for the pairs any more */
+			checkConnection?: () => void
+		}
 	): Promise<void> {
 		if (pairs.length === 0) return
 		// The pairs would be used from here on, even if the transaction fails. Then nobody else would find the sessions.
@@ -188,6 +194,7 @@ export class LIDMappingStore {
 				const readKeys: string[] = []
 				for (const { pnUser, lidUser } of pending) readKeys.push(pnUser, `${lidUser}_reverse`)
 				let stored = await this.keys.get('lid-mapping', readKeys)
+				options?.checkConnection?.()
 				// A save started before rollback must not open a new transaction with the old snapshot.
 				if (sealedTransaction(this.keys)) return
 				// A session move immediately saves its pair. Re-read in that rare case
@@ -265,6 +272,8 @@ export class LIDMappingStore {
 							}
 						}
 
+						// the lock and the reads may have waited past the end of the socket
+						options?.checkConnection?.()
 						// An assignment in this batch takes precedence over a deletion.
 						for (const { pnUser, lidUser } of writes) {
 							batchData[pnUser] = lidUser

@@ -13,6 +13,9 @@ export type InboundDecryption = {
 /** The decryption that the options of a `decryptMessage` or `decryptGroupMessage` call belong to. */
 export const inboundDecryptions = new WeakMap<object, InboundDecryption>()
 
+/** Only the built-in migration accepts the message's lifetime. Keep calls to custom repositories unchanged. */
+export const inboundMigrations = new WeakSet<object>()
+
 /** Event emitters of destroyed sockets, which nobody listens to. */
 export const destroyedEmitters = new WeakSet<object>()
 
