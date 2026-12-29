@@ -4,7 +4,7 @@ import { createHash } from 'crypto'
 import P from 'pino'
 import type { AuthenticationCreds, KeyPair, SignalKeyStore } from '../../Types'
 import { Curve, encodeBigEndian, initAuthCreds, xmppSignedPreKey } from '../../Utils'
-import { makePreKeyDigestCheck, reserveRepairPreKeyIds } from '../../Utils/prekey-digest'
+import { getPreKeyUploadWait, makePreKeyDigestCheck, reserveRepairPreKeyIds } from '../../Utils/prekey-digest'
 import { type BinaryNode, S_WHATSAPP_NET } from '../../WABinary'
 
 const HOUR = 60 * 60
@@ -314,5 +314,47 @@ describe('the IDs of a repair', () => {
 	it('stay the same for a whole batch that never arrived', () => {
 		expect(reserve(5812, 5000)).toEqual({})
 		expect(reserve(5811, 5000).nextPreKeyId).toBe(70_000)
+	})
+})
+
+describe('the pause after an upload without a confirmation', () => {
+	const NOW = 1_800_000_000
+	const MINUTE = 60
+	const waitAt = (now: number, pendingPreKeyUpload: AuthenticationCreds['pendingPreKeyUpload']) => {
+		jest.setSystemTime(now * 1000)
+		return getPreKeyUploadWait({ pendingPreKeyUpload })
+	}
+
+	beforeEach(() => jest.useFakeTimers())
+	afterEach(() => jest.useRealTimers())
+
+	it.each([
+		['no upload', undefined, 0],
+		['a confirmed upload', false, 0],
+		['an upload that was not sent yet', {}, 0],
+		['the first upload', { since: NOW, sentAt: NOW }, 10 * MINUTE],
+		['an upload four minutes ago', { since: NOW - 4 * MINUTE, sentAt: NOW - 4 * MINUTE }, 6 * MINUTE],
+		['an upload ten minutes ago', { since: NOW - 10 * MINUTE, sentAt: NOW - 10 * MINUTE }, 0],
+		['uploads for an hour', { since: NOW - HOUR, sentAt: NOW }, 30 * MINUTE],
+		['uploads for three days', { since: NOW - 72 * HOUR, sentAt: NOW }, 2 * HOUR],
+		['a record without the first time', { sentAt: NOW }, 10 * MINUTE],
+		['a first time in the future', { since: NOW + 72 * HOUR, sentAt: NOW }, 10 * MINUTE],
+		['a last time just ahead of the clock', { since: NOW, sentAt: NOW + 1 }, 0],
+		['a last time far in the future', { since: NOW, sentAt: NOW + 72 * HOUR }, 0]
+	] as const)('is right for %s', (_, pending, expected) => {
+		expect(waitAt(NOW, pending)).toBe(expected)
+	})
+
+	it('allows 19 batches on the first day without any confirmation, then 12 a day', () => {
+		const sent: number[] = []
+		let pending: { since: number; sentAt: number } | undefined
+		for (let now = NOW; now < NOW + 72 * HOUR; now += 10) {
+			if (waitAt(now, pending)) continue
+			sent.push(now)
+			pending = { since: pending?.since ?? now, sentAt: now }
+		}
+
+		const days = [0, 1, 2].map(day => sent.filter(at => Math.floor((at - NOW) / (24 * HOUR)) === day).length)
+		expect(days).toEqual([19, 12, 12])
 	})
 })
