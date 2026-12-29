@@ -412,6 +412,7 @@ test('hostile numbers are refused', () => {
 		spoil((_, { sides }) => (sides.head.results.instructions[NAME] = { length: 5 })),
 		spoil((_, { sides }) => (sides.head.results.size = { '@a/b/c': [1] })),
 		spoil((_, node) => (node.samples.instructions = 1e9)),
+		spoil((_, node) => delete node.samples.instructions),
 		spoil((_, node) => delete node.sides.again),
 		spoil((_, node) => (node.sides = null)),
 		spoil(all => (all.commits = 5)),

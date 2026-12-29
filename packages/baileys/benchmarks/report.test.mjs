@@ -222,6 +222,13 @@ test('a case that fails on the base is reported without a comparison', () => {
 	assert.deepEqual([worse, isBroken], [[], false])
 })
 
+test('a missing sample count and missing values make the report incomplete', () => {
+	const saved = run()
+	delete saved.runtimes.node.samples.instructions
+	delete saved.runtimes.node.sides.head.results.instructions
+	assert.equal(makeReport({ runs: [saved] }).isBroken, true)
+})
+
 test('numbers that are missing without a reason fail the job, on every side', () => {
 	for (const broken of ['base', 'again', 'head']) {
 		for (const [metric, name] of [...WORK.map(metric => [metric, 'a']), ['memory', MEMORY.idle], ['size', 'baileys']]) {

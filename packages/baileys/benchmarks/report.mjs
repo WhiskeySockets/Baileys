@@ -163,7 +163,9 @@ const compareRun = (runtime, { names, metrics, samples, sides }) => {
 
 	const isComplete = (side, metric, name) => {
 		const values = side.results[metric]?.[name]
-		return values?.length === samples[metric] && values.every(Number.isFinite)
+		return (
+			Array.isArray(values) && values.length > 0 && values.length === samples?.[metric] && values.every(Number.isFinite)
+		)
 	}
 
 	const addProblem = (name, metric, side, error) => {
