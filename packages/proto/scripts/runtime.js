@@ -720,35 +720,59 @@ function _rValue(tc, b, p, end) {
 // Skips a field of an unknown number and returns the position after it.
 function _skip(b, p, end, wire, depth) {
 	if (depth > $Reader.recursionLimit) throw Error("maximum nesting depth exceeded");
-	switch (wire) {
-		case 0:
-			do {
-				if (p >= end) throw _oob(p, 1, end);
-			} while (b[p++] & 128);
-			return p;
-		case 1:
-			if (p + 8 > end) throw _oob(p, 8, end);
-			return p + 8;
-		case 2: return _rEnd(b, p, end);
-		case 3:
-			for (;;) {
-				const inner = _rV32(b, p, end) & 7;
-				p = _rPos;
-				if (inner === 4) return p;
-				p = _skip(b, p, end, inner, depth + 1);
-			}
-		case 5:
-			if (p + 4 > end) throw _oob(p, 4, end);
-			return p + 4;
-		default:
-			throw Error("invalid wire type " + wire + " at offset " + p);
+	if (wire === 0) {
+		if (p < end && b[p] < 128) return p + 1;
+		do {
+			if (p >= end) throw _oob(p, 1, end);
+		} while (b[p++] & 128);
+		return p;
 	}
+	if (wire === 2) {
+		if (p < end) {
+			const c = b[p];
+			if (c < 128) {
+				const e = p + 1 + c;
+				if (e <= end) return e;
+			}
+		}
+		return _rEnd(b, p, end);
+	}
+	if (wire === 5) {
+		if (p + 4 > end) throw _oob(p, 4, end);
+		return p + 4;
+	}
+	if (wire === 1) {
+		if (p + 8 > end) throw _oob(p, 8, end);
+		return p + 8;
+	}
+	if (wire === 3) {
+		for (;;) {
+			if (p >= end) throw _oob(p, 1, end);
+			let tag = b[p];
+			if (tag < 128) p++;
+			else if (p + 1 < end && b[p + 1] < 128) {
+				tag = (tag & 127) | (b[p + 1] << 7);
+				p += 2;
+			} else {
+				tag = _rV32(b, p, end);
+				p = _rPos;
+			}
+			const inner = tag & 7;
+			if (inner === 4) return p;
+			p = _skip(b, p, end, inner, depth + 1);
+		}
+	}
+	throw Error("invalid wire type " + wire + " at offset " + p);
 }
 
 // Reads one field into `m` and returns the position after it.
 function _decField(m, byId, tag, b, p, end, depth) {
 	const f = byId[tag >>> 3];
 	if (f === undefined) return _skip(b, p, end, tag & 7, depth);
+	return _decKnown(m, f, tag, b, p, end, depth);
+}
+
+function _decKnown(m, f, tag, b, p, end, depth) {
 	const tc = f.tc;
 	if (tc === 16) {
 		const e = _rEnd(b, p, end), v = _codec(f).decode(b, _rPos, e, depth + 1);
@@ -1269,7 +1293,10 @@ const _emptyOpts = Object.freeze({});
 
 // How this module encodes, decodes and converts messages of one class, nested ones included.
 function _buildCodec(Message, fullName, parsed, oneofs) {
-	const byName = Object.create(null), byId = Object.create(null);
+	const byName = Object.create(null);
+	let maxId = 0;
+	for (let i = 0; i < parsed.length; i++) if (parsed[i].id > maxId) maxId = parsed[i].id;
+	const byId = maxId <= 512 ? new Array(maxId + 1) : Object.create(null);
 	const fields = parsed.map(({ id, name, tc, flags, first, ref, index }) => {
 		const tag = ((id << 3) | (flags & PACKED ? 2 : _WIRE[tc])) >>> 0;
 		return (byName[name] = byId[id] = { id, name, tc, flags, tag, ref, index, order: 0, type: null, first, keyType: first & 255, valueType: first >> 8 });
@@ -1328,8 +1355,17 @@ function _buildCodec(Message, fullName, parsed, oneofs) {
 			if (depth > $Reader.recursionLimit) throw Error("maximum nesting depth exceeded");
 			const m = new Message();
 			while (p < end) {
-				const tag = _rV32(b, p, end);
-				p = _decField(m, byId, tag, b, _rPos, end, depth);
+				let tag = b[p];
+				if (tag < 128) p++;
+				else if (p + 1 < end && b[p + 1] < 128) {
+					tag = (tag & 127) | (b[p + 1] << 7);
+					p += 2;
+				} else {
+					tag = _rV32(b, p, end);
+					p = _rPos;
+				}
+				const f = byId[tag >>> 3];
+				p = f === undefined ? _skip(b, p, end, tag & 7, depth) : _decKnown(m, f, tag, b, p, end, depth);
 			}
 			if (depth > 0) _past(p, end);
 			return m;

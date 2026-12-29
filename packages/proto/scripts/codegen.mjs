@@ -328,10 +328,17 @@ function emitSpecialized(type, fields, hotFields, id, fast) {
 	const hasOneof = ordered.some(f => f.flags & (OPTIONAL | ONEOF))
 	const toReturn = hasOneof ? `return o.oneofs?_withOneofs(d,${generic}):d;` : 'return d;'
 
+	const maxId = fields.reduce((a, f) => (f.id > a ? f.id : a), 0)
+	const readTag = hotFields
+		? 'let tag=b[p];if(tag<128)p++;else if(p+1<end&&b[p+1]<128){tag=(tag&127)|(b[p+1]<<7);p+=2;}else{tag=_rV32(b,p,end);p=_rPos;}'
+		: 'let tag=b[p];if(tag<128)p++;else{tag=_rV32(b,p,end);p=_rPos;}'
+	const decDefault = hotFields
+		? `default:{const id=tag>>>3;p=id>${maxId}||id===0?_skip(b,p,end,tag&7,depth):_decField(m,byId||(byId=${generic}.byId),tag,b,p,end,depth);}`
+		: 'default:p=_skip(b,p,end,tag&7,depth);'
 	const parts = [
 		`New:function(){${containers}}`,
 		`enc(m,depth){if(depth>$util.recursionLimit)throw Error("max depth exceeded");${enc}}`,
-		`decode(b,p,end,depth){if(depth>$Reader.recursionLimit)throw Error("maximum nesting depth exceeded");const m=new ${self}.New();while(p<end){let tag=b[p];if(tag<128)p++;else{tag=_rV32(b,p,end);p=_rPos;}switch(tag>>>3){${cases}default:p=_decField(m,${generic}.byId,tag,b,p,end,depth);}}${fields.some(f => f.code >= 5 && f.code <= 7) ? 'if(depth>0)_past(p,end);' : ''}return m;}`
+		`decode(b,p,end,depth){if(depth>$Reader.recursionLimit)throw Error("maximum nesting depth exceeded");const m=new ${self}.New();${hotFields ? 'let byId;' : ''}while(p<end){${readTag}switch(tag>>>3){${cases}${decDefault}}}${fields.some(f => f.code >= 5 && f.code <= 7) ? 'if(depth>0)_past(p,end);' : ''}return m;}`
 	]
 	if (!WIRE_ONLY.has(pathOf(type)) && fields.length) {
 		parts.push(`fromObject:function fromObject(d,depth){if(d instanceof ${self}.Message)return d;if(!$util.isObject(d))throw TypeError("."+${self}.owner+": object expected");if(depth===undefined)depth=0;if(depth>$util.recursionLimit)throw Error("maximum nesting depth exceeded");const m=new ${self}.New();${from}return m;}`)
