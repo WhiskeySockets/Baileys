@@ -195,10 +195,10 @@ export const makeSocket = (config: SocketConfig) => {
 			routingInfo: authState?.creds?.routingInfo,
 			certificateRoot: config.noiseCertificateRoot
 		})
-		return { keyPair, handler }
+		return { publicKey: keyPair.public, handler }
 	}
 
-	let { keyPair: ephemeralKeyPair, handler: noise } = makeConnectionNoise()
+	let { publicKey: ephemeralPublicKey, handler: noise } = makeConnectionNoise()
 
 	const ws = new WebSocketClient(url, config)
 	const { emit: ownEmit } = ws
@@ -904,11 +904,9 @@ export const makeSocket = (config: SocketConfig) => {
 	// the media_conn host belongs to one connection
 	connectionEndHandlers.push(() => {
 		mediaConn = undefined
-		releaseNoiseSession(noise)
+		return releaseNoiseSession(noise)
 	})
-	socketEndHandlers.push(() => {
-		releaseNoiseSession(noise)
-	})
+	socketEndHandlers.push(() => releaseNoiseSession(noise))
 
 	/** log & process any unexpected errors */
 	const onUnexpectedError = (err: Error | Boom, msg: string) => {
@@ -960,7 +958,7 @@ export const makeSocket = (config: SocketConfig) => {
 		const ownNoise = noise
 		handshakeNoise = ownNoise
 		let helloMsg: proto.IHandshakeMessage = {
-			clientHello: { ephemeral: ephemeralKeyPair.public }
+			clientHello: { ephemeral: ephemeralPublicKey }
 		}
 		helloMsg = proto.HandshakeMessage.fromObject(helloMsg)
 
@@ -1396,8 +1394,8 @@ export const makeSocket = (config: SocketConfig) => {
 
 		if (status !== 'idle') {
 			// every connection after the first needs its own handshake keys
-			releaseNoiseSession(noise)
-			;({ keyPair: ephemeralKeyPair, handler: noise } = makeConnectionNoise())
+			void releaseNoiseSession(noise)
+			;({ publicKey: ephemeralPublicKey, handler: noise } = makeConnectionNoise())
 		}
 
 		closed = false

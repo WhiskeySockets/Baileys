@@ -135,7 +135,7 @@ describe('socket Noise cleanup', () => {
 	})
 
 	it('delivers queued frames when the socket closes in the first frame listener', async () => {
-		const { ack, makeServer } = await import('../fixtures/noise-server')
+		const { ack, compressed, makeServer } = await import('../fixtures/noise-server')
 		const { encodeBinaryNode } = await import('../../WABinary')
 		const { sock, ws, loginSucceeds, teardown } = await setup({ autoConnect: false, reconnect: false })
 		const free = jest.spyOn(NoiseSession.prototype, 'free')
@@ -151,9 +151,14 @@ describe('socket Noise cleanup', () => {
 				received.push(node)
 				if (received.length === 1) ws.drop()
 			})
-			ws.emit('message', Buffer.concat([frame(1), frame(2)]))
+			const closed = new Promise<void>(resolve => {
+				sock.ev.on('connection.update', update => {
+					if (update.connection === 'close') resolve()
+				})
+			})
+			ws.emit('message', Buffer.concat([frame(1), server.send(compressed(ack(2)))]))
 			ws.emit('message', frame(3))
-			await tick()
+			await closed
 			expect(received).toEqual([ack(1), ack(2), ack(3)])
 			expect(free).toHaveBeenCalledTimes(1)
 		} finally {

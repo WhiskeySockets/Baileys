@@ -1,5 +1,6 @@
 import { jest } from '@jest/globals'
 import { NoiseSession } from 'baileys-core'
+import { proto } from 'protococktail'
 import { NOISE_WA_HEADER } from '../../Defaults'
 import { Curve } from '../../Utils/crypto'
 import { makeNoiseHandler } from '../../Utils/noise-handler'
@@ -342,6 +343,107 @@ describe('Noise Handler', () => {
 		})
 	})
 
+	describe.each(['node', 'wasm'])('Noise handler API on %s', backend => {
+		const previous = process.env.BAILEYS_CORE_NOISE_BACKEND
+		beforeEach(() => {
+			process.env.BAILEYS_CORE_NOISE_BACKEND = backend
+		})
+		afterEach(() => {
+			if (previous === undefined) delete process.env.BAILEYS_CORE_NOISE_BACKEND
+			else process.env.BAILEYS_CORE_NOISE_BACKEND = previous
+		})
+
+		const create = () => makeNoiseHandler({ keyPair: Curve.generateKeyPair(), NOISE_HEADER: NOISE_WA_HEADER, logger })
+
+		it('keeps the public methods when spread, detached or wrapped', async () => {
+			const handler = create()
+			const copy = { ...handler }
+			expect(Object.keys(copy)).toEqual([
+				'isReady',
+				'encrypt',
+				'decrypt',
+				'authenticate',
+				'mixIntoKey',
+				'finishInit',
+				'processHandshake',
+				'encodeFrame',
+				'decodeFrame'
+			])
+			const { authenticate, mixIntoKey, finishInit, processHandshake, decodeFrame, encodeFrame, encrypt, decrypt } =
+				copy
+			expect(() => processHandshake(proto.HandshakeMessage.create(), Curve.generateKeyPair())).toThrow(
+				'invalid noise server hello'
+			)
+			expect(() => authenticate(Buffer.alloc(1))).not.toThrow()
+			expect(() => mixIntoKey(Buffer.alloc(32))).not.toThrow()
+			handler.decodeFrame = (...args) => decodeFrame(...args)
+			const seen: unknown[] = []
+			await handler.decodeFrame(createFrame(Buffer.from([42])), value => seen.push(value))
+			expect(seen).toEqual([new Uint8Array([42])])
+			const ready = finishInit()
+			expect(handler.isReady).toBe(false)
+			await ready
+			expect(handler.isReady).toBe(true)
+			expect(copy.isReady).toBe(false)
+			expect(encodeFrame(Buffer.alloc(1)).length).toBeGreaterThan(1)
+			expect(encrypt(Buffer.alloc(1))).toHaveLength(17)
+			expect(() => decrypt(Buffer.alloc(1))).toThrow('Decryption failed')
+			expect(() => authenticate(Buffer.alloc(1))).not.toThrow()
+			expect(() => mixIntoKey(Buffer.alloc(32))).toThrow('NoiseHandshake not initialized')
+			await expect(finishInit()).rejects.toThrow('NoiseHandshake not initialized')
+			expect(() => processHandshake(proto.HandshakeMessage.create(), Curve.generateKeyPair())).toThrow(
+				'invalid noise server hello'
+			)
+			await releaseNoiseSession(handler)
+		})
+
+		it('queues a reentrant decode behind the next synchronous submission, even on throw', async () => {
+			const handler = create()
+			const seen: number[] = []
+			const receive = (value: Uint8Array | BinaryNode) => {
+				if (value instanceof Uint8Array) seen.push(value[0]!)
+			}
+
+			let nested: Promise<void> | undefined
+			const first = handler.decodeFrame(createFrame(Buffer.from([1])), value => {
+				receive(value)
+				nested = handler.decodeFrame(createFrame(Buffer.from([3])), receive)
+				throw new Error('failed callback')
+			})
+			const second = handler.decodeFrame(createFrame(Buffer.from([2])), receive)
+			const inline = seen.slice()
+			await expect(first).rejects.toThrow('failed callback')
+			await second
+			await nested
+			expect(inline).toEqual([])
+			expect(seen).toEqual([1, 2, 3])
+			await releaseNoiseSession(handler)
+		})
+
+		it('closes behind a queued handover and refuses further frames', async () => {
+			const handler = create()
+			const frame = makeServer().send(encodeBinaryNode(ack(1)))
+			const seen: unknown[] = []
+			const ready = handler.finishInit()
+			const received = handler.decodeFrame(frame, node => seen.push(node))
+			await Promise.all([ready, received, releaseNoiseSession(handler), releaseNoiseSession(handler)])
+			await expect(handler.decodeFrame(frame, node => seen.push(node))).rejects.toThrow('Noise session closed')
+			expect(seen).toEqual([ack(1)])
+			expect(() => handler.encodeFrame(frame)).toThrow('Noise session closed')
+		})
+
+		it('refuses raw frames after release during the handshake', async () => {
+			const handler = create()
+			const seen: unknown[] = []
+			const frame = createFrame(Buffer.from([1]))
+			const decoding = handler.decodeFrame(frame, node => seen.push(node))
+			await Promise.all([decoding, releaseNoiseSession(handler)])
+			await expect(handler.decodeFrame(frame, node => seen.push(node))).rejects.toThrow('Noise session closed')
+			await expect(handler.finishInit()).rejects.toThrow('Noise session closed')
+			expect(seen).toHaveLength(1)
+		})
+	})
+
 	describe('NoiseSession WASM release', () => {
 		it.each(['wasm', 'node'])('drains both queued chunks before close on %s', async backend => {
 			const previous = process.env.BAILEYS_CORE_NOISE_BACKEND
@@ -352,17 +454,18 @@ describe('Noise Handler', () => {
 				await handler.finishInit()
 				const server = makeServer()
 				const frame = (id: number) => server.send(encodeBinaryNode(ack(id)))
+				let released: Promise<void> | undefined
 				const received: (BinaryNode | Uint8Array)[] = []
 				const onFrame = (value: BinaryNode | Uint8Array) => {
 					received.push(value)
-					if (received.length === 1) releaseNoiseSession(handler)
+					if (received.length === 1) released = releaseNoiseSession(handler)
 				}
 
 				await Promise.all([
 					handler.decodeFrame(Buffer.concat([frame(1), frame(2)]), onFrame),
 					handler.decodeFrame(frame(3), onFrame)
 				])
-				await new Promise(resolve => setImmediate(resolve))
+				await released
 				expect(received).toEqual([ack(1), ack(2), ack(3)])
 				expect(freeSpy).toHaveBeenCalledTimes(1)
 			} finally {
@@ -379,9 +482,9 @@ describe('Noise Handler', () => {
 				const decoding = handler.decodeFrame(createFrame(Buffer.from('hello')), () => {
 					throw new Error('callback failed')
 				})
-				releaseNoiseSession(handler)
+				const released = releaseNoiseSession(handler)
 				await expect(decoding).rejects.toThrow('callback failed')
-				await new Promise(resolve => setImmediate(resolve))
+				await released
 				expect(freeSpy).toHaveBeenCalledTimes(1)
 			} finally {
 				freeSpy.mockRestore()
@@ -414,22 +517,17 @@ describe('Noise Handler', () => {
 					expect(encryptSpy).toHaveBeenCalledTimes(encBefore)
 					expect(encodeSpy).toHaveBeenCalledTimes(frameBefore)
 
-					// Handshake-only methods reject cleanly instead of touching freed WASM memory
-					expect(() => handler.authenticate(Buffer.from('late'))).toThrow('Noise session closed')
-					expect(() => handler.mixIntoKey(Buffer.alloc(32))).toThrow('Noise session closed')
+					expect(() => handler.authenticate(Buffer.from('late'))).not.toThrow()
+					expect(() => handler.mixIntoKey(Buffer.alloc(32))).toThrow('NoiseHandshake not initialized')
 
 					// Subsequent/double close is a safe no-op
-					releaseNoiseSession(handler)
-					releaseNoiseSession(handler)
-					await new Promise(resolve => setImmediate(resolve))
+					await Promise.all([releaseNoiseSession(handler), releaseNoiseSession(handler)])
 					expect(freeSpy).toHaveBeenCalledTimes(1)
 				} else {
 					// The WASM transport owns the session until close.
 					expect(freeSpy).toHaveBeenCalledTimes(0)
 					expect(handler.encrypt(Buffer.from('hello')).length).toBeGreaterThan(5)
-					releaseNoiseSession(handler)
-					releaseNoiseSession(handler)
-					await new Promise(resolve => setImmediate(resolve))
+					await Promise.all([releaseNoiseSession(handler), releaseNoiseSession(handler)])
 					expect(freeSpy).toHaveBeenCalledTimes(1)
 				}
 			} finally {
@@ -448,9 +546,7 @@ describe('Noise Handler', () => {
 					logger
 				})
 
-				releaseNoiseSession(handler)
-				releaseNoiseSession(handler)
-				await new Promise(resolve => setImmediate(resolve))
+				await Promise.all([releaseNoiseSession(handler), releaseNoiseSession(handler)])
 				expect(freeSpy).toHaveBeenCalledTimes(1)
 				expect(() => handler.encrypt(Buffer.from('after-close'))).toThrow('Noise session closed')
 			} finally {
