@@ -504,6 +504,7 @@ describe('processMessage history sync isLatest (#2005)', () => {
 			queriedIds.push(ids)
 			return {}
 		}
+
 		ctx.keyStore.set = async (data: { tctoken?: Record<string, unknown> }) => {
 			if (data.tctoken) {
 				storedWrites.push(data.tctoken)

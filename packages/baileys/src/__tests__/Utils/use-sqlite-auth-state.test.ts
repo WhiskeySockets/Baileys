@@ -18,11 +18,9 @@ import { jest } from '@jest/globals'
 import { promises as fs } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import type { SignalDataTypeMap } from '../../Types'
+import type { SignalDataSet, SignalDataTypeMap } from '../../Types'
 import { addTransactionCapability } from '../../Utils/auth-utils'
 import logger from '../../Utils/logger'
-
-import type { SignalDataSet, SignalDataTypeMap } from '../../Types'
 import {
 	type BunSqliteDatabase,
 	type NodeSqliteDatabase,
