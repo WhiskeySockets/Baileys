@@ -38,6 +38,8 @@ import {
 } from '../WABinary'
 import { newestAppStateSyncKeyId, storeAppStateSyncKey } from './app-state'
 import { getChatThemeChange } from './chat-theme'
+import { describeError } from './describe-error'
+import { getFirstSync } from './first-sync-settings'
 import { toNumber } from './generics'
 import { downloadAndProcessHistorySyncNotification } from './history'
 import type { ILogger } from './logger'
@@ -125,16 +127,13 @@ async function storeTcTokensFromHistorySync(
 	keyStore: SignalKeyStoreWithTransaction,
 	logger?: ILogger
 ) {
-	const getLIDForPN = signalRepository.lidMapping.getLIDForPN.bind(signalRepository.lidMapping)
-
+	const { lidMapping } = signalRepository
 	const candidates: { storageJid: string; token: Buffer; ts: number; senderTs?: number }[] = []
 	for (const chat of chats) {
 		const ts = chat.tcTokenTimestamp ? toNumber(chat.tcTokenTimestamp) : 0
 		if (chat.tcToken?.length && ts > 0) {
-			const jid = jidNormalizedUser(chat.id!)
-			const storageJid = await resolveTcTokenJid(jid, getLIDForPN)
 			candidates.push({
-				storageJid,
+				storageJid: jidNormalizedUser(chat.id!),
 				token: Buffer.from(chat.tcToken),
 				ts,
 				senderTs: chat.tcTokenSenderTimestamp ? toNumber(chat.tcTokenSenderTimestamp) : undefined
@@ -146,12 +145,21 @@ async function storeTcTokensFromHistorySync(
 		return
 	}
 
-	const jids = candidates.map(c => c.storageJid)
+	// one lookup for all chats; if it fails, the app must still get this part of the history
+	await lidMapping
+		.getLIDsForPNs(candidates.map(c => c.storageJid))
+		.catch(err => logger?.warn({ err: describeError(err) }, 'failed to look up the LIDs of chats from history sync'))
+	const getLIDForPN = (pn: string) => lidMapping.getLIDForPN(pn, { useUSync: false })
+	for (const c of candidates) {
+		c.storageJid = await resolveTcTokenJid(c.storageJid, getLIDForPN)
+	}
+
+	const jids = [...new Set(candidates.map(c => c.storageJid))]
 	const existing = await keyStore.get('tctoken', jids)
 	const entries: Record<string, { token: Buffer; timestamp?: string; senderTimestamp?: number }> = {}
 
 	for (const c of candidates) {
-		const existingEntry = existing[c.storageJid]
+		const existingEntry = entries[c.storageJid] ?? existing[c.storageJid]
 		const existingTs = existingEntry?.timestamp ? Number(existingEntry.timestamp) : 0
 		if (existingTs > 0 && existingTs >= c.ts) {
 			continue
@@ -173,7 +181,7 @@ async function storeTcTokensFromHistorySync(
 			// a copy of an object with a thousand keys takes megabytes
 			await keyStore.set({ tctoken: Object.assign(entries, indexWrite) })
 		} catch (err) {
-			logger?.warn({ err }, 'failed to store tctokens from history sync')
+			logger?.warn({ err: describeError(err) }, 'failed to store tctokens from history sync')
 		}
 	}
 }
@@ -411,7 +419,7 @@ const getAddonParentMessage = async (
 						? await lidMapping.getLIDForPN(plain)
 						: undefined) ?? undefined
 		} catch (err) {
-			logger?.debug({ err, jid: plain }, 'poll add-option: LID/PN lookup failed')
+			logger?.debug({ err: describeError(err), jid: plain }, 'poll add-option: LID/PN lookup failed')
 		}
 	}
 
@@ -900,7 +908,9 @@ const processMessage = async (
 							// messaging-history.set instead of emitting one lid-mapping.update per pair.
 							await signalRepository.lidMapping
 								.storeLIDPNMappings(data.lidPnMappings, { emit: false })
-								.catch(err => logger?.warn({ err }, 'failed to store LID-PN mappings from history sync'))
+								.catch(err =>
+									logger?.warn({ err: describeError(err) }, 'failed to store LID-PN mappings from history sync')
+								)
 						}
 
 						await storeTcTokensFromHistorySync(data.chats, signalRepository, keyStore, logger)
@@ -928,6 +938,7 @@ const processMessage = async (
 							chunkOrder: histNotification.chunkOrder,
 							peerDataRequestSessionId: histNotification.peerDataRequestSessionId
 						})
+						getFirstSync(ev)?.addChats(data.chats)
 					}
 
 					break
@@ -1289,6 +1300,7 @@ const processMessage = async (
 
 		if (Object.keys(chat).length > 1) {
 			ev.emit('chats.update', [chat])
+			getFirstSync(ev)?.addLive(chat)
 		}
 	})().catch(async err => {
 		// Rollback the in-flight idempotency marker so a redelivery /

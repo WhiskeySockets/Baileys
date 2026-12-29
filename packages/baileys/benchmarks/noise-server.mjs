@@ -109,9 +109,9 @@ export const acceptClient = ({ proto, Curve }, { serverKey, chain, send, onOpen,
 		}
 
 		mix(ephemeral.private, decrypt(clientFinish.static))
-		decrypt(clientFinish.payload)
+		const payload = decrypt(clientFinish.payload)
 		;[readKey] = twoKeys(chainKey, EMPTY)
-		onOpen(makeFrameSealer(chainKey))
+		onOpen(makeFrameSealer(chainKey), payload)
 	}
 
 	return data => {

@@ -39,7 +39,7 @@ Com `autoConnect: false`, a opção `reconnect` decide o que acontece depois de 
 - `loggedOut` (401), `forbidden` (403), `multideviceMismatch` (411) e `connectionReplaced` (440): para
 - um fechamento por `disconnect()` ou `logout()`: para
 - a conta ainda não está pareada, por exemplo porque os QR codes acabaram: para
-- qualquer outra coisa: espera 1 s, 2 s, 4 s e assim por diante, até 30 s, mais até 250 ms de variação aleatória
+- qualquer outra coisa: espera 1 s, 2 s, 4 s e assim por diante, até 30 s, mais até 250 ms de variação aleatória. Se a conexão cair (408 ou 428) depois de ficar aberta por 10 s ou mais, a primeira tentativa não espera esse 1 s
 
 Uma política personalizada recebe um `ReconnectContext`:
 
@@ -51,7 +51,7 @@ const sock = makeWASocket({
   autoConnect: false,
   reconnect: ctx => {
     // ctx.error, ctx.statusCode, ctx.initiatedBy ('local' | 'server' | 'transport'),
-    // ctx.attempt (1 for the first retry), ctx.isLoggedIn
+    // ctx.attempt (1 for the first retry), ctx.isLoggedIn, ctx.openForMs
     if (ctx.statusCode === DisconnectReason.unavailableService) return 60_000
     return defaultReconnectPolicy(ctx)
   }
@@ -74,9 +74,11 @@ import { Boom } from '@hapi/boom'
 import P from 'pino'
 
 const logger = P({ level: 'silent' })
+let failures = 0
 
 async function connectToWhatsApp() {
   const { state, saveCreds } = await useMultiFileAuthState('auth_info_baileys')
+  let openedAt = Infinity
 
   const sock = makeWASocket({
     auth: {
@@ -99,12 +101,14 @@ async function connectToWhatsApp() {
       ) {
         console.log('WhatsApp refused the session. Not reconnecting.', statusCode)
       } else {
-        // 515 (restartRequired) after pairing is expected: reconnect at once.
-        // Wait a little after anything else, so a server error does not cause a reconnect loop.
-        const delay = statusCode === DisconnectReason.restartRequired ? 0 : 3_000
-        setTimeout(connectToWhatsApp, delay)
+        // Reconnect at once after pairing (515, restartRequired) and when a connection drops that was open for 10 seconds.
+        // Wait longer each time after anything else, so a server error does not cause a reconnect loop.
+        const wasOpen = Date.now() - openedAt >= 10_000
+        failures = wasOpen || statusCode === DisconnectReason.restartRequired ? 0 : failures + 1
+        setTimeout(connectToWhatsApp, failures && Math.min(500 * 2 ** failures, 30_000))
       }
     } else if (connection === 'open') {
+      openedAt = Date.now()
       console.log('Connected to WhatsApp')
     }
   })

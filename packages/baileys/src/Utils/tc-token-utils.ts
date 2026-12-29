@@ -12,6 +12,7 @@ import {
 	jidDecode,
 	jidNormalizedUser
 } from '../WABinary'
+import { describeError } from './describe-error'
 import { unixTimestampSeconds } from './generics'
 import type { ILogger } from './logger'
 
@@ -306,7 +307,7 @@ export async function readTcToken(
 		}
 	} catch (err) {
 		// A token-store failure must not prevent placing a call.
-		logger?.debug({ err, jid }, 'failed to read tctoken')
+		logger?.debug({ err: describeError(err), jid }, 'failed to read tctoken')
 	}
 }
 
@@ -371,6 +372,6 @@ export async function issueTcTokenIfNeeded(sock: TcTokenIssuanceSocket, jid: str
 			inFlight.delete(storageJid)
 		}
 	} catch (err) {
-		logger?.debug({ err }, 'tctoken issuance failed')
+		logger?.debug({ err: describeError(err) }, 'tctoken issuance failed')
 	}
 }

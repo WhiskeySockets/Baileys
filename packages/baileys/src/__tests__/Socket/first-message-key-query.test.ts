@@ -1,7 +1,7 @@
 import { jest } from '@jest/globals'
 import P from 'pino'
 import { AbstractSocketClient } from '../../Socket/Client/types'
-import type { SignalKeyStore, SocketConfig } from '../../Types'
+import type { MessageRelayOptions, SignalKeyStore, SocketConfig, WAMessageContent } from '../../Types'
 import type { BinaryNode } from '../../WABinary'
 
 /** In-memory socket client: never connects, hands every outgoing frame to `onSend` */
@@ -51,6 +51,7 @@ const KNOWN_PN = '5511777777777@s.whatsapp.net'
 const KNOWN_LID = '444444444444444@lid'
 const OTHER_LID = '333333333333333@lid'
 const GROUP = '120363000000000001@g.us'
+const STATUS = 'status@broadcast'
 
 const LIDS: Record<string, string> = { [ME_PN]: ME_LID, [NEW_PN]: NEW_LID, [KNOWN_PN]: KNOWN_LID }
 
@@ -233,6 +234,11 @@ const makeHarness = (config: Partial<SocketConfig> = {}) => {
 			return [{ tag: 'usync', attrs: {}, content: [{ tag: 'list', attrs: {}, content: list }] }]
 		}
 
+		if (node.attrs.xmlns === 'w:g2') {
+			const participants = members.map(jid => ({ tag: 'participant', attrs: { jid } }))
+			return [{ tag: 'group', attrs: { id: GROUP, subject: 'group', addressing_mode: 'lid' }, content: participants }]
+		}
+
 		const users = getBinaryNodeChildren(getBinaryNodeChild(node, 'key'), 'user')
 		if (node.attrs.xmlns !== 'encrypt' || !users.length) return []
 		keyQueries.push(users.map(({ attrs }) => ({ jid: attrs.jid!, reason: attrs.reason })))
@@ -270,9 +276,13 @@ const makeHarness = (config: Partial<SocketConfig> = {}) => {
 
 	let sends = 0
 	/** sends a message and returns the devices it was encrypted for */
-	const send = async (jid: string) => {
+	const send = async (
+		jid: string,
+		message: WAMessageContent = { conversation: 'hello' },
+		options: Partial<MessageRelayOptions> & { groupDirectReceivers?: string[] } = {}
+	) => {
 		const messageId = `MSG_${++sends}`
-		await sock.relayMessage(jid, { conversation: 'hello' }, { messageId })
+		await sock.relayMessage(jid, message, { ...options, messageId })
 		// the frame is decoded asynchronously
 		while (!messages.has(messageId)) await new Promise(resolve => setImmediate(resolve))
 		const participants = getBinaryNodeChild(messages.get(messageId), 'participants')
@@ -647,6 +657,279 @@ describe('key query of the first message to a contact', () => {
 				[{ jid: NEW_LID, reason: 'identity' }],
 				withoutReason([device(NEW_LID, 2), ...devicesOf(ME_LID)].sort())
 			])
+		} finally {
+			await sock.end(undefined)
+		}
+	})
+})
+
+describe('a session that is gone when the message is encrypted', () => {
+	const reached = [...devicesOf(NEW_LID), ...devicesOf(ME_LID)].sort()
+
+	const setUp = async () => {
+		const harness = makeHarness({ retryRequestDelayMs: 1, getMessage: async () => ({ conversation: 'hello' }) })
+		const { sock, hooks, send, keyQueries } = harness
+		await send(NEW_LID)
+		keyQueries.length = 0
+		const { encryptMessage } = sock.signalRepository
+		const encrypt = jest.spyOn(sock.signalRepository, 'encryptMessage')
+		const lose = (...jids: string[]) => sock.signalRepository.deleteSession(jids)
+		return {
+			...harness,
+			lose,
+			breakEncryption: (jid: string) =>
+				encrypt.mockImplementation(async options => {
+					if (options.jid === jid) throw new Error('bad session')
+					return encryptMessage(options)
+				}),
+			/** how often the last send encrypted for each device and got a ciphertext */
+			encrypted: async () => {
+				const counts: Record<string, number> = {}
+				for (const [index, [{ jid }]] of encrypt.mock.calls.entries()) {
+					const done = await Promise.resolve(encrypt.mock.results[index]!.value).then(
+						() => true,
+						() => false
+					)
+					if (done) counts[jid] = (counts[jid] ?? 0) + 1
+				}
+
+				return counts
+			},
+			/** `event` happens before the message is encrypted */
+			meanwhile: async (event: () => unknown) => {
+				await lose(device(NEW_LID, 2))
+				hooks.beforeKeys = async () => {
+					hooks.beforeKeys = undefined
+					await event()
+				}
+			}
+		}
+	}
+
+	it('does not keep the message from its device', async () => {
+		const { sock, send, keyQueries, messages, recipient, lose, meanwhile, encrypted } = await setUp()
+		try {
+			await meanwhile(() => lose(NEW_LID))
+			expect(await send(NEW_LID)).toEqual(reached)
+			expect(keyQueries).toEqual([withoutReason([device(NEW_LID, 2)]), withoutReason([NEW_LID])])
+			expect(await encrypted()).toEqual(Object.fromEntries(reached.map(jid => [jid, 1])))
+			const message = await recipient(NEW_LID).decrypt(messages.get('MSG_2')!, NEW_LID)
+			expect(message.conversation).toBe('hello')
+		} finally {
+			await sock.end(undefined)
+		}
+	})
+
+	it('does not keep the message from our own phone either', async () => {
+		const { sock, send, lose, meanwhile } = await setUp()
+		try {
+			await meanwhile(() => lose(ME_LID))
+			expect(await send(NEW_LID)).toEqual(reached)
+		} finally {
+			await sock.end(undefined)
+		}
+	})
+
+	it('does not keep the key of a group from its device', async () => {
+		const { sock, hooks, send, lose } = await setUp()
+		try {
+			hooks.beforeKeys = async () => {
+				hooks.beforeKeys = undefined
+				await lose(NEW_LID)
+			}
+
+			expect(await send(GROUP)).toEqual([...reached, ...devicesOf(KNOWN_LID)].sort())
+		} finally {
+			await sock.end(undefined)
+		}
+	})
+
+	const reactionMessage = { key: { remoteJid: STATUS, participant: NEW_LID, id: 'STATUS' }, text: '+' }
+	it.each<[string, Parameters<ReturnType<typeof makeHarness>['send']>]>([
+		['a phone number', [NEW_PN]],
+		['some members of a group', [GROUP, undefined, { groupDirectReceivers: [NEW_LID] }]],
+		['a status', [STATUS, undefined, { statusJidList: [NEW_LID] }]],
+		['a reaction to a status', [STATUS, { reactionMessage }]]
+	])('does not keep a message to %s from any device', async (_, message) => {
+		const { sock, send, keyQueries, lose, meanwhile } = await setUp()
+		try {
+			const devices = await send(...message)
+			keyQueries.length = 0
+			await meanwhile(() => lose(NEW_LID, ME_LID))
+			expect(await send(...message)).toEqual(devices)
+			expect(keyQueries.length).toBeGreaterThan(1)
+		} finally {
+			await sock.end(undefined)
+		}
+	})
+
+	it.each([NEW_PN, NEW_LID])(
+		'does not keep a message to %s from a device that got its session in the same send',
+		async contact => {
+			const { sock, hooks, refused, keyQueries, send } = makeHarness()
+			try {
+				// the main device gets its keys from the second query, and the companion had them from the first
+				refused.add(NEW_LID)
+				hooks.beforeKeys = async query => {
+					if (query === 1) refused.clear()
+					if (query === 2) await sock.signalRepository.deleteSession([device(NEW_LID, 2)])
+				}
+
+				expect(await send(contact)).toHaveLength(4)
+				expect(keyQueries.slice(1)).toEqual([withoutReason([NEW_LID]), withoutReason([device(NEW_LID, 2)])])
+			} finally {
+				await sock.end(undefined)
+			}
+		}
+	)
+
+	it.each(devicesOf(NEW_LID))('does not keep a first message from %s, whichever query gave its keys', async lost => {
+		const { sock, hooks, refused, keyQueries, send } = makeHarness()
+		try {
+			refused.add(NEW_LID)
+			hooks.beforeKeys = async query => {
+				if (query === 1) refused.clear()
+			}
+
+			const { encryptMessage } = sock.signalRepository
+			let isGone = false
+			jest.spyOn(sock.signalRepository, 'encryptMessage').mockImplementation(async options => {
+				if (options.jid === lost && !isGone) {
+					isGone = true
+					await sock.signalRepository.deleteSession([lost])
+				}
+
+				return encryptMessage(options)
+			})
+			expect(await send(NEW_LID)).toEqual(reached)
+			expect(keyQueries.slice(1)).toEqual([withoutReason([NEW_LID]), withoutReason([lost])])
+		} finally {
+			await sock.end(undefined)
+		}
+	})
+
+	it('does not try again when the new sessions cannot be saved', async () => {
+		const { sock, keyQueries, lose } = await setUp()
+		try {
+			await lose(...devicesOf(NEW_LID))
+			jest.spyOn(sock.signalRepository, 'injectE2ESession').mockRejectedValue(new Error('disk full'))
+			const sent = sock.relayMessage(NEW_LID, { conversation: 'hello' }, { messageId: 'UNSAVED' })
+			await expect(sent).rejects.toThrow('disk full')
+			expect(keyQueries).toHaveLength(1)
+		} finally {
+			await sock.end(undefined)
+		}
+	})
+
+	it('does not try again when the session of the main device cannot be saved after the second query', async () => {
+		const { sock, hooks, refused, keyQueries, send } = makeHarness()
+		try {
+			refused.add(NEW_LID)
+			hooks.beforeKeys = async query => {
+				if (query === 1) refused.clear()
+			}
+
+			const { injectE2ESession } = sock.signalRepository
+			jest.spyOn(sock.signalRepository, 'injectE2ESession').mockImplementation(async options => {
+				if (options.jid === NEW_LID) throw new Error('disk full')
+				return injectE2ESession(options)
+			})
+			expect(await send(NEW_LID)).toEqual(reached.filter(jid => jid !== NEW_LID))
+			expect(keyQueries).toHaveLength(2)
+		} finally {
+			await sock.end(undefined)
+		}
+	})
+
+	it.each(['missing', 'refused'] as const)(
+		'is set up only once more, and the others are reached without it (%s)',
+		async problem => {
+			const harness = await setUp()
+			const { sock, send, keyQueries, lose, meanwhile } = harness
+			try {
+				await meanwhile(() => {
+					harness[problem].add(NEW_LID)
+					return lose(NEW_LID)
+				})
+				expect(await send(NEW_LID)).toEqual(reached.filter(jid => jid !== NEW_LID))
+				expect(keyQueries).toHaveLength(2)
+			} finally {
+				await sock.end(undefined)
+			}
+		}
+	)
+
+	it('reaches the contact when none of our own devices gets a new session', async () => {
+		const { sock, send, refused, lose, meanwhile } = await setUp()
+		try {
+			await meanwhile(() => {
+				for (const jid of devicesOf(ME_LID)) refused.add(jid)
+				return lose(...devicesOf(ME_LID))
+			})
+			expect(await send(NEW_LID)).toEqual(devicesOf(NEW_LID).sort())
+		} finally {
+			await sock.end(undefined)
+		}
+	})
+
+	it('does not keep a first message from a companion when the main device gets no keys', async () => {
+		const { sock, refused, send } = makeHarness()
+		try {
+			refused.add(NEW_LID)
+			const companion = device(NEW_LID, 2)
+			const { encryptMessage } = sock.signalRepository
+			let isGone = false
+			jest.spyOn(sock.signalRepository, 'encryptMessage').mockImplementation(async options => {
+				if (options.jid === companion && !isGone) {
+					isGone = true
+					await sock.signalRepository.deleteSession([companion])
+				}
+
+				return encryptMessage(options)
+			})
+			expect(await send(NEW_LID)).toEqual(reached.filter(jid => jid !== NEW_LID))
+			expect(isGone).toBe(true)
+		} finally {
+			await sock.end(undefined)
+		}
+	})
+
+	it('does not try again when the encryption fails for another reason', async () => {
+		const { sock, send, keyQueries, breakEncryption } = await setUp()
+		try {
+			const encrypt = breakEncryption(NEW_LID)
+			expect(await send(NEW_LID)).toEqual(reached.filter(jid => jid !== NEW_LID))
+			expect(encrypt.mock.calls.filter(([{ jid }]) => jid === NEW_LID)).toHaveLength(1)
+			expect(keyQueries).toHaveLength(0)
+		} finally {
+			await sock.end(undefined)
+		}
+	})
+
+	it('makes the send fail when no device of the contact can be reached', async () => {
+		const { sock, messages, missing, lose, meanwhile } = await setUp()
+		try {
+			for (const jid of devicesOf(NEW_LID)) missing.add(jid)
+			await meanwhile(() => lose(NEW_LID))
+			await expect(sock.relayMessage(NEW_LID, { conversation: 'hello' }, { messageId: 'NOBODY' })).rejects.toThrow()
+			expect(messages.has('NOBODY')).toBe(false)
+		} finally {
+			await sock.end(undefined)
+		}
+	})
+
+	it('makes the send fail with the reason when no device gets a new session', async () => {
+		const { sock, messages, missing, refuseQueries, lose, meanwhile } = await setUp()
+		try {
+			missing.add(device(NEW_LID, 2))
+			await meanwhile(() => {
+				refuseQueries(() => '500')
+				return lose(NEW_LID)
+			})
+			await expect(sock.relayMessage(NEW_LID, { conversation: 'hello' }, { messageId: 'NOBODY' })).rejects.toThrow(
+				'refused'
+			)
+			expect(messages.has('NOBODY')).toBe(false)
 		} finally {
 			await sock.end(undefined)
 		}

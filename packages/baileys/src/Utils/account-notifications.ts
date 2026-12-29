@@ -8,7 +8,7 @@ import {
 	isPnUser,
 	jidNormalizedUser
 } from '../WABinary'
-import { makeBoundedLRU } from './bounded-lru'
+import { OnDemandLRU } from './bounded-lru'
 import { toNumber } from './generics'
 
 /** a whole number from an attribute, or `undefined` when it is missing or malformed; zero is a value */
@@ -112,8 +112,8 @@ export const parseNumberChange = (modify: BinaryNode, t: string | undefined): Co
  */
 export const makeAddressChangeFilter = () => {
 	/** the time of the last change of each address; apart from `handled`, which would push them out */
-	const lastChanges = makeBoundedLRU<string, number>(8192)
-	const handled = makeBoundedLRU<string, true>(2048)
+	const lastChanges = new OnDemandLRU<string, number>(8192)
+	const handled = new OnDemandLRU<string, true>(2048)
 	return (from: string, to: string, timestamp = 0, otherAddresses: (string | undefined)[] = []) => {
 		const change = `${from}>${to}@${timestamp}`
 		const addresses = [from, to, ...otherAddresses].filter(address => address !== undefined)
