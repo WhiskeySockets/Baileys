@@ -1,0 +1,161 @@
+import { AsyncLocalStorage } from 'async_hooks'
+import P from 'pino'
+import { LIDMappingStore } from '../../Signal/lid-mapping'
+import type { SignalDataSet } from '../../Types'
+import { addTransactionCapability } from '../../Utils/auth-utils'
+
+const logger = P({ level: 'silent' })
+const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
+const outside = AsyncLocalStorage.snapshot()
+const runOutside = <T>(work: () => T): T => outside(work) as T
+const gate = () => {
+	let open!: () => void
+	const opened = new Promise<void>(r => (open = r))
+	return { open, opened }
+}
+
+type Step = { before?: number; after?: number; fail?: 'before' | 'after' }
+const setup = () => {
+	const rows = new Map<string, string>()
+	const plan: Step[] = []
+	const keys = addTransactionCapability(
+		{
+			get: async (_: string, ids: string[]) => {
+				const found = ids.filter(id => rows.has(id)).map(id => [id, rows.get(id)])
+				await null
+				return Object.fromEntries(found) as never
+			},
+			set: async (data: SignalDataSet) => {
+				const step = plan.shift() ?? {}
+				if (step.before) await pause(step.before)
+				if (step.fail === 'before') throw new Error('disk full')
+				for (const [id, v] of Object.entries(data['lid-mapping'] ?? {})) {
+					if (v === null) rows.delete(id)
+					else rows.set(id, v)
+				}
+
+				if (step.after) await pause(step.after)
+				if (step.fail === 'after') throw new Error('disk full')
+			}
+		} as never,
+		logger,
+		{ maxCommitRetries: 1, delayBetweenTriesMs: 1 }
+	)
+	const events: string[] = []
+	const lids = new LIDMappingStore(
+		keys,
+		logger,
+		async () => [],
+		({ pn, lid }) => events.push(`${pn.split('@')[0]}>${lid.split('@')[0]}`)
+	)
+	const save = (pn: number, lid: number, o?: object) =>
+		lids.storeLIDPNMappings([{ pn: `${pn}@s.whatsapp.net`, lid: `${lid}@lid` }], o)
+	const lid = async (pn: number) => (await lids.getLIDForPN(`${pn}@s.whatsapp.net`, { useUSync: false }))?.split('@')[0]
+	const pn = async (l: number) => (await lids.getPNForLID(`${l}@lid`))?.split(':')[0]
+	const tx = (id: string, work: () => Promise<unknown>) =>
+		keys.transactWith({ records: [{ type: 'session', id }] }, work)
+	return { rows, plan, events, save, lid, pn, tx }
+}
+
+describe('saves of one contact that overlap', () => {
+	it('reports the newer pair of two transactions', async () => {
+		const k = setup()
+		k.plan.push({ before: 5, after: 10 }, { before: 5, after: 10 })
+		const a = k.tx('a', () => k.save(1, 11))
+		await pause(3)
+		const b = k.tx('b', () => k.save(1, 12))
+		await Promise.all([a, b])
+		expect(k.rows.get('1')).toBe('12')
+		expect(await k.lid(1)).toBe('12')
+		await pause(5)
+		expect(k.events.at(-1)).toBe('1>12')
+	})
+
+	it('reports the number that took over a LID', async () => {
+		const k = setup()
+		k.plan.push({ before: 5, after: 10 }, { before: 5, after: 10 })
+		const a = k.tx('a', () => k.save(1, 11))
+		await pause(3)
+		await Promise.all([a, k.tx('b', () => k.save(2, 11))])
+		expect(k.rows.get('11_reverse')).toBe('2')
+		await pause(5)
+		expect(k.events.at(-1)).toBe('2>11')
+	})
+
+	it('reports a pair although a silent save of it answered first', async () => {
+		const k = setup()
+		k.plan.push({ before: 20 })
+		const a = k.tx('a', () => k.save(1, 11))
+		await pause(3)
+		await k.save(1, 11, { emit: false })
+		await a
+		await pause(5)
+		expect(k.events).toEqual(['1>11'])
+	})
+
+	it('does not cache an older pair whose save answered last', async () => {
+		const k = setup()
+		const staged = gate(),
+			go = gate()
+		const a = k.tx('a', async () => {
+			await k.save(1, 11)
+			staged.open()
+			await go.opened
+		})
+		await staged.opened
+		k.plan.push({ after: 25 }, {})
+		const b = k.save(1, 12)
+		await pause(5)
+		go.open()
+		await Promise.all([a, b])
+		expect(k.rows.get('1')).toBe('11')
+		expect(await k.lid(1)).toBe('11')
+	})
+
+	it('saves a pair again that somebody else saved during the transaction', async () => {
+		const k = setup()
+		await k.save(1, 10)
+		await k.tx('a', async () => {
+			await k.save(1, 12)
+			await runOutside(() => k.save(1, 11))
+			await k.save(1, 11)
+			expect(await k.lid(1)).toBe('11')
+		})
+		expect(k.rows.get('1')).toBe('11')
+	})
+
+	it('does not cache a pair whose row the commit removed', async () => {
+		const k = setup()
+		await k.save(1, 12)
+		await k.tx('a', async () => {
+			await k.save(1, 11)
+			await runOutside(() => k.save(2, 12))
+		})
+		expect(k.rows.get('2')).toBe('12')
+		expect(await k.pn(12)).toBe(k.rows.get('12_reverse'))
+	})
+
+	it('repairs that pair with the next save', async () => {
+		const k = setup()
+		await k.save(1, 12)
+		await k.tx('a', async () => {
+			await k.save(1, 11)
+			await runOutside(() => k.save(2, 12))
+		})
+		await k.save(2, 12)
+		expect(k.rows.get('12_reverse')).toBe('2')
+	})
+
+	it('asks the store after a commit that failed but was saved', async () => {
+		const k = setup()
+		await k
+			.tx('a', async () => {
+				await k.save(1, 11)
+				await runOutside(() => k.save(1, 12))
+				k.plan.push({ fail: 'after' })
+			})
+			.catch(() => {})
+		expect(k.rows.get('1')).toBe('11')
+		expect(await k.lid(1)).toBe('11')
+	})
+})
