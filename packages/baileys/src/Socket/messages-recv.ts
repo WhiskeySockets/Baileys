@@ -3990,7 +3990,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						}
 					} else {
 						acked = true
-						await sendMessageAck(node)
+						await answerBeforeClose(node, () => sendMessageAck(node))
 						logger.debug({ key: msg.key }, 'processed newsletter message without receipts')
 					}
 				}

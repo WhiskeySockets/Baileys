@@ -396,6 +396,38 @@ describe('messages that waited for a reconnect', () => {
 		}
 	})
 
+	it.each(['fails', 'gets no answer from the transport', 'is in progress while the connection ends'])(
+		'delivers a channel post once if its acknowledgement %s',
+		async how => {
+			const { sock, ws, teardown } = await setup(1)
+			const seen: string[] = []
+			sock.ev.on('messages.upsert', ({ messages }) => seen.push(...messages.map(({ key }) => key.id!)))
+			const { send } = ws
+			let asked = 0
+			ws.send = () => {
+				asked++
+				if (how === 'fails') throw new Error('write failed')
+				return true
+			}
+
+			try {
+				ws.emit('CB:message', {
+					tag: 'message',
+					attrs: { id: 'POST', server_id: '1', from: '120363000000000001@newsletter', type: 'text', t: '1700000000' },
+					content: [{ tag: 'plaintext', attrs: {}, content: proto.Message.encode({ conversation: 'post' }).finish() }]
+				} satisfies BinaryNode)
+				await until(() => asked > 0)
+				if (how !== 'fails') await (how.startsWith('is') ? sock.disconnect() : sock.end(undefined))
+				await new Promise(resolve => setTimeout(resolve, 150))
+				expect(seen).toEqual(['POST'])
+			} finally {
+				ws.send = send
+				await teardown()
+			}
+		},
+		20_000
+	)
+
 	it.each([
 		['with new stanzas', 100],
 		['without a new stanza', 0]
