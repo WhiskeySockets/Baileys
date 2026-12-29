@@ -1,7 +1,7 @@
 import { parseAddress, senderKeyId } from 'libsignal'
 import type { SignalKeyStoreWithTransaction } from '../Types'
 import type { SignalRepositoryWithLIDStore } from '../Types/Signal'
-import { makeBoundedLRU, OnDemandLRU } from '../Utils/bounded-lru'
+import { OnDemandLRU } from '../Utils/bounded-lru'
 import { describeError } from '../Utils/describe-error'
 import type { ILogger } from '../Utils/logger'
 import {

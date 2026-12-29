@@ -14,7 +14,7 @@ import {
 	jidEncode,
 	jidNormalizedUser
 } from '../WABinary'
-import { makeBoundedLRU, OnDemandLRU } from './bounded-lru'
+import { OnDemandLRU } from './bounded-lru'
 import { describeError } from './describe-error'
 import { toNumber, unixTimestampSeconds } from './generics'
 import { LiveMap } from './live-map'
