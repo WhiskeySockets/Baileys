@@ -11,6 +11,8 @@ export type OfflineNodeProcessorDeps = {
 	isWsOpen: () => boolean
 	onUnexpectedError: (error: Error, msg: string) => void
 	yieldToEventLoop: () => Promise<void>
+	/** Called when no node waits any more */
+	onEmpty?: () => void
 }
 
 /**
@@ -68,6 +70,8 @@ export function makeOfflineNodeProcessor(
 			} finally {
 				isProcessing = false
 			}
+
+			if (!nodes.length) deps.onEmpty?.()
 		}
 
 		promise().catch(error => deps.onUnexpectedError(error, 'processing offline nodes'))
