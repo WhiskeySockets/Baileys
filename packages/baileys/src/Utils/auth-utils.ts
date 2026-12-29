@@ -233,6 +233,14 @@ function cacheKeys(store: SignalKeyStore, logger?: ILogger, _cache?: CacheStore,
 		for (const type in data) {
 			if (hasLidLayout && isSharedKeyType(type)) continue
 			const records: { [id: string]: unknown } = data[type as keyof SignalDataTypeMap]!
+			if (type === 'pre-key' && records) {
+				updated += builtIn.setPreKeys(
+					records as Record<string, SignalDataTypeMap['pre-key'] | null | undefined>,
+					outdated.size ? isOutdated : undefined
+				)
+				continue
+			}
+
 			for (const id in records) {
 				const key = getUniqueId(type, id)
 				if (isOutdated(key)) continue
