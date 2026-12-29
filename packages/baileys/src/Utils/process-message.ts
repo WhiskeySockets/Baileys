@@ -38,6 +38,7 @@ import {
 } from '../WABinary'
 import { newestAppStateSyncKeyId, storeAppStateSyncKey } from './app-state'
 import { getChatThemeChange } from './chat-theme'
+import { getFirstSync } from './first-sync-settings'
 import { toNumber } from './generics'
 import { downloadAndProcessHistorySyncNotification } from './history'
 import type { ILogger } from './logger'
@@ -934,6 +935,7 @@ const processMessage = async (
 							chunkOrder: histNotification.chunkOrder,
 							peerDataRequestSessionId: histNotification.peerDataRequestSessionId
 						})
+						getFirstSync(ev)?.addChats(data.chats)
 					}
 
 					break
@@ -1295,6 +1297,7 @@ const processMessage = async (
 
 		if (Object.keys(chat).length > 1) {
 			ev.emit('chats.update', [chat])
+			getFirstSync(ev)?.addLive(chat)
 		}
 	})().catch(async err => {
 		// Rollback the in-flight idempotency marker so a redelivery /

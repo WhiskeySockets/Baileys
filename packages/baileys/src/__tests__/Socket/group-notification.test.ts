@@ -1,6 +1,6 @@
 import { jest } from '@jest/globals'
 import { AbstractSocketClient } from '../../Socket/Client/types'
-import type { Contact, GroupMetadata, SocketConfig, WAMessage } from '../../Types'
+import type { Chat, ChatUpdate, Contact, GroupMetadata, SocketConfig, WAMessage } from '../../Types'
 import type { BinaryNode } from '../../WABinary'
 import { decodeBinaryNode } from '../../WABinary'
 
@@ -63,6 +63,7 @@ jest.unstable_mockModule('../../Socket/Client/index', () => ({
 const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
 const { WAMessageStubType } = await import('../../Types')
 const { default: makeWASocket } = await import('../../Socket')
+const { getFirstSync } = await import('../../Utils/first-sync-settings')
 const { makeSession } = await import('../TestUtils/session')
 
 const settle = (ms = 100) => new Promise(resolve => setTimeout(resolve, ms))
@@ -133,6 +134,17 @@ describe('w:gp2 notification push name', () => {
 	})
 	afterEach(async () => {
 		await client.teardown()
+	})
+
+	it('sends the settings that waited for a new group', async () => {
+		const chats: Partial<Chat>[] = []
+		client.sock.ev.on('chats.upsert', list => chats.push(...list))
+		client.sock.ev.on('chats.update', list => chats.push(...list))
+		const update: ChatUpdate = { id: GROUP, muteEndTime: 7, conditional: () => undefined }
+		getFirstSync(client.sock.ev)!.sink.emit('chats.update', [update])
+		const group = { tag: 'group', attrs: { id: GROUP, subject: 'New', creation: '1700000000' }, content: [] }
+		await client.receive(groupNotification({ participant: ADMIN_LID }, { tag: 'create', attrs: {}, content: [group] }))
+		expect(Object.assign({}, ...chats)).toMatchObject({ id: GROUP, name: 'New', muteEndTime: 7 })
 	})
 
 	it('processes all siblings and each applicant in order and acknowledges once', async () => {
