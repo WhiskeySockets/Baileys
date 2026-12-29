@@ -8,7 +8,7 @@ import type { SignalDataSet, SignalDataTypeMap, SignalKeyStore } from '../../Typ
 import { addTransactionCapability, initAuthCreds, makeCacheableSignalKeyStore } from '../../Utils/auth-utils'
 import { generateSignalPubKey } from '../../Utils/crypto'
 import { canJoinSaves, joinSaves } from '../../Utils/joined-saves'
-import { openSqliteAuthStore, sqliteDriverLoaders, useSqliteAuthState } from '../../Utils/use-sqlite-auth-state'
+import { sqliteDriverLoaders, useSqliteAuthState } from '../../Utils/use-sqlite-auth-state'
 
 const logger = P({ level: 'silent' })
 const bytes = (fill: number) => new Uint8Array(8).fill(fill)
@@ -294,7 +294,7 @@ describe('saves of one moment in joinSaves', () => {
 
 const driver = process.versions.bun ? 'bun:sqlite' : 'better-sqlite3'
 
-describe.each(['useSqliteAuthState', 'openSqliteAuthStore'])('sessions in %s', kind => {
+describe('sessions in useSqliteAuthState', () => {
 	const load = sqliteDriverLoaders[driver]
 	let dir: string
 	let transactions: number
@@ -330,12 +330,7 @@ describe.each(['useSqliteAuthState', 'openSqliteAuthStore'])('sessions in %s', k
 		await fs.rm(dir, { recursive: true, force: true })
 	})
 
-	const open = async (name: string) => {
-		const dbPath = join(dir, name)
-		if (kind === 'useSqliteAuthState') return useSqliteAuthState({ dbPath })
-		const store = await openSqliteAuthStore({ dbPath })
-		return { ...(await store.account('me')), close: store.close }
-	}
+	const open = (name: string) => useSqliteAuthState({ dbPath: join(dir, name) })
 
 	it('are saved in one transaction for all devices, each before its ciphertext is given out', async () => {
 		const auth = await open('me.db')

@@ -108,6 +108,10 @@ export class LIDMappingStore {
 		options?: { emit?: boolean; moveSessions?: (pairs: LIDMapping[]) => Promise<boolean>; fresh?: boolean }
 	): Promise<void> {
 		if (pairs.length === 0) return
+		// The pairs would be used from here on, even if the transaction fails. Then nobody else would find the sessions.
+		if (this.keys.lidLayout && this.keys.isInTransaction()) {
+			throw new Error('With this auth store, LIDs cannot be saved inside a key store transaction')
+		}
 
 		// Resolve conflicts before skipping cache hits. The last pair wins per PN and per LID.
 		const byPn = new Map<string, Pair>()
@@ -521,3 +525,27 @@ const storeMappings = LIDMappingStore.prototype.storeLIDPNMappings
 const readMappings = LIDMappingStore.prototype.getLIDsForPNs
 export const storesMemberPairs = (store: LIDMappingStore) =>
 	store.storeLIDPNMappings === storeMappings && store.getLIDsForPNs === readMappings
+
+/**
+ * Drops a pair from the cache of a mapping store, so that the key store is asked for it again.
+ *
+ * Not a method: apps can make a signal repository of their own, and its mapping store would lack it.
+ *
+ * @internal
+ */
+export const forgetLidPair = (store: LIDMappingStore, pnUser: string, lidUser: string): void => {
+	for (const key of [`pn:${pnUser}`, `lid:${lidUser}`, `failed:${pnUser}`]) store['mappingCache'].del(key)
+}
+
+/**
+ * Drops what the cache of a mapping store says against a pair that was saved, maybe by another account.
+ *
+ * @internal
+ */
+export const keepOnlyLidPair = (store: LIDMappingStore, pnUser: string, lidUser: string): void => {
+	const cache = store['mappingCache']
+	const lid = cache.get(`pn:${pnUser}`)
+	const pn = cache.get(`lid:${lidUser}`)
+	if (lid !== undefined && lid !== lidUser) forgetLidPair(store, pnUser, lid)
+	if (pn !== undefined && pn !== pnUser) forgetLidPair(store, pn, lidUser)
+}

@@ -5,3 +5,29 @@ import { AsyncLocalStorage } from 'async_hooks'
  * read and wrote in memory for as long as it runs.
  */
 export const runOutsideContext = AsyncLocalStorage.snapshot()
+
+/**
+ * A single AsyncLocalStorage shared by all stores, holding each store's transaction
+ * context keyed by store. On Node versions where AsyncLocalStorage is built on
+ * async_hooks, an instance that has run once stays registered for the life of
+ * the process, so creating one per socket made every later async operation
+ * pay for every socket ever created.
+ */
+export const sharedTxStorage = new AsyncLocalStorage<Map<object, unknown>>()
+
+/** What the transactions of a key store are under in the shared storage. */
+export const transactionOwners = new WeakMap<object, object>()
+
+/**
+ * Runs a function outside of the transactions of one key store, but with everything else the caller has in its context.
+ *
+ * @param keys - what `addTransactionCapability()` returned
+ */
+export const outsideTransactions = <T>(keys: object, work: () => T): T => {
+	const owner = transactionOwners.get(keys)
+	const contexts = sharedTxStorage.getStore()
+	if (!owner || !contexts?.has(owner)) return work()
+	const others = new Map(contexts)
+	others.delete(owner)
+	return sharedTxStorage.run(others, work)
+}

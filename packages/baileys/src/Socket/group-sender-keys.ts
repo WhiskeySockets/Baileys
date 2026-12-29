@@ -10,6 +10,7 @@ import {
 	isLidUser,
 	isPnUser,
 	jidDecode,
+	jidEncode,
 	jidNormalizedUser
 } from '../WABinary'
 
@@ -72,6 +73,14 @@ export const makeGroupSenderKeys = ({
 	const checkedChanges = new Map<string, number>()
 	/** groups whose key must be replaced before the next message, e.g. because the store failed to save a change */
 	const unsavedGroups = new Set<string>()
+	/** by group, how many times devices got our key, or may have, without that being saved */
+	const deliveries = new Map<string, number>()
+	/** changes that are being handled */
+	let running = 0
+	/** whether a change can concern a group that isn't known here. Each group is checked when a message is sent to it */
+	let hasUncheckedGroups = false
+	/** by group, the devices that get our key again with the next message, though they can have it already */
+	const forgottenDevices = new Map<string, Set<string>>()
 	const communityAnnounceGroups = new Set<string>()
 	/** by group, the members who left while we knew only one of their addresses */
 	const unmappedDepartures = new OnDemandLRU<string, Set<string>>(MAX_TRACKED_USERS, {
@@ -106,6 +115,9 @@ export const makeGroupSenderKeys = ({
 		if (!isJidGroup(groupJid)) return
 		changedGroups.add(groupJid)
 		setGroup(groupJid, memory)
+		const forgotten = forgottenDevices.get(groupJid)
+		for (const device of forgotten ?? []) if (memory?.[device]) forgotten!.delete(device)
+		if (!forgotten?.size) forgottenDevices.delete(groupJid)
 	}
 
 	const onMemoryRead = (groupJid: string, memory: SenderKeyMemory | undefined) => {
@@ -129,6 +141,21 @@ export const makeGroupSenderKeys = ({
 			throw error
 		}))
 
+	/** With a LID layout, other accounts can replace a LID, also in another process. So the store is asked, not a cache. */
+	const readPairs = async (users: string[]) => {
+		const ids = users.map(jid => `${jidDecode(jid)!.user}${isLid(jid) ? '_reverse' : ''}`)
+		const stored = await keys.get('lid-mapping', ids)
+		return users.flatMap((jid, i) => {
+			const alternate = stored[ids[i]!]
+			if (!alternate) return []
+			return [
+				isLid(jid)
+					? { pn: jidEncode(alternate, 's.whatsapp.net'), lid: jid }
+					: { pn: jid, lid: jidEncode(alternate, 'lid') }
+			]
+		})
+	}
+
 	/** every known PN and LID of the given JIDs */
 	const resolveUsers = async (jids: string[]) => {
 		const users = new Set<string>()
@@ -138,6 +165,11 @@ export const makeGroupSenderKeys = ({
 			if (!user || users.has(user)) continue
 			users.add(user)
 			try {
+				if (keys.lidLayout) {
+					for (const { pn, lid } of await readPairs([user])) users.add(pn).add(lid)
+					continue
+				}
+
 				const alternate =
 					isLidUser(user) || isHostedLidUser(user)
 						? await lidMapping.getPNForLID(user)
@@ -176,6 +208,8 @@ export const makeGroupSenderKeys = ({
 		if (rotated) {
 			unsavedGroups.delete(groupJid)
 			unmappedDepartures.delete(groupJid)
+			deliveries.delete(groupJid)
+			forgottenDevices.delete(groupJid)
 			onMemoryChanged(groupJid, null)
 		}
 	}
@@ -222,11 +256,13 @@ export const makeGroupSenderKeys = ({
 		const users = [...unmappedUsers.keys()]
 		const { lidMapping } = signalRepository
 		try {
-			const [fromPns, fromLids] = await Promise.all([
-				lidMapping.getLIDsForPNs(users.filter(isPn), { useUSync: false }),
-				lidMapping.getPNsForLIDs(users.filter(isLid))
-			])
-			for (const { pn, lid } of [...(fromPns ?? []), ...(fromLids ?? [])]) {
+			const pairs = keys.lidLayout
+				? [await readPairs(users)]
+				: await Promise.all([
+						lidMapping.getLIDsForPNs(users.filter(isPn), { useUSync: false }),
+						lidMapping.getPNsForLIDs(users.filter(isLid))
+					])
+			for (const { pn, lid } of pairs.flatMap(found => found ?? [])) {
 				const mapped = [jidNormalizedUser(pn), jidNormalizedUser(lid)]
 				const devices = mapped.flatMap(user => [...(unmappedUsers.get(user) ?? [])])
 				if (!devices.length) continue
@@ -251,6 +287,8 @@ export const makeGroupSenderKeys = ({
 			else await rotateNow(groupJid, memory => holdsKey(memory, users), { jids: [...users] })
 			departures!.delete(user)
 		}
+
+		if (!departures?.size) unmappedDepartures.delete(groupJid)
 	}
 
 	/** The devices that have our key, read to send a message to the group. This is the stored object: do not change it */
@@ -288,6 +326,25 @@ export const makeGroupSenderKeys = ({
 		if (isJidGroup(groupJid)) unsavedGroups.add(groupJid)
 	}
 
+	/** call before devices get our key, or before all are taken from the memory of a group that keeps its key */
+	const startDelivery = (jid: string) => void deliveries.set(jid, (deliveries.get(jid) ?? 0) + 1)
+
+	/** call once it is saved who got our key, or when nobody did. After a failed send that isn't known */
+	const endDelivery = (jid: string) => {
+		// a device that changed meanwhile was not known to have the key
+		if (changeCount > (checkedChanges.get(jid) ?? 0)) hasUncheckedGroups = true
+		const left = (deliveries.get(jid) ?? 1) - 1
+		if (left) deliveries.set(jid, left)
+		else deliveries.delete(jid)
+	}
+
+	/** call when devices were taken from the memory of a group that keeps its key */
+	const onDevicesForgotten = (groupJid: string, deviceJids: string[]) => {
+		const forgotten = forgottenDevices.get(groupJid) ?? new Set()
+		for (const jid of deviceJids) forgotten.add(jid)
+		if (forgotten.size) forgottenDevices.set(groupJid, forgotten)
+	}
+
 	/** remembers the group type, which a notification does not include */
 	const setCommunityAnnounce = (groupJid: string, isCommunityAnnounce: boolean) => {
 		if (isCommunityAnnounce) communityAnnounceGroups.add(groupJid)
@@ -303,12 +360,14 @@ export const makeGroupSenderKeys = ({
 		const change = ++changeCount
 		for (const user of users) recordChange(user, [device])
 		if (!isMapped(users)) {
+			hasUncheckedGroups = true
 			for (const user of users) unmappedUsers.set(user, (unmappedUsers.get(user) ?? new Set()).add(device))
 		}
 
 		try {
 			await ensureLoaded()
 		} catch (err) {
+			hasUncheckedGroups = true
 			logger.warn({ err }, 'failed to list the groups that have our sender key, checking them on the next send')
 		}
 
@@ -358,15 +417,43 @@ export const makeGroupSenderKeys = ({
 	/** Always replaces the key of one group, e.g. after a member changed their number */
 	const rotateGroup = (groupJid: string) => rotateIf(groupJid, () => true, {})
 
+	/** runs work that changes who has to lose our key, or get it again. It counts as unsaved until it is done */
+	const track = async (work: () => Promise<void>) => {
+		running++
+		try {
+			await work()
+		} finally {
+			running--
+		}
+	}
+
+	const tracked =
+		<T extends unknown[]>(handle: (...args: T) => Promise<void>) =>
+		(...args: T) =>
+			track(() => handle(...args))
+
+	const { lidLayout } = keys
+	if (lidLayout) {
+		lidLayout.hasUnsavedGroupChanges = () =>
+			running > 0 ||
+			hasUncheckedGroups ||
+			lastDroppedChange > 0 ||
+			[unsavedGroups, deliveries, forgottenDevices, unmappedDepartures].some(({ size }) => size > 0)
+	}
+
 	return {
 		resolveUsers,
 		getMemoryForSend,
 		hasCurrentKey,
 		replaceBeforeNextSend,
+		startDelivery,
+		endDelivery,
+		onDevicesForgotten,
+		track,
 		setCommunityAnnounce,
-		rotateForUser,
-		rotateForParticipants,
-		rotateGroup,
+		rotateForUser: tracked(rotateForUser),
+		rotateForParticipants: tracked(rotateForParticipants),
+		rotateGroup: tracked(rotateGroup),
 		onMemoryChanged
 	}
 }

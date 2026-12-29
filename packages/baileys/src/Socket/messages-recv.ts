@@ -2006,7 +2006,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			const result = await handleIdentityChange(node, {
 				meId: authState.creds.me?.id,
 				meLid: authState.creds.me?.lid,
-				validateSession: signalRepository.validateSession,
+				validateSession: async jid => {
+					// nothing may read or move the session once the socket has ended. The server sends the notification again
+					if (!ws.isOpen) throw new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
+					return signalRepository.validateSession(jid)
+				},
 				assertSessions,
 				debounceCache: identityAssertDebounce,
 				inFlightRefreshes: inFlightIdentityRefreshes,
@@ -3019,6 +3023,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		// a denied retry must not inject keys, reset the requester's session, or clear sender-key markers
 		const hasMessage = msgs.some(Boolean)
 		if (deniedUnauthorized && !hasMessage) {
+			return
+		}
+
+		// with `lidLayout`, looking up a session can move it to the LID, which must not happen once the socket has ended
+		if (authState.keys.lidLayout && !ws.isOpen) {
+			logger.debug({ jid: remoteJid, ids }, 'connection ended before the messages were sent again')
 			return
 		}
 

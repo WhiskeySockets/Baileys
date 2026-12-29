@@ -2359,6 +2359,7 @@ export const makeMessagesSocket = (
 
 					if (senderKeyRecipients.length) {
 						logger.debug({ senderKeyJids: senderKeyRecipients }, 'sending new sender key')
+						if (isGroup) groupSenderKeys.startDelivery(jid)
 
 						const senderKeyMsg: proto.IMessage = {
 							senderKeyDistributionMessage: {
@@ -2393,6 +2394,7 @@ export const makeMessagesSocket = (
 
 						participants.push(...result.nodes)
 						newKeyHolders = result.nodes
+						if (isGroup && !newKeyHolders.length) groupSenderKeys.endDelivery(jid)
 					}
 
 					binaryNodeContent.push({
@@ -2895,6 +2897,7 @@ export const makeMessagesSocket = (
 						return next
 					}, `sender-key-memory:${jid}`)
 					groupSenderKeys.onMemoryChanged(jid, memory)
+					if (isGroup) groupSenderKeys.endDelivery(jid)
 				} catch (err) {
 					groupSenderKeys.replaceBeforeNextSend(jid)
 					logger.warn({ msgId, err }, 'message sent but sender-key delivery markers could not be saved')
@@ -3040,6 +3043,7 @@ export const makeMessagesSocket = (
 
 	const resetGroupSenderKeyMemory = (jid: string) =>
 		groupRelayMutex.mutex(jid, async () => {
+			groupSenderKeys.startDelivery(jid)
 			await authState.keys.transaction(
 				async () => authState.keys.set({ 'sender-key-memory': { [jid]: null } }),
 				`sender-key-memory:${jid}`
@@ -3072,20 +3076,25 @@ export const makeMessagesSocket = (
 					(jidDecode(jid)?.device ?? 0) === (jidDecode(device)?.device ?? 0)
 			)
 
-		await groupRelayMutex.mutex(groupJid, async () => {
-			const next = await authState.keys.transaction(async () => {
+		const forget = async () => {
+			const changed = await authState.keys.transaction(async () => {
 				const { [groupJid]: memory } = await authState.keys.get('sender-key-memory', [groupJid])
 				if (!memory) return
 				const kept = Object.fromEntries(Object.entries(memory).filter(([jid]) => !isDevice(jid)))
 				const found = Object.keys(kept).length < Object.keys(memory).length
 				// without a mapping the device may be listed under an address we can't match, so everyone gets the key again
 				if (found || !alternate) {
-					await authState.keys.set({ 'sender-key-memory': { [groupJid]: found ? kept : null } })
-					return found ? kept : null
+					const next = found ? kept : null
+					await authState.keys.set({ 'sender-key-memory': { [groupJid]: next } })
+					return { next, forgotten: Object.keys(memory).filter(jid => !next?.[jid]) }
 				}
 			}, `sender-key-memory:${groupJid}`)
-			if (next !== undefined) groupSenderKeys.onMemoryChanged(groupJid, next)
-		})
+			if (!changed) return
+			groupSenderKeys.onMemoryChanged(groupJid, changed.next)
+			groupSenderKeys.onDevicesForgotten(groupJid, changed.forgotten)
+		}
+
+		await groupSenderKeys.track(() => groupRelayMutex.mutex(groupJid, forget))
 	}
 
 	const ackTimeout = config.defaultQueryTimeoutMs

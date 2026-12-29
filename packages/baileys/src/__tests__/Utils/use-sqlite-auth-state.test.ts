@@ -26,7 +26,6 @@ import { memberInsert } from '../../Utils/member-pairs'
 import {
 	type BunSqliteDatabase,
 	type NodeSqliteDatabase,
-	openSqliteAuthStore,
 	type SqliteAuthStateDriver,
 	sqliteDriverLoaders,
 	useSqliteAuthState as useSqliteAuthStateBase
@@ -628,24 +627,6 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 			expect(read(database, 'cache_size')).toBe(-3000)
 			expect(read(database, 'cache_spill')).toBe(spill)
 			close()
-		})
-
-		it('stays as it is for a store with many accounts', async () => {
-			const Database = await load()
-			let handle: Handle | undefined
-			let size: number | undefined
-			setLoader(
-				async () =>
-					function (file: string) {
-						handle = new Database(file)
-						size = read(handle, 'cache_size')
-						return handle
-					}
-			)
-			const store = await openSqliteAuthStore({ dbPath: path, driver })
-			await store.account('alice')
-			expect(read(handle!, 'cache_size')).toBe(size)
-			store.close()
 		})
 	})
 

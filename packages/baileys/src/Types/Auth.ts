@@ -274,6 +274,48 @@ export type SignalKeyStore = {
 	 * need values can still fall back to `list`.
 	 */
 	listIds?<T extends keyof SignalDataTypeMap>(type: T): AsyncIterable<string>
+	/**
+	 * Takes the store over for one socket, which calls this once when it is made. For stores that several sockets or
+	 * processes can open: two that use the same sessions break them. After the call only the returned store may save. The
+	 * one it was called on, and any that was returned earlier, must reject every later `set()` with a `Boom` of the status
+	 * `DisconnectReason.connectionReplaced`, which isn't tried again. All of them can still be claimed for the next
+	 * socket, and the last call counts.
+	 *
+	 * @param onReplaced - call it once when the returned store can't save any more, with the error. It closes the socket
+	 * @returns the store for this socket
+	 */
+	claim?(onReplaced: (error: Error) => void): SignalKeyStore
+	/**
+	 * Set by {@link openSqliteAuthStore} and {@link openPostgresAuthStore}. It makes Baileys keep the records of a contact under one name: the LID once
+	 * it is known, also for sender keys and identity keys. Messages and sessions can't be handled inside a transaction of
+	 * the key store then.
+	 */
+	readonly lidLayout?: LidLayout
+}
+
+/**
+ * Who still has records under a phone number. Baileys moves them when it uses them and knows the LID, whoever saved it:
+ * all accounts of a database share the LIDs.
+ */
+export type LidLayout = {
+	/**
+	 * The devices with sessions or an identity key there, by phone number. The store adds each one before it saves
+	 * something for it, and Baileys before it starts to use one. It removes those that it moved, so some may have nothing.
+	 */
+	readonly sessions: Map<string, Set<string>>
+	/** The devices with sender keys there, as `<phone number>.<device>`. Some may have none any more. */
+	readonly senderKeys: Set<string>
+	/**
+	 * Set by the socket. The store calls it when the LID of a phone number was saved, by any account that is open. The
+	 * socket then forgets an earlier LID, and moves the sessions in `sessions` at once, so that another library finds
+	 * them even if this process stops.
+	 */
+	onLid?: (pnUser: string, lidUser: string) => void
+	/**
+	 * Set by the socket. Whether a member may have our key of a group, or have to lose it, without that being saved yet.
+	 * If the account is closed then, the store deletes those keys, and the next message to each group makes a new one.
+	 */
+	hasUnsavedGroupChanges?: () => boolean
 }
 
 /**

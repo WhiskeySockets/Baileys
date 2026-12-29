@@ -1,0 +1,230 @@
+{
+	"rows": {
+		"whatsmeow_device": [
+			{
+				"jid": "111:5@s.whatsapp.net",
+				"lid": "9111:5@lid",
+				"facebook_uuid": null,
+				"registration_id": 3109472515,
+				"noise_key": {
+					"base64": "AN8PLMdXxPWfQdvR3JW17iUBeJEbNVszgFYJuoj0OG4="
+				},
+				"identity_key": {
+					"base64": "QAfyZChEQgzLq97h9g0HxHZJJLJJJgBDb7Dp0hmPp2Q="
+				},
+				"signed_pre_key": {
+					"base64": "OJvV2IUtJ7BQiggMltJuRkA5D5O5NCJB+hWRu6kGrEM="
+				},
+				"signed_pre_key_id": 1,
+				"signed_pre_key_sig": {
+					"base64": "EPBm9UvTo6YzL6kDdAWX4VqA+HCbnnx+vz4ARAKxonlwCjoI+Gmhcx3hkV5m6Ifu2Fw8lyM9tXdnvIdfcJAQgg=="
+				},
+				"adv_key": {
+					"base64": "gpUtGWLASjWtsBrVeVYjieKnCfQrCizYK05CpsBfMEE="
+				},
+				"adv_details": {
+					"base64": "O5m/VJI8yWC2HatlFbQrRBtZ/R4="
+				},
+				"adv_account_sig": {
+					"base64": "6juJESB68x/ETCJCZEJfcjitiM41ufR9dLMtpfe8prpP+Q6KH+ypbI2MX3ltMqlwpYYve/AkP/9T+vETGJ+Lxw=="
+				},
+				"adv_account_sig_key": {
+					"base64": "LQc0GHpuZjd+BIKm3hXRjFIB2f9G3vyOjpa/NOjJC0A="
+				},
+				"adv_device_sig": {
+					"base64": "xZok7jFfjR2gOCEb8f2s2L4CwCNRGMS5ilCNDq0MuR5ofbdOj7CnRtQApl46E5/jXZ0XjBkjNEiNzOR/sBKIUw=="
+				},
+				"platform": "smba",
+				"business_name": "Synthetic Business",
+				"push_name": "Name of 111",
+				"lid_migration_ts": 0,
+				"companion_meta_nonce": ""
+			}
+		],
+		"whatsmeow_identity_keys": [
+			{
+				"our_jid": "111:5@s.whatsapp.net",
+				"their_id": "9222_1:7",
+				"identity": {
+					"base64": "TItYdq2vVvT9SOYhaQ2vhc5w0jZpzPLUy09Xjbd6U0A="
+				}
+			},
+			{
+				"our_jid": "111:5@s.whatsapp.net",
+				"their_id": "333:2",
+				"identity": {
+					"base64": "YIn1pRD8ndLc/wim4WRcA50Agc+5mkDltgppCMUc6wM="
+				}
+			}
+		],
+		"whatsmeow_pre_keys": [
+			{
+				"jid": "111:5@s.whatsapp.net",
+				"key_id": 1,
+				"key": {
+					"base64": "GGVI5T5zyv14SKWidd1mUDIam44f2Qu7TOjZpX8UWnU="
+				},
+				"uploaded": 0
+			},
+			{
+				"jid": "111:5@s.whatsapp.net",
+				"key_id": 2,
+				"key": {
+					"base64": "CKaAm0whcVAnvKQ1kJnG4NZqqKrLt3qBvA0CpJpkRXI="
+				},
+				"uploaded": 0
+			},
+			{
+				"jid": "111:5@s.whatsapp.net",
+				"key_id": 3,
+				"key": {
+					"base64": "+FWJgVdRkxLV6wpTw8S99fq5u+fXZYYSbHwPXfYSIUk="
+				},
+				"uploaded": 0
+			}
+		],
+		"whatsmeow_sessions": [
+			{
+				"our_jid": "111:5@s.whatsapp.net",
+				"their_id": "9222_1:7",
+				"session": {
+					"base64": "eyJTZXNzaW9uU3RhdGUiOnsiTG9jYWxJZGVudGl0eVB1YmxpYyI6IkJha1JsaXVwWXdqellQcjVlbGdLV2dQTTZwWjNxcFpLYlgxQVRQT0hGYjByIiwiTG9jYWxSZWdpc3RyYXRpb25JRCI6MzEwOTQ3MjUxNSwiTmVlZHNSZWZyZXNoIjpmYWxzZSwiUGVuZGluZ0tleUV4Y2hhbmdlIjpudWxsLCJQZW5kaW5nUHJlS2V5IjpudWxsLCJQcmV2aW91c0NvdW50ZXIiOjAsIlJlY2VpdmVyQ2hhaW5zIjpbeyJTZW5kZXJSYXRjaGV0S2V5UHVibGljIjoiQlRXQ0RPVk9pVzA4czk0SW90bmU2VXBXM0pHRVFoZUZpT3JkcnhWVVBwdEEiLCJTZW5kZXJSYXRjaGV0S2V5UHJpdmF0ZSI6bnVsbCwiQ2hhaW5LZXkiOnsiS2V5IjoibHdmZFFOZ1R3Rmo4Yk5CUzEvbFVEMGZpbGh3V2hIMFZyOVlmRmZiUXc3dz0iLCJJbmRleCI6MH0sIk1lc3NhZ2VLZXlzIjpbXX0seyJTZW5kZXJSYXRjaGV0S2V5UHVibGljIjoiQmQvWjFHRUlIS0pHL0Y5YUxwdUdTVXJnaWtST2dxY2JmeHJGdzQ5bmhrMW8iLCJTZW5kZXJSYXRjaGV0S2V5UHJpdmF0ZSI6bnVsbCwiQ2hhaW5LZXkiOnsiS2V5Ijoid1VrWFNYUlRoQ05BZ2FjRFQwaTZxQ09YcGwxTXpKSldSa1dQY0F4N0lnZz0iLCJJbmRleCI6Mn0sIk1lc3NhZ2VLZXlzIjpbeyJDaXBoZXJLZXkiOiJQeHNzT2FtWG80d0RlQmV3d1VWbUJIUWhueXBYM0UyMnlMaEwyNTV2QS80PSIsIk1hY0tleSI6IjBSVzJJekpLWk54c0JCaWNkM3pZbVA5ZGNRcHlxVmluOE8zR1dGdnhXbUU9IiwiSVYiOiJQN1pHK296YlEzZG5JQ1E4am1PenZ3PT0iLCJJbmRleCI6MH1dfV0sIlJlbW90ZUlkZW50aXR5UHVibGljIjoiQlV5TFdIYXRyMWIwL1VqbUlXa05yNFhPY05JMmFjenkxTXRQVjQyM2VsTkEiLCJSZW1vdGVSZWdpc3RyYXRpb25JRCI6NDE3ODU2Nzg2NiwiUm9vdEtleSI6ImNXUVVkYW9VQmcvY1VWOUZIS0ExOHkydkY4N2hXRE55blYyU0x2aHRXQkE9IiwiU2VuZGVyQmFzZUtleSI6IkJXYmpvRldaQkdldFRUU09OK3JhdHlYTmwrdU1OVHJaWGFrVFNOZnFuTG9JIiwiU2VuZGVyQ2hhaW4iOnsiU2VuZGVyUmF0Y2hldEtleVB1YmxpYyI6IkJja3RaTlpTdDlBc096SmkrZkt2dVlpSGVzcytIU2xITGZBWGZSNklDTm92IiwiU2VuZGVyUmF0Y2hldEtleVByaXZhdGUiOiJZSXo1VEp2cEU0NE9rTStpTXhmbWFQby9CZkd6K3c1bUVvZTYwMGJyZFhrPSIsIkNoYWluS2V5Ijp7IktleSI6Iit2SUNGcC81ZnlhSVAydE15Z1V2OVBrR0JMWVQ0WXRnVFFybzVhaHdqSFk9IiwiSW5kZXgiOjB9LCJNZXNzYWdlS2V5cyI6W119LCJTZXNzaW9uVmVyc2lvbiI6M30sIlByZXZpb3VzU3RhdGVzIjpbeyJMb2NhbElkZW50aXR5UHVibGljIjoiQmFrUmxpdXBZd2p6WVByNWVsZ0tXZ1BNNnBaM3FwWktiWDFBVFBPSEZiMHIiLCJMb2NhbFJlZ2lzdHJhdGlvbklEIjozMTA5NDcyNTE1LCJOZWVkc1JlZnJlc2giOmZhbHNlLCJQZW5kaW5nS2V5RXhjaGFuZ2UiOm51bGwsIlBlbmRpbmdQcmVLZXkiOm51bGwsIlByZXZpb3VzQ291bnRlciI6MCwiUmVjZWl2ZXJDaGFpbnMiOlt7IlNlbmRlclJhdGNoZXRLZXlQdWJsaWMiOiJCVFdDRE9WT2lXMDhzOTRJb3RuZTZVcFczSkdFUWhlRmlPcmRyeFZVUHB0QSIsIlNlbmRlclJhdGNoZXRLZXlQcml2YXRlIjpudWxsLCJDaGFpbktleSI6eyJLZXkiOiJuZHdxRkhYZEZjNXphK2dTbXJRZE8zRkJwenFlSWxvUytSb2gwanAzaHNZPSIsIkluZGV4IjowfSwiTWVzc2FnZUtleXMiOltdfSx7IlNlbmRlclJhdGNoZXRLZXlQdWJsaWMiOiJCVmlGc0x1bHE3RlRPeUt2QVdOelVHaFFSZDJTZHFhNXlybHE1dkRpSVVnMCIsIlNlbmRlclJhdGNoZXRLZXlQcml2YXRlIjpudWxsLCJDaGFpbktleSI6eyJLZXkiOiIrakphVWNPaE90MmF5alNTaW96T0R0bGlXVVJDSlppcmF2NGNRZFVYd3pjPSIsIkluZGV4IjoxfSwiTWVzc2FnZUtleXMiOltdfV0sIlJlbW90ZUlkZW50aXR5UHVibGljIjoiQlV5TFdIYXRyMWIwL1VqbUlXa05yNFhPY05JMmFjenkxTXRQVjQyM2VsTkEiLCJSZW1vdGVSZWdpc3RyYXRpb25JRCI6NDE3ODU2Nzg2NiwiUm9vdEtleSI6Ino1eSs2Wk4rM002WkhzTzlpMGpPdGNOcHJ5bnQ2QnZPUHN1OC9aejBwZFU9IiwiU2VuZGVyQmFzZUtleSI6IkJSTmVvLzJISnNqeXNHeGdPUkhuYmhUL2RVYzhsckxrVHZzUDRZTndEOWNCIiwiU2VuZGVyQ2hhaW4iOnsiU2VuZGVyUmF0Y2hldEtleVB1YmxpYyI6IkJYMjlEVjVDR0hYZVBIazBhUk8zcFlTZUdZemN5NCtVV0poVGNEMjh5Q1orIiwiU2VuZGVyUmF0Y2hldEtleVByaXZhdGUiOiJ1Smdsbit0QjBYV0hZbVFnc1paSG93ZGVSdFhOSk9UVGl2ZlVtUERZcm1ZPSIsIkNoYWluS2V5Ijp7IktleSI6IjRGM3BaWFJQbk1pMUdTSzYvY3RRcStBVG9GNVRGWkhzSGJkSGo1c3lEbzA9IiwiSW5kZXgiOjB9LCJNZXNzYWdlS2V5cyI6W119LCJTZXNzaW9uVmVyc2lvbiI6M31dfQ=="
+				}
+			},
+			{
+				"our_jid": "111:5@s.whatsapp.net",
+				"their_id": "333:2",
+				"session": {
+					"base64": "eyJTZXNzaW9uU3RhdGUiOnsiTG9jYWxJZGVudGl0eVB1YmxpYyI6IkJha1JsaXVwWXdqellQcjVlbGdLV2dQTTZwWjNxcFpLYlgxQVRQT0hGYjByIiwiTG9jYWxSZWdpc3RyYXRpb25JRCI6MzEwOTQ3MjUxNSwiTmVlZHNSZWZyZXNoIjpmYWxzZSwiUGVuZGluZ0tleUV4Y2hhbmdlIjpudWxsLCJQZW5kaW5nUHJlS2V5Ijp7IlByZUtleUlEIjp7IlZhbHVlIjoxLCJJc0VtcHR5IjpmYWxzZX0sIlNpZ25lZFByZUtleUlEIjoxLCJCYXNlS2V5IjoiQllRQzJNazVCb29qb0RtOU10OCttNS82bjF2YU4xeXZHY1RkSDJ0Y2VwbysifSwiUHJldmlvdXNDb3VudGVyIjowLCJSZWNlaXZlckNoYWlucyI6W3siU2VuZGVyUmF0Y2hldEtleVB1YmxpYyI6IkJTWUhYT25PSUR4VEptMUExMGZEOW1La1Vya2V0aU9rLzF3WUZMZzlzUmgzIiwiU2VuZGVyUmF0Y2hldEtleVByaXZhdGUiOm51bGwsIkNoYWluS2V5Ijp7IktleSI6Ilpla25hYkNwZzdyZytOZ0NyVUJ5M2ZSbGVqVWVlMjFodWtqQ0RKQm9wN1k9IiwiSW5kZXgiOjB9LCJNZXNzYWdlS2V5cyI6W119XSwiUmVtb3RlSWRlbnRpdHlQdWJsaWMiOiJCV0NKOWFVUS9KM1MzUDhJcHVGa1hBT2RBSUhQdVpwQTViWUthUWpGSE9zRCIsIlJlbW90ZVJlZ2lzdHJhdGlvbklEIjoxNjUyNjQ0MTMxLCJSb290S2V5IjoiRDJyMmNiZnJnb0lpWlVYd3lSeTZNWmtCWUluNGJta3M3eWdJZ20rNEtPQT0iLCJTZW5kZXJCYXNlS2V5IjoiQllRQzJNazVCb29qb0RtOU10OCttNS82bjF2YU4xeXZHY1RkSDJ0Y2VwbysiLCJTZW5kZXJDaGFpbiI6eyJTZW5kZXJSYXRjaGV0S2V5UHVibGljIjoiQmNkYklFdGFlaERTbjM5MXhCY0RKSlhrYldRS0ErTnpsTStZMzJUazdvOFUiLCJTZW5kZXJSYXRjaGV0S2V5UHJpdmF0ZSI6ImVLcnFWNXAvdGFJM2lMVzc5NTJ2aHJmMVY2ZFhBNXZ0Mk8vTlpXYmFSbGs9IiwiQ2hhaW5LZXkiOnsiS2V5IjoiMWVmOU9EYWxtb1NqaGJ5WjRUUWI3K0hyUUJEUUtWdzdKeENqZUZVYlNUWT0iLCJJbmRleCI6MX0sIk1lc3NhZ2VLZXlzIjpbXX0sIlNlc3Npb25WZXJzaW9uIjozfSwiUHJldmlvdXNTdGF0ZXMiOltdfQ=="
+				}
+			}
+		],
+		"whatsmeow_sender_keys": [
+			{
+				"our_jid": "111:5@s.whatsapp.net",
+				"chat_id": "120363000000000001@g.us",
+				"sender_id": "9222_1:7",
+				"sender_key": {
+					"base64": "eyJTZW5kZXJLZXlTdGF0ZXMiOlt7IktleXMiOlt7Ikl0ZXJhdGlvbiI6MCwiSVYiOiJMbCs2TDMvYXFFQXBGalh2d29SY09RPT0iLCJDaXBoZXJLZXkiOiIwQWhzUzNmMURudzhEalVLNTBqZ1pJTU1vL3d3cWVxN0RRc0xmQmpnb1hRPSIsIlNlZWQiOiJ4dW81N0xDb2ROdEFSUVU4MnpkR2hBek16a1VaM25pb241aG9SQi9nQ0VRPSJ9XSwiS2V5SUQiOjE0NzQwOTI1NjAsIlNlbmRlckNoYWluS2V5Ijp7Ikl0ZXJhdGlvbiI6MiwiQ2hhaW5LZXkiOiI0ZDVQNDR4T1ZqWFUxNUdjVnRJS1k0Q3YyVDViVWZIM1NKNEZUc1NSU3RJPSJ9LCJTaWduaW5nS2V5UHJpdmF0ZSI6IkFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE9IiwiU2lnbmluZ0tleVB1YmxpYyI6IkJXTHlFNjM4dGpqOHY0NTg5VGZpZlhLS2REZ2FDc2dTMm1BRG1xdlA1NkZSIn1dfQ=="
+				}
+			},
+			{
+				"our_jid": "111:5@s.whatsapp.net",
+				"chat_id": "120363000000000001@g.us",
+				"sender_id": "333:2",
+				"sender_key": {
+					"base64": "eyJTZW5kZXJLZXlTdGF0ZXMiOlt7IktleXMiOltdLCJLZXlJRCI6MTUxMjUwODU5OCwiU2VuZGVyQ2hhaW5LZXkiOnsiSXRlcmF0aW9uIjowLCJDaGFpbktleSI6ImFyVzlYNHBGYUtjV1kxNW9nZG81dWM0RnAyVzVtelVGaVJnWWdSR1Q1cjA9In0sIlNpZ25pbmdLZXlQcml2YXRlIjpudWxsLCJTaWduaW5nS2V5UHVibGljIjoiQlUwczFKelI3REtKUjNuc20wanhVdEhvbUp0dHZueU5UbGdyTmM2R2t0STAifV19"
+				}
+			},
+			{
+				"our_jid": "111:5@s.whatsapp.net",
+				"chat_id": "120363000000000001@g.us",
+				"sender_id": "9111_1:5",
+				"sender_key": {
+					"base64": "eyJTZW5kZXJLZXlTdGF0ZXMiOlt7IktleXMiOltdLCJLZXlJRCI6MTE2Nzc2MzAxNywiU2VuZGVyQ2hhaW5LZXkiOnsiSXRlcmF0aW9uIjoxLCJDaGFpbktleSI6InZZMkJKMnpZM1F3dXNQdzU2OHdZTlIvNUJkUi9sbHRvdHZuSXBObTJPWWs9In0sIlNpZ25pbmdLZXlQcml2YXRlIjoiZ0ZUNG1ZWXliSUh4WEZON1o2NnlYT0FrZnFvUmpkeUJlM1JpejBML1ZHQT0iLCJTaWduaW5nS2V5UHVibGljIjoiQmZkWThKeTBleGdGQXBHWjR1YjhldEExcCt0SG1XN0EwczdGQmV0dEF3RkcifV19"
+				}
+			}
+		],
+		"whatsmeow_app_state_sync_keys": [
+			{
+				"jid": "111:5@s.whatsapp.net",
+				"key_id": {
+					"base64": "AAAAAAAB"
+				},
+				"key_data": {
+					"base64": "GVitUcjAEwZzTo03PfHI+qPhRz4Yo86SI5w7oB6C0Ro="
+				},
+				"timestamp": 1700000000,
+				"fingerprint": {
+					"base64": "CAE="
+				}
+			}
+		],
+		"whatsmeow_app_state_version": [
+			{
+				"jid": "111:5@s.whatsapp.net",
+				"name": "regular_low",
+				"version": 2,
+				"hash": {
+					"base64": "jB1umDpJ0wWmWMQ6HFT9NpbdLKfcNA51eD+kgGEa3hJhodI+dk05/EWzAgnn7v7camJj5L9L8CPp7afHTVijsEdrMk56CIDv3MENNBDCixb8GsKJkZCUE4psbdZI8jSPdhuauKl5XJ50PgV5FDBEt149HeigoBI4sCxdkp2mWSo="
+				}
+			}
+		],
+		"whatsmeow_app_state_mutation_macs": [
+			{
+				"jid": "111:5@s.whatsapp.net",
+				"name": "regular_low",
+				"version": 1,
+				"index_mac": {
+					"base64": "XUI0IsCxG/jrPBsCeCQx2qIt9w66Q0xwOmhwslfAcZU="
+				},
+				"value_mac": {
+					"base64": "9zbSwcyI7Frd1bQ6IKoMIV6fSLNUOJCfxhGCuhPbuAQ="
+				}
+			},
+			{
+				"jid": "111:5@s.whatsapp.net",
+				"name": "regular_low",
+				"version": 2,
+				"index_mac": {
+					"base64": "XUI0IsCxG/jrPBsCeCQx2qIt9w66Q0xwOmhwslfAcZU="
+				},
+				"value_mac": {
+					"base64": "qtPuZClxxSv+evaXiI7/sBgPK63GuLt9z50SqpQU1sA="
+				}
+			}
+		],
+		"whatsmeow_message_secrets": [
+			{
+				"our_jid": "111:5@s.whatsapp.net",
+				"chat_jid": "120363000000000001@g.us",
+				"sender_jid": "9222@lid",
+				"message_id": "M1",
+				"key": {
+					"base64": "NpOuSduxf/xs0RJHRsv4ybCwvE8NUs5AurGG22/c1WM="
+				}
+			}
+		],
+		"whatsmeow_privacy_tokens": [
+			{
+				"our_jid": "111:5@s.whatsapp.net",
+				"their_jid": "222@s.whatsapp.net",
+				"token": {
+					"base64": "CUpNh1pl4q4kPuD9N6JaAw=="
+				},
+				"timestamp": 1700000000,
+				"sender_timestamp": null
+			}
+		],
+		"whatsmeow_lid_map": [
+			{
+				"lid": "9111",
+				"pn": "111"
+			},
+			{
+				"lid": "9222",
+				"pn": "222"
+			}
+		]
+	},
+	"messages": {
+		"archived": {
+			"data": "MwohBViFsLulq7FTOyKvAWNzUGhQRd2Sdqa5yrlq5vDiIUg0EAEY/////w8iIP4qOwFPDbIONWyjJoHGohRcdCYoj4L8NnqlEyUSIEuYSl16nyCDsZ4=",
+			"id": 10,
+			"type": "msg"
+		},
+		"skipped": {
+			"data": "MwohBd/Z1GEIHKJG/F9aLpuGSUrgikROgqcbfxrFw49nhk1oEAAY/////w8iEH0u/bOJot78wLwaKmdd0lQOIUwI7lsXBA==",
+			"id": 14,
+			"type": "msg"
+		},
+		"next": {
+			"data": "MwohBd/Z1GEIHKJG/F9aLpuGSUrgikROgqcbfxrFw49nhk1oEAIY/////w8iEHAF1qXhvDognwVGXOS5F5uIqPuw7ZY3Ng==",
+			"id": 16,
+			"type": "msg"
+		},
+		"groupSkipped": "MwiQvPO+BRAAGhAwve5qYNUkU7MoeOLBhFQi5wRfjc8m8qlzml+Ux+zL5DijP7E6/HQvg9fOdF4B76U/SE0ki37pQDdZ1A0SQaRlZEBBRlu41unj/89VLo32gw==",
+		"groupNext": "MwiQvPO+BRACGhDUpSO68bn17WecrgSwRlQQclMUoRMjN9titj3dVn/fkiRgIMfaicPDn2GhNnL4L9EocNcrKensIH+Gzh0ebgmt32uVpcTItL3tyt7Rd3bBgQ==",
+		"groupCarol": "Mwi2mZzRBRAAGhBoQS5iIohiIoAV99IL265dWwjrnLA+V9S3lbTaMeLVFjqw5gbagVh4Y3JwNQWZE0VUIUx3G0H8ebna2hcuh4f1e9hxrDDaXyDaBBZiabpEDw=="
+	}
+}

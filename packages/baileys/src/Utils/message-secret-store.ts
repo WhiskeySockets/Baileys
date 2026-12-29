@@ -68,7 +68,7 @@ const toPlainJid = (jid: string) => {
  * may rewrite: `:` `/` `\` (useMultiFileAuthState), Windows-reserved file name
  * characters, control characters and `%` itself.
  */
-const escapeIdPart = (part: string) =>
+export const escapeIdPart = (part: string) =>
 	part.replace(/[%_:/\\<>"|?*\u0000-\u001f]/g, c => `%${c.charCodeAt(0).toString(16).padStart(2, '0')}`)
 
 /**

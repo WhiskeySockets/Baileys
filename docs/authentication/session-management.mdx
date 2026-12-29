@@ -8,7 +8,8 @@ The auth state holds the credentials and encryption keys of one linked device. S
 | Store | Use it for |
 |---|---|
 | [`useSqliteAuthState`](#sqlite-sessions) | Most apps, also in production, when a number stays on one machine |
-| [Your own database](/authentication/custom-auth-store) | Several machines that share the sessions |
+| [`openSqliteAuthStore`, `openPostgresAuthStore`](/authentication/sql-auth-store) | More than a few accounts, Postgres, or whatsmeow as a fallback |
+| [Your own database](/authentication/custom-auth-store) | Another database, or tables of your own |
 | [`useMultiFileAuthState`](#a-folder-of-files) | Development and first tests |
 
 ## SQLite sessions
@@ -53,78 +54,19 @@ Use one file per account. For hundreds of accounts, see [Many accounts in one fi
 
 ## Many accounts in one file
 
-With one file per account, every account has its own connection and three open files. If you run hundreds of accounts, open one file with `openSqliteAuthStore()` and get every account from it. They share one connection, and each account sees only its own records:
+With one file per account, every account has its own connection and three open files. If you run more than a few accounts, or want them in Postgres, open one store and get every account from it:
 
 ```typescript
 import makeWASocket, { openSqliteAuthStore } from 'baileys'
 
-const store = await openSqliteAuthStore({ dbPath: './sessions.db' })
+const store = await openSqliteAuthStore({ dbPath: './baileys.db' })
 
 const { state, saveCreds, close } = await store.account('alice')
 const sock = makeWASocket({ auth: state })
 sock.ev.on('creds.update', saveCreds)
 ```
 
-`store.account()` returns the same as `useSqliteAuthState()`, but its `close()` closes only this account's state. `store.close()` closes the file. To reconnect, stop the old socket and call `store.account('alice')` again. Both states share the same `creds`, so an old socket that goes on would change them for the new one. It doesn't matter whether the old state is closed before or after that.
-
-`dbPath` has to be the path of a file, not a `file:` URI. `':memory:'` works too, but keeps nothing after `close()`.
-
-| Method | What it does |
-| --- | --- |
-| `account(id)` | Opens an account, or starts a new one that has to be paired. |
-| `listAccounts()` | Returns the IDs of the accounts with saved credentials. |
-| `deleteAccount(id)` | Deletes an account and all its keys. States that this store has open refuse every call from then on. Another store or process with the same account doesn't notice. |
-| `importAccount({ dbPath, accountId })` | Copies an account from its own file. See [Move an account into a store](#move-an-account-into-a-store). |
-| `close()` | Closes the file for all accounts. |
-
-The accounts also share their problems: a damaged file affects all of them. Keep backups, and stay with one file per account if you run only a few.
-
-- **Open the file once and share the store.** Use each account in one place at a time.
-- **Give each account a cache of its own.** If you wrap `state.keys` with `makeCacheableSignalKeyStore()`, do it again for each `store.account()` call. Never pass the same cache to two accounts, or keep one after `deleteAccount()`.
-- **Use the same driver everywhere.** If your app or a worker thread opens the file too, pass the same `driver` there, and load only one copy of `better-sqlite3`. Two drivers in one process don't see each other's locks, so saved changes can be lost.
-- **Don't move, replace or delete the file while it is open.** To restore a backup, close the store, delete the `-wal` and `-shm` files next to the old file, and put the backup in its place.
-- **Don't open the file through a hard link**, such as the ones some backup tools make: the latest changes can be missing there.
-
-<Warning>
-  SQLite runs on the JavaScript thread. If another process holds a lock on the file, a change waits up to 5 seconds for it. Nothing else in your process runs meanwhile, for any account. After that the change fails with "database is locked". Don't let backup scripts or other programs keep the file locked.
-</Warning>
-
-If a change fails and SQLite can't undo it, the store refuses every call after it. Close it, open a new one, and reconnect your accounts.
-
-### Move an account into a store
-
-Disconnect the account and call `close()` first. Don't open it in the store before the import is done:
-
-```typescript
-import { openSqliteAuthStore } from 'baileys'
-
-const store = await openSqliteAuthStore({ dbPath: './sessions.db' })
-await store.importAccount({ dbPath: './alice.db', accountId: 'alice' })
-
-const alice = await store.account('alice')
-```
-
-The account is copied completely or not at all, and the account in the old file stays as it was. Only SQLite may write changes from the `-wal` file next to it into the file. Delete the old file once the account works, and never connect from it again: its encryption sessions are out of date. If you imported the account from the store's own file, keep that file. The copy blocks everything else in your process, so run it before you open sockets.
-
-A file with a record that can't be decoded is refused.
-
-Importing again does nothing once the account was copied. If the old file changed after the copy, it throws, because only you know which of the two was used last. If it was the old file, call `store.deleteAccount()` and import again. Otherwise keep using the account in the store.
-
-<Warning>
-`useSqliteAuthState()` doesn't see the accounts of a store. If you pass it the store's file, it opens the account that was saved there without a store, or starts a new login. Before you go back to it, or to a version of Baileys without `openSqliteAuthStore()`, stop the socket of each account and move the account to a new file of its own:
-
-```typescript
-import { migrateAuthState, openSqliteAuthStore, useSqliteAuthState } from 'baileys'
-
-const store = await openSqliteAuthStore({ dbPath: './sessions.db' })
-const from = await store.account('alice')
-const own = await useSqliteAuthState({ dbPath: './alice-new.db' })
-
-const { verified, warnings } = await migrateAuthState({ from: from.state, to: own.state })
-if (!verified) throw new Error(`Not everything was copied, start again with an empty file: ${warnings.join(', ')}`)
-await own.saveCreds()
-```
-</Warning>
+See [SQL session store](/authentication/sql-auth-store) for Postgres, for how to move your accounts into it, and for whatsmeow as a fallback.
 
 ## A folder of files
 
@@ -179,7 +121,7 @@ console.log({ counts, verified, warnings })
 
 `migrateAuthState` copies the credentials in memory only. Without `saveCreds()` on the new store they are lost and you have to pair again.
 
-It never changes the source. `verified` is `true` when both stores hold records with the same IDs, and `warnings` lists what differs. It does not compare the values, so migrate into an empty store. Records the new store already has are kept when its `listIds` method works, unless you pass `skipExisting: false`. If a custom store has no `listIds`, they are overwritten. The source needs a `list` method, which both bundled stores have.
+It never changes the source. `verified` is `true` when both stores hold records with the same IDs, and `warnings` lists what differs. It does not compare the values, so migrate into an empty store. To copy a session into the [SQL session store](/authentication/sql-auth-store#move-an-account-into-the-store), use its `importAccount()` instead. Records the new store already has are kept when its `listIds` method works, unless you pass `skipExisting: false`. If a custom store has no `listIds`, they are overwritten. The source needs a `list` method, which all bundled stores have.
 
 ## Keep the session safe
 
@@ -189,5 +131,6 @@ It never changes the source. `verified` is `true` when both stores hold records 
 
 ## Related
 
+- [SQL session store](/authentication/sql-auth-store): keep many accounts in SQLite or Postgres
 - [Custom session store](/authentication/custom-auth-store): keep sessions in your own database
 - [Run Baileys in production](/production): locks, backups and updates
