@@ -108,7 +108,7 @@ type Options = {
 	/** how many lookups of LIDs the server refuses first */
 	refusedLookups?: number
 	/** runs for every read of sessions */
-	onRead?: (ids: string[]) => void
+	onRead?: (ids: string[]) => unknown
 	/** runs for every read of LIDs */
 	onLidRead?: (ids: string[]) => unknown
 	/** of a database */
@@ -148,7 +148,7 @@ const makeHarness = async ({
 
 					if (type === 'session') {
 						reads.push([...ids])
-						onRead?.(ids)
+						await onRead?.(ids)
 					}
 
 					return pickRows(rows, type, ids)
@@ -506,6 +506,31 @@ describe('the check for sessions before a message', () => {
 		expect(keysAskedFor).toEqual([])
 		expect(Object.keys(rows.session!).sort()).toEqual([rowOf(1), rowOf(2), rowOf(3)].sort())
 		expect(lidReads.filter(ids => ids.length > 1)).toHaveLength(1)
+	})
+
+	it('reads and saves nothing for numbers in a database once the socket has ended during the read for a LID', async () => {
+		const { pairs, ...stored } = sessionsUnderNumbers([1, 2])
+		let atEnd: number[] | undefined
+		const { sock, rows, reads, lidReads, saves } = await start({
+			...stored,
+			sessions: [...stored.sessions, rowOf(3)],
+			// so each number is checked alone, after the LID
+			onLidRead: ids => {
+				if (ids.length > 1) throw new Error('too many ids')
+			},
+			onRead: async () => {
+				if (atEnd) return
+				await sock.end(undefined)
+				atEnd = counts()
+			}
+		})
+		const counts = () => [reads, lidReads, saves].map(({ length }) => length)
+		rows['lid-mapping'] = pairs
+		await expect(sock.assertSessions([pnOf(1), pnOf(2), lidOf(3)])).rejects.toThrow('Connection Closed')
+		await pass(5)
+		expect(reads).toEqual([[rowOf(3)]])
+		expect(counts()).toEqual(atEnd)
+		expect(Object.keys(rows.session!).sort()).toEqual([...stored.sessions, rowOf(3)].sort())
 	})
 
 	it('does not begin to move a session to the LID when the connection ends just before', async () => {
