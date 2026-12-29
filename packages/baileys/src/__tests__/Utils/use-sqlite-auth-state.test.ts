@@ -654,6 +654,38 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 		})
 	})
 
+	it.each([false, true])('leaves the type index as it was (already present: %s)', async existing => {
+		const path = tempDbPath('type-index')
+		const Database = (await sqliteDriverLoaders[driver]()) as unknown as new (path: string) => NodeSqliteDatabase
+		try {
+			const first = await useSqliteAuthState({ dbPath: path })
+			await first.state.keys.set({ session: { b: sampleSession(2), a: sampleSession(1) } })
+			first.close()
+			const db = new Database(path)
+			try {
+				if (existing) db.exec('CREATE INDEX signal_keys_type_idx ON signal_keys(type)')
+				const { state, close } = await useSqliteAuthState({ dbPath: path })
+				try {
+					const ids: string[] = []
+					for await (const [id, bytes] of state.keys.list!('session')) {
+						ids.push(id)
+						expect(bytes).toEqual(sampleSession(id === 'a' ? 1 : 2))
+					}
+
+					expect(ids).toEqual(['a', 'b'])
+					const index = db.prepare("SELECT name FROM sqlite_master WHERE name = 'signal_keys_type_idx'").get()
+					expect(!!index).toBe(existing)
+				} finally {
+					close()
+				}
+			} finally {
+				db.close()
+			}
+		} finally {
+			await removeDb(path)
+		}
+	})
+
 	it('clear() empties signal_keys but keeps creds', async () => {
 		const { state, saveCreds, close } = await useSqliteAuthState({ dbPath: ':memory:' })
 		state.creds.advSecretKey = 'still-here'
