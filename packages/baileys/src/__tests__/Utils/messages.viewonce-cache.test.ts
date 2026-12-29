@@ -120,40 +120,51 @@ describe('view-once media', () => {
 		expectNoThumbnail(viewOnce.imageMessage)
 	})
 
-	it('sends no thumbnail with nested view-once header media', async () => {
+	const expectHeaderPicture = (media?: { jpegThumbnail?: Uint8Array | null; viewOnce?: boolean | null } | null) => {
+		expect(media?.viewOnce).toBeFalsy()
+		expect(media?.jpegThumbnail?.length).toBeGreaterThan(0)
+	}
+
+	it('keeps interactive media loadable inside a view-once wrapper', async () => {
 		const buttons = [{ type: 'quick_reply', id: 'a', text: 'A' }] as const
 		const interactiveImage = await generateWAMessageContent(
-			{ interactive: { body: 'x', header: { image }, nativeFlow: { buttons: [...buttons] } }, viewOnce: true } as any,
+			{ interactive: { body: 'x', header: { image }, nativeFlow: { buttons: [...buttons] } }, viewOnce: true },
 			{ upload }
 		)
 		const imageHeader = interactiveImage.viewOnceMessage?.message?.interactiveMessage?.header
-		expectNoThumbnail(imageHeader?.imageMessage)
-		expect(imageHeader?.imageMessage?.viewOnce).toBe(true)
+		expectHeaderPicture(imageHeader?.imageMessage)
 
 		const interactiveVideo = await generateWAMessageContent(
-			{ interactive: { body: 'x', header: { video }, nativeFlow: { buttons: [...buttons] } }, viewOnce: true } as any,
+			{
+				interactive: {
+					body: 'x',
+					header: { video },
+					nativeFlow: { buttons: [...buttons] }
+				},
+				viewOnce: true
+			},
 			{ upload }
 		)
 		const videoHeader = interactiveVideo.viewOnceMessage?.message?.interactiveMessage?.header
-		expectNoThumbnail(videoHeader?.videoMessage)
-		expect(videoHeader?.videoMessage?.viewOnce).toBe(true)
+		expect(videoHeader?.videoMessage?.viewOnce).toBeFalsy()
+		expect(videoHeader?.videoMessage?.directPath).toBeTruthy()
 
 		const interactiveDocument = await generateWAMessageContent(
 			{
 				interactive: {
 					body: 'x',
-					header: { document: Buffer.from('d'), mimetype: 'text/plain', jpegThumbnail: Buffer.from('preview') },
+					header: { document: Buffer.from('d'), mimetype: 'text/plain' },
 					nativeFlow: { buttons: [...buttons] }
 				},
 				viewOnce: true
-			} as any,
+			},
 			{ upload }
 		)
 		const documentHeader = interactiveDocument.viewOnceMessage?.message?.interactiveMessage?.header
-		expectNoThumbnail(documentHeader?.documentMessage)
+		expect(documentHeader?.documentMessage?.directPath).toBeTruthy()
 	})
 
-	it('sends no thumbnail with view-once carousel, reply buttons, template or product media', async () => {
+	it('keeps carousel header media loadable inside a view-once wrapper', async () => {
 		const carousel = await generateWAMessageContent(
 			{
 				interactive: {
@@ -161,43 +172,66 @@ describe('view-once media', () => {
 					carousel: {
 						cards: [
 							{ header: { image }, body: 'A', buttons: [{ type: 'quick_reply', id: 'a', text: 'A' }] },
-							{ header: { video }, body: 'B', buttons: [{ type: 'quick_reply', id: 'b', text: 'B' }] }
+							{
+								header: { video },
+								body: 'B',
+								buttons: [{ type: 'quick_reply', id: 'b', text: 'B' }]
+							}
 						]
 					}
 				},
 				viewOnce: true
-			} as any,
+			},
 			{ upload }
 		)
 		const cards = carousel.viewOnceMessage?.message?.interactiveMessage?.carouselMessage?.cards
-		expectNoThumbnail(cards?.[0]?.header?.imageMessage)
-		expectNoThumbnail(cards?.[1]?.header?.videoMessage)
+		expectHeaderPicture(cards?.[0]?.header?.imageMessage)
+		expect(cards?.[1]?.header?.videoMessage?.viewOnce).toBeFalsy()
+		expect(cards?.[1]?.header?.videoMessage?.directPath).toBeTruthy()
+	})
 
+	it('keeps the replyButtons picture loadable inside a view-once wrapper', async () => {
 		const replyButtons = await generateWAMessageContent(
-			{ replyButtons: { body: 'x', header: { image }, buttons: [{ id: 'a', text: 'A' }] }, viewOnce: true } as any,
+			{ replyButtons: { body: 'x', header: { image }, buttons: [{ id: 'a', text: 'A' }] }, viewOnce: true },
 			{ upload }
 		)
 		const replyHeader = replyButtons.viewOnceMessage?.message?.interactiveMessage?.header
-		expectNoThumbnail(replyHeader?.imageMessage)
+		expectHeaderPicture(replyHeader?.imageMessage)
+	})
 
+	it('keeps the template picture loadable inside a view-once wrapper', async () => {
 		const template = await generateWAMessageContent(
 			{
 				template: { body: 'x', header: { image }, buttons: [{ type: 'quick_reply', id: 'a', text: 'A' }] },
 				viewOnce: true
-			} as any,
+			},
 			{ upload }
 		)
 		const hydrated = template.viewOnceMessage?.message?.templateMessage?.hydratedTemplate
-		expectNoThumbnail(hydrated?.imageMessage)
-		expect(hydrated?.imageMessage?.viewOnce).toBe(true)
+		expectHeaderPicture(hydrated?.imageMessage)
+	})
 
+	it('keeps the product picture loadable inside a view-once wrapper', async () => {
 		const product = await generateWAMessageContent(
-			{ product: { productImage: image, title: 'x' }, viewOnce: true } as any,
+			{ product: { productImage: image, title: 'x' }, viewOnce: true },
 			{ upload }
 		)
 		const productImage = product.viewOnceMessage?.message?.productMessage?.product?.productImage
-		expectNoThumbnail(productImage)
-		expect(productImage?.viewOnce).toBe(true)
+		expectHeaderPicture(productImage)
+	})
+
+	it('skips the preview image upload and thumbnail for a view-once document', async () => {
+		const uploadFn = jest.fn(upload)
+		const { documentMessage } = await prepareWAMessageMedia(
+			{ document: Buffer.from('d'), mimetype: 'application/pdf', previewImage: image, viewOnce: true },
+			{ upload: uploadFn }
+		)
+
+		expect(uploadFn).toHaveBeenCalledTimes(1)
+		expectNoThumbnail(documentMessage)
+		expect(documentMessage?.thumbnailDirectPath).toBeFalsy()
+		expect(documentMessage?.thumbnailSha256?.length).toBeFalsy()
+		expect(documentMessage?.thumbnailEncSha256?.length).toBeFalsy()
 	})
 
 	it('drops a caller-supplied document thumbnail on view-once media', async () => {
@@ -276,21 +310,22 @@ describe('view-once media', () => {
 		expect(imageMessage?.height).toBeGreaterThan(0)
 	})
 
-	it('drops a lone interactive header thumbnail on view-once', async () => {
+	it('keeps a caller-supplied header thumbnail inside a view-once wrapper', async () => {
+		const original = { jpegThumbnail: Buffer.from('preview') }
 		const content = await generateWAMessageContent(
 			{
 				interactive: {
 					body: 'x',
-					header: { jpegThumbnail: Buffer.from('preview') },
+					header: original,
 					nativeFlow: { buttons: [{ type: 'quick_reply', id: 'a', text: 'A' }] }
 				},
 				viewOnce: true
-			} as any,
+			},
 			{ upload }
 		)
 		const header = content.viewOnceMessage?.message?.interactiveMessage?.header
-		expect(header).toBeTruthy()
-		expect(header!.jpegThumbnail?.length ?? 0).toBe(0)
+		expect(original.jpegThumbnail).toEqual(Buffer.from('preview'))
+		expect(header?.jpegThumbnail).toEqual(original.jpegThumbnail)
 	})
 })
 
@@ -320,6 +355,24 @@ describe('media cache', () => {
 
 		return { dir, store, cache, uploadFn, send, ageEntry }
 	}
+
+	it('uploads again when a fresh cache entry has no direct path', async () => {
+		const { dir, store, uploadFn, send } = await setup()
+		try {
+			await send()
+			for (const [key, value] of store) {
+				const obj = proto.Message.decode(value as Uint8Array)
+				delete obj.imageMessage!.directPath
+				store.set(key, proto.Message.encode(obj).finish())
+			}
+
+			const { imageMessage } = await send()
+			expect(uploadFn).toHaveBeenCalledTimes(2)
+			expect(imageMessage?.directPath).toBeTruthy()
+		} finally {
+			await rm(dir, { recursive: true, force: true })
+		}
+	})
 
 	it('reuses a fresh entry and one exactly two days old', async () => {
 		const { dir, uploadFn, send, ageEntry } = await setup()

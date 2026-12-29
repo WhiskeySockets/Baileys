@@ -319,7 +319,11 @@ export const prepareWAMessageMedia = async (
 	const requiresAudioMimetype = mediaType === 'audio' && !uploadData.mimetype && !uploadData.ptt
 	// a copy, as the app may use its Buffer again before the preview is read
 	const documentPreview =
-		mediaType === 'document' ? (Buffer.isBuffer(previewImage) ? Buffer.from(previewImage) : previewImage) : undefined
+		mediaType === 'document' && !isViewOnce
+			? Buffer.isBuffer(previewImage)
+				? Buffer.from(previewImage)
+				: previewImage
+			: undefined
 	const cacheKind = requiresAudioMimetype
 		? 'audio-detected'
 		: convertsVoiceNote
@@ -419,7 +423,7 @@ export const prepareWAMessageMedia = async (
 		// WA Web only reuses an upload while its media key is at most two
 		// days old; past that the direct path may already be gone
 		const age = unixTimestampSeconds() - timestamp
-		if (!cached || timestamp <= 0 || age < 0 || age > 2 * 24 * 60 * 60) {
+		if (!cached?.directPath || timestamp <= 0 || age < 0 || age > 2 * 24 * 60 * 60) {
 			// left in place: deleting could fail the send, or remove a fresh
 			// entry another sender just wrote; the re-upload overwrites it
 			logger?.debug('media cache entry expired, re-uploading')
@@ -1105,10 +1109,7 @@ export const generateWAMessageContent = async (
 ) => {
 	let m: WAMessageContent = {}
 	const isViewOnce = hasOptionalProperty(message, 'viewOnce') && !!message.viewOnce
-	// header and card media sit inside the view-once wrapper too, so they
-	// must be prepared as view-once or their thumbnail previews the content
-	const prepareInteractiveMedia: InteractiveMediaPreparer = media =>
-		prepareWAMessageMedia({ ...media, viewOnce: isViewOnce || undefined }, options)
+	const prepareInteractiveMedia: InteractiveMediaPreparer = media => prepareWAMessageMedia(media, options)
 	// a raw buttonsMessage is dropped by WA Web and not rendered by the phone apps, only its copy button form is
 	if ((message as { buttonsMessage?: unknown }).buttonsMessage) {
 		throw new Boom('buttonsMessage is no longer sent; use replyButtons or interactive (native flow) instead', {
@@ -1292,10 +1293,7 @@ export const generateWAMessageContent = async (
 				break
 		}
 	} else if (hasNonNullishProperty(message, 'product')) {
-		const { imageMessage } = await prepareWAMessageMedia(
-			{ image: message.product.productImage, viewOnce: isViewOnce || undefined },
-			options
-		)
+		const { imageMessage } = await prepareWAMessageMedia({ image: message.product.productImage }, options)
 		m.productMessage = WAProto.Message.ProductMessage.create({
 			...message,
 			product: {
@@ -1492,18 +1490,6 @@ export const generateWAMessageContent = async (
 	}
 
 	if (isViewOnce) {
-		// a header thumbnail given on its own is not prepared as media above
-		const interactive = m.interactiveMessage ?? m.documentWithCaptionMessage?.message?.interactiveMessage
-		if (interactive?.header) {
-			delete interactive.header.jpegThumbnail
-		}
-
-		for (const card of interactive?.carouselMessage?.cards ?? []) {
-			if (card.header) {
-				delete card.header.jpegThumbnail
-			}
-		}
-
 		m = { viewOnceMessage: { message: m } }
 	}
 
