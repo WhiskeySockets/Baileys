@@ -58,6 +58,7 @@ import {
 import { LiveMap } from '../Utils/live-map'
 import { parseLoginFailure } from '../Utils/login-failure'
 import { makeMutex } from '../Utils/make-mutex'
+import { dropKeyPairs, prepareKeyPairs } from '../Utils/pre-key-pairs'
 import { makePreKeyDigestCheck, reserveRepairPreKeyIds } from '../Utils/prekey-digest'
 import {
 	assertNodeErrorFree,
@@ -958,11 +959,27 @@ export const makeSocket = (config: SocketConfig) => {
 		// them as "uploaded" prematurely and orphaning them).
 		let pendingNode: BinaryNode | undefined
 		let pendingCommit: Partial<AuthenticationCreds> | undefined
+		let timedOut = false
 
 		const uploadLogic = async (retryCount: number): Promise<void> => {
 			logger.info({ count, retryCount }, 'uploading pre-keys')
 
 			if (!pendingNode) {
+				// Only Bun makes keys on its own threads for less CPU time than the core. This is outside of the transaction,
+				// so that a retry receipt doesn't wait for them.
+				if (process.versions.bun) {
+					const missing = count - (creds.nextPreKeyId - creds.firstUnuploadedPreKeyId)
+					const isActive = () => !closed && !destroying && !timedOut
+					await prepareKeyPairs(creds, isRepair && missing > 0 ? count : missing, isActive)
+					// a new socket can use the same store by now, or a new upload can run, so this one must not save anything
+					if (!isActive()) {
+						dropKeyPairs(creds)
+						throw new Boom('socket closed while its pre-keys were made, deferring to reconnect', {
+							statusCode: DisconnectReason.connectionClosed
+						})
+					}
+				}
+
 				const generated = await keys.transaction(async () => {
 					logger.debug({ requestedCount: count }, 'generating pre-keys with requested count')
 					// In this transaction, so no other allocation can put `nextPreKeyId` back. The node is made from the live
@@ -1049,7 +1066,10 @@ export const makeSocket = (config: SocketConfig) => {
 		uploadPreKeysPromise = Promise.race([
 			uploadLogic(0),
 			new Promise<void>((_, reject) => {
-				uploadTimer = setTimeout(() => reject(new Boom('Pre-key upload timeout', { statusCode: 408 })), UPLOAD_TIMEOUT)
+				uploadTimer = setTimeout(() => {
+					timedOut = true
+					reject(new Boom('Pre-key upload timeout', { statusCode: 408 }))
+				}, UPLOAD_TIMEOUT)
 			})
 		])
 
@@ -1058,6 +1078,7 @@ export const makeSocket = (config: SocketConfig) => {
 		} finally {
 			// the timer shares this scope, so while it runs it keeps `pendingNode` and all its keys in memory
 			clearTimeout(uploadTimer)
+			dropKeyPairs(creds)
 			uploadPreKeysPromise = null
 		}
 	}

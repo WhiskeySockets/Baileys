@@ -23,8 +23,9 @@ import {
 	WAJIDDomains
 } from '../WABinary'
 import type { DeviceListData, ParsedDeviceInfo, USyncQueryResultList } from '../WAUSync'
-import { Curve, generateSignalPubKey } from './crypto'
+import { generateSignalPubKey } from './crypto'
 import { encodeBigEndian } from './generics'
+import { takeKeyPair } from './pre-key-pairs'
 
 function chunk<T>(array: T[], size: number): T[][] {
 	const chunks: T[][] = []
@@ -80,7 +81,7 @@ export const generateOrGetPreKeys = (creds: AuthenticationCreds, range: number) 
 	const newPreKeys: { [id: number]: KeyPair } = {}
 	if (remaining > 0) {
 		for (let i = creds.nextPreKeyId; i <= lastPreKeyId; i++) {
-			newPreKeys[i] = Curve.generateKeyPair()
+			newPreKeys[i] = takeKeyPair(creds)
 		}
 	}
 
