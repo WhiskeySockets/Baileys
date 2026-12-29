@@ -74,6 +74,7 @@ import {
 	withDisappearingMode
 } from '../Utils/account-notifications'
 import { makeNonAdminMessageCheck } from '../Utils/admin-only-groups'
+import { captureContext } from '../Utils/async-context'
 import { isBotJid } from '../Utils/bot-message'
 import { OnDemandLRU } from '../Utils/bounded-lru'
 import { communityOwnerUpdate } from '../Utils/community'
@@ -1867,6 +1868,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		if (retryCount > 1 || forceIncludeKeys || shouldRecreateSession) {
 			const content = receipt.content! as BinaryNode[]
 			let prepared = false
+			const runOutside = captureContext()
 			try {
 				// saved before the receipt is sent: without the key, the resent message can't be decrypted
 				await authState.keys.transaction(async () => {
@@ -1895,7 +1897,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						]
 					})
 
-					ev.emit('creds.update', update)
+					runOutside(() => ev.emit('creds.update', update))
 					prepared = true
 				}, authState?.creds?.me?.id || 'sendRetryRequest')
 			} catch (err) {
