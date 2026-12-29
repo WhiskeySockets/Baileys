@@ -758,3 +758,76 @@ describe('a group message with one part that opens and others that fail', () => 
 		})
 	})
 })
+
+describe('decryptMessageNode ordering', () => {
+	it.each(['22:0@lid', '22:5@hosted.lid'])('defers repository calls for %s until after queued work', async from => {
+		const calls: string[] = []
+		const repository = {
+			decryptMessage: () => {
+				calls.push('decrypt')
+				throw new SignalError('NO_SESSION', 'no session')
+			}
+		} as unknown as SignalRepositoryWithLIDStore
+		const stanza = message({ id: 'LID', from })
+		stanza.content = [{ tag: 'enc', attrs: { type: 'msg' }, content: Buffer.of(1) }]
+		const pending = decryptMessageNode(stanza, ME_ID, ME_LID, repository, P({ level: 'silent' }))
+		const done = pending.decrypt()
+		calls.push('returned')
+		await Promise.resolve()
+		calls.push('queued')
+		await done
+		expect(calls).toEqual(['returned', 'queued', 'decrypt'])
+		expect(pending.getRetryReason()).toBe(RetryReason.SignalErrorNoSession)
+	})
+
+	it('does not fill in a LID plaintext message before returning the promise', async () => {
+		const stanza = message({ id: 'PLAIN', from: '22@lid' })
+		stanza.content = [{ tag: 'plaintext', attrs: {}, content: proto.Message.encode({ conversation: 'hi' }).finish() }]
+		const repository = {} as SignalRepositoryWithLIDStore
+		const pending = decryptMessageNode(stanza, ME_ID, ME_LID, repository, P({ level: 'silent' }))
+		const done = pending.decrypt()
+		expect(pending.fullMessage.message).toBeUndefined()
+		await done
+		expect(pending.fullMessage.message?.conversation).toBe('hi')
+	})
+})
+
+describe('a phone-number envelope with a new LID', () => {
+	it.each([false, true])('waits for the mapping write before decrypting (failure: %s)', async fail => {
+		const calls: string[] = []
+		let finish = () => {}
+
+		const write = new Promise<void>(resolve => {
+			finish = resolve
+		})
+		const repository = {
+			lidMapping: {
+				getLIDForPN: async () => null,
+				storeLIDPNMappings: async () => {
+					calls.push('write')
+					await write
+					if (fail) throw new Error('store busy')
+					calls.push('saved')
+				}
+			},
+			migrateSession: async () => {
+				calls.push('move')
+			},
+			decryptMessage: async () => {
+				calls.push('decrypt')
+				return writeRandomPadMax16(proto.Message.encode({ conversation: 'hi' }).finish())
+			}
+		} as unknown as SignalRepositoryWithLIDStore
+		const stanza = message({ id: 'MAPPING', from: PEER_ID, sender_lid: '22@lid' })
+		stanza.content = [{ tag: 'enc', attrs: { type: 'msg' }, content: Buffer.of(1) }]
+		const pending = decryptMessageNode(stanza, ME_ID, ME_LID, repository, P({ level: 'silent' }))
+		const done = pending.decrypt()
+		await new Promise<void>(resolve => setImmediate(resolve))
+		const before = [...calls]
+		finish()
+		await done
+		expect(before).toEqual(['write'])
+		expect(calls).toEqual(fail ? ['write', 'decrypt'] : ['write', 'saved', 'move', 'decrypt'])
+		expect(pending.fullMessage.message?.conversation).toBe('hi')
+	})
+})
