@@ -3,6 +3,7 @@
 // compare.mjs runs this for each side, with the flags that each mode needs.
 import { readFileSync, writeFileSync } from 'node:fs'
 import { getPriority } from 'node:os'
+import { pathToFileURL } from 'node:url'
 import v8 from 'node:v8'
 import { cases } from './cases.mjs'
 import { befriend, receive, signIn, startServer } from './client.mjs'
@@ -104,11 +105,11 @@ const time = async (work, _, round) => {
 /** Under valgrind a case takes up to about a minute. This is for a wait that has no limit of its own. */
 const CASE_LIMIT = 300_000
 
-/** Without a limit, a case that waits for something that never comes would stop all the others. */
-const withLimit = async work => {
+class CaseTimeout extends Error {}
+const withLimit = async (work, timeout) => {
 	let timer
 	const limit = new Promise((_, reject) => {
-		timer = setTimeout(() => reject(new Error(`still not done after ${CASE_LIMIT / 1000} s`)), CASE_LIMIT)
+		timer = setTimeout(() => reject(new CaseTimeout(`still not done after ${timeout / 1000} s`)), timeout)
 	})
 	try {
 		return await Promise.race([work, limit])
@@ -131,17 +132,20 @@ const measureCase = async (baileys, server, name, measure) => {
 	return found
 }
 
-const measureCases = async (baileys, server, measure) => {
+const measureCases = (baileys, server, measure) => runCases(names, name => measureCase(baileys, server, name, measure))
+
+export const runCases = async (names, run, timeout = CASE_LIMIT) => {
 	const results = {}
 	for (const name of names) {
 		// compare.mjs shows the last line if this process never ends
 		console.error(name)
 		try {
-			results[name] = await withLimit(measureCase(baileys, server, name, measure))
+			results[name] = await withLimit(run(name), timeout)
 		} catch (error) {
-			// the other cases still count
 			console.error(name, error)
 			results[name] = { error: String(error?.message ?? error).split('\n')[0] }
+			// The work cannot be cancelled. Flush the completed results and exit this process before any more cases.
+			if (error instanceof CaseTimeout) break
 		}
 	}
 
@@ -209,11 +213,13 @@ const modes = {
 	heap: heapMemory
 }
 
-// moves everything that comes later in memory, see compare.mjs
-globalThis.ballast = Array.from({ length: Number(process.env.BENCH_SEED ?? 0) * 1237 }, () => ({}))
-const baileys = await loadLibrary(packageDir)
-if (mode === 'calls') countStatements(baileys)
-const server = await startServer()
-const results = await modes[mode](baileys, server)
-server.stop()
-process.stdout.write(JSON.stringify(results), () => process.exit(0))
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+	// moves everything that comes later in memory, see compare.mjs
+	globalThis.ballast = Array.from({ length: Number(process.env.BENCH_SEED ?? 0) * 1237 }, () => ({}))
+	const baileys = await loadLibrary(packageDir)
+	if (mode === 'calls') countStatements(baileys)
+	const server = await startServer()
+	const results = await modes[mode](baileys, server)
+	server.stop()
+	process.stdout.write(JSON.stringify(results), () => process.exit(0))
+}
