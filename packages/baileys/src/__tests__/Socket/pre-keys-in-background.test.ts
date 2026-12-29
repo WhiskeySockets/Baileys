@@ -109,6 +109,12 @@ describe('pre-keys made on the threads of Bun', () => {
 	// Node can make them as well, so the tests cover this there too
 	pretendRuntime(process.versions.bun ?? '1.4.4')
 	const cleanups: (() => Promise<unknown>)[] = []
+	const saves = new Set<Promise<void>>()
+	const track = (save: Promise<void>) => {
+		saves.add(save)
+		void save.finally(() => saves.delete(save))
+	}
+
 	let timers: jest.SpiedFunction<typeof setTimeout>
 
 	beforeEach(() => {
@@ -127,7 +133,11 @@ describe('pre-keys made on the threads of Bun', () => {
 
 	const makeDir = async () => {
 		const dir = await fs.mkdtemp(join(tmpdir(), 'baileys-pre-keys-'))
-		cleanups.push(() => fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }))
+		cleanups.push(async () => {
+			// a save that still runs needs the folder
+			while (saves.size) await Promise.all(saves)
+			await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+		})
 		return dir
 	}
 
@@ -143,7 +153,7 @@ describe('pre-keys made on the threads of Bun', () => {
 		}
 
 		const sock = makeWASocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, markOnlineOnConnect: false })
-		sock.ev.on('creds.update', () => void saveCreds())
+		sock.ev.on('creds.update', () => track(saveCreds()))
 		cleanups.push(() => sock.end(undefined))
 		const ws = sock.ws as unknown as FakeSocketClient
 		const nodes = () => Promise.all(ws.sent.map(decodeSentFrame))
