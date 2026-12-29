@@ -51,6 +51,12 @@ const _allocScratch = $Buffer ? n => $Buffer.allocUnsafeSlow(n) : n => new Uint8
 const _base = _allocScratch(8192);
 let _eb = _base;
 let _ep = 0;
+// Deferred patches [pos, lenOrKind, extra, val, ...] so large bodies avoid scratch _grow() and
+// O(depth * size) _close() copyWithin shifts:
+//   val === null : length varint at _eb[pos] (replaces 1 placeholder byte, adds `extra` bytes)
+//   lenOrKind === -1 : deferred Uint8Array `val` inserted at _eb[pos] (adds `extra` = val.length bytes)
+//   lenOrKind === -2 : deferred UTF-8 string `val` inserted at _eb[pos] (adds `extra` = byteLength bytes)
+let _patches = null;
 
 // Makes room up to `need`. A larger buffer lives until the outermost encode is done.
 function _grow(need) {
@@ -61,16 +67,79 @@ function _grow(need) {
 
 // Gives the scratch space of one encode call back, after success and after an exception. `start` is
 // not 0 when a getter of a message that is being encoded calls encode() itself.
-function _release(start) {
+function _release(start, pStart) {
 	_ep = start;
-	if (start === 0) _eb = _base;
+	if (start === 0) {
+		_eb = _base;
+		_patches = null;
+	} else if (_patches !== null) {
+		if (pStart === 0) _patches = null;
+		else _patches.length = pStart;
+	}
 }
 
-function _finishEncode(start, w) {
+function _finishEncode(start, pStart, w) {
+	if (_patches !== null && _patches.length > pStart) return _finishPatched(start, pStart, w);
 	const len = _ep - start;
 	const out = _alloc(len);
 	_copy(_eb, start, _ep, out);
-	_release(start);
+	_release(start, pStart);
+	if (!w) return new Encoded(out);
+	return len ? w._push(_writeBytes, len, out) : w;
+}
+
+function _applyPatch(out, dst, src, pos, kind, extra, val) {
+	if (pos > src) {
+		if ($Buffer) _eb.copy(out, dst, src, pos);
+		else out.set(_eb.subarray(src, pos), dst);
+		dst += pos - src;
+	}
+	if (val === null) return _putV32(kind, out, dst);
+	if (kind === -1) {
+		out.set(val, dst);
+		return dst + extra;
+	}
+	if ($Buffer) out.utf8Write(val, dst);
+	else $util.utf8.write(val, out, dst);
+	return dst + extra;
+}
+
+function _finishPatched(start, pStart, w) {
+	const pEnd = _patches.length;
+	const count = (pEnd - pStart) >> 2;
+	let extraTotal = 0;
+	for (let i = pStart; i < pEnd; i += 4) extraTotal += _patches[i + 2];
+	const len = _ep - start + extraTotal;
+	const out = _alloc(len);
+	let src = start, dst = 0;
+	if (count === 1) {
+		const pos = _patches[pStart], kind = _patches[pStart + 1], val = _patches[pStart + 3];
+		dst = _applyPatch(out, dst, src, pos, kind, _patches[pStart + 2], val);
+		src = val === null ? pos + 1 : pos;
+	} else if (count === 2) {
+		const a = _patches[pStart] <= _patches[pStart + 4] ? pStart : pStart + 4;
+		const b = a === pStart ? pStart + 4 : pStart;
+		let pos = _patches[a], val = _patches[a + 3];
+		dst = _applyPatch(out, dst, src, pos, _patches[a + 1], _patches[a + 2], val);
+		src = val === null ? pos + 1 : pos;
+		pos = _patches[b]; val = _patches[b + 3];
+		dst = _applyPatch(out, dst, src, pos, _patches[b + 1], _patches[b + 2], val);
+		src = val === null ? pos + 1 : pos;
+	} else {
+		const idx = new Array(count);
+		for (let i = 0; i < count; i++) idx[i] = pStart + i * 4;
+		idx.sort((a, b) => (_patches[a] - _patches[b]) || (a - b));
+		for (let i = 0; i < count; i++) {
+			const o = idx[i], pos = _patches[o], val = _patches[o + 3];
+			dst = _applyPatch(out, dst, src, pos, _patches[o + 1], _patches[o + 2], val);
+			src = val === null ? pos + 1 : pos;
+		}
+	}
+	if (_ep > src) {
+		if ($Buffer) _eb.copy(out, dst, src, _ep);
+		else out.set(_eb.subarray(src, _ep), dst);
+	}
+	_release(start, pStart);
 	if (!w) return new Encoded(out);
 	return len ? w._push(_writeBytes, len, out) : w;
 }
@@ -326,6 +395,11 @@ function _eStr(tag, s) {
 function _eLongStr(tag, s) {
 	const len = $Buffer ? $Buffer.byteLength(s) : $util.utf8.length(s);
 	_eV32(tag, len);
+	if (len >= 4096) {
+		if (_patches === null) _patches = [_ep, -2, len, s];
+		else _patches.push(_ep, -2, len, s);
+		return;
+	}
 	if (_ep + len > _eb.length) _grow(_ep + len);
 	if ($Buffer) _eb.utf8Write(s, _ep);
 	else $util.utf8.write(s, _eb, _ep);
@@ -335,6 +409,12 @@ function _eLongStr(tag, s) {
 function _eByt(tag, v) {
 	if (typeof v === "string") v = _fromBase64(v);
 	const n = v.length >>> 0;
+	if (n >= 4096 && (v instanceof Uint8Array || ($Buffer && $Buffer.isBuffer(v)))) {
+		_eV32(tag, n);
+		if (_patches === null) _patches = [_ep, -1, n, v];
+		else _patches.push(_ep, -1, n, v);
+		return;
+	}
 	if (_ep + 10 + n > _eb.length) _grow(_ep + 10 + n);
 	const b = _eb;
 	let p = _ep;
@@ -359,16 +439,41 @@ function _open(tag) {
 }
 
 function _close(lp) {
-	const len = _ep - lp - 1;
+	if (_patches === null) {
+		const len = _ep - lp - 1;
+		if (len < 128) {
+			_eb[lp] = len;
+			return;
+		}
+		const extra = len < 16384 ? 1 : len < 2097152 ? 2 : len < 268435456 ? 3 : 4;
+		if (len < 4096) {
+			if (_ep + extra > _eb.length) _grow(_ep + extra);
+			_eb.copyWithin(lp + 1 + extra, lp + 1, _ep);
+			_putV32(len, _eb, lp);
+			_ep += extra;
+			return;
+		}
+		_patches = [lp, len, extra, null];
+		return;
+	}
+	let innerExtra = 0;
+	for (let i = _patches.length - 4; i >= 0; i -= 4) {
+		if (_patches[i] > lp) innerExtra += _patches[i + 2];
+	}
+	const len = _ep - lp - 1 + innerExtra;
 	if (len < 128) {
 		_eb[lp] = len;
 		return;
 	}
 	const extra = len < 16384 ? 1 : len < 2097152 ? 2 : len < 268435456 ? 3 : 4;
-	if (_ep + extra > _eb.length) _grow(_ep + extra);
-	_eb.copyWithin(lp + 1 + extra, lp + 1, _ep);
-	_putV32(len, _eb, lp);
-	_ep += extra;
+	if (innerExtra === 0 && len < 4096) {
+		if (_ep + extra > _eb.length) _grow(_ep + extra);
+		_eb.copyWithin(lp + 1 + extra, lp + 1, _ep);
+		_putV32(len, _eb, lp);
+		_ep += extra;
+		return;
+	}
+	_patches.push(lp, len, extra, null);
 }
 
 // One value that is not repeated. `f` names the class of a message.
@@ -1114,12 +1219,12 @@ function $M(fullName, list, oneofs, specialized) {
 
 	Message.encode = function encode(m, w, q) {
 		if (w && !_isStockWriter(w)) return _encodeWith(generic(), m, w, q === undefined ? 0 : q);
-		const start = _ep;
+		const start = _ep, pStart = _patches === null ? 0 : _patches.length;
 		try {
 			use().enc(m, q === undefined ? 0 : q);
-			return _finishEncode(start, w);
+			return _finishEncode(start, pStart, w);
 		} catch (err) {
-			_release(start);
+			_release(start, pStart);
 			throw err;
 		}
 	};

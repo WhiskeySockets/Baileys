@@ -598,3 +598,82 @@ describe('base64', () => {
 		assert.deepEqual(JSON.parse(output), ['undefined', 'Uint8Array', text, 'invalid encoding'])
 	})
 })
+
+describe('deferred length patches for large nested bodies', () => {
+	it('round-trips a large body inside 90 nested levels and cleans up on sibling, re-entry and throw', () => {
+		const body = Buffer.alloc(128 * 1024, 0x5a)
+		let msg = proto.Message.create({ imageMessage: { jpegThumbnail: body } })
+		for (let i = 0; i < 45; i++) msg = proto.Message.create({ viewOnceMessage: { message: msg } })
+		const bytes = proto.Message.encode(msg).finish()
+		let cur = proto.Message.decode(bytes)
+		for (let i = 0; i < 45; i++) cur = cur.viewOnceMessage.message
+		assert.deepEqual(Buffer.from(cur.imageMessage.jpegThumbnail), body)
+
+		// Sibling small message after a large patched message inside an outer container
+		const conv = proto.Conversation.create({
+			id: '123@s.whatsapp.net',
+			messages: [
+				{ message: { key: { id: 'big' }, message: { imageMessage: { jpegThumbnail: Buffer.alloc(10_000, 1) } } } },
+				{ message: { key: { id: 'small' }, message: { conversation: 'hi' } } }
+			]
+		})
+		const decodedConv = proto.Conversation.decode(proto.Conversation.encode(conv).finish())
+		assert.equal(decodedConv.messages[0].message.message.imageMessage.jpegThumbnail.length, 10_000)
+		assert.equal(decodedConv.messages[1].message.message.conversation, 'hi')
+
+		// Re-entrant encode inside a getter while outer message has deferred patches
+		let innerOut
+		const outer = {
+			id: '123@s.whatsapp.net',
+			messages: [
+				{ message: { key: { id: 'big' }, message: { imageMessage: { jpegThumbnail: Buffer.alloc(10_000, 2) } } } }
+			],
+			get name() {
+				innerOut = proto.Message.encode({ imageMessage: { jpegThumbnail: Buffer.alloc(5_000, 3) } }).finish()
+				return 'ok'
+			}
+		}
+		const outerDec = proto.Conversation.decode(proto.Conversation.encode(outer).finish())
+		assert.equal(outerDec.name, 'ok')
+		assert.equal(proto.Message.decode(innerOut).imageMessage.jpegThumbnail.length, 5_000)
+
+		// Exception after a deferred patch leaves encoder state clean
+		const failing = {
+			id: '123@s.whatsapp.net',
+			messages: [
+				{ message: { key: { id: 'big' }, message: { imageMessage: { jpegThumbnail: Buffer.alloc(10_000, 4) } } } }
+			],
+			get name() {
+				throw new Error('boom')
+			}
+		}
+		assert.throws(() => proto.Conversation.encode(failing), /boom/)
+		assert.equal(proto.Message.decode(proto.Message.encode({ conversation: 'after' }).finish()).conversation, 'after')
+
+		// Large UTF-8 string (>= 4096 bytes) inside a quoted message
+		const bigText = '日本語🚀hello-'.repeat(600)
+		const quotedBigText = proto.Message.create({
+			extendedTextMessage: {
+				text: 'reply',
+				contextInfo: { stanzaId: 'S1', quotedMessage: { conversation: bigText } }
+			}
+		})
+		const decodedBigText = proto.Message.decode(proto.Message.encode(quotedBigText).finish())
+		assert.equal(decodedBigText.extendedTextMessage.contextInfo.quotedMessage.conversation, bigText)
+
+		// Re-entrant encode inside a getter immediately after a deferred >=4096-byte field (same _ep)
+		let innerSameEp
+		const sameEp = {
+			jpegThumbnail: Buffer.alloc(8192, 9),
+			get caption() {
+				innerSameEp = proto.Message.encode({ imageMessage: { jpegThumbnail: Buffer.alloc(4096, 6) } }).finish()
+				return 'after'
+			}
+		}
+		const decodedSameEp = proto.Message.ImageMessage.decode(proto.Message.ImageMessage.encode(sameEp).finish())
+		assert.equal(decodedSameEp.jpegThumbnail.length, 8192)
+		assert.equal(decodedSameEp.jpegThumbnail[0], 9)
+		assert.equal(decodedSameEp.caption, 'after')
+		assert.equal(proto.Message.decode(innerSameEp).imageMessage.jpegThumbnail[0], 6)
+	})
+})
