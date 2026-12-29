@@ -56,6 +56,7 @@ import { MISSING_KEYS_ERROR_TEXT } from '../Utils/decode-wa-message'
 import { describeError } from '../Utils/describe-error'
 import { inboundDecryptions, stopIfLeft, stopWhenDestroyed } from '../Utils/inbound-decryption'
 import type { ILogger } from '../Utils/logger'
+import { sessionMoves } from '../Utils/member-pairs'
 import { bytesField, readFields, varintField } from '../Utils/proto-wire'
 import { isHostedLidUser, isHostedPnUser, isLidUser, isPnUser, jidDecode, jidEncode, WAJIDDomains } from '../WABinary'
 import { findOtherIdentities, listDevice, mergeSenderKeys, sessionIdentityOf, withoutKeyType } from './lid-layout'
@@ -377,8 +378,9 @@ export function makeLibSignalRepository(
 		}
 
 		const records: RecordRef[] = sessionIds.map(id => ({ type: 'session', id }))
-		// `watchSessions` also knows a move by this one
-		records.push({ type: 'device-list', id: pnUser })
+		// the layout has a list of its own
+		if (!layout) records.push({ type: 'device-list', id: pnUser })
+		sessionMoves.add(records)
 		// whatsmeow keeps identities under the same address as sessions, Baileys finds them again without that
 		const identityIds = layout ? sessionIds.filter(id => !id.endsWith(statusSessionId(''))) : []
 		for (const id of identityIds) records.push({ type: 'identity-key', id })

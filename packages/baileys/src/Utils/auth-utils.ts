@@ -21,7 +21,7 @@ import { delay, generateRegistrationId } from './generics'
 import { LiveMap } from './live-map'
 import { type LockRef, makeLockManager } from './lock-manager'
 import type { ILogger } from './logger'
-import { memberInsert, withMemberInsert, withSessionWatch } from './member-pairs'
+import { memberInsert, sessionMoves, withMemberInsert, withSessionWatch } from './member-pairs'
 import { PreKeyManager } from './pre-key-manager'
 import { SignalKeyCache } from './signal-key-cache'
 
@@ -793,7 +793,8 @@ export const addTransactionCapability = (
 			const withLocks = <R>(refs: LockRef[], run: () => Promise<R>) =>
 				locks().withLocks(refs, run, { later: !!existing })
 
-			noteUse(lockRefs)
+			const notedRefs = sessionMoves.has(scope.records) ? [] : lockRefs
+			noteUse(notedRefs)
 			return withLocks(lockRefs, async () => {
 				if (existing) {
 					// Nested transaction — share outer's ctx, mark the newly held
@@ -802,7 +803,7 @@ export const addTransactionCapability = (
 					try {
 						return await work()
 					} finally {
-						noteEnd(lockRefs)
+						noteEnd(notedRefs)
 						for (const k of newLockKeys) existing.heldLocks.delete(k)
 					}
 				}
@@ -828,7 +829,7 @@ export const addTransactionCapability = (
 					logger.error({ err: describeError(err) }, 'transactWith failed, rolling back')
 					throw err
 				} finally {
-					noteEnd(lockRefs)
+					noteEnd(notedRefs)
 				}
 			})
 		},

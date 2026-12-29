@@ -2852,7 +2852,10 @@ export const makeMessagesSocket = (
 					if (isGroup) groupSenderKeys.endDelivery(jid)
 				} catch (err) {
 					groupSenderKeys.replaceBeforeNextSend(jid)
-					logger.warn({ msgId, err: describeError(err) }, 'message sent but sender-key delivery markers could not be saved')
+					logger.warn(
+						{ msgId, err: describeError(err) },
+						'message sent but sender-key delivery markers could not be saved'
+					)
 				}
 			}
 

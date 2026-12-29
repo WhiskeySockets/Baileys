@@ -1,7 +1,7 @@
 /** Stores with `lidLayout` move a session to the LID when it is looked up, but not once the socket has ended. */
 import { jest } from '@jest/globals'
 import { AbstractSocketClient } from '../../Socket/Client/types'
-import type { SignalKeyStore } from '../../Types'
+import type { SignalKeyStore, SignalKeyStoreWithRecordTransaction } from '../../Types'
 import type { BinaryNode } from '../../WABinary'
 
 /** Connects to nothing. */
@@ -102,11 +102,7 @@ describe.each([
  * Starts `work` with sessions under two phone numbers that have a LID. The read of number `heldRead` answers only after
  * the socket has ended. With `isMoved`, one session is under the LID already.
  */
-const hold = async (
-	work: (sock: ReturnType<typeof makeWASocket>) => unknown,
-	heldRead?: number,
-	isMoved = false
-) => {
+const hold = async (work: (sock: ReturnType<typeof makeWASocket>) => unknown, heldRead?: number, isMoved = false) => {
 	const { creds, records, store } = openInMemory(true)
 	await store.set({
 		session: isMoved ? { '9222_1.0': session } : { '222.0': session, '333.0': session },
@@ -263,6 +259,26 @@ it('a group key that was never sent does not count as unsaved', async () => {
 	try {
 		await expect(sock.relayMessage(group, { conversation: 'x' }, { messageId: 'G1' })).rejects.toThrow('not patched')
 		expect(store.lidLayout!.hasUnsavedGroupChanges!()).toBe(false)
+	} finally {
+		await sock.end(undefined)
+	}
+})
+
+it('a move does not wait for a transaction that asks for the device list', async () => {
+	const { creds, records, store } = openInMemory(true)
+	await store.set({ session: { '222.0': session }, 'lid-mapping': { '222': '9222', '9222_reverse': '222' } })
+	const sock = makeWASocket({ auth: { creds, keys: store }, logger: silent, markOnlineOnConnect: false })
+	const keys = sock.authState.keys as SignalKeyStoreWithRecordTransaction
+	store.lidLayout!.sessions.set('222', new Set(['0']))
+	try {
+		await keys.transactWith({ records: [{ type: 'identity-key', id: '222.0' }] }, async () => {
+			// another account found the LID, so this account moves its session as soon as it can
+			store.lidLayout!.onLid!('222', '9222')
+			await new Promise(resolve => setTimeout(resolve, 20))
+			await keys.transactWith({ records: [{ type: 'device-list', id: '222' }] }, async () => {})
+		})
+		await new Promise(resolve => setTimeout(resolve, 20))
+		expect(Object.keys(records.session!)).toEqual(['9222_1.0'])
 	} finally {
 		await sock.end(undefined)
 	}
