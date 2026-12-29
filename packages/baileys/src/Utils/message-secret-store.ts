@@ -14,7 +14,7 @@ import {
 	jidEncode,
 	jidNormalizedUser
 } from '../WABinary'
-import { makeBoundedLRU } from './bounded-lru'
+import { OnDemandLRU } from './bounded-lru'
 import { toNumber, unixTimestampSeconds } from './generics'
 import { LiveMap } from './live-map'
 import type { ILogger } from './logger'
@@ -131,7 +131,7 @@ export const getMessageSecretKeyId = (key: WAMessageKey, meId: string | undefine
  * secrets until the device is removed.
  */
 export class MessageSecretStore {
-	private readonly recent = makeBoundedLRU<string, MessageSecretRecord>(RECENT_SECRETS_SIZE)
+	private readonly recent = new OnDemandLRU<string, MessageSecretRecord>(RECENT_SECRETS_SIZE)
 	private pending = new LiveMap<string, MessageSecretRecord>()
 	/** records taken from `pending` by the running flush, readable until their write is done */
 	private inFlight = new LiveMap<string, MessageSecretRecord>()
