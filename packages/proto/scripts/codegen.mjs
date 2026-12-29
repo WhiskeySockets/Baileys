@@ -229,7 +229,7 @@ function emitSpecialized(type, fields, hotFields, id, fast) {
 		if (!isContainer(f)) return `m.${f.name}=${read(f.code, 'end')};p=_rPos;break;`
 		if (f.code === STRING || f.code === BYTES) return `m.${f.name}.push(${read(f.code, 'end')});p=_rPos;break;`
 		if (f.code === MAP) return `p=_decField(m,${generic}.byId,tag,b,p,end,depth);break;`
-		return `if((tag&7)===2){const e=_rEnd(b,p,end);for(p=_rPos;p<e;p=_rPos)m.${f.name}.push(${read(f.code, 'e')});}else{m.${f.name}.push(${read(f.code, 'end')});p=_rPos;}break;`
+		return `if((tag&7)===2){const e=_rEnd(b,p,end);for(p=_rPos;p<e;p=_rPos)m.${f.name}.push(${read(f.code, 'e')});${f.code >= 5 && f.code <= 7 ? '_past(p,e);' : ''}}else{m.${f.name}.push(${read(f.code, 'end')});p=_rPos;}break;`
 	}
 
 	// Where a message has one or two of very many fields, going by its keys (as _fieldsOf does) is cheaper
@@ -315,7 +315,7 @@ function emitSpecialized(type, fields, hotFields, id, fast) {
 	const parts = [
 		`New:function(){${containers}}`,
 		`enc(m,depth){if(depth>$util.recursionLimit)throw Error("max depth exceeded");${enc}}`,
-		`decode(b,p,end,depth){if(depth>$Reader.recursionLimit)throw Error("maximum nesting depth exceeded");const m=new ${self}.New();while(p<end){let tag=b[p];if(tag<128)p++;else{tag=_rV32(b,p,end);p=_rPos;}switch(tag>>>3){${cases}default:p=_decField(m,${generic}.byId,tag,b,p,end,depth);}}return m;}`
+		`decode(b,p,end,depth){if(depth>$Reader.recursionLimit)throw Error("maximum nesting depth exceeded");const m=new ${self}.New();while(p<end){let tag=b[p];if(tag<128)p++;else{tag=_rV32(b,p,end);p=_rPos;}switch(tag>>>3){${cases}default:p=_decField(m,${generic}.byId,tag,b,p,end,depth);}}${fields.some(f => f.code >= 5 && f.code <= 7) ? 'if(depth>0)_past(p,end);' : ''}return m;}`
 	]
 	if (!WIRE_ONLY.has(pathOf(type)) && fields.length) {
 		parts.push(`fromObject:function fromObject(d,depth){if(d instanceof ${self}.Message)return d;if(!$util.isObject(d))throw TypeError("."+${self}.owner+": object expected");if(depth===undefined)depth=0;if(depth>$util.recursionLimit)throw Error("maximum nesting depth exceeded");const m=new ${self}.New();${from}return m;}`)

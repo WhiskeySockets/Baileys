@@ -394,9 +394,18 @@ describe('decode()', () => {
 		assert.equal(Object.getPrototypeOf(musicUserIdMap), Object.prototype)
 	})
 
-	it('reads varints of six to nine bytes for a 32-bit field', () => {
-		const bytes = Buffer.from('08858080808000' + '1002', 'hex')
+	it('reads varints that are too long or cut off as protobufjs does', () => {
+		// Ten bytes for a 32-bit field as soon as there are more than five.
+		const bytes = Buffer.from('08858080808000' + '1002' + '0a0a', 'hex')
 		assert.equal(proto.Message.PlaceholderMessage.decode(bytes).type, 5)
+		assert.throws(() => proto.Message.PlaceholderMessage.decode(bytes.subarray(0, 9)), RangeError)
+		// A 64-bit field at the end keeps the bits that are there, but not in a nested message.
+		const { ImageMessage } = proto.Message
+		for (const [cut, value] of [['28858080', 5], ['2885808080', 5]]) {
+			assert.equal(Number(ImageMessage.decode(Buffer.from(cut, 'hex')).fileLength), value)
+		}
+		assert.throws(() => proto.Message.decode(Buffer.from('1a0428858080', 'hex')), RangeError)
+		assert.throws(() => ImageMessage.decode(Buffer.from('288580', 'hex')), RangeError)
 	})
 
 	it('stays inside the message for lengths and strings that point past its end', () => {

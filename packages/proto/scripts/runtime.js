@@ -470,30 +470,36 @@ function _rV32(b, p, end) {
 
 function _rV32Loop(b, p, end) {
 	let v = 0;
-	for (let shift = 0; shift < 70; shift += 7) {
+	for (let shift = 0; shift < 35; shift += 7) {
 		if (p >= end) throw _oob(p, 1, end);
 		const c = b[p++];
-		if (shift < 32) v |= (c & 127) << shift;
+		v |= (c & 127) << shift;
 		if (c < 128) {
 			_rPos = p;
 			return v >>> 0;
 		}
 	}
-	throw Error("invalid varint encoding");
+	// protobufjs takes ten bytes for everything longer than five, without looking at the rest.
+	if (p + 5 > end) throw _oob(end, 10, end);
+	_rPos = p + 5;
+	return v >>> 0;
 }
 
 function _rV64(b, p, end, unsigned) {
 	let lo = 0, hi = 0, c = 0;
+	// With at most four bytes left, protobufjs takes the fourth as the last one, whatever it is and even if it is
+	// missing. The position is past `end` then, which only the outermost message accepts; see _past().
+	const cut = end - p < 5;
 	for (let shift = 0; shift < 28; shift += 7) {
-		if (p >= end) throw _oob(p, 1, end);
-		c = b[p++];
+		if (p >= end && shift < 21) throw _oob(p, 1, end);
+		c = p < end ? b[p] : 0;
+		p++;
 		lo |= (c & 127) << shift;
-		if (c < 128) {
+		if (c < 128 || (cut && shift === 21)) {
 			_rPos = p;
 			return new $Long(lo, 0, unsigned);
 		}
 	}
-	if (p >= end) throw _oob(p, 1, end);
 	c = b[p++];
 	lo |= (c & 127) << 28;
 	hi = (c & 127) >> 4;
@@ -505,6 +511,11 @@ function _rV64(b, p, end, unsigned) {
 	}
 	_rPos = p;
 	return new $Long(lo, hi, unsigned);
+}
+
+// A value inside of a list, a map entry or a nested message must not end after it.
+function _past(p, end) {
+	if (p > end) throw _oob(end, p - end, end);
 }
 
 function _rS64(b, p, end) {
@@ -640,6 +651,7 @@ function _decField(m, byId, tag, b, p, end, depth) {
 		// Packed or not, both forms are read, whichever the schema says.
 		const e = _rEnd(b, p, end), values = m[f.name];
 		for (p = _rPos; p < e; p = _rPos) values.push(_rValue(tc, b, p, e));
+		_past(p, e);
 		return e;
 	} else m[f.name].push(_rValue(tc, b, p, end));
 	return _rPos;
@@ -671,6 +683,7 @@ function _decMapEntry(map, f, b, p, end, depth) {
 			p = _rPos;
 		}
 	}
+	_past(p, e);
 	// As in protobufjs, a 64-bit key becomes the eight characters of its hash.
 	_setKey(map, typeof key === "object" ? $util.longToHash(key) : key, value);
 	return e;
@@ -686,9 +699,12 @@ function _setKey(map, key, value) {
 // or from a Buffer of another realm, which is no `Uint8Array` here.
 function _decodeFrom(codec, r, l, e, depth, generic) {
 	if (!(r instanceof $Reader)) r = $Reader.create(r);
-	if (e !== undefined || !_isStockReader(r)) return _decodeWith(generic(), r, l, e, depth);
+	// From an array, protobufjs reads `bytes` fields as arrays.
+	if (e !== undefined || Array.isArray(r.buf) || !_isStockReader(r)) return _decodeWith(generic(), r, l, e, depth);
 	const end = _limit(r.pos, l, r.len);
-	const m = codec.decode(Array.isArray(r.buf) ? Uint8Array.from(r.buf) : r.buf, r.pos, end, depth);
+	_rPos = 0;
+	const m = codec.decode(r.buf, r.pos, end, depth);
+	if (l !== undefined) _past(_rPos, end);
 	r.pos = end;
 	return m;
 }
@@ -824,21 +840,21 @@ function _toBase64(v) {
 function longToString(value, unsigned) {
 	if (typeof value === "string") return value;
 	if (typeof value === "number") return String(value);
-	if (value && typeof value.low === "number" && typeof value.high === "number") return _toBigInt(value, unsigned).toString();
+	if (value && typeof value.low === "number" && typeof value.high === "number") return _toBigInt(value, !unsigned && value.high < 0).toString();
 	return String(value);
 }
 
 function longToNumber(value, unsigned) {
 	if (typeof value === "number") return value;
 	if (typeof value === "string") return Number(value);
-	if (value && typeof value.low === "number" && typeof value.high === "number") return Number(_toBigInt(value, unsigned));
+	if (value && typeof value.low === "number" && typeof value.high === "number") return Number(_toBigInt(value, !unsigned && value.high < 0));
 	return Number(value);
 }
 
 // BigInt is native and much faster than the division loops of Long.
-function _toBigInt(value, unsigned) {
+function _toBigInt(value, negative) {
 	const bits = (BigInt(value.high >>> 0) << 32n) | BigInt(value.low >>> 0);
-	return !unsigned && value.high >>> 31 ? bits - (1n << 64n) : bits;
+	return negative ? bits - (1n << 64n) : bits;
 }
 
 function _expected(owner, f, what) {
@@ -872,7 +888,7 @@ function _fromLong(v, unsigned) {
 function _toLong(v, o, unsigned) {
 	if (o.longs === String) return longToString(v, unsigned);
 	if (o.longs === Number) return longToNumber(v, unsigned);
-	if (o.longs === BigInt) return typeof v === "number" ? BigInt(v) : _toBigInt(v, unsigned);
+	if (o.longs === BigInt) return typeof v === "number" ? BigInt(v) : _toBigInt(v, !unsigned && v.high >>> 31 === 1);
 	return v;
 }
 
@@ -1172,6 +1188,7 @@ function _buildCodec(Message, fullName, parsed, oneofs) {
 				const tag = _rV32(b, p, end);
 				p = _decField(m, byId, tag, b, _rPos, end, depth);
 			}
+			if (depth > 0) _past(p, end);
 			return m;
 		},
 		// Sets the fields of the message `m` from the object `d`, in schema order whatever the order in `d`:

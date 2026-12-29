@@ -88,31 +88,6 @@ before(async () => {
 	writeFileSync(path, everyKindOfField())
 	generateIndexJs(path, file)
 	madeUpCode.set(proto, (await import(pathToFileURL(file))).proto).set(reference, await generate('every-kind-reference', path))
-
-	// Where the reference is wrong: protobufjs always takes ten bytes for a 32-bit varint of more than five,
-	// and returns a partial number for a 64-bit varint that is cut off at the end of the input.
-	const { Reader } = minimal
-	const varintLength = reader => {
-		for (let i = 0; i < 10; i++) {
-			if (reader.pos + i >= reader.len) throw RangeError('index out of range')
-			if (reader.buf[reader.pos + i] < 128) return i + 1
-		}
-		throw Error('invalid varint encoding')
-	}
-	const { uint32 } = Reader.prototype
-	Reader.prototype.uint32 = function () {
-		const end = this.pos + varintLength(this)
-		const value = uint32.call(end - this.pos > 5 ? Object.assign(Object.create(this), { len: this.pos + 10 }) : this)
-		this.pos = end
-		return value
-	}
-	for (const name of ['int64', 'uint64', 'sint64']) {
-		const read = Reader.prototype[name]
-		Reader.prototype[name] = function () {
-			varintLength(this)
-			return read.call(this)
-		}
-	}
 })
 
 // --- Random values and bytes ---
