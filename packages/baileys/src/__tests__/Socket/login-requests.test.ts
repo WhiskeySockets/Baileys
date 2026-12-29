@@ -305,6 +305,7 @@ describe('the requests after a login', () => {
 		login({ lid: '99999@lid' })
 		await waitFor(() => updates.length === 1)
 		expect(updates[0]).toEqual({ me: { id: '15550001111@s.whatsapp.net', lid: '99999@lid' } })
+		await sock.end(undefined)
 
 		const fresh = setup({ uploaded: false, answers: { count: countOf(0) } })
 		fresh.creds.me = { id: '15550001111@s.whatsapp.net', lid: '12345@lid' }
@@ -314,7 +315,6 @@ describe('the requests after a login', () => {
 		await fresh.opened()
 		expect(freshUpdates.some(u => u.nextPreKeyId !== undefined)).toBe(true)
 		expect(freshUpdates.some(u => u.me !== undefined)).toBe(false)
-		await fresh.sock.end(undefined)
 	})
 
 	it('include the media servers while the pre-keys are still being checked', async () => {
