@@ -108,7 +108,7 @@ import {
 	selectOutOfWindowPinnedMessages,
 	toGroupHistoryWebMessageInfo
 } from '../Utils/group-history'
-import { endHandshakeTurns, takeHandshakeTurn } from '../Utils/handshake-turns'
+import { endHandshakeTurns, type Handshakes, takeHandshakeTurn, takeKeysTurn } from '../Utils/handshake-turns'
 import { getBizNodeForMessage, patchInteractiveMessageForDevice } from '../Utils/interactive-messages'
 import { getUrlInfo } from '../Utils/link-preview'
 import type { ILogger } from '../Utils/logger'
@@ -1000,10 +1000,10 @@ export const makeMessagesSocket = (
 
 	let endedConnections = 0
 	/** what waits for a handshake of this connection waits under this */
-	const handshakes = {}
+	const connection = {}
 	registerConnectionEndHandler(() => {
 		endedConnections++
-		endHandshakeTurns(handshakes)
+		endHandshakeTurns(connection)
 	})
 
 	/**
@@ -1018,12 +1018,19 @@ export const makeMessagesSocket = (
 		}
 	}
 
-	/** `left` is how many handshakes there are. This throws before and after waiting when the connection has ended. */
-	const makeNextTurn = (checkConnection: () => void) => async (left: number) => {
-		checkConnection()
-		await takeHandshakeTurn(left, handshakes)
-		checkConnection()
+	/** The turns of one message. They throw before and after waiting when the connection has ended. */
+	const makeTurns = (checkConnection: () => void) => {
+		const handshakes: Handshakes = { connection }
+		const wait = (take: typeof takeKeysTurn) => async (count: number) => {
+			checkConnection()
+			await take(count, handshakes)
+			checkConnection()
+		}
+
+		return { beforeKeys: wait(takeKeysTurn), beforeHandshake: wait(takeHandshakeTurn) }
 	}
+
+	type Turns = ReturnType<typeof makeTurns>
 
 	const isConnectionClosed = (err: unknown) =>
 		err instanceof Boom && err.output.statusCode === DisconnectReason.connectionClosed
@@ -1048,7 +1055,7 @@ export const makeMessagesSocket = (
 		mapped: LIDMapping[],
 		withoutKeys: string[],
 		missing: Set<string>,
-		nextTurn: (left: number) => Promise<void>,
+		turns: Turns,
 		refusal?: Boom
 	) => {
 		const companions = refusal ? wireJids.filter(jid => !!jidDecode(jid)?.device) : []
@@ -1058,11 +1065,11 @@ export const makeMessagesSocket = (
 		if (!mainJids.length) return
 		logger.warn({ err: refusal, count: mainJids.length }, 'asking once more for the keys of the main devices')
 		try {
-			await nextTurn(mainJids.length + 1)
+			await turns.beforeKeys(mainJids.length)
 			const result = await fetchSessions(mainJids)
 			// the main devices were answered, so the refusal was about the companions
 			if (refusal?.data === 406) await forgetRefusedRosters(companions, mapped)
-			await parseAndInjectE2ESessions(result, signalRepository, true, missing, nextTurn)
+			await parseAndInjectE2ESessions(result, signalRepository, true, missing, turns.beforeHandshake)
 		} catch (err) {
 			if (isConnectionClosed(err)) throw err
 			logger.warn({ err: describeError(err), count: mainJids.length }, 'could not fetch every main device session')
@@ -1082,7 +1089,7 @@ export const makeMessagesSocket = (
 	const ensureSessions = async (jids: string[], force?: boolean, joinedLids?: JoinedLids, ready?: Set<string>) => {
 		let didFetchNewSession = false
 		const checkConnection = watchConnection()
-		const nextTurn = makeNextTurn(checkConnection)
+		const turns = makeTurns(checkConnection)
 		const uniqueJids = [...new Set(jids)]
 		const jidsRequiringFetch: string[] = []
 
@@ -1123,11 +1130,10 @@ export const makeMessagesSocket = (
 			let result: BinaryNode | undefined
 			let error: unknown
 			try {
-				// Asking is one more thing to do, so messages that have their keys already go first.
-				await nextTurn(wireJids.length + 1)
+				await turns.beforeKeys(wireJids.length)
 				result = await fetchSessions(wireJids, force)
 				// another send can have asked for the same device and set up its session first
-				await parseAndInjectE2ESessions(result, signalRepository, !force, missing, nextTurn)
+				await parseAndInjectE2ESessions(result, signalRepository, !force, missing, turns.beforeHandshake)
 			} catch (err) {
 				if (isConnectionClosed(err)) throw err
 				error = err
@@ -1142,7 +1148,7 @@ export const makeMessagesSocket = (
 			const refusal = !result && error instanceof Boom && typeof error.data === 'number' ? error : undefined
 			if (joinedLids && (result || refusal)) {
 				const withoutKeys = [...missing].filter(jid => joinedLids.has(jid) && (isLidUser(jid) || isHostedLidUser(jid)))
-				const again = await fetchMainDeviceSessions(wireJids, mapped, withoutKeys, missing, nextTurn, refusal)
+				const again = await fetchMainDeviceSessions(wireJids, mapped, withoutKeys, missing, turns, refusal)
 				hasStoreFailed ||= !!again && !missing.size
 				error ??= again
 			}

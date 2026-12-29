@@ -5,7 +5,7 @@ import type { SignalDataSet, SignalKeyStore } from '../../Types'
 import { addTransactionCapability, initAuthCreds } from '../../Utils/auth-utils'
 import { Curve } from '../../Utils/crypto'
 import { encodeBigEndian } from '../../Utils/generics'
-import { endHandshakeTurns, takeHandshakeTurn } from '../../Utils/handshake-turns'
+import { endHandshakeTurns, type Handshakes, takeHandshakeTurn, takeKeysTurn } from '../../Utils/handshake-turns'
 import { parseAndInjectE2ESessions, xmppPreKey, xmppSignedPreKey } from '../../Utils/signal'
 import type { BinaryNode } from '../../WABinary'
 
@@ -162,7 +162,7 @@ describe('setting up many sessions at once', () => {
 		await pass()
 		const [mine, other] = [{}, {}]
 		const order: string[] = []
-		const take = (name: string, connection: object) => takeHandshakeTurn(9, connection).then(() => order.push(name))
+		const take = (name: string, connection: object) => takeHandshakeTurn(9, { connection }).then(() => order.push(name))
 		await Promise.all(Array.from({ length: 4 }, () => takeHandshakeTurn()))
 		const all = [take('other', other), take('mine', mine), take('mine', mine)]
 		endHandshakeTurns(mine)
@@ -171,6 +171,38 @@ describe('setting up many sessions at once', () => {
 		expect(order).toEqual(['mine', 'mine'])
 		await Promise.all(all)
 		expect(order).toEqual(['mine', 'mine', 'other'])
+	})
+
+	it('asks for keys shortly before the turn of a message, and at once for a small one', async () => {
+		await pass()
+		const connection = {}
+		const asked: number[] = []
+		const messages = Array.from({ length: 10 }, () => ({ connection }) as Handshakes)
+		const all = messages.map((message, i) => takeKeysTurn(400, message).then(() => asked.push(i)))
+		for (let i = 0; i < 5; i++) await pass()
+		// 1,200 handshakes are ahead of the fourth one
+		expect(asked).toEqual([0, 1, 2])
+		await takeKeysTurn(2, {})
+		expect(asked).toEqual([0, 1, 2])
+
+		// the first one is nearly done
+		await takeHandshakeTurn(1, messages[0])
+		for (let i = 0; i < 5; i++) await pass()
+		expect(asked).toEqual([0, 1, 2, 3])
+		endHandshakeTurns(connection)
+		await Promise.all(all)
+	})
+
+	it('asks for the keys of others while the server does not answer', async () => {
+		await pass()
+		const connection = {}
+		const started = performance.now()
+		await Promise.all(Array.from({ length: 7 }, () => takeKeysTurn(400, { connection })))
+		const waited = performance.now() - started
+		endHandshakeTurns(connection)
+		// two times for the others, and never for the server
+		expect(waited).toBeGreaterThan(190)
+		expect(waited).toBeLessThan(2_000)
 	})
 
 	it('does not hold up chats that have a session already', async () => {

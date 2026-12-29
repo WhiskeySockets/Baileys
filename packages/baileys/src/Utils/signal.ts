@@ -186,8 +186,10 @@ export const parseAndInjectE2ESessions = async (
 	repository: SignalRepositoryWithLIDStore,
 	onlyIfMissing?: boolean,
 	withoutKeys?: Set<string>,
-	nextTurn: (left: number) => Promise<void> = takeHandshakeTurn
+	nextTurn?: (left: number) => Promise<void>
 ) => {
+	const handshakes = {}
+	nextTurn ??= left => takeHandshakeTurn(left, handshakes)
 	const extractKey = (key: BinaryNode) =>
 		key
 			? {
