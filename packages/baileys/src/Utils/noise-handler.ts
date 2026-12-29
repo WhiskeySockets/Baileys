@@ -9,6 +9,7 @@ import { Curve } from './crypto'
 import type { ILogger } from './logger'
 import { RELEASE_NOISE_SESSION } from './noise-session-cleanup'
 import { asBytes, FrameCodec, NodeNoiseTransport, shouldUseNodeNoiseTransport } from './noise-transport'
+import { nativeX25519SharedKey, toX25519PrivateKey, toX25519PublicKey } from './x25519-native'
 
 const IV_LENGTH = 12
 
@@ -316,16 +317,30 @@ class NoiseHandler {
 		}
 
 		this.authenticate(serverHello.ephemeral)
-		this.mixIntoKey(Curve.sharedKey(privateKey, serverHello.ephemeral))
+		// Reuse the client ephemeral private key (ee, es) and server ephemeral public key (ee, se)
+		// across the three Noise XX Diffie-Hellman steps.
+		const ephemeralPrivKey = toX25519PrivateKey(privateKey)
+		const serverEphemeralPubKey = ephemeralPrivKey ? toX25519PublicKey(serverHello.ephemeral) : undefined
+		this.mixIntoKey(
+			nativeX25519SharedKey(ephemeralPrivKey, serverEphemeralPubKey) ??
+				Curve.sharedKey(privateKey, serverHello.ephemeral)
+		)
 
 		const serverStaticKey = this.decrypt(serverHello.static)
-		this.mixIntoKey(Curve.sharedKey(privateKey, serverStaticKey))
+		const serverStaticPubKey = ephemeralPrivKey ? toX25519PublicKey(serverStaticKey) : undefined
+		this.mixIntoKey(
+			nativeX25519SharedKey(ephemeralPrivKey, serverStaticPubKey) ?? Curve.sharedKey(privateKey, serverStaticKey)
+		)
 
 		const certificate = this.decrypt(serverHello.payload)
 		verifyNoiseCertificateChain(certificate, serverStaticKey, handshake.certificateRoot)
 
 		const encryptedKey = this.encrypt(noiseKey.public)
-		this.mixIntoKey(Curve.sharedKey(noiseKey.private, serverHello.ephemeral))
+		const noisePrivKey = serverEphemeralPubKey ? toX25519PrivateKey(noiseKey.private) : undefined
+		this.mixIntoKey(
+			nativeX25519SharedKey(noisePrivKey, serverEphemeralPubKey) ??
+				Curve.sharedKey(noiseKey.private, serverHello.ephemeral)
+		)
 		// The server can send transport data before the client-finish send callback runs.
 		this.waitingForClientFinish = true
 		return encryptedKey
