@@ -317,8 +317,8 @@ function emitSpecialized(type, fields, hotFields, id, fast) {
 		if (f.code === MESSAGE) return 'null'
 		if (f.code === BYTES) return 'o.bytes===String?"":o.bytes===Array?[]:$util.newBuffer([])'
 		if (f.code === ENUM) return `o.enums===String?(_types[${f.ref}][${f.extra}]??${f.extra}):${f.extra}`
-		if (f.code === 5 || f.code === 7 || f.code === 11) return '_toLong($Long.ZERO,o,false)'
-		if (f.code === 6 || f.code === 10) return '_toLong($Long.UZERO,o,true)'
+		if (f.code === 5 || f.code === 7 || f.code === 11) return '_toLong(new $Long(0,0,false),o,false)'
+		if (f.code === 6 || f.code === 10) return '_toLong(new $Long(0,0,true),o,true)'
 		if (f.code === 12) return 'false'
 		if (f.code === 13) return '""'
 		return '0'

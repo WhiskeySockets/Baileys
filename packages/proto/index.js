@@ -1014,8 +1014,8 @@ function _default({ tc, flags, first }) {
 	if (tc === 17) return $util.emptyObject;
 	if (flags & (OPTIONAL | ONEOF)) return null;
 	switch (tc) {
-		case 5: case 7: case 11: return $Long.ZERO;
-		case 6: case 10: return $Long.UZERO;
+		case 5: case 7: case 11: return new $Long(0, 0, false);
+		case 6: case 10: return new $Long(0, 0, true);
 		case 12: return false;
 		case 13: return "";
 		case 14: return $util.newBuffer([]);

@@ -677,3 +677,13 @@ describe('deferred length patches for large nested bodies', () => {
 		assert.equal(proto.Message.decode(innerSameEp).imageMessage.jpegThumbnail[0], 6)
 	})
 })
+
+describe('defaults', () => {
+	it('gives every result a 64-bit default of its own', () => {
+		const read = () => proto.StatusPSA.toObject(new proto.StatusPSA(), { defaults: true }).campaignId
+		const first = read()
+		first.low = 5
+		assert.equal(read().toString(), '0')
+		assert.equal(util.Long.UZERO.toString(), '0')
+	})
+})
