@@ -173,6 +173,7 @@ describe('raw messages', () => {
 		[{ imageMessage: { width: -1 } }, 'imageMessage.width'],
 		[{ imageMessage: { fileLength: 'oops' } }, 'imageMessage.fileLength'],
 		[{ conversation: 5 }, 'conversation'],
+		[{ imageMessage: { fileLength: { low: -1, high: -1 } } }, 'imageMessage.fileLength'],
 		[{ imageMessage: { fileLength: { low: 34, high: 0, unsigned: 'no' } } }, 'imageMessage.fileLength.unsigned'],
 		[{ imageMessage: { fileLength: { low: 34, high: 0, unsigned: true, typo: 1 } } }, 'imageMessage.fileLength.typo'],
 		[{ imageMessage: { scanLengths: [1, 'oops'] } }, 'imageMessage.scanLengths[1]']

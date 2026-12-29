@@ -161,7 +161,7 @@ export const parseRawMessage = (raw: RawMessage, prepare: PrepareMedia) => {
 					if (typeof long[name] !== typeof child[name]) throw invalid(`${field}.${name}`)
 				}
 
-				const { low, high, unsigned = child.unsigned } = long
+				const { low, high, unsigned = false } = long
 				if (low !== child.low || high !== child.high || (unsigned !== child.unsigned && Number(high) < 0)) {
 					throw invalid(field)
 				}
