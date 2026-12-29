@@ -554,7 +554,7 @@ describe('the first message to a large group', () => {
 	})
 
 	it('does not go out with the next connection of the same socket, as most members could not read it', async () => {
-		const { sock, send, messages, halfway, sessions, keysAskedFor } = await start()
+		const { sock, send, messages, halfway, connect, sessions, keysAskedFor } = await start()
 		const first = send('one').catch(() => 'failed')
 		await halfway()
 		await sock.disconnect()
@@ -564,8 +564,11 @@ describe('the first message to a large group', () => {
 		expect(sessions()).toBe(ready)
 		expect(await messages()).toEqual([])
 		expect(keysAskedFor()).toHaveLength(MEMBERS)
-		await send('two')
-		const [message] = await messages()
+		// the open state above has no handshake of its own, so the next message needs a real connection
+		const again = await connect()
+		open.push(again.sock)
+		await again.send('two')
+		const [message] = await again.messages()
 		expect(receivers(message!)).toHaveLength(MEMBERS)
 	})
 

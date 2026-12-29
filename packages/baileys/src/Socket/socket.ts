@@ -66,6 +66,7 @@ import { LiveMap } from '../Utils/live-map'
 import { parseLoginFailure } from '../Utils/login-failure'
 import { makeMutex } from '../Utils/make-mutex'
 import { onRollback, watchSessions } from '../Utils/member-pairs'
+import { releaseNoiseSession } from '../Utils/noise-session-cleanup'
 import {
 	getPreKeyUploadWait,
 	makePreKeyDigestCheck,
@@ -918,6 +919,10 @@ export const makeSocket = (config: SocketConfig) => {
 	// the media_conn host belongs to one connection
 	connectionEndHandlers.push(() => {
 		mediaConn = undefined
+		releaseNoiseSession(noise)
+	})
+	socketEndHandlers.push(() => {
+		releaseNoiseSession(noise)
 	})
 
 	/** log & process any unexpected errors */
@@ -1413,6 +1418,7 @@ export const makeSocket = (config: SocketConfig) => {
 
 		if (status !== 'idle') {
 			// every connection after the first needs its own handshake keys
+			releaseNoiseSession(noise)
 			;({ keyPair: ephemeralKeyPair, handler: noise } = makeConnectionNoise())
 		}
 
