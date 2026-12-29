@@ -658,6 +658,66 @@ describe('app-state snapshot recovery and 409 conflict retry', () => {
 	})
 })
 
+describe('the events of a sync', () => {
+	const chats = ['15555550101@s.whatsapp.net', '15555550102@s.whatsapp.net', '15555550103@s.whatsapp.net']
+	const own = '15555550104@s.whatsapp.net'
+
+	/** pins the first two chats in two pages of one collection, and mutes the third in another collection */
+	const setupChanges = async () => {
+		const test = await setup()
+		const set = { apiVersion: 5, operation: proto.SyncdMutation.SyncdOperation.SET }
+		const pin = (jid: string): WAPatchCreate => ({
+			...set,
+			type: 'regular_low',
+			index: ['pin_v1', jid],
+			syncAction: { pinAction: { pinned: true } }
+		})
+		const getKey = async () => key
+		const first = await encodeSyncdPatch(pin(chats[0]!), keyId, newLTHashState(), getKey)
+		const second = await encodeSyncdPatch(pin(chats[1]!), keyId, first.state, getKey)
+		const mute = await encodeSyncdPatch(
+			{ ...set, type: 'regular_high', index: ['mute', chats[2]!], syncAction: { muteAction: { muted: true } } },
+			keyId,
+			newLTHashState(),
+			getKey
+		)
+		const [page1, page2, page3] = [first, second, mute].map(({ patch, state: { version } }) => ({
+			...patch,
+			version: { version }
+		}))
+		test.responses.push(
+			() => patchReply('regular_low', [page1!], true),
+			() => patchReply('regular_low', [page2!]),
+			() => patchReply('regular_high', [page3!])
+		)
+		const events: string[][] = []
+		test.ev.on('chats.update', updates => events.push(updates.map(({ id }) => id!)))
+		return { ...test, events }
+	}
+
+	// longer than buffered events wait
+	const pause = () => new Promise(resolve => setTimeout(resolve, 150))
+
+	it('come in one piece for each collection', async () => {
+		const { sock, events } = await setupChanges()
+		await sock.resyncAppState(['regular_low'], false)
+		await pause()
+		expect(events).toEqual([chats.slice(0, 2)])
+	})
+
+	it('stay together with those of the buffered function that an app syncs in', async () => {
+		const { sock, ev, events } = await setupChanges()
+		await ev.createBufferedFunction(async () => {
+			ev.emit('chats.update', [{ id: own, archived: true }])
+			await sock.resyncAppState(['regular_low', 'regular_high'], false)
+			await pause()
+			expect(events).toEqual([])
+		})()
+		await pause()
+		expect(events).toEqual([[own, ...chats]])
+	})
+})
+
 describe('updateStatusMute', () => {
 	it('syncs mute from the phone and unmute from this device with local aliases only', async () => {
 		const { sock, ev, responses, requests, getLIDsForPNs, getPNsForLIDs } = await setup()

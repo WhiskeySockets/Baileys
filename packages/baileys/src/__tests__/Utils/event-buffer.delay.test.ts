@@ -4,7 +4,8 @@ import { sendDueEvents } from '../../Utils/due-events'
 import { makeEventBuffer } from '../../Utils/event-buffer'
 
 const setup = () => {
-	const ev = makeEventBuffer(P({ level: 'silent' }))
+	const logger = P({ level: 'silent' })
+	const ev = makeEventBuffer(logger)
 	const seen: string[] = []
 	ev.on('chats.update', chats => seen.push(...chats.map(({ id }) => id!)))
 	const emit = (id: string) => ev.emit('chats.update', [{ id, archived: true }])
@@ -23,7 +24,7 @@ const setup = () => {
 		}
 	}
 
-	return { ev, seen, emit, start, work: ev.createBufferedFunction(async (id: string) => emit(id)) }
+	return { ev, logger, seen, emit, start, work: ev.createBufferedFunction(async (id: string) => emit(id)) }
 }
 
 describe('the delay after a buffered function', () => {
@@ -227,6 +228,45 @@ describe('the delay after a buffered function', () => {
 		expect(seen).toEqual(['other', 'first'])
 		ev.flush()
 		expect(seen).toEqual(['other', 'first', 'held'])
+	})
+
+	it.each([
+		['the delay', 1, async ({ work }: ReturnType<typeof setup>) => work('first')],
+		[
+			'the time limit',
+			30_000,
+			async ({ ev, emit }: ReturnType<typeof setup>) => {
+				ev.buffer()
+				emit('first')
+			}
+		]
+	])('logs the error of a listener after %s, and the process goes on', async (_name, wait, hold) => {
+		const test = setup()
+		const logged = jest.spyOn(test.logger, 'error')
+		const error = new Error('listener failed')
+		test.ev.on('chats.update', () => {
+			throw error
+		})
+		await hold(test)
+		expect(() => jest.advanceTimersByTime(wait)).not.toThrow()
+		expect(test.seen).toEqual(['first'])
+		expect(logged).toHaveBeenCalledWith({ err: error }, expect.any(String))
+	})
+
+	it('ends when a buffer starts within it, which also starts when a listener throws', async () => {
+		const { ev, emit, logger, seen, work } = setup()
+		const logged = jest.spyOn(logger, 'error')
+		const error = new Error('listener failed')
+		await work('first')
+		ev.on('chats.update', () => {
+			throw error
+		})
+		expect(() => ev.buffer()).not.toThrow()
+		expect(seen).toEqual(['first'])
+		expect(logged).toHaveBeenCalledWith({ err: error }, expect.any(String))
+		emit('second')
+		jest.advanceTimersByTime(1_000)
+		expect(seen).toEqual(['first'])
 	})
 
 	it('is over with destroy()', async () => {

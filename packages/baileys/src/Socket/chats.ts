@@ -1231,7 +1231,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}
 	}
 
-	/** delivers a collection as one batch when its sync isn't buffered */
+	/** delivers a collection as one batch */
 	const emitAppStateBatch = ev.createBufferedFunction(emitAppStateMutations)
 
 	const appStateQuery = async (collection: BinaryNode) => {
@@ -1485,11 +1485,10 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		return complete
 	}
 
-	const resyncAppState = ev.createBufferedFunction(
-		async (collections: readonly WAPatchName[], isInitialSync: boolean) => {
-			await syncAppStateCollections(collections, isInitialSync)
-		}
-	)
+	/** Holds no events back while it waits for the server: each collection is one batch, see `emitAppStateBatch` */
+	const resyncAppState = async (collections: readonly WAPatchName[], isInitialSync: boolean) => {
+		await syncAppStateCollections(collections, isInitialSync)
+	}
 
 	/**
 	 * The first sync of an account that gets no history. It leaves the event buffer alone, so messages keep

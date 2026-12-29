@@ -88,6 +88,7 @@ import {
 import { getBizNodeForMessage } from '../Utils/interactive-messages'
 import { makeLockManager } from '../Utils/lock-manager'
 import { makeKeyedMutex } from '../Utils/make-mutex'
+import { nextTurn } from '../Utils/map-yielding'
 import type { RetryReason } from '../Utils/message-retry-manager'
 import { makeOfflineNodeProcessor, type MessageType } from '../Utils/offline-node-processor'
 import { getPreKeyUploadWait } from '../Utils/prekey-digest'
@@ -4134,16 +4135,17 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	let isLastWaiting = false
 	const offlineNodeProcessor = makeOfflineNodeProcessor(
 		new Map<MessageType, (node: BinaryNode) => Promise<void>>([
-			['message', handleMessage],
-			['status', handleStatus],
-			['call', handleCall],
-			['receipt', handleReceipt],
-			['notification', handleNotification]
+			// their events go to the app together with those of the nodes around them, every 100 ms at most
+			['message', ev.createBufferedFunction(handleMessage)],
+			['status', ev.createBufferedFunction(handleStatus)],
+			['call', ev.createBufferedFunction(handleCall)],
+			['receipt', ev.createBufferedFunction(handleReceipt)],
+			['notification', ev.createBufferedFunction(handleNotification)]
 		]),
 		{
 			isWsOpen: () => ws.isOpen,
 			onUnexpectedError,
-			yieldToEventLoop: () => new Promise(resolve => setImmediate(resolve)),
+			yieldToEventLoop: nextTurn,
 			// Nothing follows the last waiting node, so its events don't wait for more. Before that, an empty queue only
 			// means that the next node is still on its way
 			onEmpty: () => {
@@ -4294,6 +4296,20 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 	ev.on('connection.update', ({ isOnline, connection, receivedPendingNotifications }) => {
 		if (receivedPendingNotifications !== undefined) isLastWaiting = receivedPendingNotifications
+		if (connection === 'open') {
+			// What waited goes to the app while it is handled. The first sync builds chats out of history and settings, so
+			// its events stay together
+			try {
+				if (authState.creds.accountSyncCounter) ev.flush()
+			} catch (err) {
+				// a listener threw; the login still has to go on
+				logger.error({ err }, 'a listener failed on buffered events')
+			}
+
+			// what was kept from the last connection doesn't wait for a new stanza
+			offlineNodeProcessor.start()
+		}
+
 		if (typeof isOnline !== 'undefined') {
 			sendActiveReceipts = isOnline
 			logger.trace(`sendActiveReceipts set to "${sendActiveReceipts}"`)
@@ -4351,6 +4367,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	registerConnectionEndHandler(error => {
 		const isLoggedOut = (error as Boom | undefined)?.output?.statusCode === DisconnectReason.loggedOut
 		isConnectionOver = true
+		// The app's call handler may have answered a call already, so the server won't send that one again.
+		// Don't count on it for channel posts either, see `isLeftToServer`.
+		offlineNodeProcessor.clear(node => !!callHandlerAcks.get(node) || !!isJidNewsletter(node.attrs.from))
 		setSentAgain?.(!isLoggedOut)
 		requestedPlaceholderResends.clear()
 		sendActiveReceipts = false
