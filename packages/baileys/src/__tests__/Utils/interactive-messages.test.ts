@@ -57,6 +57,28 @@ describe('interactive message generation', () => {
 		})
 	})
 
+	it('asks for the in-app browser only when webview is set', async () => {
+		const msg = await generate({
+			interactive: {
+				body: 'Book a table',
+				nativeFlow: {
+					buttons: [
+						{ type: 'cta_url', text: 'Book', url: 'https://example.com', webview: true },
+						{ type: 'cta_url', text: 'Menu', url: 'https://example.com', webview: false }
+					]
+				}
+			}
+		})
+
+		const buttons = msg.interactiveMessage!.nativeFlowMessage!.buttons!
+		expect(params(buttons[0]?.buttonParamsJson)).toEqual({
+			display_text: 'Book',
+			url: 'https://example.com',
+			webview_interaction: true
+		})
+		expect(params(buttons[1]?.buttonParamsJson)).toEqual({ display_text: 'Menu', url: 'https://example.com' })
+	})
+
 	it('builds call-to-action button params with the names WA Web reads', async () => {
 		const msg = await generate({
 			interactive: {

@@ -97,18 +97,42 @@ export const makeNewsletterSocket = (config: SocketConfig) => {
 		return executeWMexQuery(variables, QueryIds.UPDATE_METADATA, 'xwa2_newsletter_update')
 	}
 
+	const newsletterMetadata = async (type: 'invite' | 'jid', key: string) => {
+		const variables = {
+			fetch_creation_time: true,
+			fetch_full_image: true,
+			fetch_viewer_metadata: true,
+			input: {
+				key: type === 'invite' ? inviteCodeFromLink(key) : key,
+				type: type.toUpperCase()
+			}
+		}
+		const result = await executeWMexQuery<unknown>(variables, QueryIds.METADATA, XWAPaths.xwa2_newsletter_metadata)
+		return parseNewsletterMetadata(result)
+	}
+
+	/** Muting a channel turns on its MUTE_ADMIN_ACTIVITY setting (WAWebNewsletterUpdateUserSettingJob) */
+	const setNewsletterMuted = (jid: string, muted: boolean) => {
+		return executeWMexQuery(
+			{ input: { newsletter_id: jid, type: 'MUTE_ADMIN_ACTIVITY', value: muted ? 'ON' : 'OFF' } },
+			QueryIds.NEWSLETTER_USER_SETTING,
+			XWAPaths.xwa2_newsletter_update_user_setting
+		)
+	}
+
 	return {
 		...sock,
 		newsletterCreate: async (name: string, description?: string): Promise<NewsletterMetadata> => {
 			const variables = {
 				input: {
 					name,
-					description: description ?? null
+					description: description ?? null,
+					picture: null
 				}
 			}
 			const rawResponse = await executeWMexQuery<NewsletterCreateResponse | null>(
 				variables,
-				QueryIds.CREATE,
+				QueryIds.NEWSLETTER_CREATE,
 				XWAPaths.xwa2_newsletter_create
 			)
 			return parseNewsletterCreateResponse(rawResponse)
@@ -116,27 +140,20 @@ export const makeNewsletterSocket = (config: SocketConfig) => {
 
 		newsletterUpdate,
 
-		newsletterSubscribers: async (jid: string) => {
-			return executeWMexQuery<{ subscribers: number }>(
-				{ newsletter_id: jid },
-				QueryIds.SUBSCRIBERS,
-				XWAPaths.xwa2_newsletter_subscribers
-			)
+		newsletterSubscribers: async (jid: string): Promise<{ subscribers: number }> => {
+			const metadata = await newsletterMetadata('jid', jid)
+			const subscribers = metadata?.subscribers
+			if (subscribers === undefined || Number.isNaN(subscribers)) {
+				throw new Boom('Failed to read newsletter subscribers, the response has no count', {
+					statusCode: 400,
+					data: metadata
+				})
+			}
+
+			return { subscribers }
 		},
 
-		newsletterMetadata: async (type: 'invite' | 'jid', key: string) => {
-			const variables = {
-				fetch_creation_time: true,
-				fetch_full_image: true,
-				fetch_viewer_metadata: true,
-				input: {
-					key: type === 'invite' ? inviteCodeFromLink(key) : key,
-					type: type.toUpperCase()
-				}
-			}
-			const result = await executeWMexQuery<unknown>(variables, QueryIds.METADATA, XWAPaths.xwa2_newsletter_metadata)
-			return parseNewsletterMetadata(result)
-		},
+		newsletterMetadata,
 
 		newsletterFollow: (jid: string) => {
 			return executeWMexQuery({ newsletter_id: jid }, QueryIds.FOLLOW, XWAPaths.xwa2_newsletter_join_v2)
@@ -147,11 +164,11 @@ export const makeNewsletterSocket = (config: SocketConfig) => {
 		},
 
 		newsletterMute: (jid: string) => {
-			return executeWMexQuery({ newsletter_id: jid }, QueryIds.MUTE, XWAPaths.xwa2_newsletter_mute_v2)
+			return setNewsletterMuted(jid, true)
 		},
 
 		newsletterUnmute: (jid: string) => {
-			return executeWMexQuery({ newsletter_id: jid }, QueryIds.UNMUTE, XWAPaths.xwa2_newsletter_unmute_v2)
+			return setNewsletterMuted(jid, false)
 		},
 
 		newsletterUpdateName: async (jid: string, name: string) => {
@@ -259,7 +276,7 @@ export const makeNewsletterSocket = (config: SocketConfig) => {
 		newsletterAdminCount: async (jid: string): Promise<number> => {
 			const response = await executeWMexQuery<{ admin_count: number }>(
 				{ newsletter_id: jid },
-				QueryIds.ADMIN_COUNT,
+				QueryIds.NEWSLETTER_ADMIN_INFO,
 				XWAPaths.xwa2_newsletter_admin_count
 			)
 			return response.admin_count
@@ -284,13 +301,17 @@ export const makeNewsletterSocket = (config: SocketConfig) => {
 		newsletterChangeOwner: async (jid: string, newOwnerJid: string) => {
 			await executeWMexQuery(
 				{ newsletter_id: jid, user_id: newOwnerJid },
-				QueryIds.CHANGE_OWNER,
+				QueryIds.NEWSLETTER_CHANGE_OWNER,
 				XWAPaths.xwa2_newsletter_change_owner
 			)
 		},
 
 		newsletterDemote: async (jid: string, userJid: string) => {
-			await executeWMexQuery({ newsletter_id: jid, user_id: userJid }, QueryIds.DEMOTE, XWAPaths.xwa2_newsletter_demote)
+			await executeWMexQuery(
+				{ newsletter_id: jid, user_id: userJid },
+				QueryIds.NEWSLETTER_DEMOTE,
+				XWAPaths.xwa2_newsletter_admin_demote
+			)
 		},
 
 		newsletterDelete: async (jid: string) => {

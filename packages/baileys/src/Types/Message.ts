@@ -404,6 +404,24 @@ type SharePhoneNumber = {
 	sharePhoneNumber: boolean
 }
 
+/** A sticker to react with. */
+export type StickerReactionContent = {
+	/** The key of the message to react to. */
+	key: WAMessageKey
+	/** The sticker, as WebP. */
+	sticker: WAMediaUpload
+	/** Whether the sticker moves. */
+	isAnimated?: boolean
+} & WithDimensions
+
+/** A sticker someone reacted with. */
+export type StickerReaction = {
+	/** The key of the message they reacted to. */
+	key: WAMessageKey
+	/** The sticker. Download it with `downloadMediaMessage`. */
+	sticker: proto.Message.IStickerMessage
+}
+
 type RequestPhoneNumber = {
 	/** Asks someone whose LID you know for their phone number. */
 	requestPhoneNumber: boolean
@@ -688,6 +706,10 @@ export type AnyRegularMessageContent = (
 	| {
 			/** A reaction to a message. An empty `text` removes yours. */
 			react: proto.Message.IReactionMessage
+	  }
+	| {
+			/** A reaction with a sticker instead of an emoji. Delete the sent message to remove it. */
+			stickerReaction: StickerReactionContent
 	  }
 	| {
 			/** Your answer to a message with buttons. */

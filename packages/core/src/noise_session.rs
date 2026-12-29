@@ -1,11 +1,15 @@
+use hkdf::Hkdf;
 use js_sys::Uint8Array;
+use sha2::Sha256;
 use wacore_binary::consts::NOISE_PATTERN_XX as NOISE_MODE;
 use wacore_binary::marshal::marshal_ref;
-use wacore_noise::framing::{FrameDecoder, encode_frame_into};
-use wacore_noise::{NoiseCipher, NoiseHandshake, build_edge_routing_preintro};
+use wacore_noise::framing::{FRAME_MAX_SIZE, FrameDecoder, encode_frame_into};
+use wacore_noise::{NoiseCipher, NoiseError, NoiseHandshake, build_edge_routing_preintro};
 use wasm_bindgen::prelude::*;
 
 use crate::binary::{EncodingNode, decode_node, js_to_node_ref};
+
+const GCM_TAG_LEN: usize = 16;
 
 /// NoiseSession implements the Noise_XX_25519_AESGCM_SHA256 protocol pattern
 /// with combined binary encoding/decoding operations for reduced WASM boundary crossings.
@@ -84,6 +88,23 @@ impl NoiseSession {
         }
     }
 
+    /// Refuses a frame that is too large before it takes a nonce or the connection
+    /// header, so that the other side can still read the next frame.
+    fn check_frame_size(&self, data_len: usize) -> Result<(), JsValue> {
+        let got = data_len + if self.is_finished { GCM_TAG_LEN } else { 0 };
+        if got >= FRAME_MAX_SIZE {
+            let error = NoiseError::FrameTooLarge {
+                max: FRAME_MAX_SIZE,
+                got,
+            };
+            return Err(JsValue::from_str(&format!(
+                "Frame encoding failed: {}",
+                error
+            )));
+        }
+        Ok(())
+    }
+
     #[inline]
     fn decrypt_vec(&mut self, ciphertext: &[u8]) -> Result<Vec<u8>, JsValue> {
         if self.is_finished {
@@ -154,6 +175,47 @@ impl NoiseSession {
         Ok(())
     }
 
+    /// Ends the handshake like `finishInit`, but gives the transport keys to the caller,
+    /// who then encrypts and decrypts the frames. The session keeps no keys, so it can
+    /// never use a nonce again.
+    ///
+    /// Returns the write key (32 bytes), the read key (32 bytes) and the connection
+    /// header, which is empty when it was already sent.
+    ///
+    /// Fails while the session holds received bytes, because it could never decrypt
+    /// them afterwards. The handshake can then still be ended with `finishInit`.
+    #[wasm_bindgen(js_name = finishInitWithKeys)]
+    pub fn finish_init_with_keys(&mut self) -> Result<Uint8Array, JsValue> {
+        if self.frame_decoder.buffered_len() > 0 {
+            return Err(JsValue::from_str(
+                "finishInitWithKeys failed: received frames are still waiting",
+            ));
+        }
+
+        let handshake = self
+            .handshake
+            .take()
+            .ok_or_else(|| JsValue::from_str("NoiseHandshake not initialized"))?;
+
+        // the same split as `handshake.finish()`, which doesn't hand the keys out
+        let mut keys = [0; 64];
+        Hkdf::<Sha256>::new(Some(handshake.salt()), &[])
+            .expand(&[], &mut keys)
+            .map_err(|e| JsValue::from_str(&format!("finishInit failed: {}", e)))?;
+
+        let header = self.intro_header.take().unwrap_or_default();
+        let result = Uint8Array::new_with_length((keys.len() + header.len()) as u32);
+        result.subarray(0, 64).copy_from(&keys);
+        result
+            .subarray(64, 64 + header.len() as u32)
+            .copy_from(&header);
+        keys.fill(0);
+
+        self.encode_scratch = Vec::new();
+        self.is_finished = true;
+        Ok(result)
+    }
+
     #[wasm_bindgen(getter, js_name = isFinished)]
     pub fn is_finished(&self) -> bool {
         self.is_finished
@@ -161,6 +223,7 @@ impl NoiseSession {
 
     #[wasm_bindgen(js_name = encodeFrameRaw)]
     pub fn encode_frame_raw(&mut self, data: &[u8]) -> Result<Uint8Array, JsValue> {
+        self.check_frame_size(data.len())?;
         let encrypted = if self.is_finished {
             self.encrypt_vec(data)?
         } else {
@@ -182,6 +245,7 @@ impl NoiseSession {
         let encoded_bytes = marshal_ref(&node_ref)
             .map_err(|e| JsValue::from_str(&format!("Marshal error: {}", e)))?;
 
+        self.check_frame_size(encoded_bytes.len())?;
         let encrypted = if self.is_finished {
             self.encrypt_vec(&encoded_bytes)?
         } else {

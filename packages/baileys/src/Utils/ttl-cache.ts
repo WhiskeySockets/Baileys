@@ -1,6 +1,6 @@
 /// <reference lib="es2021.weakref" />
-import { AsyncLocalStorage } from 'async_hooks'
 import type { PossiblyExtendedCacheStore } from '../Types'
+import { runOutsideContext } from './async-context'
 
 type Entry<V> = {
 	value: V
@@ -30,8 +30,6 @@ const expiring = new Set<WeakRef<Expiring>>()
 const references = new WeakMap<Expiring, WeakRef<Expiring>>()
 let sweepTimer: ReturnType<typeof setInterval> | undefined
 let sweeping = false
-/** Runs a function outside of any key store transaction, which a timer would otherwise keep in memory. */
-const runDetached = AsyncLocalStorage.snapshot()
 
 const forget = (reference: WeakRef<Expiring>) => {
 	expiring.delete(reference)
@@ -77,7 +75,7 @@ export const startExpiring = (cache: Expiring) => {
 	references.set(cache, reference)
 	expiring.add(reference)
 	if (!sweepTimer) {
-		runDetached(() => {
+		runOutsideContext(() => {
 			sweepTimer = setInterval(() => {
 				if (!sweeping) runSweep(expireAll())
 			}, SWEEP_INTERVAL_MS)

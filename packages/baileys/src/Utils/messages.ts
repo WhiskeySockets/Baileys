@@ -26,6 +26,8 @@ import type {
 	MessageGenerationOptionsFromContent,
 	MessageUserReceipt,
 	PollAddOptionMessage,
+	StickerReaction,
+	StickerReactionContent,
 	WAMediaUpload,
 	WAMediaUploadFunction,
 	WAMessage,
@@ -34,7 +36,14 @@ import type {
 	WATextMessage
 } from '../Types'
 import { WAMessageStatus, WAProto } from '../Types'
-import { isJidGroup, isJidNewsletter, isJidStatusBroadcast, isLidUser, jidNormalizedUser } from '../WABinary'
+import {
+	isJidBroadcast,
+	isJidGroup,
+	isJidNewsletter,
+	isJidStatusBroadcast,
+	isLidUser,
+	jidNormalizedUser
+} from '../WABinary'
 import { prepareChatThemeMessage } from './chat-theme'
 import { validateEvent, validatePoll } from './content-checks'
 import { sha256 } from './crypto'
@@ -975,6 +984,8 @@ export const generateWAMessageContent = async (
 				: message.react
 
 		m.reactionMessage = WAProto.Message.ReactionMessage.create(react)
+	} else if (hasNonNullishProperty(message, 'stickerReaction')) {
+		m = await prepareStickerReaction(message.stickerReaction, options)
 	} else if (hasNonNullishProperty(message, 'delete')) {
 		const deleteKey = {
 			...message.delete,
@@ -1334,6 +1345,68 @@ export const generateWAMessageContent = async (
 	}
 
 	return WAProto.Message.create(m)
+}
+
+/** A sticker linked to the message it reacts to. The parent can be from anyone, as WA Web's WAWebAssociationProtoUtils allows */
+const prepareStickerReaction = async (
+	{ key, ...sticker }: StickerReactionContent,
+	options: MessageContentGenerationOptions
+): Promise<proto.IMessage> => {
+	const jid = options.jid || key?.remoteJid
+	if (jid && (isJidNewsletter(jid) || isJidBroadcast(jid))) {
+		throw new Boom('Sticker reactions can only be sent in individual chats and groups', { statusCode: 400 })
+	}
+
+	if (!key?.id) {
+		throw new Boom('A sticker reaction needs the key of the message to react to', { statusCode: 400 })
+	}
+
+	const remoteJid = key.remoteJid || jid
+	// A private chat can go by a LID or a phone number, so only a group tells us the chats differ.
+	if (jid && remoteJid !== jid && (isJidGroup(jid) || isJidGroup(remoteJid!))) {
+		throw new Boom('A sticker reaction must go to the chat of the message it reacts to', { statusCode: 400 })
+	}
+
+	if (jid && isJidGroup(jid) && !key.fromMe && !key.participant) {
+		throw new Boom('A sticker reaction in a group needs the participant in the key', { statusCode: 400 })
+	}
+
+	const content = await prepareWAMessageMedia(sticker, options)
+	return {
+		...content,
+		messageContextInfo: {
+			messageAssociation: {
+				associationType: WAProto.MessageAssociation.AssociationType.STICKER_ANNOTATION,
+				parentMessageKey: {
+					remoteJid,
+					fromMe: !!key.fromMe,
+					id: key.id,
+					...(key.participant ? { participant: jidNormalizedUser(key.participant) } : {})
+				}
+			}
+		}
+	}
+}
+
+/**
+ * Reads a sticker someone reacted with. It arrives in `messages.upsert`, like any other sticker.
+ *
+ * @param message - the content of a message
+ * @returns the sticker and the key of the message it reacts to, or `undefined` for anything else
+ */
+export const getStickerReaction = (message: WAMessageContent | null | undefined): StickerReaction | undefined => {
+	const content = normalizeMessageContent(message)
+	const association = content?.messageContextInfo?.messageAssociation ?? message?.messageContextInfo?.messageAssociation
+	const sticker = content?.stickerMessage ?? content?.lottieStickerMessage?.message?.stickerMessage
+	if (
+		!sticker ||
+		!association?.parentMessageKey ||
+		association.associationType !== WAProto.MessageAssociation.AssociationType.STICKER_ANNOTATION
+	) {
+		return undefined
+	}
+
+	return { key: association.parentMessageKey, sticker }
 }
 
 /** Your JID in the addressing of the chat the quoted message is from (WAWebMsgModelUtils.getQuotedParticipantForContextInfo) */
@@ -1821,14 +1894,20 @@ export function getAggregateVotesInPollMessage(
 	meId?: string,
 	addedOptionNames: string[] = []
 ) {
-	const opts = [
-		...(getPollCreationMessage(message)?.options || []),
+	const poll = getPollCreationMessage(message)
+	// a message that was stored as JSON has the name of the enum value
+	const contentType: unknown = poll?.pollContentType
+	const hasImages = contentType === proto.Message.PollContentType.IMAGE || contentType === 'IMAGE'
+	const opts: proto.Message.PollCreationMessage.IOption[] = [
+		...(poll?.options || []),
 		...addedOptionNames.filter(Boolean).map(optionName => ({ optionName }))
 	]
 	const voteHashMap = opts.reduce(
 		(acc, opt) => {
-			const hash = sha256(Buffer.from(opt.optionName || '')).toString('base64')
-			acc[hash] = {
+			// a vote in an image poll holds the optionHash, any other vote the hash of the name
+			const hash =
+				hasImages && opt.optionHash ? Buffer.from(opt.optionHash, 'hex') : sha256(Buffer.from(opt.optionName || ''))
+			acc[hash.toString('base64')] = {
 				name: opt.optionName || '',
 				voters: []
 			}
@@ -1956,7 +2035,7 @@ const REUPLOAD_REQUIRED_STATUS = [410, 404]
  * @param ctx - lets Baileys ask the phone for a file that is gone from the server
  * @returns the file
  * @throws `Boom` 400 if the message has no content, or 500 if its content has no file
- * @see https://baileys.wiki/messaging/media-messages
+ * @see https://baileys.wiki/messaging/downloading-media
  */
 export const downloadMediaMessage = async <Type extends 'buffer' | 'stream'>(
 	message: WAMessage,

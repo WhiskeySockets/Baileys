@@ -55,6 +55,7 @@ import {
 	unixTimestampSeconds,
 	xmppSignedPreKey
 } from '../Utils'
+import { LiveMap } from '../Utils/live-map'
 import { parseLoginFailure } from '../Utils/login-failure'
 import { makeMutex } from '../Utils/make-mutex'
 import { countMissingPreKeys, getPreKeysNodeWith, prepareKeyPairs } from '../Utils/pre-key-batch'
@@ -80,6 +81,13 @@ import { BinaryInfo } from '../WAM/BinaryInfo.js'
 import { USyncQuery, USyncUser } from '../WAUSync/'
 import { WebSocketClient } from './Client'
 import { executeWMexQuery } from './mex.js'
+import { hasPausedSince, watchPauses } from './pause-watch'
+
+/** How long the server may send nothing at all after a pause, in seconds in which the process runs */
+const SILENT_SECONDS_AFTER_PAUSE = 10
+
+/** How long the login's own request for the media servers may take. Uploads join it, so it must end even without an answer. */
+const LOGIN_MEDIA_CONN_TIMEOUT_MS = 10_000
 
 /**
  * Connects to WA servers and performs:
@@ -247,14 +255,14 @@ export const makeSocket = (config: SocketConfig) => {
 	/**
 	 * Tracks the message tags currently awaiting a server response. Used to
 	 * detect — and warn about — duplicate stanzas the server stutter-sends for
-	 * the same tag. The Set is cleared in `waitForMessage`'s finally block.
+	 * the same tag. A tag is freed in `waitForMessage`'s finally block.
 	 */
-	const inFlightQueryTags = new Set<string>()
+	const inFlightQueryTags = new LiveMap<string, true>()
 	/** callbacks to abort in-flight waiters (`waitForMessage`, `waitForSocketOpen`, `awaitNextMessage`) when a connection ends */
-	const pendingWaiterAborts = new Set<(err?: Error) => void>()
+	const pendingWaiterAborts = new LiveMap<(err?: Error) => void, true>()
 
 	const abortPendingWaiters = (error?: Error) => {
-		for (const abort of [...pendingWaiterAborts]) {
+		for (const abort of [...pendingWaiterAborts.keys()]) {
 			abort(error)
 		}
 	}
@@ -293,7 +301,7 @@ export const makeSocket = (config: SocketConfig) => {
 			})
 		}
 
-		inFlightQueryTags.add(msgId)
+		inFlightQueryTags.set(msgId, true)
 
 		let onRecv: ((data: T) => void) | undefined
 		let onErr: ((err?: Error) => void) | undefined
@@ -329,7 +337,7 @@ export const makeSocket = (config: SocketConfig) => {
 					reject(new Boom('Query Cancelled', { statusCode: DisconnectReason.connectionClosed }))
 				}
 
-				pendingWaiterAborts.add(onErr)
+				pendingWaiterAborts.set(onErr, true)
 				signal?.addEventListener('abort', onAbort, { once: true })
 				ws.on(`TAG:${msgId}`, onRecv)
 				ws.on('close', onErr)
@@ -429,7 +437,7 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 	}
 
-	const refreshMediaConn = async (forceGet = false): Promise<MediaConnInfo> => {
+	const fetchMediaConn = async (forceGet: boolean, timeoutMs?: number): Promise<MediaConnInfo> => {
 		const cached = await safeAwaitMediaConn()
 		if (cached && !forceGet && new Date().getTime() - cached.fetchDate.getTime() <= cached.ttl * 1000) {
 			return cached
@@ -443,15 +451,18 @@ export const makeSocket = (config: SocketConfig) => {
 			}
 
 			mediaConn = (async () => {
-				const result = await query({
-					tag: 'iq',
-					attrs: {
-						type: 'set',
-						xmlns: 'w:m',
-						to: S_WHATSAPP_NET
+				const result = await query(
+					{
+						tag: 'iq',
+						attrs: {
+							type: 'set',
+							xmlns: 'w:m',
+							to: S_WHATSAPP_NET
+						},
+						content: [{ tag: 'media_conn', attrs: {} }]
 					},
-					content: [{ tag: 'media_conn', attrs: {} }]
-				})
+					timeoutMs
+				)
 				const mediaConnNode = getBinaryNodeChild(result, 'media_conn')!
 				const node: MediaConnInfo = {
 					hosts: getBinaryNodeChildren(mediaConnNode, 'host').map(({ attrs }) => ({
@@ -473,6 +484,8 @@ export const makeSocket = (config: SocketConfig) => {
 			return mediaConn
 		})
 	}
+
+	const refreshMediaConn = (forceGet = false) => fetchMediaConn(forceGet)
 
 	const getMediaHost = () => mediaHost
 
@@ -775,6 +788,9 @@ export const makeSocket = (config: SocketConfig) => {
 	let epoch = 1
 	let keepAliveReq: NodeJS.Timeout
 	let keepAliveGeneration = 0
+	let stopWatchingPauses: (() => void) | undefined
+	/** how often data has arrived, whether or not it is decoded yet */
+	let arrivals = 0
 	let connectionGeneration = 0
 	let qrTimer: NodeJS.Timeout
 	/** re-renders the pairing QR on screen, set while a QR flow is live on this connection */
@@ -834,7 +850,7 @@ export const makeSocket = (config: SocketConfig) => {
 							statusCode: DisconnectReason.connectionClosed
 						})
 				)
-			pendingWaiterAborts.add(onAbort)
+			pendingWaiterAborts.set(onAbort, true)
 			ws.on('frame', onOpen)
 			ws.on('close', onClose)
 			ws.on('error', onClose)
@@ -890,7 +906,6 @@ export const makeSocket = (config: SocketConfig) => {
 			}).finish()
 		)
 		await noise.finishInit()
-		startKeepAliveRequest()
 	}
 
 	const getAvailablePreKeysOnServer = async () => {
@@ -1136,29 +1151,25 @@ export const makeSocket = (config: SocketConfig) => {
 	}
 
 	const uploadPreKeysToServerIfRequired = async () => {
+		const generation = connectionGeneration
 		try {
 			const preKeyCount = await getAvailablePreKeysOnServer()
-			const { exists: currentPreKeyExists, currentPreKeyId } = await verifyCurrentPreKeyExists()
-
-			logger.info(`${preKeyCount} pre-keys found on server`)
-			logger.info(`Current prekey ID: ${currentPreKeyId}, exists in storage: ${currentPreKeyExists}`)
-
+			// A low count already requires a full upload. Only consult the latest local key
+			// when its absence could change that decision.
 			const lowServerCount = preKeyCount <= MIN_PREKEY_COUNT
-			const missingCurrentPreKey = !currentPreKeyExists && currentPreKeyId > 0
+			if (!lowServerCount) {
+				const { exists, currentPreKeyId } = await verifyCurrentPreKeyExists()
+				if (exists || currentPreKeyId === 0) {
+					logger.info({ preKeyCount, currentPreKeyId }, 'pre-key validation passed')
+					return
+				}
 
-			const shouldUpload = lowServerCount || missingCurrentPreKey
-
-			if (shouldUpload) {
-				const reasons = []
-				if (lowServerCount) reasons.push(`server count low (${preKeyCount})`)
-				if (missingCurrentPreKey) reasons.push(`current prekey ${currentPreKeyId} missing from storage`)
-
-				logger.info(`Uploading PreKeys due to: ${reasons.join(', ')}`)
-				// Same batch as WA Web; un-uploaded keys are reused, only the shortfall is generated
-				await uploadPreKeys(INITIAL_PREKEY_COUNT)
-			} else {
-				logger.info(`PreKey validation passed - Server: ${preKeyCount}, Current prekey ${currentPreKeyId} exists`)
+				logger.info({ currentPreKeyId }, 'current pre-key missing from storage')
 			}
+
+			if (generation !== connectionGeneration) return
+			logger.info({ preKeyCount }, 'uploading pre-keys after login check')
+			await uploadPreKeys(INITIAL_PREKEY_COUNT)
 		} catch (error) {
 			logger.error({ error }, 'Failed to check/upload pre-keys during initialization')
 			// Don't throw - allow connection to continue even if pre-key check fails
@@ -1227,6 +1238,7 @@ export const makeSocket = (config: SocketConfig) => {
 	}
 
 	const onMessageReceived = async (data: Buffer) => {
+		arrivals++
 		try {
 			await noise.decodeFrame(data, frame => {
 				// A listener that throws on one malformed stanza must not take down the process
@@ -1294,6 +1306,8 @@ export const makeSocket = (config: SocketConfig) => {
 		status = 'connecting'
 		lastDateRecv = undefined
 		const generation = ++connectionGeneration
+		// not when the last connection ended: its remaining downloads still use its host
+		mediaHost = DEF_MEDIA_HOST
 		ws.connect()
 
 		process.nextTick(() => {
@@ -1328,8 +1342,7 @@ export const makeSocket = (config: SocketConfig) => {
 		closingPromise = new Promise<void>(resolve => (finishClosing = resolve))
 		try {
 			connectionGeneration += 1
-			keepAliveGeneration += 1
-			clearInterval(keepAliveReq)
+			stopKeepAlive()
 			clearTimeout(qrTimer)
 			// the QR on screen belonged to this connection; the next one gets its own from pair-device
 			refreshPairingQR = undefined
@@ -1532,8 +1545,7 @@ export const makeSocket = (config: SocketConfig) => {
 		logger.info({ trace: error?.stack }, error ? 'connection errored' : 'connection closed')
 
 		connectionGeneration += 1
-		keepAliveGeneration += 1
-		clearInterval(keepAliveReq)
+		stopKeepAlive()
 		clearTimeout(qrTimer)
 		refreshPairingQR = undefined
 		stopOfflineCatchUp()
@@ -1597,7 +1609,7 @@ export const makeSocket = (config: SocketConfig) => {
 							statusCode: DisconnectReason.connectionClosed
 						})
 				)
-			pendingWaiterAborts.add(onAbort)
+			pendingWaiterAborts.set(onAbort, true)
 			ws.on('open', onOpen)
 			ws.on('close', onClose)
 			ws.on('error', onClose)
@@ -1609,9 +1621,76 @@ export const makeSocket = (config: SocketConfig) => {
 		})
 	}
 
+	const stopKeepAlive = () => {
+		keepAliveGeneration += 1
+		clearInterval(keepAliveReq)
+		stopWatchingPauses?.()
+		stopWatchingPauses = undefined
+	}
+
+	const endLostConnection = () =>
+		void onConnectionEnd(new Boom('Connection was lost', { statusCode: DisconnectReason.connectionLost }), 'transport')
+
+	/** Any reply shows the connection works, even an error one, so this doesn't use query() */
+	const sendPing = (timeoutMs: number, signal?: AbortSignal) => {
+		const id = generateMessageTag()
+		const answer = waitForMessageInternal(id, timeoutMs, signal)
+		const send = async () =>
+			sendNode({
+				tag: 'iq',
+				attrs: { id, to: S_WHATSAPP_NET, type: 'get', xmlns: 'w:p' },
+				content: [{ tag: 'ping', attrs: {} }]
+			})
+		return { answer, written: send() }
+	}
+
+	const isTimeout = (err: unknown) => err instanceof Boom && err.output.statusCode === DisconnectReason.timedOut
+
+	/**
+	 * Timers run before what arrived in a pause is read, so a connection can look lost after one although it works. This
+	 * reads that first, and then ends the connection only if the server doesn't react to a new ping
+	 */
+	const checkAfterPause = () => {
+		clearInterval(keepAliveReq)
+		const generation = ++keepAliveGeneration
+		const isCurrent = () => generation === keepAliveGeneration && !closed
+		// all sockets of a process can get here at once
+		keepAliveReq = setTimeout(() => {
+			const arrivalsBefore = arrivals
+			let seconds = 0
+			const isLost = () => {
+				const isSilent = arrivals === arrivalsBefore
+				return seconds >= SILENT_SECONDS_AFTER_PAUSE + (isSilent ? 0 : keepAliveIntervalMs / 1_000)
+			}
+
+			// counts runs, not time: a further pause is one run however long it is
+			keepAliveReq = setInterval(() => {
+				seconds++
+				if (!isLost()) return
+				// what arrived since the last run is read before this decides
+				setImmediate(() =>
+					setTimeout(() => {
+						if (isCurrent() && isLost()) endLostConnection()
+					}, 1)
+				)
+			}, 1_000)
+			const { answer, written } = sendPing(0)
+			answer.then(
+				() => {
+					if (isCurrent()) startKeepAliveRequest()
+				},
+				() => {}
+			)
+			written.catch(err => {
+				if (!isTimeout(err) && isCurrent()) endLostConnection()
+			})
+		}, Math.random() * 1_000)
+	}
+
 	const startKeepAliveRequest = () => {
 		clearInterval(keepAliveReq)
 		const generation = ++keepAliveGeneration
+		stopWatchingPauses ??= watchPauses()
 		keepAliveReq = setInterval(() => {
 			if (!lastDateRecv) {
 				lastDateRecv = new Date()
@@ -1623,31 +1702,19 @@ export const makeSocket = (config: SocketConfig) => {
 				it could be that the network is down
 			*/
 			if (diff > keepAliveIntervalMs + 5000) {
-				void onConnectionEnd(
-					new Boom('Connection was lost', { statusCode: DisconnectReason.connectionLost }),
-					'transport'
-				)
+				if (hasPausedSince(lastDateRecv.getTime())) checkAfterPause()
+				else endLostConnection()
 			} else if (ws.isOpen) {
 				// if its all good, send a keep alive request
-				const id = generateMessageTag()
-				const ping: BinaryNode = {
-					tag: 'iq',
-					attrs: { id, to: S_WHATSAPP_NET, type: 'get', xmlns: 'w:p' },
-					content: [{ tag: 'ping', attrs: {} }]
-				}
-				// Any reply shows the connection works, even an error one, so this doesn't use query()
+				const sentAt = Date.now()
 				const controller = new AbortController()
-				const wait = waitForMessageInternal(id, keepAliveIntervalMs + 5000, controller.signal)
-				wait.catch(() => {})
-				Promise.all([wait, sendNode(ping)]).catch(err => {
+				const { answer, written } = sendPing(keepAliveIntervalMs + 5000, controller.signal)
+				Promise.all([answer, written]).catch(err => {
 					controller.abort()
+					if (generation !== keepAliveGeneration || closed) return
+					if (isTimeout(err) && hasPausedSince(sentAt)) return checkAfterPause()
 					logger.error({ trace: err.stack }, 'error in sending keep alive')
-					if (generation === keepAliveGeneration && !closed) {
-						void onConnectionEnd(
-							new Boom('Connection was lost', { statusCode: DisconnectReason.connectionLost }),
-							'transport'
-						)
-					}
+					endLostConnection()
 				})
 			} else {
 				logger.warn('keep alive called when WS not open')
@@ -1811,6 +1878,8 @@ export const makeSocket = (config: SocketConfig) => {
 		const generation = connectionGeneration
 		try {
 			await validateConnection()
+			// the connection can end while the login still finishes, and a new one can take its place
+			if (generation === connectionGeneration && !closed) startKeepAliveRequest()
 		} catch (err: any) {
 			logger.error({ err }, 'error in validating connection')
 			if (generation === connectionGeneration && !closed) {
@@ -1956,25 +2025,17 @@ export const makeSocket = (config: SocketConfig) => {
 		const generation = connectionGeneration
 		try {
 			updateServerTimeOffset(node)
-			await uploadPreKeysToServerIfRequired()
-			await sendPassiveIq('active')
+			// WAWebHandleSuccess refreshes the media hosts alongside the passive tasks. Nothing waits for them here:
+			// downloads have a default host and uploads join this lookup, so it needs a time limit of its own.
+			const timeoutMs = Math.min(defaultQueryTimeoutMs || Infinity, LOGIN_MEDIA_CONN_TIMEOUT_MS)
+			void fetchMediaConn(false, timeoutMs).catch((err: unknown) =>
+				logger.warn({ err }, 'failed to pre-fetch media_conn after login')
+			)
 
-			// Pre-fetch the media_conn host once the socket is ready so
-			// later downloads (app-state external blobs, history sync,
-			// media messages) hit the CDN shard WhatsApp assigned this
-			// connection instead of the hardcoded `mmg.whatsapp.net`
-			// fallback. The result is cached + TTL-managed inside
-			// `refreshMediaConn` itself, so subsequent calls are no-ops
-			// until the TTL expires. Failure here is non-fatal — uploads
-			// already re-fetch on demand, and downloads fall back to
-			// `DEF_MEDIA_HOST` (so we end up where we were before this
-			// fix), just with a structured warning the operator can
-			// alert on.
-			try {
-				await refreshMediaConn()
-			} catch (err) {
-				logger.warn({ err }, 'failed to pre-fetch media_conn on socket open')
-			}
+			// `active` starts the delivery of messages, which can use up and add pre-keys. The check comes first.
+			await uploadPreKeysToServerIfRequired()
+			if (generation !== connectionGeneration) return
+			await sendPassiveIq('active')
 		} catch (err) {
 			logger.warn({ err }, 'failed to send initial passive iq')
 		}

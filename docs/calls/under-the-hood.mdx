@@ -50,21 +50,31 @@ The call manager registers itself through this hook, feeds each stanza to the en
 
 ## The relay dialer
 
-WhatsApp's media relay speaks DTLS, then SCTP, then one pre-negotiated WebRTC data channel (id 0, unordered, no retransmits) over UDP. Plain UDP sockets are not enough, so the package uses a WebRTC stack fed with a synthetic SDP built from the relay's address and ICE credentials. WhatsApp Web does the same with `RTCPeerConnection`.
+WhatsApp's media relay speaks DTLS, then SCTP, then one pre-negotiated WebRTC data channel (id 0, unordered, no retransmits) over UDP. For most sessions plain UDP sockets are not enough, so the package uses a WebRTC stack fed with a synthetic SDP built from the relay's address and ICE credentials. WhatsApp Web does the same with `RTCPeerConnection`.
 
-The package has two dialers:
+The package has three dialers:
 
 ```typescript
-import { createBrowserDatachannelDialer, createCallManager, createNodeDatachannelDialer } from 'baileys-voip'
+import {
+	createBrowserDatachannelDialer,
+	createCallManager,
+	createNodeDatachannelDialer,
+	createUdpDialer
+} from 'baileys-voip'
 
 // Node, the default: node-datachannel (libdatachannel)
 createCallManager(sock, { dialRelay: createNodeDatachannelDialer({ timeoutMs: 10_000 }) })
 
 // Browsers: the native RTCPeerConnection
 createCallManager(sock, { dialRelay: createBrowserDatachannelDialer() })
+
+// Sessions that log in with an Android identity
+createCallManager(sock, { dialRelay: createUdpDialer() })
 ```
 
 `timeoutMs` is how long the dialer waits for the channel to open; it defaults to 10 seconds. The Node dialer loads `node-datachannel` the first time a call needs a relay. If it is not installed, the dialer fails with an error that says to install it.
+
+Sessions that log in with an Android identity get relays that only the UDP dialer reaches. It talks to them over plain UDP, as the Android app does.
 
 ### Writing your own dialer
 

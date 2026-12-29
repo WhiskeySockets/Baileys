@@ -1,3 +1,4 @@
+import type NodeCache from '@cacheable/node-cache'
 import { jest } from '@jest/globals'
 import { AbstractSocketClient } from '../../Socket/Client/types'
 import type { UserFacingSocketConfig } from '../../Types'
@@ -116,4 +117,19 @@ describe('sending a revoke', () => {
 			}
 		)
 	})
+})
+
+describe('the caches on the socket', () => {
+	it.each(['userDevicesCache', 'scheduledMessageCache', 'placeholderResendCache'] as const)(
+		'keeps %s a NodeCache, as apps may use its other methods',
+		async name => {
+			await withSocket({}, sock => {
+				const cache = sock[name] as NodeCache<unknown>
+				cache.set('a', 1)
+				expect(cache.keys()).toEqual(['a'])
+				expect(cache.has('a')).toBe(true)
+				expect(cache.mget(['a'])).toEqual({ a: 1 })
+			})
+		}
+	)
 })

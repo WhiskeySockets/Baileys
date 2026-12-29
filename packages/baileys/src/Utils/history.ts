@@ -1,3 +1,4 @@
+import { Boom } from '@hapi/boom'
 import { proto } from 'protococktail'
 import { pipeline } from 'stream/promises'
 import { promisify } from 'util'
@@ -21,6 +22,16 @@ import { getContentType, normalizeMessageContent, updateMessageWithEventResponse
 import { downloadContentFromMessage } from './messages-media'
 
 const inflatePromise = promisify(inflate)
+
+/** Largest part of the history that is unpacked, so a small file cannot fill the memory. Real parts are far smaller. */
+export const HISTORY_MAX_INFLATED_BYTES = 256 * 1024 * 1024
+
+const tooLarge = () => new Boom('history sync inflates beyond the size limit', { statusCode: 413 })
+
+const inflateInline = (payload: Uint8Array, maxOutputLength: number) =>
+	inflatePromise(payload, { maxOutputLength }).catch(err => {
+		throw err?.code === 'ERR_BUFFER_TOO_LARGE' ? tooLarge() : err
+	})
 
 /**
  * Newer WhatsApp clients attach poll votes and event responses in `WebMessageInfo.messageAddOns`
@@ -123,19 +134,27 @@ const extractPnFromMessages = (messages: proto.IHistorySyncMsg[]): string | unde
  * @param msg - the notification from the phone
  * @param options - options for the download
  * @param host - the server to download from, `sock.getMediaHost()`
+ * @param maxInflatedBytes - the most bytes to unpack, {@link HISTORY_MAX_INFLATED_BYTES} by default
  * @returns the history, decrypted and decoded
+ * @throws `Boom` 413 if the part unpacks beyond the limit
  */
 export const downloadHistory = async (
 	msg: proto.Message.IHistorySyncNotification,
 	options: RequestInit,
-	host?: string
+	host?: string,
+	maxInflatedBytes = HISTORY_MAX_INFLATED_BYTES
 ) => {
 	const stream = await downloadContentFromMessage(msg, 'md-msg-hist', { options, host })
 	// Pipe decrypted stream directly through zlib inflate
 	// This avoids allocating an intermediate buffer for the compressed data
 	const inflater = createInflate()
 	const chunks: Buffer[] = []
-	inflater.on('data', (chunk: Buffer) => chunks.push(chunk))
+	let size = 0
+	inflater.on('data', (chunk: Buffer) => {
+		size += chunk.length
+		if (size > maxInflatedBytes) inflater.destroy(tooLarge())
+		else chunks.push(chunk)
+	})
 	await pipeline(stream, inflater)
 
 	const buffer = Buffer.concat(chunks)
@@ -299,19 +318,22 @@ export const processHistoryMessage = (item: proto.IHistorySync, logger?: ILogger
  * @param options - options for the download
  * @param logger - gets the progress
  * @param host - the server to download from, `sock.getMediaHost()`
+ * @param maxInflatedBytes - the most bytes to unpack, {@link HISTORY_MAX_INFLATED_BYTES} by default
  * @returns what `messaging-history.set` emits
+ * @throws `Boom` 413 if the part unpacks beyond the limit
  */
 export const downloadAndProcessHistorySyncNotification = async (
 	msg: proto.Message.IHistorySyncNotification,
 	options: RequestInit,
 	logger?: ILogger,
-	host?: string
+	host?: string,
+	maxInflatedBytes = HISTORY_MAX_INFLATED_BYTES
 ) => {
 	let historyMsg: proto.HistorySync
 	if (msg.initialHistBootstrapInlinePayload) {
-		historyMsg = proto.HistorySync.decode(await inflatePromise(msg.initialHistBootstrapInlinePayload))
+		historyMsg = proto.HistorySync.decode(await inflateInline(msg.initialHistBootstrapInlinePayload, maxInflatedBytes))
 	} else {
-		historyMsg = await downloadHistory(msg, options, host)
+		historyMsg = await downloadHistory(msg, options, host, maxInflatedBytes)
 	}
 
 	return processHistoryMessage(historyMsg, logger)

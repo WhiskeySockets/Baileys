@@ -122,7 +122,8 @@ export type SocketConfig = {
 	defaultQueryTimeoutMs: number | undefined
 	/**
 	 * How often to ping WhatsApp, in milliseconds. The connection closes when nothing arrives within this time plus 5
-	 * seconds.
+	 * seconds. If the process was blocked or asleep in between for more than about 2 seconds, it sends another ping first
+	 * and waits about 10 seconds more.
 	 * @default 30000
 	 */
 	keepAliveIntervalMs: number
@@ -216,7 +217,7 @@ export type SocketConfig = {
 	auth: AuthenticationState
 	/**
 	 * Says whether to download a part of the chat history. By default everything except the `FULL` parts.
-	 * @see https://baileys.wiki/advanced/history-sync
+	 * @see https://baileys.wiki/concepts/history-sync
 	 */
 	shouldSyncHistoryMessage: (msg: proto.Message.IHistorySyncNotification) => boolean
 	/**
@@ -265,7 +266,7 @@ export type SocketConfig = {
 	 * Ask the phone for the full chat history when you link the device. To receive all of it, `browser` and
 	 * `shouldSyncHistoryMessage` have to change too.
 	 * @default true
-	 * @see https://baileys.wiki/concepts/socket-config#receiving-full-message-history
+	 * @see https://baileys.wiki/concepts/history-sync#get-the-full-history
 	 */
 	syncFullHistory: boolean
 	/**
@@ -401,7 +402,7 @@ export type SocketConfig = {
 	/**
 	 * Returns a group's metadata from your cache, so Baileys doesn't have to ask WhatsApp each time you send to the group.
 	 * Return `undefined` when you don't have it, which is the default.
-	 * @see https://baileys.wiki/concepts/socket-config#cachedgroupmetadata
+	 * @see https://baileys.wiki/concepts/message-delivery#cachedgroupmetadata
 	 */
 	cachedGroupMetadata: (jid: string) => Promise<GroupMetadata | undefined>
 
