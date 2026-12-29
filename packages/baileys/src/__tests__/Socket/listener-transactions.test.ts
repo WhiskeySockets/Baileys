@@ -503,7 +503,7 @@ describe.each(Object.keys(stores))('work that a listener starts, with the %s sto
 		await checkPair(!rollback)
 	})
 
-	it('retries a failed move again when the previous retry rolled back', async () => {
+	const leaveMovePending = async () => {
 		const { sock } = bot
 		const learn = () => sock.learnLIDMappings([{ pn: PN, lid: LID }])
 		sock.signalRepository.pnsWithSession = async () => {
@@ -513,6 +513,12 @@ describe.each(Object.keys(stores))('work that a listener starts, with the %s sto
 
 		jest.spyOn(sock.signalRepository, 'migrateSession').mockRejectedValueOnce(new Error('store busy'))
 		await expect(learn()).rejects.toThrow('store busy')
+		return learn
+	}
+
+	it('retries a failed move again when the previous retry rolled back', async () => {
+		const { sock } = bot
+		const learn = await leaveMovePending()
 		await expect(
 			sock.authState.keys.transaction(async () => {
 				await learn()
@@ -520,6 +526,45 @@ describe.each(Object.keys(stores))('work that a listener starts, with the %s sto
 			}, 'app')
 		).rejects.toThrow('stopped')
 		await learn()
+		await checkPair(true)
+	})
+
+	it('retries a late move with the committed pair while another app transaction remaps it', async () => {
+		const { sock, backing } = bot
+		const learn = await leaveMovePending()
+		let reading!: () => void
+		let resume!: () => void
+		const started = new Promise<void>(resolve => (reading = resolve))
+		const held = new Promise<void>(resolve => (resume = resolve))
+		const get = backing.get.bind(backing)
+		backing.get = async (type, ids) => {
+			if (type === 'device-list') {
+				reading()
+				await held
+			}
+
+			return get(type, ids)
+		}
+
+		let pending!: Promise<void>
+		try {
+			await sock.authState.keys.transaction(async () => {
+				pending = learn()
+				await started
+			}, 'first')
+			await expect(
+				sock.authState.keys.transaction(async () => {
+					await sock.signalRepository.lidMapping.storeLIDPNMappings([{ pn: PN, lid: '444444444444444@lid' }])
+					resume()
+					await pending
+					throw new Error('stopped')
+				}, 'second')
+			).rejects.toThrow('stopped')
+		} finally {
+			backing.get = get
+			resume()
+		}
+
 		await checkPair(true)
 	})
 

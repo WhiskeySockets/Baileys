@@ -20,7 +20,13 @@ import { delay, generateRegistrationId } from './generics'
 import { LiveMap } from './live-map'
 import { type LockRef, makeLockManager } from './lock-manager'
 import type { ILogger } from './logger'
-import { memberInsert, withMemberInsert, withRollback, withSessionWatch } from './member-pairs'
+import {
+	type MappingTransaction,
+	mappingTransactions,
+	memberInsert,
+	withMemberInsert,
+	withSessionWatch
+} from './member-pairs'
 import { PreKeyManager } from './pre-key-manager'
 import { SignalKeyCache } from './signal-key-cache'
 
@@ -43,7 +49,13 @@ interface TransactionContext {
 	heldLocks: Set<string>
 	/** Sealed by `transactWith` after the work() promise resolves; further writes from detached async become no-ops. */
 	sealed: boolean
-	onRollback?: (() => void)[]
+	onEnd?: MappingTransaction['onEnd']
+}
+
+const finishTransaction = (ctx: TransactionContext, committed: boolean) => {
+	const callbacks = ctx.onEnd
+	ctx.onEnd = undefined
+	for (const finish of callbacks ?? []) finish(committed, !committed && !!ctx.saving)
 }
 
 const LEGACY_NAMESPACE = '__legacy__'
@@ -755,15 +767,12 @@ export const addTransactionCapability = (
 					ctx.sealed = true
 					ctx.saving = commitWithRetry(ctx.mutations)
 					await ctx.saving
-					ctx.onRollback = undefined
+					if (ctx.onEnd) finishTransaction(ctx, true)
 					logger.trace({ dbQueries: ctx.dbQueries }, 'transaction completed')
 					return result
 				} catch (err) {
 					ctx.sealed = true
-					if (ctx.onRollback) {
-						for (const undo of ctx.onRollback) undo()
-						ctx.onRollback = undefined
-					}
+					if (ctx.onEnd) finishTransaction(ctx, false)
 
 					logger.error({ err: describeError(err) }, 'transaction failed, rolling back')
 					throw err
@@ -818,15 +827,12 @@ export const addTransactionCapability = (
 					ctx.sealed = true
 					ctx.saving = commitWithRetry(ctx.mutations)
 					await ctx.saving
-					ctx.onRollback = undefined
+					if (ctx.onEnd) finishTransaction(ctx, true)
 					logger.trace({ dbQueries: ctx.dbQueries }, 'transactWith completed')
 					return result
 				} catch (err) {
 					ctx.sealed = true
-					if (ctx.onRollback) {
-						for (const undo of ctx.onRollback) undo()
-						ctx.onRollback = undefined
-					}
+					if (ctx.onEnd) finishTransaction(ctx, false)
 
 					logger.error({ err: describeError(err) }, 'transactWith failed, rolling back')
 					throw err
@@ -853,12 +859,7 @@ export const addTransactionCapability = (
 				}
 			: {})
 	}
-	withRollback(keys, undo => {
-		const ctx = txStorage.getStore()
-		if (!ctx) return
-		if (ctx.sealed) undo()
-		else (ctx.onRollback ??= []).push(undo)
-	})
+	mappingTransactions.set(keys, txStorage.getStore)
 	transactionContexts.set(keys, () => {
 		const ctx = txStorage.getStore()
 		if (!ctx?.sealed) return

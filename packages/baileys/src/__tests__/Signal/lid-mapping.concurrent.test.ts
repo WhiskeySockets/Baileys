@@ -40,12 +40,13 @@ const setup = () => {
 		return new Set()
 	})
 	const keys = addTransactionCapability(store, logger, { maxCommitRetries: 1, delayBetweenTriesMs: 1 })
-	const mapping = new LIDMappingStore(keys, logger)
+	const updates: string[] = []
+	const mapping = new LIDMappingStore(keys, logger, undefined, pair => updates.push(pair.lid))
 	const save = (...pairs: [pn: number, lid: number][]) =>
 		mapping.storeLIDPNMappings(pairs.map(([p, l]) => ({ pn: pn(p), lid: lid(l) })))
 	const lidOf = async (user: number) => (await mapping.getLIDForPN(pn(user), { useUSync: false }))?.split('@')[0]
 	const pnOf = async (user: number) => (await mapping.getPNForLID(lid(user)))?.split(':')[0]
-	return { keys, saved, calls, wait, mapping, save, lidOf, pnOf }
+	return { keys, saved, calls, wait, store, updates, mapping, save, lidOf, pnOf }
 }
 
 /** Holds the next call back until `open`. */
@@ -130,6 +131,98 @@ describe('LIDMappingStore with several calls at once', () => {
 		expect(await outside).toBe('11')
 	})
 
+	it('hides a staged pair from outside lookups even when it rolls back', async () => {
+		const { keys, save, lidOf, pnOf, mapping } = make()
+		let start!: () => void
+		const ready = new Promise<void>(resolve => (start = resolve))
+		const outside = ready.then(() => Promise.all([lidOf(1), pnOf(11)]))
+		await expect(
+			keys.transaction(async () => {
+				await save([1, 11])
+				start()
+				await outside
+				throw new Error('stopped')
+			}, 'app')
+		).rejects.toThrow('stopped')
+		expect(await outside).toEqual([undefined, undefined])
+		expect(mapping['saving'].size).toBe(0)
+	})
+
+	it('sees its own remap of a cached number even after an outside lookup', async () => {
+		const { keys, save, lidOf, pnOf, calls } = make()
+		await save([1, 11])
+		let start!: () => void
+		const ready = new Promise<void>(resolve => (start = resolve))
+		const outside = ready.then(() => Promise.all([lidOf(1), pnOf(11), pnOf(12)]))
+		await keys.transactWith({ records: [] }, async () => {
+			await save([1, 12])
+			start()
+			await outside
+			expect(await Promise.all([lidOf(1), pnOf(11), pnOf(12)])).toEqual(['12', undefined, '1'])
+		})
+		expect(await outside).toEqual(['11', '1', undefined])
+		calls.length = 0
+		expect(await lidOf(1)).toBe('12')
+		expect(await pnOf(12)).toBe('1')
+		expect(calls).toEqual([])
+	})
+
+	it('does not publish an older pair when its store call returns after a later save', async () => {
+		const { keys, store, saved, save, lidOf, pnOf, updates } = make()
+		let written!: () => void
+		let resume!: () => void
+		const ready = new Promise<void>(resolve => (written = resolve))
+		const held = new Promise<void>(resolve => (resume = resolve))
+		const set = store.set.bind(store)
+		store.set = async data => {
+			await set(data)
+			if (data['lid-mapping']?.['1'] === '11') {
+				written()
+				await held
+			}
+		}
+
+		const older = keys.transaction(() => save([1, 11]), 'app')
+		await ready
+		await save([1, 12])
+		resume()
+		await older
+		expect(saved).toEqual({ '1': '12', '12_reverse': '1' })
+		expect(await lidOf(1)).toBe('12')
+		expect(await pnOf(11)).toBeUndefined()
+		expect(await pnOf(12)).toBe('1')
+		expect(updates).toEqual([lid(12)])
+	})
+
+	it('publishes only the last pair in a transaction and only after commit', async () => {
+		const { keys, updates, save, lidOf, pnOf } = make()
+		await keys.transaction(async () => {
+			await save([1, 11])
+			await save([1, 12])
+			expect(updates).toEqual([])
+		}, 'app')
+		expect(updates).toEqual([lid(12)])
+		expect(await lidOf(1)).toBe('12')
+		expect(await pnOf(11)).toBeUndefined()
+	})
+
+	it('reports a retry once if the outer commit wrote the pair and then failed', async () => {
+		const { keys, store, updates, save, lidOf } = make()
+		const set = store.set.bind(store)
+		store.set = async data => {
+			await set(data)
+			throw new Error('disconnected')
+		}
+
+		await expect(keys.transaction(() => save([1, 11]), 'app')).rejects.toThrow('disconnected')
+		expect(updates).toEqual([])
+		store.set = set
+		expect(await lidOf(1)).toBe('11')
+		await save([1, 11])
+		await save([1, 11])
+		expect(updates).toEqual([lid(11)])
+	})
+
 	it.each(['work', 'commit', 'records'])(
 		'forgets a replacement when the outer transaction fails during %s',
 		async failure => {
@@ -170,6 +263,7 @@ describe('LIDMappingStore with several calls at once', () => {
 			await save([1, 13])
 			staged()
 			await failed
+			expect(await lidOf(1)).toBe('13')
 			throw new Error('stopped')
 		}, 'app')
 
