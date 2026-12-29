@@ -71,6 +71,46 @@ describe.each(DATABASES)('LIDs in %s', (_, makeDatabase) => {
 		await database.drop()
 	})
 
+	it.each(['a lookup', 'a save', 'a save of what is there already'])(
+		'are not replaced by an older one in the cache after %s',
+		async action => {
+			const isSave = action === 'a save'
+			const NEW = { ...BOB, lid: '8222:7@lid' }
+			let reach!: () => void
+			let resume!: () => void
+			const reached = new Promise<void>(resolve => (reach = resolve))
+			const resumed = new Promise<void>(resolve => (resume = resolve))
+			const wait = () => {
+				reach()
+				return resumed
+			}
+
+			const alice = await openAccount(store, '111', keys => ({
+				...keys,
+				get: async (type, ids) => {
+					const found = await keys.get(type, ids)
+					if (type === 'lid-mapping' && !isSave) await wait()
+					return found
+				},
+				set: async data => {
+					await keys.set(data)
+					if (data['lid-mapping']) await wait()
+				}
+			}))
+			const other = (await openAccount(store, '444')).repository.lidMapping
+			const { lidMapping } = alice.repository
+			if (!isSave) await other.storeLIDPNMappings([BOB])
+			const work = action === 'a lookup' ? lidMapping.getLIDForPN(BOB.pn) : lidMapping.storeLIDPNMappings([BOB])
+			await reached
+			await other.storeLIDPNMappings([NEW])
+			resume()
+			await work
+			expect(await lidMapping.getLIDForPN(BOB.pn)).toBe(NEW.lid)
+			expect(await lidMapping.getPNForLID(NEW.lid)).toBe(NEW.pn)
+			expect(await lidMapping.getPNForLID(BOB.lid)).toBeNull()
+		}
+	)
+
 	// history sync, device queries and `lid-mapping.update` save them without moving anything
 	describe.each(['this account', 'another account'])('that %s saves', learner => {
 		it.each([

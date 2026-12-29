@@ -2,7 +2,7 @@ import type { LIDMapping, SignalKeyStoreWithTransaction } from '../Types'
 import { afterTransaction, sealedTransaction } from '../Utils/async-context'
 import { LiveMap } from '../Utils/live-map'
 import type { ILogger } from '../Utils/logger'
-import { type MappingTransaction, mappingTransactions, memberInsert } from '../Utils/member-pairs'
+import { type MappingTransaction, mappingTransactions, type Member, memberInsert } from '../Utils/member-pairs'
 import { TtlCache } from '../Utils/ttl-cache'
 import {
 	isHostedLidUser,
@@ -42,6 +42,10 @@ const sharesUser = (a: ReadonlyMap<string, unknown>, b: ReadonlyMap<string, unkn
 	return false
 }
 
+/** Whether one of the reported pairs gives one side of this pair to another contact. */
+const isReplaced = (reports: Member[], pnUser: string, lidUser: string) =>
+	reports.some(other => (other.pnUser === pnUser) !== (other.lidUser === lidUser))
+
 export class LIDMappingStore {
 	private readonly mappingCache = new TtlCache<string>({
 		stdTTL: 3 * 24 * 60 * 60, // 3 days
@@ -60,6 +64,8 @@ export class LIDMappingStore {
 	private readonly saving = new Set<SavedPairs>()
 	/** for each read that is still in use: the saves that may have changed the store since it began */
 	private readonly reads = new Set<SavedPairs[]>()
+	/** for each read or save that still runs: the pairs that the key store said were saved since, maybe by another account */
+	private readonly reported = new Set<Member[]>()
 
 	constructor(
 		keys: SignalKeyStoreWithTransaction,
@@ -80,9 +86,17 @@ export class LIDMappingStore {
 		return savesSince
 	}
 
+	/** Call it before reading or saving, and `reported.delete` afterwards. Only a store with `lidLayout` reports pairs. */
+	private watchReports() {
+		const reports: Member[] = []
+		if (this.keys.lidLayout) this.reported.add(reports)
+		return reports
+	}
+
 	/** Reads rows, and remembers the pairs in them that no save has changed in the meantime. */
 	private async readPairs(ids: string[], toPair: (id: string, value: string) => { pnUser: string; lidUser: string }) {
 		const savesSince = this.startRead()
+		const reports = this.watchReports()
 		try {
 			const stored = await this.keys.get('lid-mapping', ids)
 			for (const id of ids) {
@@ -90,12 +104,14 @@ export class LIDMappingStore {
 				if (!value || typeof value !== 'string') continue
 				const { pnUser, lidUser } = toPair(id, value)
 				if (savesSince.some(({ byPn, byLid }) => byPn.has(pnUser) || byLid.has(lidUser))) continue
+				if (isReplaced(reports, pnUser, lidUser)) continue
 				this.mappingCache.set(`pn:${pnUser}`, lidUser)
 				this.mappingCache.set(`lid:${lidUser}`, pnUser)
 			}
 
 			return stored
 		} finally {
+			this.reported.delete(reports)
 			this.reads.delete(savesSince)
 		}
 	}
@@ -177,6 +193,7 @@ export class LIDMappingStore {
 		if (!pending.length) return
 		const saved: SavedPairs = { byPn, byLid }
 		const savesSince = this.startRead()
+		const reports = this.watchReports()
 		const isOutdated = () => savesSince.some(other => sharesUser(other.byPn, byPn) || sharesUser(other.byLid, byLid))
 		const isSaving = ({ pnUser, lidUser }: Pair) => {
 			for (const other of this.saving) if (other.byPn.has(pnUser) || other.byLid.has(lidUser)) return true
@@ -248,7 +265,7 @@ export class LIDMappingStore {
 						// A crash can leave only one direction in stores that save record by record, so both must be there.
 						const isSaved = savedLid === lidUser && savedPn === pnUser
 						if (!stale && isSaved && this.mappingCache.get(`failed:${pnUser}`) !== lidUser) {
-							if (!inTransaction && !isSaving(pair)) {
+							if (!inTransaction && !isSaving(pair) && !isReplaced(reports, pnUser, lidUser)) {
 								this.mappingCache.set(`pn:${pnUser}`, lidUser)
 								this.mappingCache.set(`lid:${lidUser}`, pnUser)
 							}
@@ -324,9 +341,10 @@ export class LIDMappingStore {
 		} finally {
 			if (!saved.staged) this.saving.delete(saved)
 			this.reads.delete(savesSince)
+			this.reported.delete(reports)
 		}
 
-		this.publish(writes, options?.emit, known)
+		this.publish(writes, options?.emit, known, reports)
 	}
 
 	/** Registered before the write, as the transaction may end while the write returns. */
@@ -352,7 +370,7 @@ export class LIDMappingStore {
 		})
 	}
 
-	private publish(writes: Pair[], emit?: boolean, known?: Set<string>) {
+	private publish(writes: Pair[], emit?: boolean, known?: Set<string>, reports: Member[] = []) {
 		// A store may finish an older write after acknowledging a newer one.
 		if (this.saving.size) {
 			for (const other of this.saving) {
@@ -368,9 +386,11 @@ export class LIDMappingStore {
 		}
 
 		for (const { pnUser, lidUser } of writes) {
+			this.mappingCache.del(`failed:${pnUser}`)
+			// The other pair may have been saved after this one, so the next lookup asks the store.
+			if (isReplaced(reports, pnUser, lidUser)) continue
 			this.mappingCache.set(`pn:${pnUser}`, lidUser)
 			this.mappingCache.set(`lid:${lidUser}`, pnUser)
-			this.mappingCache.del(`failed:${pnUser}`)
 		}
 
 		if (emit !== false && this.onMappingUpdate) {
@@ -651,6 +671,7 @@ export const forgetLidPair = (store: LIDMappingStore, pnUser: string, lidUser: s
  * @internal
  */
 export const keepOnlyLidPair = (store: LIDMappingStore, pnUser: string, lidUser: string): void => {
+	for (const reports of store['reported']) reports.push({ pnUser, lidUser })
 	const cache = store['mappingCache']
 	const lid = cache.get(`pn:${pnUser}`)
 	const pn = cache.get(`lid:${lidUser}`)
