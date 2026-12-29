@@ -779,6 +779,8 @@ function append<E extends BufferableEvent>(
 				if (conditionMatches) {
 					delete update.conditional
 					supersedePendingChatUpdates(chatId, update)
+					// the chat has been updated, so ignore any existing chat delete
+					data.chatDeletes.delete(chatId)
 
 					// if there is an existing upsert, merge the update into it
 					const upsert = data.historySets.chats[chatId] || data.chatUpserts[chatId]
@@ -799,12 +801,6 @@ function append<E extends BufferableEvent>(
 					}
 				}
 				// otherwise -- condition not met, update is invalid
-
-				// if the chat has been updated
-				// ignore any existing chat delete
-				if (data.chatDeletes.has(chatId)) {
-					data.chatDeletes.delete(chatId)
-				}
 			}
 
 			break
@@ -1056,6 +1052,7 @@ function append<E extends BufferableEvent>(
 					delete update.conditional
 					logger.debug({ chatId }, 'absorbed chat update in existing chat')
 					concatChats(existing, update)
+					data.chatDeletes.delete(chatId)
 				} else if (conditionMatches === false) {
 					logger.debug({ chatId }, 'chat update condition fail, removing')
 				} else {
