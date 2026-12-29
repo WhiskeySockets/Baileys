@@ -639,6 +639,12 @@ describe('a group message with one part that opens and others that fail', () => 
 		expect(rest).not.toHaveProperty('messageStubParameters')
 	})
 
+	it('is read when the group part holds a history notice', async () => {
+		const message = await read(['msg', MISSING_KEYS_ERROR_TEXT], ['skmsg', { messageHistoryNotice: {} }])
+		expect(message.message?.messageHistoryNotice).toBeDefined()
+		expect(message).not.toHaveProperty('messageStubType')
+	})
+
 	it('is read when the sender key comes before the text', async () => {
 		const message = await read(['pkmsg', distribution], ['skmsg', hello])
 		expect(message.message?.conversation).toBe('hello')
