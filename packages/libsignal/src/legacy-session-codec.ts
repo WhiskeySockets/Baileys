@@ -10,13 +10,13 @@ import type { LegacySessionRecord } from './legacy-session.js'
 /** libsignal chain roles, from `chain_type.js`. */
 const RECEIVER_CHAIN = 2
 
-type LegacyChainJson = {
+export type LegacyChainJson = {
 	chainKey?: { counter?: number; key?: string }
 	chainType?: number
 	messageKeys?: { [index: string]: string }
 }
 
-type LegacyEntryJson = {
+export type LegacyEntryJson = {
 	registrationId?: number
 	currentRatchet?: {
 		ephemeralKeyPair?: { pubKey?: string; privKey?: string }

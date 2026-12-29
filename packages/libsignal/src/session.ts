@@ -19,7 +19,8 @@ import { toTypedRecord } from './legacy-session-codec.js'
 import { hasWrites, withCoreAddress, withLock } from './lock.js'
 import { readPreKeyHeader } from './prekey-header.js'
 import { hasOpenSession, toStoredSession } from './session-format.js'
-import type { SessionStore, SignalOptions, SignalWrites } from './store.js'
+import { stepSession } from './session-step.js'
+import type { LocalIdentity, SessionStore, SignalOptions, SignalWrites, StoredSession } from './store.js'
 
 export type MessageType = 'pkmsg' | 'msg'
 
@@ -41,17 +42,19 @@ type Direction = 'sending' | 'receiving'
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
+type Rows = [
+	local: LocalIdentity,
+	stored: StoredSession | null | undefined,
+	peerIdentity: Uint8Array | null | undefined
+]
+
 const prepare = async (
 	store: SessionStore,
 	id: string,
 	options: SignalOptions,
+	[local, stored, peerIdentity]: Rows,
 	ciphertext?: Uint8Array
 ): Promise<SignalSnapshot> => {
-	const [local, stored, peerIdentity] = await Promise.all([
-		store.getLocalIdentity(),
-		store.loadSession(id),
-		store.loadIdentity(id)
-	])
 	const snapshot: SignalSnapshot = {
 		identity: { public: local.identityKeyPair.public, private: local.identityKeyPair.private },
 		registrationId: local.registrationId,
@@ -115,9 +118,12 @@ const toWrites = (id: string, changes: SignalChanges, options: SignalOptions): S
 	return writes
 }
 
+type Stepped = { output: Uint8Array; pkmsg?: true }
+
 /**
  * The shared lock → snapshot → core → commit sequence. `run` may throw core
- * errors; they come out as {@link SignalError}s.
+ * errors; they come out as {@link SignalError}s. With a `payload`, the next
+ * message of an open session skips the snapshot.
  */
 const runSession = <T extends { changes: SignalChanges }>(
 	store: SessionStore,
@@ -125,8 +131,8 @@ const runSession = <T extends { changes: SignalChanges }>(
 	options: SignalOptions,
 	direction: Direction,
 	run: (snapshot: SignalSnapshot, handle: ProtocolAddress) => Promise<T>,
-	prekeyMessage?: Uint8Array
-): Promise<T> => {
+	{ payload, prekeyMessage }: { payload?: Uint8Array; prekeyMessage?: Uint8Array } = {}
+): Promise<T | Stepped> => {
 	const id = addressToString(address)
 	return withLock(
 		store,
@@ -135,7 +141,25 @@ const runSession = <T extends { changes: SignalChanges }>(
 			{ type: 'identity', id }
 		],
 		async () => {
-			const snapshot = await prepare(store, id, options, prekeyMessage)
+			const rows = await Promise.all([store.getLocalIdentity(), store.loadSession(id), store.loadIdentity(id)])
+			const [local, stored, peerIdentity] = rows
+			// A step needs no address handle. Leave invalid inputs to the core constructor.
+			if (
+				payload &&
+				(options.sessionFormat ?? 'legacy') === 'legacy' &&
+				isLegacySessionRecord(stored) &&
+				typeof address.name === 'string' &&
+				!address.name.includes('.') &&
+				typeof address.deviceId === 'number'
+			) {
+				const step = stepSession(stored, local, peerIdentity, direction === 'sending', payload)
+				if (step) {
+					await store.commit({ sessions: { [id]: step.row } })
+					return step
+				}
+			}
+
+			const snapshot = await prepare(store, id, options, rows, prekeyMessage)
 			const result = await withCoreAddress(address, async handle => {
 				try {
 					return await run(snapshot, handle)
@@ -210,10 +234,16 @@ export const encrypt = async (
 	plaintext: Uint8Array,
 	options: SignalOptions = {}
 ): Promise<EncryptedMessage> => {
-	const { ciphertext, messageType } = await runSession(store, address, options, 'sending', (snapshot, handle) =>
-		encryptWithSnapshot(snapshot, handle, plaintext)
+	const result = await runSession(
+		store,
+		address,
+		options,
+		'sending',
+		(snapshot, handle) => encryptWithSnapshot(snapshot, handle, plaintext),
+		{ payload: plaintext }
 	)
-	return { type: messageType === 3 ? 'pkmsg' : 'msg', ciphertext: view(ciphertext) }
+	if ('output' in result) return { type: result.pkmsg ? 'pkmsg' : 'msg', ciphertext: view(result.output) }
+	return { type: result.messageType === 3 ? 'pkmsg' : 'msg', ciphertext: view(result.ciphertext) }
 }
 
 /**
@@ -232,7 +262,7 @@ export const decrypt = async (
 		throw new SignalError('INVALID_MESSAGE', `unknown message type: ${String(type)}`)
 	}
 
-	const { plaintext } = await runSession(
+	const result = await runSession(
 		store,
 		address,
 		options,
@@ -242,9 +272,9 @@ export const decrypt = async (
 			: replacingUnreadableRow(address, options, (snapshot, handle) =>
 					decryptPreKeyWithSnapshot(snapshot, handle, ciphertext)
 				),
-		type === 'pkmsg' ? ciphertext : undefined
+		type === 'pkmsg' ? { prekeyMessage: ciphertext } : { payload: ciphertext }
 	)
-	return view(plaintext)
+	return view('output' in result ? result.output : result.plaintext)
 }
 
 /**
