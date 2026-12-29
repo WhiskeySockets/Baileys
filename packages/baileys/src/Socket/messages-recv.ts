@@ -90,6 +90,7 @@ import { makeLockManager } from '../Utils/lock-manager'
 import { makeKeyedMutex } from '../Utils/make-mutex'
 import type { RetryReason } from '../Utils/message-retry-manager'
 import { makeOfflineNodeProcessor, type MessageType } from '../Utils/offline-node-processor'
+import { getPreKeyUploadWait } from '../Utils/prekey-digest'
 import {
 	cancelledScheduledMessageCacheKey,
 	decodeScheduledMessageRevealKey,
@@ -1971,6 +1972,13 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			const count = +countChild.attrs.value!
 			// WA Web (WAWebHandlePreKeyLow) uploads on any <count> without reading the value:
 			// the server decides when the pool is low. The batch matches WAWebUploadPreKeysJob.
+			const wait = getPreKeyUploadWait(authState.creds)
+			if (wait) {
+				// an upload is running, or the keys are checked when its pause ends
+				logger.debug({ count, wait }, 'recv pre-key count, but the last upload got no confirmation yet')
+				return
+			}
+
 			logger.debug({ count }, 'recv pre-key count, uploading pre-keys')
 			if (stanzaId) inFlightPreKeyLow.add(stanzaId)
 			// a full batch takes a while to generate and upload; run it outside the notification

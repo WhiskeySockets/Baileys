@@ -15,6 +15,23 @@ const POST_QUANTUM_HASH_BYTES = 32
 /** half of the 24-bit IDs, so there are always enough left after a jump */
 const MAX_REPAIR_PREKEY_ID = 2 ** 23
 
+/** the pause after an upload without a confirmation: about the longest one of WAWebUploadPreKeysJob */
+export const MIN_PREKEY_UPLOAD_PAUSE_SECONDS = 10 * 60
+/** each of these uploads leaves a batch in the store, so the pause grows while none is confirmed */
+const MAX_PREKEY_UPLOAD_PAUSE_SECONDS = 2 * 60 * 60
+
+/** how many seconds the next upload should still wait, because the last one got no confirmation */
+export const getPreKeyUploadWait = ({ pendingPreKeyUpload }: Pick<AuthenticationCreds, 'pendingPreKeyUpload'>) => {
+	const { sentAt, since = sentAt } = pendingPreKeyUpload || {}
+	if (!sentAt || !since) return 0
+
+	const grown = Math.max(Math.floor((sentAt - since) / 2), MIN_PREKEY_UPLOAD_PAUSE_SECONDS)
+	const pause = Math.min(grown, MAX_PREKEY_UPLOAD_PAUSE_SECONDS)
+	const wait = sentAt + pause - unixTimestampSeconds()
+	// it is longer than the pause if the clock was set back after the upload
+	return wait > 0 && wait <= pause ? wait : 0
+}
+
 type PreKeyDigestResult = 'ok' | 'unsupported' | 'registration' | 'identity' | 'signed-pre-key' | 'pre-key' | 'hash'
 
 const malformed = (tag: string) => new Boom(`malformed <${tag}> in the pre-key digest`, { statusCode: 502 })
