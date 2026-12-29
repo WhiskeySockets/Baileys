@@ -1065,6 +1065,9 @@ export const makeMessagesSocket = (
 		}
 	}
 
+	const isConnectionClosed = (err: unknown) =>
+		err instanceof Boom && err.output.statusCode === DisconnectReason.connectionClosed
+
 	const assertSessions = (jids: string[], force?: boolean) => ensureSessions(jids, force)
 
 	/**
@@ -1149,13 +1152,14 @@ export const makeMessagesSocket = (
 	 * some devices (a removed companion still in the device cache gets an <error> in its <user>). Like
 	 * WAWebSendMsgCreateFanoutStanza, which logs a failed ensureE2ESessions and goes on, devices left without a
 	 * session fail to encrypt and are dropped from the fan-out. Returns the fetch error, so a send that then
-	 * reaches no device fails with it.
+	 * reaches no device fails with it. When the connection has ended, the send can't go out and fails right away.
 	 */
 	const assertSessionsForSend = async (jids: string[], joinedLids: JoinedLids = new Map()) => {
 		try {
 			await ensureSessions(jids, false, joinedLids)
 			return undefined
 		} catch (err) {
+			if (isConnectionClosed(err) || !sock.ws.isOpen) throw err
 			logger.warn({ err, count: jids.length }, 'could not fetch every session, sending to the devices that have one')
 			return err
 		}

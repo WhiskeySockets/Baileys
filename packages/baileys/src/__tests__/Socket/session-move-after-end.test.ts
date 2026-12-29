@@ -131,7 +131,15 @@ const hold = async (work: (sock: ReturnType<typeof makeWASocket>) => unknown, he
 		auth: { creds, keys },
 		logger: silent,
 		markOnlineOnConnect: false,
-		getMessage: async () => ({ conversation: 'hello' })
+		getMessage: async () => ({ conversation: 'hello' }),
+		userDevicesCache: {
+			// a message goes to one device
+			get: <T>(key: string) =>
+				(key.startsWith('222') ? [{ user: '222', device: 0, server: 's.whatsapp.net' }] : []) as T,
+			set: async () => {},
+			del: async () => {},
+			flushAll: async () => {}
+		}
 	})
 	await new Promise(resolve => setTimeout(resolve, 5))
 	isStarted = true
@@ -160,6 +168,15 @@ describe('a lookup that waits for the store until the socket has ended', () => {
 					(error: Error) => error.message
 				),
 			2
+		],
+		[
+			'of a message to send',
+			(sock: ReturnType<typeof makeWASocket>) =>
+				sock.relayMessage(PN, { conversation: 'x' }, { messageId: 'S1' }).then(
+					() => 'done',
+					(error: Error) => error.message
+				),
+			1
 		]
 	])('moves no session (%s)', async (_, work, moves) => {
 		const { usedBefore, rowsBefore } = await hold(work)
@@ -172,7 +189,7 @@ describe('a lookup that waits for the store until the socket has ended', () => {
 			const held = await hold(work, i)
 			expect([i, held.usedAfter.filter(use => use.startsWith('save'))]).toEqual([i, []])
 			expect([i, held.rowsAfter]).toEqual([i, held.rowsBefore])
-			if (moves === 2) expect(await held.result).toBe('Connection Closed')
+			if (held.result) expect(await held.result).toBe('Connection Closed')
 		}
 	})
 })
