@@ -154,11 +154,10 @@ import {
 	jidDecode,
 	jidEncode,
 	jidNormalizedUser,
-	type JidWithDevice,
 	S_WHATSAPP_NET
 } from '../WABinary'
 import { USyncQuery, USyncUser } from '../WAUSync'
-import { deviceCacheKey, matchesDeviceRoster, refusedCompanionRosters } from './device-cache'
+import { deviceCacheKey, type DeviceWithJid, refusedCompanionRosters, resolveCachedDevices } from './device-cache'
 import { groupDistributionHash } from './group-distribution'
 import { makeGroupSenderKeys } from './group-sender-keys'
 import { makeNewsletterSocket } from './newsletter'
@@ -423,6 +422,12 @@ export const rememberGroupStatusId = (owner: object, groupJid: string, id: strin
 
 export const isKnownGroupStatusId = (owner: object, groupJid: string, id: string) =>
 	groupStatusIdStores.get(owner)?.has(messageAckKey(groupJid, id)) === true
+
+const hasSameItems = (one: Set<string>, other: Set<string>) => {
+	if (one.size !== other.size) return false
+	for (const item of one) if (!other.has(item)) return false
+	return true
+}
 
 export const makeMessagesSocket = (
 	config: SocketConfig,
@@ -703,11 +708,6 @@ export const makeMessagesSocket = (
 		await sendNode({ tag: 'receipt', attrs })
 	}
 
-	/** Device info with wire JID */
-	type DeviceWithJid = JidWithDevice & {
-		jid: string
-	}
-
 	// A phone number and a LID can share the same digits. Hosted devices belong to the account of their own namespace.
 	const groupDirectAccount = (jid: string | undefined) => {
 		const decoded = jidDecode(jid)
@@ -751,70 +751,11 @@ export const makeMessagesSocket = (
 		ignoreZeroDevices: boolean,
 		joinedLids?: JoinedLids
 	): Promise<DeviceWithJid[]> => {
-		const deviceResults: DeviceWithJid[] = []
-
 		if (!useCache) {
 			logger.debug('not using cache for devices')
 		}
 
-		const toFetch: string[] = []
-
-		const requests = jids
-			.map(jid => {
-				const decoded = jidDecode(jid)
-				const user = decoded?.user
-				const device = decoded?.device
-				const isExplicitDevice = typeof device === 'number' && device >= 0
-
-				if (isExplicitDevice && user) {
-					deviceResults.push({
-						user,
-						device,
-						jid
-					})
-					return null
-				}
-
-				// A bot has no device list (its usync query is empty); it is addressed directly
-				if (isJidMetaAI(jid) && user) {
-					deviceResults.push({
-						user,
-						device: 0,
-						jid: jidNormalizedUser(jid)
-					})
-					return null
-				}
-
-				jid = jidNormalizedUser(jid)
-				return decoded ? { jid, key: deviceCacheKey(decoded) } : null
-			})
-			.filter(jid => jid !== null)
-
-		let mgetDevices: undefined | Record<string, FullJid[] | undefined>
-
-		if (useCache && userDevicesCache.mget) {
-			const usersToFetch = requests.map(j => j.key)
-			mgetDevices = await userDevicesCache.mget(usersToFetch)
-		}
-
-		for (const { jid, key } of requests) {
-			if (useCache) {
-				const devices = mgetDevices?.[key] || (userDevicesCache.mget ? undefined : await userDevicesCache.get(key))
-				if (devices && matchesDeviceRoster(key, devices)) {
-					const devicesWithJid = devices.map(d => ({
-						...d,
-						jid: jidEncode(d.user, d.server, d.device)
-					}))
-					deviceResults.push(...devicesWithJid)
-
-					logger.trace({ key }, 'using cache for devices')
-				} else {
-					toFetch.push(jid)
-				}
-			} else {
-				toFetch.push(jid)
-			}
-		}
+		const { deviceResults, toFetch } = await resolveCachedDevices(jids, useCache, userDevicesCache, logger)
 
 		if (!toFetch.length) {
 			return deviceResults
@@ -1598,10 +1539,11 @@ export const makeMessagesSocket = (
 		}
 
 		const extraAttrs: BinaryNodeAttributes = {}
-		let senderKeyMemoryUpdate: { [jid: string]: boolean } | undefined
+		let newKeyHolders: BinaryNode[] = []
 		let recipientUsersForRetry: Set<string> | undefined
 		const addRetryRecipient = (recipientJid: string | undefined | null) => {
-			if (!recipientJid) return
+			if (!recipientJid || !sentMessageRecipients || participant) return
+			if (recipientUsersForRetry?.has(recipientJid)) return
 			const normalized = jidNormalizedUser(recipientJid)
 			if (!normalized) return
 			recipientUsersForRetry ??= new Set()
@@ -2160,10 +2102,11 @@ export const makeMessagesSocket = (
 					})
 
 					const senderKeyRecipients: string[] = []
+					const newRecipients = new Set<string>()
 					const anyDeviceHasKey = devices.some(device => !!senderKeyMap[device.jid])
 					for (const device of devices) {
 						const deviceJid = device.jid
-						const hasKey = !!senderKeyMap[deviceJid]
+						const hasKey = !!senderKeyMap[deviceJid] || newRecipients.has(deviceJid)
 						if (
 							(!hasKey || !!participant) &&
 							!isJidMetaAI(deviceJid) &&
@@ -2175,7 +2118,7 @@ export const makeMessagesSocket = (
 							//todo: revamp all this logic
 							// the goal is to follow with what I said above for each group, and instead of a true false map of ids, we can set an array full of those the app has already sent pkmsgs
 							senderKeyRecipients.push(deviceJid)
-							senderKeyMap[deviceJid] = true
+							newRecipients.add(deviceJid)
 						}
 					}
 
@@ -2214,9 +2157,7 @@ export const makeMessagesSocket = (
 						shouldIncludeDeviceIdentity = shouldIncludeDeviceIdentity || result.shouldIncludeDeviceIdentity
 
 						participants.push(...result.nodes)
-						senderKeyMemoryUpdate = result.nodes.length
-							? Object.fromEntries(result.nodes.map(node => [node.attrs.jid!, true]))
-							: undefined
+						newKeyHolders = result.nodes
 					}
 
 					binaryNodeContent.push({
@@ -2696,11 +2637,13 @@ export const makeMessagesSocket = (
 			}
 
 			// Mark devices as holding the sender key only after the distribution was sent.
-			if (senderKeyMemoryUpdate) {
+			if (newKeyHolders.length) {
 				try {
 					const memory = await authState.keys.transaction(async () => {
 						const current = await authState.keys.get('sender-key-memory', [jid])
-						const next = { ...current[jid], ...senderKeyMemoryUpdate }
+						const next = { ...current[jid] }
+						// Filled in a loop: Object.fromEntries and a spread could take V8 4 MB more for a group with 511 devices.
+						for (const { attrs } of newKeyHolders) next[attrs.jid!] = true
 						await authState.keys.set({ 'sender-key-memory': { [jid]: next } })
 						return next
 					}, `sender-key-memory:${jid}`)
@@ -2738,8 +2681,7 @@ export const makeMessagesSocket = (
 			if (sentMessageRecipients && !participant && recipientUsersForRetry) {
 				const users = recipientUsersForRetry
 				const last = lastRecipients.get(destinationJid)
-				const isSame = last?.size === users.size && [...users].every(user => last.has(user))
-				const shared = isSame ? last : users
+				const shared = last && hasSameItems(last, users) ? last : users
 				lastRecipients.set(destinationJid, shared)
 				sentMessageRecipients.set(`${destinationJid}\u0000${msgId}`, shared)
 			}
