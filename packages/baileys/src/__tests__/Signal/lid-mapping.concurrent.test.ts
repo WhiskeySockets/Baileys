@@ -73,6 +73,63 @@ describe('LIDMappingStore with several calls at once', () => {
 		for (const store of stores.splice(0)) store.close()
 	})
 
+	it.each(['lookup', 'matching save'])('does not remember an app write after rollback (%s)', async action => {
+		const { keys, saved, save, lidOf, pnOf } = make()
+		Object.assign(saved, { '1': '11', '11_reverse': '1' })
+		const work = async () => {
+			const reading = action === 'lookup' && lidOf(1)
+			await keys.set({ 'lid-mapping': { '1': '12', '12_reverse': '1', '11_reverse': null } })
+			if (reading) expect(await reading).toBe('12')
+			else await save([1, 12])
+			throw new Error('stopped')
+		}
+
+		await expect(keys.transactWith({ records: [] }, work)).rejects.toThrow('stopped')
+		expect(await lidOf(1)).toBe('11')
+		expect(await pnOf(12)).toBeUndefined()
+		await save([1, 12])
+		expect(saved).toEqual({ '1': '12', '12_reverse': '1' })
+	})
+
+	it('does not restore an old reverse lookup from a transaction after a remap', async () => {
+		const { keys, saved, save, lidOf, pnOf } = make()
+		Object.assign(saved, { '1': '11', '11_reverse': '1' })
+		let resume!: () => void
+		const paused = new Promise<void>(resolve => (resume = resolve))
+		const outer = keys.transaction(async () => {
+			await keys.get('lid-mapping', ['11_reverse'])
+			await paused
+			await pnOf(11)
+		}, 'app')
+
+		await nextPass()
+		await nextPass()
+		await save([1, 12])
+		resume()
+		await outer
+		expect(await lidOf(1)).toBe('12')
+		expect(await pnOf(11)).toBeUndefined()
+		expect(await pnOf(12)).toBe('1')
+	})
+
+	it('does not share a pending transaction lookup with another caller', async () => {
+		const { keys, saved, lidOf, wait } = make()
+		Object.assign(saved, { '1': '11', '11_reverse': '1' })
+		const resume = holdNext(wait, 'get')
+		const outer = keys.transaction(async () => {
+			const reading = lidOf(1)
+			await keys.set({ 'lid-mapping': { '1': '12', '12_reverse': '1', '11_reverse': null } })
+			await reading
+			throw new Error('stopped')
+		}, 'app')
+
+		await nextPass()
+		const outside = lidOf(1)
+		resume()
+		await expect(outer).rejects.toThrow('stopped')
+		expect(await outside).toBe('11')
+	})
+
 	it.each(['work', 'commit', 'records'])(
 		'forgets a replacement when the outer transaction fails during %s',
 		async failure => {

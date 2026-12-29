@@ -459,6 +459,70 @@ describe.each(Object.keys(stores))('work that a listener starts, with the %s sto
 		await checkPair(false)
 	})
 
+	it.each([false, true])('finishes a late session move only for a saved pair (rollback: %s)', async rollback => {
+		const { sock, backing } = bot
+		// Another job establishes the session after the first check, before the app saves the pair.
+		let start!: () => void
+		const ready = new Promise<void>(resolve => (start = resolve))
+		const injected = ready.then(() => bot.startAtNumber())
+		sock.signalRepository.pnsWithSession = async () => {
+			start()
+			await injected
+			return []
+		}
+
+		let reading!: () => void
+		let resume!: () => void
+		const started = new Promise<void>(resolve => (reading = resolve))
+		const ended = new Promise<void>(resolve => (resume = resolve))
+		const get = backing.get.bind(backing)
+		backing.get = async (type, ids) => {
+			if (type === 'device-list') {
+				reading()
+				await ended
+			}
+
+			return get(type, ids)
+		}
+
+		let pending!: Promise<void>
+		try {
+			const app = sock.authState.keys.transaction(async () => {
+				pending = sock.learnLIDMappings([{ pn: PN, lid: LID }])
+				await started
+				if (rollback) throw new Error('stopped')
+			}, 'app')
+			if (rollback) await expect(app).rejects.toThrow('stopped')
+			else await app
+		} finally {
+			backing.get = get
+			resume()
+		}
+
+		await pending
+		await checkPair(!rollback)
+	})
+
+	it('retries a failed move again when the previous retry rolled back', async () => {
+		const { sock } = bot
+		const learn = () => sock.learnLIDMappings([{ pn: PN, lid: LID }])
+		sock.signalRepository.pnsWithSession = async () => {
+			await bot.startAtNumber()
+			return []
+		}
+
+		jest.spyOn(sock.signalRepository, 'migrateSession').mockRejectedValueOnce(new Error('store busy'))
+		await expect(learn()).rejects.toThrow('store busy')
+		await expect(
+			sock.authState.keys.transaction(async () => {
+				await learn()
+				throw new Error('stopped')
+			}, 'app')
+		).rejects.toThrow('stopped')
+		await learn()
+		await checkPair(true)
+	})
+
 	const endAfterMove = async (rollback: boolean, batch: boolean) => {
 		const { sock } = bot
 		const pairs = [{ pn: PN, lid: LID }]

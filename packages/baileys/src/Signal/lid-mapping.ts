@@ -197,6 +197,7 @@ export class LIDMappingStore {
 
 				// Stale key to the value it must still hold for deletion to be safe.
 				const deletions = new Map<string, string>()
+				const inTransaction = this.keys.isInTransaction?.()
 				const compare = () => {
 					writes = []
 					deletions.clear()
@@ -228,8 +229,11 @@ export class LIDMappingStore {
 						// A crash can leave only one direction in stores that save record by record, so both must be there.
 						const isSaved = savedLid === lidUser && savedPn === pnUser
 						if (!stale && isSaved && this.mappingCache.get(`failed:${pnUser}`) !== lidUser) {
-							this.mappingCache.set(`pn:${pnUser}`, lidUser)
-							this.mappingCache.set(`lid:${lidUser}`, pnUser)
+							if (!inTransaction) {
+								this.mappingCache.set(`pn:${pnUser}`, lidUser)
+								this.mappingCache.set(`lid:${lidUser}`, pnUser)
+							}
+
 							continue
 						}
 
@@ -320,9 +324,12 @@ export class LIDMappingStore {
 
 	async getLIDsForPNs(pns: string[], options?: { useUSync?: boolean }): Promise<LIDMapping[] | null> {
 		if (pns.length === 0) return null
+		// Sharing the pending answer would expose the transaction's rows even without caching them.
+		if (this.keys.isInTransaction?.()) return this._getLIDsForPNsImpl(pns, options?.useUSync !== false, true)
 
-		const sortedPns = [...new Set(pns)].sort()
-		const cacheKey = `${options?.useUSync === false ? 'local:' : 'lookup:'}${sortedPns.join(',')}`
+		const sortedPns = pns.length === 1 ? pns : [...new Set(pns)].sort()
+		const users = sortedPns.length === 1 ? sortedPns[0] : sortedPns.join(',')
+		const cacheKey = `${options?.useUSync === false ? 'local:' : 'lookup:'}${users}`
 
 		const inflight = this.inflightLIDLookups.get(cacheKey)
 		if (inflight) {
@@ -340,7 +347,11 @@ export class LIDMappingStore {
 		}
 	}
 
-	private async _getLIDsForPNsImpl(pns: string[], useUSync: boolean): Promise<LIDMapping[] | null> {
+	private async _getLIDsForPNsImpl(
+		pns: string[],
+		useUSync: boolean,
+		inTransaction?: boolean
+	): Promise<LIDMapping[] | null> {
 		const usyncFetch: { [_: string]: number[] } = {}
 		const successfulPairs: { [_: string]: LIDMapping } = {}
 		const pending: Array<{ pn: string; pnUser: string; decoded: ReturnType<typeof jidDecode> }> = []
@@ -385,7 +396,10 @@ export class LIDMappingStore {
 
 		if (pending.length) {
 			const pnUsers = [...new Set(pending.map(item => item.pnUser))]
-			const stored = await this.readPairs(pnUsers, (pnUser, lidUser) => ({ pnUser, lidUser }))
+			// The transaction has its own cache. Its rows can be uncommitted or older than a later save.
+			const stored = inTransaction
+				? await this.keys.get('lid-mapping', pnUsers)
+				: await this.readPairs(pnUsers, (pnUser, lidUser) => ({ pnUser, lidUser }))
 			for (const { pn, pnUser, decoded } of pending) {
 				const cached = this.mappingCache.get(`pn:${pnUser}`) || stored[pnUser]
 				if (cached && typeof cached === 'string') {
@@ -439,7 +453,8 @@ export class LIDMappingStore {
 			}
 		}
 
-		return Object.values(successfulPairs).length > 0 ? Object.values(successfulPairs) : null
+		const pairs = Object.values(successfulPairs)
+		return pairs.length ? pairs : null
 	}
 
 	async getPNForLID(lid: string): Promise<string | null> {
@@ -448,9 +463,10 @@ export class LIDMappingStore {
 
 	async getPNsForLIDs(lids: string[]): Promise<LIDMapping[] | null> {
 		if (lids.length === 0) return null
+		if (this.keys.isInTransaction?.()) return this._getPNsForLIDsImpl(lids, true)
 
-		const sortedLids = [...new Set(lids)].sort()
-		const cacheKey = sortedLids.join(',')
+		const sortedLids = lids.length === 1 ? lids : [...new Set(lids)].sort()
+		const cacheKey = sortedLids.length === 1 ? (sortedLids[0] ?? '') : sortedLids.join(',')
 
 		const inflight = this.inflightPNLookups.get(cacheKey)
 		if (inflight) {
@@ -468,7 +484,7 @@ export class LIDMappingStore {
 		}
 	}
 
-	private async _getPNsForLIDsImpl(lids: string[]): Promise<LIDMapping[] | null> {
+	private async _getPNsForLIDsImpl(lids: string[], inTransaction?: boolean): Promise<LIDMapping[] | null> {
 		const successfulPairs: { [_: string]: LIDMapping } = {}
 		const pending: Array<{ lid: string; lidUser: string; decoded: ReturnType<typeof jidDecode> }> = []
 
@@ -505,10 +521,12 @@ export class LIDMappingStore {
 
 		if (pending.length) {
 			const reverseKeys = [...new Set(pending.map(item => `${item.lidUser}_reverse`))]
-			const stored = await this.readPairs(reverseKeys, (key, pnUser) => ({
-				pnUser,
-				lidUser: key.slice(0, -'_reverse'.length)
-			}))
+			const stored = inTransaction
+				? await this.keys.get('lid-mapping', reverseKeys)
+				: await this.readPairs(reverseKeys, (key, pnUser) => ({
+						pnUser,
+						lidUser: key.slice(0, -'_reverse'.length)
+					}))
 
 			for (const { lid, lidUser, decoded } of pending) {
 				const pnUser = this.mappingCache.get(`lid:${lidUser}`) || stored[`${lidUser}_reverse`]
@@ -520,7 +538,8 @@ export class LIDMappingStore {
 			}
 		}
 
-		return Object.values(successfulPairs).length ? Object.values(successfulPairs) : null
+		const pairs = Object.values(successfulPairs)
+		return pairs.length ? pairs : null
 	}
 
 	/**
