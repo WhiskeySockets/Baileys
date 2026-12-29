@@ -187,6 +187,24 @@ const makeHarness = (options: HarnessOptions = {}) => {
 jest.setTimeout(60_000)
 
 describe('getUSyncDevices session refresh', () => {
+	it('saves the device list and pair together on a lookup queued after a transaction', async () => {
+		const { sock, keys } = makeHarness()
+		try {
+			let start!: () => void
+			const ready = new Promise<void>(resolve => (start = resolve))
+			let lookup: Promise<unknown> | undefined
+			await sock.authState.keys.transaction(async () => {
+				lookup = ready.then(() => sock.getUSyncDevices([CONTACT_PN], false, false))
+			}, 'app')
+			start()
+			await lookup
+			expect(await keys.get('device-list', ['5511888888888'])).toEqual({ '5511888888888': ['0'] })
+			expect(await keys.get('lid-mapping', ['5511888888888'])).toEqual({ '5511888888888': '222222222222222' })
+		} finally {
+			await sock.end(undefined)
+		}
+	})
+
 	it('forces a session refresh only the first time a LID is mapped', async () => {
 		const { sock, keyFetches } = makeHarness()
 		try {

@@ -153,6 +153,8 @@ await sock.authState.keys.transactWith?.({ records: [{ type: 'session', id: addr
 })
 ```
 
+Envie mensagens depois que a transação terminar, não dentro dela. Caso contrário, uma mensagem pode sair antes que o estado de criptografia seja salvo.
+
 O antigo `transaction(work, key)` está obsoleto.
 
 ## Relacionado

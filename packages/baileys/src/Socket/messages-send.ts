@@ -80,6 +80,7 @@ import {
 	writeRandomPadMax16
 } from '../Utils'
 import { registerAppStateKeyRequester } from '../Utils/app-state'
+import { afterTransaction } from '../Utils/async-context'
 import {
 	buildBotInvokeCopy,
 	buildDirectBotNode,
@@ -1479,7 +1480,7 @@ export const makeMessagesSocket = (
 		await resend(missed)
 	}
 
-	const relayMessageInternal = async (
+	const relay = async (
 		jid: string,
 		message: proto.IMessage,
 		{
@@ -2960,6 +2961,8 @@ export const makeMessagesSocket = (
 		])
 	}
 
+	const relayMessageInternal = afterTransaction(authState.keys, relay)
+
 	const relayInOrder = (...[jid, message, options]: Parameters<typeof relayMessageInternal>) => {
 		if (isJidGroup(jid) || isJidStatusBroadcast(jid)) {
 			// Keep sender-key chain order and sender-key memory updates in wire order per group.
@@ -3826,7 +3829,7 @@ export const makeMessagesSocket = (
 		sendPeerDataOperationMessage,
 		assertLoggedIn,
 		createParticipantNodes,
-		getUSyncDevices,
+		getUSyncDevices: afterTransaction(authState.keys, getUSyncDevices),
 		messageRetryManager,
 		updateMemberLabel,
 		updateMediaMessage: async (message: WAMessage) => {
