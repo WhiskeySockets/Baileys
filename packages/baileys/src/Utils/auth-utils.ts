@@ -16,6 +16,7 @@ import type {
 import { runOutsideContext } from './async-context'
 import { Curve, signedKeyPair } from './crypto'
 import { delay, generateRegistrationId } from './generics'
+import { canJoinSaves, save } from './joined-saves'
 import { type LockRef, makeLockManager } from './lock-manager'
 import type { ILogger } from './logger'
 import { memberInsert, withMemberInsert, withSessionWatch } from './member-pairs'
@@ -303,7 +304,10 @@ export function makeCacheableSignalKeyStore(
 			: {})
 	}
 
-	if (_cache || !memberInsert(store)) return cached
+	// a cache that was passed in can be slow or fail for one record, which must not hold up or repeat the save of others
+	if (_cache) return cached
+	canJoinSaves(cached, store)
+	if (!memberInsert(store)) return cached
 	return withMemberInsert(cached, members =>
 		locks().withLock(MAPPING_LOCK, async () => {
 			const insert = memberInsert(store)
@@ -453,13 +457,16 @@ export const addTransactionCapability = (
 
 		logger.trace('committing transaction')
 		// Not awaited here, as this runs for every message and one async function around the save is enough.
-		return retryCommit(types.length, () => watch('set', types, state.set(mutations)))
+		return retryCommit(types.length, attempt => watch('set', types, save(state, mutations, attempt > 0)))
 	}
 
-	async function retryCommit<T>(mutationCount: number, commit: () => Promise<T>): Promise<T | undefined> {
+	async function retryCommit<T>(
+		mutationCount: number,
+		commit: (attempt: number) => Promise<T>
+	): Promise<T | undefined> {
 		for (let attempt = 0; attempt < commitAttempts; attempt++) {
 			try {
-				const saved = await commit()
+				const saved = await commit(attempt)
 				logger.trace({ mutationCount }, 'committed transaction')
 				return saved
 			} catch (error) {
