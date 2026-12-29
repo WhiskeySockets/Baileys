@@ -596,3 +596,109 @@ describe('native bot routing', () => {
 		expect(result.author).toBe(PN_BOT)
 	})
 })
+
+describe('a group message with one part that opens and others that fail', () => {
+	const hello: proto.IMessage = { conversation: 'hello' }
+	const distribution: proto.IMessage = { senderKeyDistributionMessage: { groupId: GROUP_ID } }
+
+	/** each part is its `<enc>` type and what it holds, or the error it fails with */
+	const read = async (...parts: [type: 'msg' | 'pkmsg' | 'skmsg', result: proto.IMessage | string][]) => {
+		const open = async (index: number) => {
+			const result = parts[index]![1]
+			if (typeof result === 'string') throw new Error(result)
+			return writeRandomPadMax16(proto.Message.encode(result).finish())
+		}
+
+		const repository = {
+			lidMapping: { getLIDForPN: async () => null, getPNForLID: async () => null },
+			decryptMessage: ({ ciphertext }: { ciphertext: Uint8Array }) => open(ciphertext[0]!),
+			decryptGroupMessage: ({ msg }: { msg: Uint8Array }) => open(msg[0]!),
+			processSenderKeyDistributionMessage: async () => {}
+		} as unknown as SignalRepositoryWithLIDStore
+		const stanza: BinaryNode = {
+			tag: 'message',
+			attrs: { t: '1700000000', id: 'PARTS', from: GROUP_ID, participant: '222222222222222@lid', type: 'text' },
+			content: parts.map(([type], index) => ({ tag: 'enc', attrs: { v: '2', type }, content: Buffer.from([index]) }))
+		}
+		const { fullMessage, decrypt } = decryptMessageNode(stanza, ME_ID, ME_LID, repository, P({ level: 'silent' }))
+		await decrypt()
+		return fullMessage
+	}
+
+	it.each([
+		['before it', () => read(['msg', MISSING_KEYS_ERROR_TEXT], ['skmsg', hello])],
+		['after it', () => read(['skmsg', hello], ['msg', MISSING_KEYS_ERROR_TEXT])],
+		[
+			'on both sides',
+			() => read(['pkmsg', MISSING_KEYS_ERROR_TEXT], ['skmsg', hello], ['msg', MISSING_KEYS_ERROR_TEXT])
+		]
+	])('is read when a part %s had been used before', async (_, message) => {
+		const { message: content, ...rest } = await message()
+		expect(content?.conversation).toBe('hello')
+		expect(rest).not.toHaveProperty('messageStubType')
+		expect(rest).not.toHaveProperty('messageStubParameters')
+	})
+
+	it.each([
+		'senderKeyDistributionMessage',
+		'fastRatchetKeySenderKeyDistributionMessage',
+		'groupRootKeyShare',
+		'rootSecretDistributeMessage',
+		'messageContextInfo',
+		'statusLinkPreviewMetadata'
+	])('still counts as failed when the group part holds only a %s', async field => {
+		const message = await read(['msg', MISSING_KEYS_ERROR_TEXT], ['skmsg', { [field]: {} }])
+		expect(message.message).toHaveProperty(field)
+		expect(message.messageStubParameters).toEqual([MISSING_KEYS_ERROR_TEXT])
+	})
+
+	it('is read when the group part holds a history notice', async () => {
+		const message = await read(['msg', MISSING_KEYS_ERROR_TEXT], ['skmsg', { messageHistoryNotice: {} }])
+		expect(message.message?.messageHistoryNotice).toBeDefined()
+		expect(message).not.toHaveProperty('messageStubType')
+	})
+
+	it('is read when the sender key comes before the text', async () => {
+		const message = await read(['pkmsg', distribution], ['skmsg', hello])
+		expect(message.message?.conversation).toBe('hello')
+		expect(message).not.toHaveProperty('messageStubType')
+	})
+
+	it.each([
+		['the pairwise part needs a retry', 'bad mac', () => read(['msg', 'bad mac'], ['skmsg', hello])],
+		[
+			'a used part comes after one that needs a retry',
+			MISSING_KEYS_ERROR_TEXT,
+			() => read(['msg', 'bad mac'], ['skmsg', hello], ['msg', MISSING_KEYS_ERROR_TEXT])
+		],
+		[
+			'the group part was used and only a sender key was read',
+			MISSING_KEYS_ERROR_TEXT,
+			() => read(['pkmsg', distribution], ['skmsg', MISSING_KEYS_ERROR_TEXT])
+		],
+		[
+			'the group part holds no more than a sender key',
+			MISSING_KEYS_ERROR_TEXT,
+			() => read(['msg', MISSING_KEYS_ERROR_TEXT], ['skmsg', distribution])
+		],
+		[
+			'the group part holds no more than a fast ratchet key',
+			MISSING_KEYS_ERROR_TEXT,
+			() =>
+				read(
+					['msg', MISSING_KEYS_ERROR_TEXT],
+					['skmsg', { fastRatchetKeySenderKeyDistributionMessage: { groupId: GROUP_ID } }]
+				)
+		],
+		[
+			'only the pairwise part has text',
+			MISSING_KEYS_ERROR_TEXT,
+			() => read(['msg', hello], ['skmsg', MISSING_KEYS_ERROR_TEXT])
+		]
+	])('still counts as failed when %s', async (_, error, message) => {
+		expect(await message()).toMatchObject({
+			messageStubType: proto.WebMessageInfo.StubType.CIPHERTEXT,
+			messageStubParameters: [error]
+		})
+	})
+})
