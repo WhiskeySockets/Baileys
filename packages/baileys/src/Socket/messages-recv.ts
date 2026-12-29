@@ -77,7 +77,6 @@ import { makeNonAdminMessageCheck } from '../Utils/admin-only-groups'
 import { isBotJid } from '../Utils/bot-message'
 import { OnDemandLRU } from '../Utils/bounded-lru'
 import { communityOwnerUpdate } from '../Utils/community'
-import { sendDueEvents } from '../Utils/due-events'
 import { flushEvents } from '../Utils/flush-events'
 import {
 	downloadGroupHistoryBundle,
@@ -89,6 +88,7 @@ import { getBizNodeForMessage } from '../Utils/interactive-messages'
 import { makeLockManager } from '../Utils/lock-manager'
 import { makeKeyedMutex } from '../Utils/make-mutex'
 import { nextTurn } from '../Utils/map-yielding'
+import { getMessageChat } from '../Utils/message-chat'
 import type { RetryReason } from '../Utils/message-retry-manager'
 import { makeOfflineNodeProcessor, type MessageType } from '../Utils/offline-node-processor'
 import { getPreKeyUploadWait } from '../Utils/prekey-digest'
@@ -1674,8 +1674,6 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	registerConnectionEndHandler(() => {
 		endedConnections += 1
 	})
-	/** the connection that delivered a message which waits in the offline queue, for its retry receipt */
-	const offlineConnections = new WeakMap<BinaryNode, number>()
 
 	/**
 	 * Resolves to false when the retry limit was reached and no receipt was sent.
@@ -3393,8 +3391,15 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		isConnectionOver = false
 		isSentAgain = new Promise(resolve => (setSentAgain = resolve))
 	})
-	/** the connection a message came from: the socket may have connected again by the time it is needed */
-	const getArrival = () => ({ connection: endedConnections, isSentAgain })
+	const getCurrentArrival = () => ({
+		connection: endedConnections,
+		isSentAgain,
+		/** set if the end of the connection waits for it already, see `holdConnectionEnd` */
+		release: undefined as (() => void) | undefined
+	})
+	const arrivals = new WeakMap<BinaryNode, ReturnType<typeof getCurrentArrival>>()
+	/** the connection a message came from: the socket may have connected again by the time it is handled */
+	const getArrival = (node: BinaryNode) => arrivals.get(node) ?? getCurrentArrival()
 
 	/** Whether a message whose connection has ended is left alone, for the server to send it again */
 	const isLeftToServer = async (chat: string | null | undefined, arrival: ReturnType<typeof getArrival>) => {
@@ -3403,6 +3408,18 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		// after a logout the server sends nothing again, so the message is read, unless the socket is destroyed:
 		// nobody would get it, and the app may be deleting the auth state
 		return config.autoConnect !== false || (await arrival.isSentAgain) !== false
+	}
+
+	const isConnectionOverFor = (arrival: ReturnType<typeof getArrival>) =>
+		isConnectionOver || arrival.connection !== endedConnections
+
+	/** The end of the connection waits for a message until the returned function is called */
+	const holdConnectionEnd = () => {
+		const message = Symbol()
+		openMessages.add(message)
+		return () => {
+			if (openMessages.delete(message) && !openMessages.size) onMessagesDone?.()
+		}
 	}
 
 	/**
@@ -3418,18 +3435,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	) =>
 		messageMutex.mutex(chat ?? '__no-chat__', async () => {
 			// nothing is awaited while the connection is open: its end must see this message in `openMessages`
-			const isOver = isConnectionOver || arrival.connection !== endedConnections
-			if (isOver && (await isLeftToServer(chat, arrival))) {
+			if (isConnectionOverFor(arrival) && (await isLeftToServer(chat, arrival))) {
 				logger.debug({ msgId: node.attrs.id }, 'connection ended before the message was processed')
 				return
 			}
 
-			const message = Symbol()
-			const release = () => {
-				if (openMessages.delete(message) && !openMessages.size) onMessagesDone?.()
-			}
-
-			openMessages.add(message)
+			const release = arrival.release ?? holdConnectionEnd()
 			try {
 				await work(release)
 			} finally {
@@ -3487,7 +3498,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const handleBotMessage = async (node: BinaryNode, encNode: BinaryNode) => {
 		const metaNode = getBinaryNodeChild(node, 'meta')
 		const botNode = getBinaryNodeChild(node, 'bot')
-		const arrival = getArrival()
+		const arrival = getArrival(node)
 		let acked = false
 		const nack = async (reason: string, extra?: object) => {
 			logger.debug({ msgId: node.attrs.id, from: node.attrs.from, reason, ...extra }, 'could not decrypt msmsg')
@@ -3603,9 +3614,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			return handleBotMessage(node, encNode)
 		}
 
-		const arrival = getArrival()
+		const arrival = getArrival(node)
 		// a retry receipt, or the ack in its place, belongs to the connection that delivered the message
-		const connection = offlineConnections.get(node) ?? endedConnections
+		const { connection } = arrival
 		let acked = false
 
 		try {
@@ -3891,7 +3902,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						}
 					} else {
 						acked = true
-						await sendMessageAck(node)
+						// the server may not send the post again, so it reaches the app also when the connection ended before the ack
+						await sendMessageAck(node).catch(err =>
+							logger.error({ err, msgId: msg.key.id }, 'failed to ack channel post')
+						)
 						logger.debug({ key: msg.key }, 'processed newsletter message without receipts')
 					}
 				}
@@ -4131,8 +4145,6 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		await handleMessage(node)
 	}
 
-	/** the server has sent everything that waited for this connection, and the last of it may still be in the queue */
-	let isLastWaiting = false
 	const offlineNodeProcessor = makeOfflineNodeProcessor(
 		new Map<MessageType, (node: BinaryNode) => Promise<void>>([
 			// their events go to the app together with those of the nodes around them, every 100 ms at most
@@ -4146,13 +4158,16 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			isWsOpen: () => ws.isOpen,
 			onUnexpectedError,
 			yieldToEventLoop: nextTurn,
-			// Nothing follows the last waiting node, so its events don't wait for more. Before that, an empty queue only
-			// means that the next node is still on its way
-			onEmpty: () => {
-				if (!isLastWaiting) return
-				isLastWaiting = false
-				sendDueEvents(ev)
-			}
+			chatOf: (type, message) => {
+				// a <status> can be a message in a group too, see `handleStatus`
+				if (type !== 'message' && type !== 'status') return
+				const { id, lid } = authState.creds.me || {}
+				const { from } = message.attrs
+				// without the device: a contact's phone and computer write in the same chat
+				return jidNormalizedUser(getMessageChat(message, areJidsSameUser(from, id) || areJidsSameUser(from, lid)))
+			},
+			// socket.ts asks for the next batch when few enough wait
+			onBacklogChange: (size, hasHandled) => ws.emit('offline-backlog', size, hasHandled)
 		}
 	)
 
@@ -4198,13 +4213,32 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			callHandlerAcks.set(node, runCallStanzaHandler(node))
 		}
 
+		// it can wait in the queue, or for its chat
+		arrivals.set(node, getCurrentArrival())
 		const isOffline = !!node.attrs.offline
 
 		if (isOffline) {
-			offlineConnections.set(node, endedConnections)
 			offlineNodeProcessor.enqueue(type, node)
-		} else {
-			await processNodeWithBuffer(node, identifier, exec)
+			return
+		}
+
+		// The server sends live messages right after the last ones that waited. They must not overtake older ones of their
+		// chat that are still in the queue. `messageMutex` has the same key, and WA Web one queue for both (WAWebMessageQueue).
+		const run = () => processNodeWithBuffer(node, identifier, exec)
+		const runLater = async () => {
+			const arrival = getArrival(node)
+			if (!isConnectionOverFor(arrival)) return run()
+			// it waited until the end of its connection, and the app can close its store once it hears of that
+			const release = (arrival.release = holdConnectionEnd())
+			try {
+				if (!(await isLeftToServer(from, arrival))) await run()
+			} finally {
+				release()
+			}
+		}
+
+		if (!offlineNodeProcessor.enqueueBehind(type, node, runLater)) {
+			await run()
 		}
 	}
 
@@ -4294,17 +4328,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			})
 	}
 
-	ev.on('connection.update', ({ isOnline, connection, receivedPendingNotifications }) => {
-		if (receivedPendingNotifications !== undefined) isLastWaiting = receivedPendingNotifications
+	ev.on('connection.update', ({ isOnline, connection }) => {
 		if (connection === 'open') {
 			// What waited goes to the app while it is handled. The first sync builds chats out of history and settings, so
 			// its events stay together
-			try {
-				if (authState.creds.accountSyncCounter) ev.flush()
-			} catch (err) {
-				// a listener threw; the login still has to go on
-				logger.error({ err }, 'a listener failed on buffered events')
-			}
+			if (authState.creds.accountSyncCounter) flushEvents(ev, logger)
 
 			// what was kept from the last connection doesn't wait for a new stanza
 			offlineNodeProcessor.start()

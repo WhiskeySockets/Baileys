@@ -42,10 +42,10 @@ type MessagesUpsert = {
 
 The messages that waited while you were offline come in several events. Baileys hands them over while it works through them, usually every 100 ms, together with the chat updates, receipts and other changes from that time.
 
-- An `append` event can follow `receivedPendingNotifications: true`, because some messages can still be in progress when the server is done.
+- `receivedPendingNotifications: true` comes once they are handled, but ten seconds after the server is done at the latest. An `append` event can still follow it.
 - An edit, a deletion or a receipt can come in a later event than its message, just as it does while you are online. If you save messages asynchronously, finish that before you handle the change.
 - A positive `unreadCount` in `chats.update` counts new messages, not all unread messages of the chat.
-- During the first sync of a new login, Baileys holds the events back until the sync is ready. They usually come together then, unless the sync takes long.
+- On a new login, messages that already waited can come before the first sync begins. During that sync, Baileys holds the events back until it is ready. They usually come together then, unless the sync takes long.
 
 ## Find the content
 

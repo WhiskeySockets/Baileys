@@ -112,7 +112,7 @@ try {
     O celular envia conversas e mensagens passadas em blocos. Salve-as aqui. A quantidade depende das [suas opções](/pt-BR/concepts/history-sync#receber-o-histórico-completo).
   </Step>
   <Step title="connection.update: receivedPendingNotifications">
-    `receivedPendingNotifications` passa a `true` quando o WhatsApp já entregou tudo o que chegou enquanto você estava offline. Na primeira conexão isso pode vir antes do histórico.
+    `receivedPendingNotifications` passa a `true` quando o Baileys já processou tudo o que chegou enquanto você estava offline, mas no máximo dez segundos depois de o WhatsApp entregar tudo. Na primeira conexão isso pode vir antes do histórico.
   </Step>
   <Step title="Eventos ao vivo">
     Daqui em diante, `messages.upsert`, `chats.update` e todos os outros eventos disparam conforme as coisas acontecem.

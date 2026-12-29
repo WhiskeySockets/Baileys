@@ -14,7 +14,6 @@ import type {
 	WAMessageKey
 } from '../Types'
 import { WAMessageStatus } from '../Types'
-import { registerDueEvents } from './due-events'
 import { flushEvents } from './flush-events'
 import { getKeyAuthor, toNumber, trimUndefined, unixTimestampSeconds } from './generics'
 import type { ILogger } from './logger'
@@ -340,18 +339,6 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		return true
 	}
 
-	/**
-	 * For a flush that nobody asked for: a listener that throws must not stop what comes after it. From a timer, where
-	 * nothing catches the error, it would even end the process
-	 */
-	const flushAndLog = () => {
-		try {
-			flush()
-		} catch (err) {
-			logger.error({ err }, 'a listener failed on buffered events')
-		}
-	}
-
 	const emitter: BaileysBufferableEventEmitter = {
 		process(handler) {
 			const listener = async (map: BaileysEventData) => {
@@ -578,9 +565,6 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		}
 	}
 
-	registerDueEvents(emitter, () => {
-		if (flushPendingTimeout && bufferCount === 0) flush()
-	})
 	return emitter
 }
 

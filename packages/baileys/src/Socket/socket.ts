@@ -9,7 +9,6 @@ import {
 	MIN_PREKEY_COUNT,
 	NOISE_WA_HEADER,
 	OFFLINE_BATCH_DEBOUNCE_MS,
-	OFFLINE_BATCH_SIZE,
 	PROCESSABLE_HISTORY_TYPES,
 	TimeMs,
 	UPLOAD_TIMEOUT
@@ -90,6 +89,18 @@ import { getWatchedAttributes, isEveryNameWatched } from './Client/types'
 import { WebSocketClient } from './Client'
 import { executeWMexQuery } from './mex.js'
 import { hasPausedSince, watchPauses } from './pause-watch'
+
+/** How many stanzas each `offline_batch` request asks for during the offline catch-up. Same as WhatsApp Web. */
+const OFFLINE_BATCH_COUNT = 200
+
+/** The next batch is asked for while at most this many stanzas wait to be handled. Same as WhatsApp Web. */
+const MAX_OFFLINE_BACKLOG = 200
+
+/**
+ * How long to wait for a stanza to be handled before the next batch is asked for anyway. The server also holds live
+ * messages back until then, so a handler that never ends must not stop the catch-up.
+ */
+const OFFLINE_BACKLOG_STALL_MS = 10_000
 
 /** How long the server may send nothing at all after a pause, in seconds in which the process runs */
 const SILENT_SECONDS_AFTER_PAUSE = 10
@@ -845,9 +856,18 @@ export const makeSocket = (config: SocketConfig) => {
 	let refreshPairingQR: (() => void) | undefined
 	/** true between the offline_preview and the offline end marker of the current connection */
 	let offlineCatchUpActive = false
-	/** offline stanzas received since the last offline_batch request */
-	let offlineStanzasSinceRequest = 0
+	/** when the last offline_batch request was made, by the monotonic clock */
+	let offlineBatchRequestedAt = 0
 	let offlineBatchTimer: NodeJS.Timeout | undefined
+	/** offline stanzas that wait to be handled */
+	let offlineBacklog = 0
+	/** set while the next batch waits for the backlog to get smaller */
+	let offlineBacklogTimer: NodeJS.Timeout | undefined
+	/** true once none of them was handled for {@link OFFLINE_BACKLOG_STALL_MS}, until one is */
+	let isOfflineBacklogStuck = false
+	/** set while the end of the catch-up waits for stanzas that are not handled yet */
+	let offlineEndTimer: NodeJS.Timeout | undefined
+	let hasReportedOfflineEnd = false
 	/** true once the current connection has ended (or before the first one starts) */
 	let closed = !autoConnect
 	let status: SocketStatus = 'idle'
@@ -1317,12 +1337,7 @@ export const makeSocket = (config: SocketConfig) => {
 	/** These events were already acked, so the server won't send them again on the next connection */
 	const releaseBufferedEvents = () => {
 		didStartBuffer = false
-		try {
-			ev.flush()
-		} catch (err) {
-			// a listener threw; the close still has to be reported
-			logger.error({ err }, 'error in releasing buffered events')
-		}
+		flushEvents(ev, logger)
 	}
 
 	const runHandlers = async (
@@ -1361,6 +1376,7 @@ export const makeSocket = (config: SocketConfig) => {
 		status = 'connecting'
 		lastDateRecv = undefined
 		openedAt = undefined
+		hasReportedOfflineEnd = false
 		const generation = ++connectionGeneration
 		// not when the last connection ended: its remaining downloads still use its host
 		mediaHost = DEF_MEDIA_HOST
@@ -2187,17 +2203,20 @@ export const makeSocket = (config: SocketConfig) => {
 
 	/**
 	 * The server delivers the offline catch-up one batch per offline_batch request and
-	 * holds the rest, live stanzas included, until asked again. WA Web
-	 * (WAWebOfflineHandler) asks for the next batch as soon as the previous one
-	 * has arrived, so keep asking until the offline end marker comes.
+	 * holds the rest, live stanzas included, until asked again, so keep asking
+	 * until the offline end marker comes. Like WA Web (WAWebOfflineHandler), ask again
+	 * once something has arrived since the last request, 100 ms have passed since then
+	 * and at most 200 stanzas are unhandled. The batch needn't be complete.
 	 */
 	const requestOfflineBatch = async () => {
-		offlineStanzasSinceRequest = 0
+		offlineBatchRequestedAt = performance.now()
+		clearTimeout(offlineBacklogTimer)
+		offlineBacklogTimer = undefined
 		try {
 			await sendNode({
 				tag: 'ib',
 				attrs: {},
-				content: [{ tag: 'offline_batch', attrs: { count: OFFLINE_BATCH_SIZE.toString() } }]
+				content: [{ tag: 'offline_batch', attrs: { count: OFFLINE_BATCH_COUNT.toString() } }]
 			})
 		} catch (error) {
 			logger.warn({ error }, 'failed to request offline batch')
@@ -2215,35 +2234,71 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 	}
 
-	const stopOfflineCatchUp = () => {
+	const stopOfflineRequests = () => {
 		offlineCatchUpActive = false
-		offlineStanzasSinceRequest = 0
 		clearTimeout(offlineBatchTimer)
 		offlineBatchTimer = undefined
+		clearTimeout(offlineBacklogTimer)
+		offlineBacklogTimer = undefined
 	}
 
-	/** counts a stanza of the offline catch-up and asks for the next batch once the current one stops arriving */
+	const stopOfflineCatchUp = () => {
+		stopOfflineRequests()
+		clearTimeout(offlineEndTimer)
+		offlineEndTimer = undefined
+	}
+
+	/** asks for the next batch once a stanza of the offline catch-up has arrived, see {@link requestOfflineBatch} */
 	const noteOfflineStanza = (frame: BinaryNode) => {
-		if (!offlineCatchUpActive || frame.attrs?.offline === undefined) {
+		// with a timer running, the next request is on its way already
+		if (!offlineCatchUpActive || frame.attrs?.offline === undefined || offlineBatchTimer || offlineBacklogTimer) {
 			return
 		}
 
-		offlineStanzasSinceRequest += 1
-		clearTimeout(offlineBatchTimer)
-		offlineBatchTimer = setTimeout(() => {
-			offlineBatchTimer = undefined
-			if (closed || !offlineCatchUpActive || !offlineStanzasSinceRequest) {
-				return
-			}
+		const sinceRequest = performance.now() - offlineBatchRequestedAt
+		offlineBatchTimer = setTimeout(
+			() => {
+				offlineBatchTimer = undefined
+				if (closed || !offlineCatchUpActive) {
+					return
+				}
 
-			logger.debug({ received: offlineStanzasSinceRequest }, 'requesting next offline batch')
-			void requestOfflineBatch()
-		}, OFFLINE_BATCH_DEBOUNCE_MS)
+				if (offlineBacklog > MAX_OFFLINE_BACKLOG && !isOfflineBacklogStuck) {
+					offlineBacklogTimer = setTimeout(() => {
+						logger.warn({ waiting: offlineBacklog }, 'offline stanzas take long, requesting next offline batch anyway')
+						isOfflineBacklogStuck = true
+						void requestOfflineBatch()
+					}, OFFLINE_BACKLOG_STALL_MS)
+					return
+				}
+
+				logger.debug({ waiting: offlineBacklog }, 'requesting next offline batch')
+				void requestOfflineBatch()
+			},
+			Math.max(OFFLINE_BATCH_DEBOUNCE_MS - sinceRequest, 0)
+		)
 	}
+
+	ws.on('offline-backlog', (size: number, hasHandled = false) => {
+		// the size alone doesn't tell: it stays the same when one arrived while another was handled
+		const hasProgress = hasHandled || size < offlineBacklog
+		offlineBacklog = size
+		if (hasProgress) isOfflineBacklogStuck = false
+		if (offlineEndTimer && !size) reportOfflineEnd()
+		if (!offlineBacklogTimer) {
+			return
+		}
+
+		if (size <= MAX_OFFLINE_BACKLOG) {
+			void requestOfflineBatch()
+		} else if (hasProgress) {
+			offlineBacklogTimer.refresh()
+		}
+	})
 
 	ws.on('CB:ib,,offline_preview', async (node: BinaryNode) => {
 		logger.info({ attrs: getBinaryNodeChild(node, 'offline_preview')?.attrs }, 'offline preview received')
-		stopOfflineCatchUp()
+		stopOfflineRequests()
 		offlineCatchUpActive = true
 		await requestOfflineBatch()
 	})
@@ -2262,20 +2317,42 @@ export const makeSocket = (config: SocketConfig) => {
 		startConnection()
 	}
 
-	// called when all offline notifs are handled
+	/** tells the app that it is up to date, once per connection */
+	const reportOfflineEnd = () => {
+		clearTimeout(offlineEndTimer)
+		offlineEndTimer = undefined
+		if (hasReportedOfflineEnd) return
+		hasReportedOfflineEnd = true
+		// What was handled since the end marker goes first, also while a live stanza is being handled
+		releaseBufferedEvents()
+		// a listener can end the connection on these events
+		if (closed) return
+
+		try {
+			ev.emit('connection.update', { receivedPendingNotifications: true })
+		} catch (error) {
+			onUnexpectedError(error as Error, 'reporting the end of the offline catch-up')
+		}
+	}
+
+	// called when the server has sent all offline notifs
 	ws.on('CB:ib,,offline', (node: BinaryNode) => {
 		stopOfflineCatchUp()
 		const child = getBinaryNodeChild(node, 'offline')
 		const offlineNotifs = +(child?.attrs.count || 0)
 
 		logger.info(`handled ${offlineNotifs} offline messages/notifications`)
-		if (didStartBuffer) {
-			didStartBuffer = false
-			flushEvents(ev, logger)
-			logger.trace('flushed events for initial buffer')
+		// Like WA Web, wait until those that are here have been handled, but not for a handler that never ends.
+		// The first sync of a new login has to be ready before its history comes, so it doesn't wait.
+		if (offlineBacklog && creds.accountSyncCounter) {
+			// what has been handled goes to the app now, and the rest as soon as it is handled
+			if (didStartBuffer) releaseBufferedEvents()
+			// a listener can end the connection on these events, and nothing would stop the timer then
+			if (closed) return
+			offlineEndTimer = setTimeout(reportOfflineEnd, OFFLINE_BACKLOG_STALL_MS)
+		} else {
+			reportOfflineEnd()
 		}
-
-		ev.emit('connection.update', { receivedPendingNotifications: true })
 	})
 
 	// update credentials when required

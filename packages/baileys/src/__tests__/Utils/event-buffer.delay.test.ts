@@ -1,6 +1,5 @@
 import { jest } from '@jest/globals'
 import P from 'pino'
-import { sendDueEvents } from '../../Utils/due-events'
 import { makeEventBuffer } from '../../Utils/event-buffer'
 
 const setup = () => {
@@ -197,39 +196,6 @@ describe('the delay after a buffered function', () => {
 		expect(Math.max(...waiting)).toBeLessThanOrEqual(3)
 	})
 
-	it('ends at once with sendDueEvents(), also for what just missed the events before', async () => {
-		const { ev, seen, work } = setup()
-		await work('first')
-		jest.advanceTimersByTime(1)
-		jest.advanceTimersByTime(30)
-		await work('second')
-		jest.advanceTimersByTime(80)
-		expect(seen).toEqual(['first', 'second'])
-
-		await work('last')
-		sendDueEvents(ev)
-		expect(seen).toEqual(['first', 'second', 'last'])
-	})
-
-	it('is not cut short by sendDueEvents() while something still holds the events back', async () => {
-		const { ev, seen, start, work } = setup()
-		const endOther = start('other')
-		await work('first')
-		sendDueEvents(ev)
-		expect(seen).toEqual([])
-		await endOther()
-		sendDueEvents(ev)
-		expect(seen).toEqual(['other', 'first'])
-
-		ev.buffer()
-		await work('held')
-		sendDueEvents(ev)
-		jest.advanceTimersByTime(1_000)
-		expect(seen).toEqual(['other', 'first'])
-		ev.flush()
-		expect(seen).toEqual(['other', 'first', 'held'])
-	})
-
 	it.each([
 		['the delay', 1, async ({ work }: ReturnType<typeof setup>) => work('first')],
 		[
@@ -290,5 +256,43 @@ describe('the delay after a buffered function', () => {
 		ev.destroy()
 		await end()
 		expect(jest.getTimerCount()).toBe(before)
+	})
+})
+
+describe('buffered messages when one of another type comes', () => {
+	const message = (id: string) => ({ key: { remoteJid: '1@s.whatsapp.net', id } })
+	const setupMessages = () => {
+		const { ev, logger } = setup()
+		const seen: string[] = []
+		ev.on('messages.upsert', ({ messages, type }) => seen.push(...messages.map(({ key }) => `${type} ${key.id}`)))
+		ev.buffer()
+		for (const id of ['1', '2']) ev.emit('messages.upsert', { messages: [message(id)], type: 'append' })
+		return {
+			ev,
+			logger,
+			seen,
+			receiveNew: () => ev.emit('messages.upsert', { messages: [message('3')], type: 'notify' })
+		}
+	}
+
+	it('go out once and do not lose the new one when a listener throws, and the error is logged', () => {
+		const { ev, logger, seen, receiveNew } = setupMessages()
+		const error = new Error('listener failed')
+		const logged = jest.spyOn(logger, 'error')
+		ev.on('messages.upsert', ({ type }) => {
+			if (type === 'append') throw error
+		})
+		receiveNew()
+		expect(logged).toHaveBeenCalledWith({ err: error }, expect.any(String))
+		ev.flush()
+		expect(seen).toEqual(['append 1', 'append 2', 'notify 3'])
+	})
+
+	it('go out once when a listener flushes', () => {
+		const { ev, seen, receiveNew } = setupMessages()
+		ev.on('messages.upsert', () => void ev.flush())
+		receiveNew()
+		ev.flush()
+		expect(seen).toEqual(['append 1', 'append 2', 'notify 3'])
 	})
 })

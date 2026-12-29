@@ -15,14 +15,14 @@ import {
 	isJidNewsletter,
 	isJidStatusBroadcast,
 	isLidUser,
-	isPnUser,
-	jidNormalizedUser
+	isPnUser
 	//	transferDevice
 } from '../WABinary'
 import { isBotJid } from './bot-message'
 import { unpadRandomMax16 } from './generics'
 import { hasGroupStatusWrapper, isGroupStatusStanza } from './group-status'
 import type { ILogger } from './logger'
+import { getMessageChat } from './message-chat'
 import { RetryReason } from './message-retry-manager'
 
 /**
@@ -208,7 +208,6 @@ export const unwrapDeviceSentMessage = (msg: proto.IMessage): proto.IMessage => 
  */
 export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: string) {
 	let msgType: MessageType
-	let chatId: string
 	let author: string
 	let fromMe = false
 
@@ -229,21 +228,19 @@ export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: strin
 
 	const isMe = (jid: string) => areJidsSameUser(jid, meId)
 	const isMeLid = (jid: string) => areJidsSameUser(jid, meLid)
+	const chatId = getMessageChat(stanza, isMe(from) || isMeLid(from))!
 
 	const metaAttrs = getBinaryNodeChild(stanza, 'meta')?.attrs
 	const targetChatJid = metaAttrs?.target_chat_jid_lid || metaAttrs?.target_chat_jid
 	const isInlinePnBotReply =
 		!isJidMetaAI(from) && isBotJid(from) && Boolean(getBinaryNodeChild(stanza, 'bot')) && Boolean(targetChatJid)
 
-	if (isInlinePnBotReply && targetChatJid) {
+	if (isInlinePnBotReply) {
 		// Inline legacy PN bot reply in a 1:1 chat (WAWebHandleMsgParser): route to target_chat_jid_lid / target_chat_jid
 		msgType = 'chat'
-		chatId = jidNormalizedUser(targetChatJid)
 		participant = from
 		author = from
 	} else if (isPnUser(from) || isLidUser(from) || isHostedLidUser(from) || isHostedPnUser(from)) {
-		// A stanza from someone else can name a bot as recipient (Meta AI trigger
-		// messages); our own devices' copies of what we sent a bot belong to the bot's chat.
 		if (recipient && (!isJidMetaAI(recipient) || isMe(from) || isMeLid(from))) {
 			if (!isMe(from) && !isMeLid(from)) {
 				throw new Boom('receipient present, but msg not from me', { data: stanza })
@@ -252,8 +249,6 @@ export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: strin
 			if (isMe(from) || isMeLid(from)) {
 				fromMe = true
 			}
-
-			chatId = recipient
 		} else {
 			// Peer-routed self stanzas (history sync, app-state sync, etc.) arrive
 			// with `from` set to our own device but no `recipient` attribute —
@@ -261,8 +256,6 @@ export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: strin
 			if (isMe(from) || isMeLid(from)) {
 				fromMe = true
 			}
-
-			chatId = from
 		}
 
 		msgType = 'chat'
@@ -271,10 +264,7 @@ export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: strin
 		msgType = 'chat'
 		if (targetChatJid) {
 			// Inline bot reply in a 1:1 chat (WAWebHandleMsgParser): route to target_chat_jid_lid / target_chat_jid with bot as participant
-			chatId = jidNormalizedUser(targetChatJid)
 			participant = from
-		} else {
-			chatId = from
 		}
 
 		author = from
@@ -289,7 +279,6 @@ export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: strin
 
 		msgType = 'group'
 		author = participant
-		chatId = from
 	} else if (isJidBroadcast(from)) {
 		if (!participant) {
 			throw new Boom('No participant in group message')
@@ -303,11 +292,9 @@ export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: strin
 		}
 
 		fromMe = isParticipantMe
-		chatId = from
 		author = participant
 	} else if (isJidNewsletter(from)) {
 		msgType = 'newsletter'
-		chatId = from
 		author = from
 
 		if (isMe(from) || isMeLid(from)) {

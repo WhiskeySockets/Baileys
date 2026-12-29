@@ -112,7 +112,7 @@ try {
     The phone sends past chats and messages in chunks. Save them here. How much you get depends on [your options](/concepts/history-sync#get-the-full-history).
   </Step>
   <Step title="connection.update: receivedPendingNotifications">
-    `receivedPendingNotifications` becomes `true` once WhatsApp has delivered everything that arrived while you were offline. On the first connection this can come before the history.
+    `receivedPendingNotifications` becomes `true` once Baileys has handled everything that arrived while you were offline, but ten seconds after WhatsApp has delivered it at the latest. On the first connection this can come before the history.
   </Step>
   <Step title="Live events">
     From here on, `messages.upsert`, `chats.update` and all other events fire as things happen.

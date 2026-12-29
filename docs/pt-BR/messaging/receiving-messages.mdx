@@ -42,10 +42,10 @@ type MessagesUpsert = {
 
 As mensagens que esperaram enquanto você estava offline chegam em vários eventos. O Baileys as entrega enquanto as processa, geralmente a cada 100 ms, junto com as atualizações de conversas, confirmações e outras mudanças desse intervalo.
 
-- Um evento `append` pode vir depois de `receivedPendingNotifications: true`, porque algumas mensagens ainda podem estar em processamento quando o servidor termina.
+- `receivedPendingNotifications: true` vem quando elas foram processadas, mas no máximo dez segundos depois de o servidor terminar. Um evento `append` ainda pode vir depois dele.
 - Uma edição, exclusão ou confirmação pode chegar em um evento posterior ao da mensagem, como acontece quando você está online. Se você salva mensagens de forma assíncrona, termine isso antes de tratar a mudança.
 - Um `unreadCount` positivo em `chats.update` conta mensagens novas, não todas as mensagens não lidas da conversa.
-- Durante a primeira sincronização de um novo login, o Baileys segura os eventos até a sincronização estar pronta. Nesse caso, eles geralmente chegam juntos, a menos que a sincronização demore.
+- Em um novo login, as mensagens que já esperavam podem chegar antes de a primeira sincronização começar. Durante essa sincronização, o Baileys segura os eventos até ela estar pronta. Nesse caso, eles geralmente chegam juntos, a menos que a sincronização demore.
 
 ## Encontrar o conteúdo
 
