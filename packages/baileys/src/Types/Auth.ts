@@ -124,6 +124,18 @@ export type AuthenticationCreds = SignalCreds & {
 	lastAccountSyncTimestamp?: number
 	/** When Baileys last replaced this device's keys on the server because they didn't match, in Unix seconds. */
 	lastPreKeyRepairTimestamp?: number
+	/**
+	 * When all one-time keys on the server were last compared with the saved ones and matched. For 24 hours, a login
+	 * then only checks that they are all still saved. An upload removes it.
+	 */
+	lastPreKeyMatch?: {
+		/** The time of the comparison, in Unix seconds. */
+		timestamp: number
+		/** The highest ID among those keys. */
+		newestPreKeyId: number
+		/** The ID of the signed key at that time. */
+		signedPreKeyId: number
+	}
 	/** The app on the phone, for example `'android'`, `'iphone'` or `'smba'` (WhatsApp Business on Android). */
 	platform?: string
 

@@ -371,7 +371,8 @@ export const getNextPreKeysNode = async (state: AuthenticationState, count: numb
 	const { creds } = state
 	const { update, preKeys } = await getNextPreKeys(state, count)
 
-	const allocUpdate: Partial<AuthenticationCreds> = { nextPreKeyId: update.nextPreKeyId }
+	// new keys on the server have to be compared with the saved ones again
+	const allocUpdate: Partial<AuthenticationCreds> = { nextPreKeyId: update.nextPreKeyId, lastPreKeyMatch: undefined }
 	// when IDs were skipped, an upload that fails must not go back to them: another process has those keys
 	const firstPreKeyId = Number(Object.keys(preKeys)[0])
 	if (firstPreKeyId > creds.firstUnuploadedPreKeyId) allocUpdate.firstUnuploadedPreKeyId = firstPreKeyId
