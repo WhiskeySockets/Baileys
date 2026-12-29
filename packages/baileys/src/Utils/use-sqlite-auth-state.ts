@@ -257,6 +257,34 @@ export const sqliteDriverLoaders = {
 const BETTER_SQLITE_HINT = 'install `better-sqlite3` (`npm install better-sqlite3`)'
 const NODE_SQLITE_HINT = "use Node's built-in `node:sqlite` (Node 22.13+ or 23.4+, no flag needed)"
 
+/**
+ * A copy of a change that has only one record. Whatever happens to `data` while it is saved, the copy stays one record.
+ * Loops like the code that saves the records, so both count inherited ones. Reads the record only when it is known to
+ * be the only one, so no record is read twice.
+ */
+const onlyRecord = (data: SignalDataSet): SignalDataSet | undefined => {
+	let read: (() => SignalDataSet) | undefined
+	for (const type in data) {
+		const bucket = data[type as keyof SignalDataTypeMap]
+		for (const id in bucket) {
+			if (read) return undefined
+			read = () => ({ [type]: { [id]: bucket[id] } })
+		}
+	}
+
+	return read?.()
+}
+
+/**
+ * On macOS, Bun uses the SQLite of the system. After a save in a transaction, the system can take back the memory of
+ * its page cache. After a single statement that saved something, it often can't.
+ */
+const keepsPageCache = (db: SqliteConnection) => db.driver === 'bun:sqlite' && process.platform === 'darwin'
+
+/** A trigger that the app added can make a statement fail and still keep its row. Only a transaction undoes that. */
+const hasTriggers = (db: SqliteConnection) =>
+	Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'trigger' LIMIT 1").get())
+
 const errorMessage = (err: unknown) => (err instanceof Error ? err.message : String(err))
 
 const withCause = (message: string, cause: unknown): Error => Object.assign(new Error(message), { cause })
@@ -573,11 +601,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 
 		const creds = loadCreds()
 
-		// One BEGIN IMMEDIATE transaction per `set` call covers every type +
-		// every id at once. The write lock is taken up front, so the whole
-		// call either gets the lock or fails fast, without leaving the
-		// caller mid-write.
-		const applySetTx = db.immediateTransaction((data: SignalDataSet) => {
+		const applySet = (data: SignalDataSet) => {
 			for (const category in data) {
 				const type = category as keyof SignalDataTypeMap
 				const bucket = data[type]
@@ -591,7 +615,15 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 					}
 				}
 			}
-		})
+		}
+
+		// One BEGIN IMMEDIATE transaction per `set` call covers every type +
+		// every id at once. The write lock is taken up front, so the whole
+		// call either gets the lock or fails fast, without leaving the
+		// caller mid-write.
+		const applySetTx = db.immediateTransaction(applySet)
+		// On the app's connection a single statement is only committed once a statement of the app that still runs has ended.
+		const needsTransaction = !ownsDb || hasTriggers(db) || keepsPageCache(db)
 
 		// `db` is captured by `close` below; the non-null narrowing inside this
 		// successful-init branch is local.
@@ -667,7 +699,12 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 						return out
 					},
 					set: async data => {
-						change(() => applySetTx(data))
+						change(() => {
+							// one statement is a transaction of its own, with the same lock and the same wait for it
+							const only = needsTransaction ? undefined : onlyRecord(data)
+							if (only) applySet(only)
+							else applySetTx(data)
+						})
 					},
 					clear: async () => {
 						change(() => stmts.clearKeys.run())
@@ -1045,17 +1082,18 @@ const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthSt
 		}
 	}
 
-	const applySet = db.immediateTransaction(
-		([accountId, writes]: [string, [type: string, id: string, value: string | null][]]) => {
-			for (const [type, id, value] of writes) {
-				if (value === null) {
-					statements.delete.run(accountId, type, id)
-				} else {
-					statements.set.run(accountId, type, id, value)
-				}
+	const applySet = ([accountId, writes]: [string, [type: string, id: string, value: string | null][]]) => {
+		for (const [type, id, value] of writes) {
+			if (value === null) {
+				statements.delete.run(accountId, type, id)
+			} else {
+				statements.set.run(accountId, type, id, value)
 			}
 		}
-	)
+	}
+
+	const applySetTx = db.immediateTransaction(applySet)
+	const needsTransaction = hasTriggers(db) || keepsPageCache(db)
 
 	const removeAccount = db.immediateTransaction((accountId: string) => {
 		statements.deleteCreds.run(accountId)
@@ -1140,7 +1178,10 @@ const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthSt
 
 							return all
 						})
-						if (writes.length > 0) changeAccount(() => applySet([accountId, writes]))
+						// one statement is a transaction of its own, with the same lock and the same wait for it
+						if (writes.length > 0) {
+							changeAccount(() => (needsTransaction || writes.length > 1 ? applySetTx : applySet)([accountId, writes]))
+						}
 					},
 					clear: async () => {
 						assertOpen()
