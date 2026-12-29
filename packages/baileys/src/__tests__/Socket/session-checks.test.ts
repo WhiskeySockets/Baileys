@@ -494,6 +494,31 @@ describe('the check for sessions before a message', () => {
 		expect(lidReads).toHaveLength(3)
 	})
 
+	it.each([
+		['the LID', 1],
+		['the first number', 2]
+	])('checks no other number when the connection ends during the read for %s', async (_, last) => {
+		let ended: Promise<unknown> | undefined
+		const { sock, rows, reads, lidReads, saves } = await start({
+			sessions: [rowOf(1), rowOf(2), rowOf(3)],
+			// so each number is checked alone, after the LID
+			onLidRead: ids => {
+				if (ids.length > 1) throw new Error('too many ids')
+			},
+			onRead: () => {
+				if (reads.length === last) ended = sock.end(undefined)
+			}
+		})
+		rows['lid-mapping'] = Object.fromEntries([1, 2].map(person => [pnOf(person).split('@')[0]!, lidUserOf(person)]))
+		await expect(sock.assertSessions([pnOf(1), pnOf(2), lidOf(3)])).rejects.toThrow('Connection Closed')
+		expect(ended).toBeDefined()
+		await ended
+		await pass(5)
+		expect(reads).toEqual([[rowOf(3)], [rowOf(1)]].slice(0, last))
+		expect(lidReads.filter(ids => ids.length === 1)).toHaveLength(last - 1)
+		expect(saves).not.toContain('session')
+	})
+
 	it('does not read the sessions one by one when the connection ended', async () => {
 		const { sock, reads } = await start({
 			onRead: () => {

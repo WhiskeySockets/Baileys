@@ -1174,7 +1174,10 @@ export const makeMessagesSocket = (
 
 		const read = new Set(together)
 		for (const jid of jids) {
-			if (!read.has(jid) && (await signalRepository.validateSession(jid)).exists) found.add(jid)
+			if (read.has(jid)) continue
+			// the connection can have ended during the last read
+			checkConnection()
+			if ((await signalRepository.validateSession(jid)).exists) found.add(jid)
 		}
 
 		return found
