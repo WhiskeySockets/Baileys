@@ -28,14 +28,10 @@ const serialize = async <T>(key: string, work: () => Promise<T>): Promise<T> => 
  * The store's own transaction when it has one, otherwise an in-process queue
  * on the first record, which every operation on the same row names first.
  */
-export const withLock = <T>(
-	store: Lockable,
-	records: readonly RecordRef[],
-	work: (locked: boolean) => Promise<T>
-): Promise<T> => {
-	if (store.transaction) return store.transaction(records, () => work(true))
+export const withLock = <T>(store: Lockable, records: readonly RecordRef[], work: () => Promise<T>): Promise<T> => {
+	if (store.transaction) return store.transaction(records, work)
 	const [first] = records
-	return first ? serialize(`${first.type}\u0000${first.id}`, () => work(false)) : work(false)
+	return first ? serialize(`${first.type}\u0000${first.id}`, work) : work()
 }
 
 /** The core's address handle lives in WASM memory and must be freed. */

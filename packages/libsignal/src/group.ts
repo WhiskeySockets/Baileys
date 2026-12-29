@@ -85,7 +85,9 @@ const runGroup = <T>(
 ): Promise<T> =>
 	withCoreAddress(sender, async handle => {
 		const id = nameOf(groupId, handle)
-		return withLock(store, [{ type: 'sender-key', id }], async locked => {
+		// `withLock` uses the store's transaction if it has one right now
+		const locked = Boolean(store.transaction)
+		return withLock(store, [{ type: 'sender-key', id }], async () => {
 			// Distribution and encryption use the same row while the store holds its lock.
 			// Without a transaction another process can update it between those calls.
 			let loaded = false
