@@ -31,3 +31,9 @@ export const withSessionWatch = (keys: SignalKeyStore, watch: SessionWatch) => v
 
 /** Only for a store that `addTransactionCapability` made. */
 export const watchSessions = (keys: SignalKeyStore, work: () => Promise<void>) => sessionWatches.get(keys)!(work)
+
+/** A mapping save can be part of a longer transaction which has not committed yet. */
+type Rollback = (undo: () => void) => void
+const rollbacks = new WeakMap<SignalKeyStore, Rollback>()
+export const withRollback = (keys: SignalKeyStore, register: Rollback) => void rollbacks.set(keys, register)
+export const onRollback = (keys: SignalKeyStore, undo: () => void) => rollbacks.get(keys)?.(undo)

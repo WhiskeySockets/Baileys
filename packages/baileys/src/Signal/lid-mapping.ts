@@ -1,7 +1,7 @@
 import type { LIDMapping, SignalKeyStoreWithTransaction } from '../Types'
 import { LiveMap } from '../Utils/live-map'
 import type { ILogger } from '../Utils/logger'
-import { memberInsert } from '../Utils/member-pairs'
+import { memberInsert, onRollback } from '../Utils/member-pairs'
 import { TtlCache } from '../Utils/ttl-cache'
 import {
 	isHostedLidUser,
@@ -282,6 +282,15 @@ export class LIDMappingStore {
 				this.mappingCache.set(`lid:${lidUser}`, pnUser)
 				this.mappingCache.del(`failed:${pnUser}`)
 			}
+
+			onRollback(this.keys, () => {
+				// Another save may have committed in the meantime. Let the store decide which pair survived.
+				for (const { pnUser, lidUser } of writes) {
+					this.mappingCache.del(`pn:${pnUser}`)
+					this.mappingCache.del(`lid:${lidUser}`)
+					this.mappingCache.del(`failed:${pnUser}`)
+				}
+			})
 		} finally {
 			this.saving.delete(saved)
 			this.reads.delete(savesSince)

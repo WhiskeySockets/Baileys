@@ -20,7 +20,7 @@ import { delay, generateRegistrationId } from './generics'
 import { LiveMap } from './live-map'
 import { type LockRef, makeLockManager } from './lock-manager'
 import type { ILogger } from './logger'
-import { memberInsert, withMemberInsert, withSessionWatch } from './member-pairs'
+import { memberInsert, withMemberInsert, withRollback, withSessionWatch } from './member-pairs'
 import { PreKeyManager } from './pre-key-manager'
 import { SignalKeyCache } from './signal-key-cache'
 
@@ -41,6 +41,7 @@ interface TransactionContext {
 	heldLocks: Set<string>
 	/** Sealed by `transactWith` after the work() promise resolves; further writes from detached async become no-ops. */
 	sealed: boolean
+	onRollback?: (() => void)[]
 }
 
 const LEGACY_NAMESPACE = '__legacy__'
@@ -743,10 +744,16 @@ export const addTransactionCapability = (
 					const result = await txStorage.run(ctx, work)
 					ctx.sealed = true
 					await commitWithRetry(ctx.mutations)
+					ctx.onRollback = undefined
 					logger.trace({ dbQueries: ctx.dbQueries }, 'transaction completed')
 					return result
 				} catch (err) {
 					ctx.sealed = true
+					if (ctx.onRollback) {
+						for (const undo of ctx.onRollback) undo()
+						ctx.onRollback = undefined
+					}
+
 					logger.error({ err: describeError(err) }, 'transaction failed, rolling back')
 					throw err
 				}
@@ -795,10 +802,16 @@ export const addTransactionCapability = (
 					const result = await txStorage.run(ctx, work)
 					ctx.sealed = true
 					await commitWithRetry(ctx.mutations)
+					ctx.onRollback = undefined
 					logger.trace({ dbQueries: ctx.dbQueries }, 'transactWith completed')
 					return result
 				} catch (err) {
 					ctx.sealed = true
+					if (ctx.onRollback) {
+						for (const undo of ctx.onRollback) undo()
+						ctx.onRollback = undefined
+					}
+
 					logger.error({ err: describeError(err) }, 'transactWith failed, rolling back')
 					throw err
 				} finally {
@@ -823,6 +836,12 @@ export const addTransactionCapability = (
 				}
 			: {})
 	}
+	withRollback(keys, undo => {
+		const ctx = txStorage.getStore()
+		if (!ctx) return
+		if (ctx.sealed) undo()
+		else (ctx.onRollback ??= []).push(undo)
+	})
 	withSessionWatch(keys, async work => {
 		const users = new Set<string>()
 		for (const refs of inUse) addUsers(users, refs)
