@@ -1,4 +1,5 @@
 import type { LIDMapping, SignalKeyStoreWithTransaction } from '../Types'
+import { afterTransaction, sealedTransaction } from '../Utils/async-context'
 import { LiveMap } from '../Utils/live-map'
 import type { ILogger } from '../Utils/logger'
 import { memberInsert, onRollback } from '../Utils/member-pairs'
@@ -187,12 +188,16 @@ export class LIDMappingStore {
 				const readKeys: string[] = []
 				for (const { pnUser, lidUser } of pending) readKeys.push(pnUser, `${lidUser}_reverse`)
 				let stored = await this.keys.get('lid-mapping', readKeys)
+				// A save started before rollback must not open a new transaction with the old snapshot.
+				if (sealedTransaction(this.keys)) return
 				// A session move immediately saves its pair. Re-read in that rare case
 				// so remaps and failed saves are resolved against the committed state.
 				const toMove = options?.moveSessions ? newPairs(pending, stored) : []
 				if (toMove.length && (await options!.moveSessions!(toMove))) {
 					return await this.storeLIDPNMappings(pairs, { ...options, moveSessions: undefined })
 				}
+
+				if (toMove.length && sealedTransaction(this.keys)) return
 
 				// Stale key to the value it must still hold for deletion to be safe.
 				const deletions = new Map<string, string>()
@@ -410,9 +415,10 @@ export class LIDMappingStore {
 		}
 
 		if (useUSync && Object.keys(usyncFetch).length > 0) {
-			const result = await this.pnToLIDFunc?.(Object.keys(usyncFetch)) // this function already adds LIDs to mapping
+			const result = await this.pnToLIDFunc?.(Object.keys(usyncFetch))
 			if (result && result.length > 0) {
-				await this.storeLIDPNMappings(result)
+				// The server response can arrive after the transaction that started the lookup.
+				await afterTransaction(this.keys, () => this.storeLIDPNMappings(result))()
 				for (const pair of result) {
 					const pnDecoded = jidDecode(pair.pn)
 					const pnUser = pnDecoded?.user

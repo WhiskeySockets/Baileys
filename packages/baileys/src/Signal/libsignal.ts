@@ -50,7 +50,7 @@ import type {
 	SignalKeyStoreWithTransaction
 } from '../Types'
 import type { SignalRepositoryWithLIDStore } from '../Types/Signal'
-import { outsideTransactions } from '../Utils/async-context'
+import { outsideTransactions, sealedTransaction } from '../Utils/async-context'
 import { generateSignalPubKey } from '../Utils/crypto'
 import { MISSING_KEYS_ERROR_TEXT } from '../Utils/decode-wa-message'
 import { describeError } from '../Utils/describe-error'
@@ -967,6 +967,8 @@ export function makeLibSignalRepository(
 					: [...(userDevices ?? []), ...((await devicesFromSessionIds())?.get(pn.user) ?? ['0'])]
 			)
 			devices.add(String(pn.device ?? 0))
+			// The device lookup can outlive a transaction that was also saving the pair.
+			if (sealedTransaction(parsedKeys)) return { migrated: 0, skipped: devices.size, total: devices.size }
 			return (await moveSessions(pn.user, lid.user, devices))!
 		}
 	}

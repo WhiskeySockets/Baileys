@@ -12,6 +12,7 @@ import {
 	jidDecode,
 	jidNormalizedUser
 } from '../WABinary'
+import { afterTransaction, sealedTransaction } from './async-context'
 import { describeError } from './describe-error'
 import { unixTimestampSeconds } from './generics'
 import type { ILogger } from './logger'
@@ -319,6 +320,10 @@ export async function readTcToken(
  * @param logger - gets errors
  */
 export async function issueTcTokenIfNeeded(sock: TcTokenIssuanceSocket, jid: string, logger?: ILogger): Promise<void> {
+	return afterTransaction(sock.authState.keys, issueToken)(sock, jid, logger)
+}
+
+async function issueToken(sock: TcTokenIssuanceSocket, jid: string, logger?: ILogger): Promise<void> {
 	try {
 		const userJid = jidNormalizedUser(jid)
 		if (!isRegularUser(userJid)) return
@@ -350,6 +355,7 @@ export async function issueTcTokenIfNeeded(sock: TcTokenIssuanceSocket, jid: str
 			const result = await sock.issuePrivacyTokens([issueJid], issueTimestamp)
 			await storeTcTokensFromIqResult({ result, fallbackJid: storageJid, keys, getLIDForPN })
 
+			if (sealedTransaction(keys)) return
 			await keys.transactWith(
 				{
 					records: [

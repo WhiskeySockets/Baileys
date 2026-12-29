@@ -153,6 +153,8 @@ await sock.authState.keys.transactWith?.({ records: [{ type: 'session', id: addr
 })
 ```
 
+Send messages after the transaction has ended, not inside it. Otherwise a message can go out before its encryption state is saved.
+
 The older `transaction(work, key)` is deprecated.
 
 ## Related

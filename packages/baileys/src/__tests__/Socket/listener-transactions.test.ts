@@ -61,6 +61,8 @@ const { decodeBinaryNode, getBinaryNodeChild, jidDecode } = await import('../../
 const { proto } = await import('protococktail')
 
 const ME_LID = '123456789012345:4@lid'
+const PN = '15550009999@s.whatsapp.net'
+const LID = '333333333333333@lid'
 const PEER = '222222222222222@lid'
 const logger = P({ level: 'silent' })
 const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
@@ -155,6 +157,7 @@ const setup = async (makeStore: (dir: string) => Promise<Store>) => {
 		...DEFAULT_CONNECTION_CONFIG,
 		logger: log,
 		auth: store.state,
+		transactionOpts: { maxCommitRetries: 2, delayBetweenTriesMs: 1 },
 		markOnlineOnConnect: false,
 		fireInitQueries: false,
 		retryRequestDelayMs: 0,
@@ -178,6 +181,8 @@ const setup = async (makeStore: (dir: string) => Promise<Store>) => {
 
 	return {
 		sock,
+		startAtNumber: (jid = PN) => sock.signalRepository.injectE2ESession({ jid, session: peer.bundle }),
+		backing: store.state.keys,
 		creds,
 		warnings,
 		saveCreds: store.saveCreds,
@@ -311,6 +316,231 @@ describe.each(Object.keys(stores))('work that a listener starts, with the %s sto
 		} finally {
 			queue.stop()
 		}
+	})
+
+	it.each([false, true])('saves sends from a queue after the app transaction ends (rollback: %s)', async rollback => {
+		const { sock } = bot
+		const queue = makeQueue()
+		const start = sock.authState.keys.transaction(async () => {
+			void queue.run()
+			await queue.started
+			if (rollback) throw new Error('rolled back')
+		}, 'app')
+		try {
+			if (rollback) await expect(start).rejects.toThrow('rolled back')
+			else await start
+			for (const text of ['first', 'second']) {
+				await new Promise<void>((resolve, reject) => {
+					queue.add(() => sock.sendMessage(PEER, { text }).then(() => resolve(), reject))
+				})
+			}
+
+			expect(await bot.readSent(2)).toEqual(['first', 'second'])
+		} finally {
+			queue.stop()
+		}
+	})
+
+	it('can start a transaction that locks the session in a queue after the original transaction', async () => {
+		const { sock } = bot
+		const { keys } = sock.authState
+		const queue = makeQueue()
+		try {
+			await keys.transaction(async () => {
+				void queue.run()
+				await queue.started
+			}, 'app')
+			const id = sock.signalRepository.jidToSignalProtocolAddress(PEER)
+			const job = async () => {
+				if (!keys.transactWith) throw new Error('missing record transactions')
+				await keys.transactWith({ records: [{ type: 'session', id }] }, () =>
+					sock.sendMessage(PEER, { text: 'locked' })
+				)
+			}
+
+			await new Promise<void>((resolve, reject) => queue.add(() => job().then(resolve, reject)))
+			expect(await bot.readSent(1)).toEqual(['locked'])
+		} finally {
+			queue.stop()
+		}
+	})
+
+	const startQueueDuringSave = async () => {
+		const { sock, backing } = bot
+		const queue = makeQueue()
+		let release = () => {}
+
+		const held = new Promise<void>(resolve => (release = resolve))
+		const save = backing.set.bind(backing)
+		const saving = new Promise<void>(resolve => {
+			backing.set = async data => {
+				if (data['app-state-sync-version']?.held) {
+					resolve()
+					await held
+				}
+
+				await save(data)
+			}
+		})
+		const app = sock.authState.keys.transaction(async () => {
+			void queue.run()
+			await queue.started
+			await mark('held')
+		}, 'app')
+		await saving
+		return { app, release, queue }
+	}
+
+	it('saves a queued message that starts while the original transaction is committing', async () => {
+		const { sock } = bot
+		const { app, release, queue } = await startQueueDuringSave()
+		try {
+			const sent = new Promise<void>((resolve, reject) => {
+				queue.add(() => sock.sendMessage(PEER, { text: 'first' }).then(() => resolve(), reject))
+			})
+			await pause(50)
+			expect(await bot.readSent(0)).toEqual([])
+			release()
+			await Promise.all([app, sent])
+			await sock.sendMessage(PEER, { text: 'second' })
+			expect(await bot.readSent(2)).toEqual(['first', 'second'])
+		} finally {
+			release()
+			queue.stop()
+		}
+	})
+
+	const checkPair = async (moved: boolean) => {
+		const { backing, sock } = bot
+		const sessions = await backing.get('session', ['15550009999.0', '333333333333333_1.0'])
+		const pairs = await backing.get('lid-mapping', ['15550009999', '333333333333333_reverse'])
+		expect(!!sessions['15550009999.0']).toBe(!moved)
+		expect(!!sessions['333333333333333_1.0']).toBe(moved)
+		expect(pairs['15550009999'] ?? null).toBe(moved ? '333333333333333' : null)
+		expect(pairs['333333333333333_reverse'] ?? null).toBe(moved ? '15550009999' : null)
+		await sock.sendMessage(PN, { text: 'hello' })
+		expect(await bot.readSent(1)).toEqual(['hello'])
+	}
+
+	it.each([true, false])('saves a pair learned by a queued job (still committing: %s)', async during => {
+		await bot.startAtNumber()
+		const { app, release, queue } = await startQueueDuringSave()
+		try {
+			if (!during) {
+				release()
+				await app
+			}
+
+			const learned = new Promise<void>((resolve, reject) => {
+				queue.add(() => bot.sock.learnLIDMappings([{ pn: PN, lid: LID }]).then(resolve, reject))
+			})
+			await pause(10)
+			release()
+			await Promise.all([app, learned])
+			await checkPair(true)
+		} finally {
+			release()
+			queue.stop()
+		}
+	})
+
+	it.each([1, 3])('keeps the session with its pair when a list outlives rollback (%s pairs)', async count => {
+		const { sock } = bot
+		await bot.startAtNumber()
+		const extra = [1, 2].map(i => ({ pn: `1555000111${i}@s.whatsapp.net`, lid: `44444444444444${i}@lid` }))
+		let pending: Promise<void> | undefined
+		await expect(
+			sock.authState.keys.transaction(async () => {
+				pending = sock.learnLIDMappings([{ pn: PN, lid: LID }, ...extra].slice(0, count))
+				throw new Error('stopped')
+			}, 'app')
+		).rejects.toThrow('stopped')
+		await pending
+		await checkPair(false)
+	})
+
+	const endAfterMove = async (rollback: boolean, batch: boolean) => {
+		const { sock } = bot
+		const pairs = [{ pn: PN, lid: LID }]
+		await bot.startAtNumber()
+		if (batch) {
+			pairs.push({ pn: '15550001111@s.whatsapp.net', lid: '444444444444441@lid' })
+			pairs.push({ pn: '15550001112@s.whatsapp.net', lid: '444444444444442@lid' })
+			await bot.startAtNumber('15550001112@s.whatsapp.net')
+		}
+
+		let moved!: () => void
+		let resume!: () => void
+		const ready = new Promise<void>(resolve => (moved = resolve))
+		const ended = new Promise<void>(resolve => (resume = resolve))
+		const { signalRepository } = sock
+		const migrate = signalRepository.migrateSession
+		signalRepository.migrateSession = async (...args) => {
+			const result = await migrate(...args)
+			moved()
+			await ended
+			return result
+		}
+
+		let pending!: Promise<void>
+		try {
+			const app = sock.authState.keys.transaction(async () => {
+				pending = sock.learnLIDMappings(pairs)
+				await ready
+				if (rollback) throw new Error('stopped')
+			}, 'app')
+			if (rollback) await expect(app).rejects.toThrow('stopped')
+			else await app
+		} finally {
+			signalRepository.migrateSession = migrate
+			resume()
+		}
+
+		await pending
+	}
+
+	it.each([true, false])('finishes the list when the transaction ends after a move (rollback: %s)', async rollback => {
+		await endAfterMove(rollback, true)
+		await checkPair(true)
+		const { backing } = bot
+		expect(await backing.get('lid-mapping', ['15550001111', '15550001112'])).toEqual({
+			'15550001111': '444444444444441',
+			'15550001112': '444444444444442'
+		})
+		expect((await backing.get('session', ['444444444444442_1.0']))['444444444444442_1.0']).toBeTruthy()
+	})
+
+	it('stops if saving the pair after a committed move fails again', async () => {
+		const { backing } = bot
+		const save = backing.set.bind(backing)
+		let attempts = 0
+		backing.set = async data => {
+			if (data['lid-mapping']) {
+				attempts++
+				throw new Error('disk full')
+			}
+
+			await save(data)
+		}
+
+		await expect(endAfterMove(false, false)).rejects.toThrow('disk full')
+		expect(attempts).toBe(2)
+		backing.set = save
+		await bot.sock.learnLIDMappings([{ pn: PN, lid: LID }])
+		await checkPair(true)
+	})
+
+	it('does not restart a mapping save that was still reading when the app rolled back', async () => {
+		const { sock, backing } = bot
+		let pending: Promise<void> | undefined
+		await expect(
+			sock.authState.keys.transaction(async () => {
+				pending = sock.signalRepository.lidMapping.storeLIDPNMappings([{ pn: '15551112222@s.whatsapp.net', lid: PEER }])
+				throw new Error('stopped')
+			}, 'app')
+		).rejects.toThrow('stopped')
+		await pending
+		expect((await backing.get('lid-mapping', ['15551112222']))['15551112222']).toBeUndefined()
 	})
 
 	it('saves what a timer changes', async () => {

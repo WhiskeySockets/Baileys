@@ -57,7 +57,7 @@ import {
 	unixTimestampSeconds,
 	xmppSignedPreKey
 } from '../Utils'
-import { captureContext, outsideTransactions } from '../Utils/async-context'
+import { afterTransaction, captureContext, outsideTransactions, sealedTransaction } from '../Utils/async-context'
 import { describeError } from '../Utils/describe-error'
 import { makeEventBufferWith } from '../Utils/event-buffer'
 import { flushEvents } from '../Utils/flush-events'
@@ -580,8 +580,10 @@ export const makeSocket = (config: SocketConfig) => {
 		const toMigrate = new Set(
 			newPns.length ? ((await signalRepository.pnsWithSession?.(newPns, { confirmDevices })) ?? newPns) : []
 		)
-		for (const { lid, pn } of newPairs) {
+		for (const pair of newPairs) {
+			const { lid, pn } = pair
 			if (!toMigrate.has(pn)) continue
+			if (sealedTransaction(keys)) break
 			const { migrated } = await signalRepository.migrateSession(pn, lid)
 			// Saved right after the move, as the moved session is only found through its pair. An outer
 			// transaction would let a concurrent decrypt overwrite the session (see relayMessage).
@@ -591,6 +593,14 @@ export const makeSocket = (config: SocketConfig) => {
 					// the store after the loop tries this pair again
 					logger.warn({ err: describeError(err), lid, pn }, 'failed to store the LID mapping of a migrated session')
 				})
+			}
+
+			if (moved && sealedTransaction(keys)) {
+				// The move can commit without the pair. Finish it before another move can fail.
+				// The old transaction also cannot save the rest of the list, even contacts without sessions.
+				await learnLIDMappings([pair])
+				if (newPairs.length > 1) await learnLIDMappings(newPairs.filter(other => other !== pair))
+				break
 			}
 		}
 
@@ -661,8 +671,6 @@ export const makeSocket = (config: SocketConfig) => {
 			if (savingPairs === pending) savingPairs = undefined
 		}
 	}
-
-	const learnLIDMappings = savePairs
 
 	const onWhatsApp = async (...phoneNumber: string[]) => {
 		const phoneQuery = new USyncQuery()
@@ -839,6 +847,7 @@ export const makeSocket = (config: SocketConfig) => {
 	const ownKeys = authState.keys.claim?.(error => queueMicrotask(() => void end(error))) ?? authState.keys
 	// add transaction capability
 	const keys = addTransactionCapability(ownKeys, logger, transactionOpts)
+	const learnLIDMappings = afterTransaction(keys, savePairs)
 	// tells the pairs the store reports as saved from the ones others emit, which still have to be saved
 	const savedLidMappings = new WeakSet<LIDMapping>()
 	const onLidMappingUpdate = (mapping: LIDMapping) => {
