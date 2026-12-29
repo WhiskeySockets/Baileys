@@ -86,6 +86,13 @@ impl JsStorageAdapter {
             return Ok(None);
         }
 
+        match legacy_sender_key::parse(json_str) {
+            Some(states) => Ok(Some(encode_sender_states(states))),
+            None => Self::migrate_sender_states(json_str),
+        }
+    }
+
+    fn migrate_sender_states(json_str: &str) -> SignalResult<Option<Vec<u8>>> {
         // the same error with every engine
         let js_val = js_sys::JSON::parse(json_str)
             .map_err(|_| invalid_js_data("migrate_sender_key", "the row is not valid JSON"))?;
@@ -152,28 +159,49 @@ impl JsStorageAdapter {
                 log::warn!("some skipped message keys of a stored sender key can't be read");
             }
 
-            let mut signing_key = SenderSigningKey::default().with_public(public_key);
-            signing_key.private = private_key.map(Into::into);
-
-            let chain_key = SenderChainKey::default()
-                .with_iteration(iteration)
-                .with_seed(seed);
-
-            let mut state = SenderKeyStateStructure::default();
-            state.sender_key_id = Some(sender_key_id);
-            state.sender_chain_key = MessageField::some(chain_key);
-            state.sender_signing_key = MessageField::some(signing_key);
-            state.sender_message_keys = sender_message_keys;
-            sender_key_states.push(state);
+            sender_key_states.push(sender_state(
+                sender_key_id,
+                iteration,
+                seed,
+                public_key,
+                private_key,
+                sender_message_keys,
+            ));
         }
 
         // Legacy records keep the current state last; the core keeps it first.
         sender_key_states.reverse();
-        let mut record = SenderKeyRecordStructure::default();
-        record.sender_key_states = sender_key_states;
-
-        Ok(Some(record.encode_to_vec()))
+        Ok(Some(encode_sender_states(sender_key_states)))
     }
+}
+
+fn sender_state(
+    sender_key_id: u32,
+    iteration: u32,
+    seed: Vec<u8>,
+    public_key: Vec<u8>,
+    private_key: Option<Vec<u8>>,
+    sender_message_keys: Vec<SenderMessageKey>,
+) -> SenderKeyStateStructure {
+    let mut signing_key = SenderSigningKey::default().with_public(public_key);
+    signing_key.private = private_key.map(Into::into);
+
+    let chain_key = SenderChainKey::default()
+        .with_iteration(iteration)
+        .with_seed(seed);
+
+    let mut state = SenderKeyStateStructure::default();
+    state.sender_key_id = Some(sender_key_id);
+    state.sender_chain_key = MessageField::some(chain_key);
+    state.sender_signing_key = MessageField::some(signing_key);
+    state.sender_message_keys = sender_message_keys;
+    state
+}
+
+fn encode_sender_states(sender_key_states: Vec<SenderKeyStateStructure>) -> Vec<u8> {
+    let mut record = SenderKeyRecordStructure::default();
+    record.sender_key_states = sender_key_states;
+    record.encode_to_vec()
 }
 
 fn invalid_js_data(context: &'static str, message: impl Into<String>) -> SignalProtocolError {
@@ -386,11 +414,14 @@ fn sender_key_id(name: &CoreSenderKeyName) -> String {
 /// The adapter otherwise persists canonical protobuf bytes.
 pub mod legacy_sender_key {
     use base64::{display::Base64Display, prelude::*};
-    use serde::Serialize;
+    use serde::{Deserialize, Serialize};
     use wacore_libsignal::protocol::error::Result as SignalResult;
     use wacore_libsignal::protocol::{
         SenderKeyRecord as CoreSenderKeyRecord, SenderKeyStateComponents,
         SenderMessageKeyComponents,
+    };
+    use waproto::whatsapp::{
+        SenderKeyStateStructure, sender_key_state_structure::SenderMessageKey,
     };
 
     // Older readers revive only base64 Buffer payloads before consuming skipped seeds.
@@ -491,6 +522,90 @@ pub mod legacy_sender_key {
                 format!("could not write the legacy shape: {error}"),
             )
         })
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct StoredBytes<'a> {
+        #[serde(rename = "type")]
+        kind: &'a str,
+        data: &'a str,
+    }
+
+    impl StoredBytes<'_> {
+        fn decode(&self) -> Option<Vec<u8>> {
+            if self.kind != "Buffer" {
+                return None;
+            }
+            BASE64_STANDARD.decode(self.data).ok()
+        }
+    }
+
+    /// The chain key and each skipped message key.
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct StoredKey<'a> {
+        iteration: u32,
+        #[serde(borrow)]
+        seed: StoredBytes<'a>,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct StoredSigningKey<'a> {
+        #[serde(borrow)]
+        public: StoredBytes<'a>,
+        private: StoredBytes<'a>,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct StoredState<'a> {
+        sender_key_id: u32,
+        #[serde(borrow)]
+        sender_chain_key: StoredKey<'a>,
+        sender_signing_key: StoredSigningKey<'a>,
+        sender_message_keys: Vec<StoredKey<'a>>,
+    }
+
+    /// The states of a row that `serialize` wrote, read without a JS object
+    /// tree. Damaged fields and the layouts of older versions give `None`: the
+    /// JS reader knows what to do with those.
+    pub fn parse(row: &str) -> Option<Vec<SenderKeyStateStructure>> {
+        let stored: Vec<StoredState> = serde_json::from_str(row).ok()?;
+        // serde also reads a struct from an array. The only arrays in a row are
+        // the list of states and the skipped keys of each state.
+        if row.bytes().filter(|byte| *byte == b'[').count() != 1 + stored.len() {
+            return None;
+        }
+        // The row keeps the current state last; the core keeps it first.
+        stored.iter().rev().map(read_state).collect()
+    }
+
+    fn read_state(stored: &StoredState) -> Option<SenderKeyStateStructure> {
+        let not_empty = |bytes: &Vec<u8>| !bytes.is_empty();
+        let mut skipped = Vec::with_capacity(stored.sender_message_keys.len());
+        for key in &stored.sender_message_keys {
+            // the JS reader warns about a damaged one and keeps the rest
+            let seed = key.seed.decode().filter(|seed| seed.len() == 32)?;
+            skipped.push(
+                SenderMessageKey::default()
+                    .with_iteration(key.iteration)
+                    .with_seed(seed),
+            );
+        }
+        Some(super::sender_state(
+            stored.sender_key_id,
+            stored.sender_chain_key.iteration,
+            stored.sender_chain_key.seed.decode().filter(not_empty)?,
+            stored
+                .sender_signing_key
+                .public
+                .decode()
+                .filter(not_empty)?,
+            Some(stored.sender_signing_key.private.decode()?).filter(not_empty),
+            skipped,
+        ))
     }
 }
 
@@ -608,9 +723,87 @@ mod js_value_tests {
 
 #[cfg(test)]
 mod legacy_sender_key_tests {
-    use super::legacy_sender_key;
+    use super::{JsStorageAdapter, encode_sender_states, legacy_sender_key};
     use wacore_libsignal::protocol::{KeyPair, SenderKeyRecord};
     use wasm_bindgen_test::wasm_bindgen_test as test;
+
+    const KEY: &str = r#"{"iteration":2,"seed":{"type":"Buffer","data":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="}}"#;
+
+    /// Our own key and one of a contact who changed it once, with late messages.
+    fn rows() -> [String; 2] {
+        let text = |record| String::from_utf8(legacy_sender_key::serialize(record).unwrap());
+        let mut rng = rand::make_rng::<rand::rngs::StdRng>();
+        let mut received = SenderKeyRecord::new_empty();
+        for id in [7, 8] {
+            let signing = KeyPair::generate(&mut rng).public_key;
+            received
+                .add_sender_key_state(3, id, 42, &[9u8; 32], signing, None)
+                .expect("valid state");
+        }
+        let late = format!("[{KEY},{}]", KEY.replace(":2,", ":4294967295,"));
+        [
+            text(record()).unwrap(),
+            text(received).unwrap().replacen("[]", &late, 1),
+        ]
+    }
+
+    #[test]
+    fn reads_its_own_rows_like_the_js_reader() {
+        let [own, received] = rows();
+        for row in [
+            &own,
+            &received,
+            &own.replace(":7,", ":0,").replace(":42,", ":4294967295,"),
+            &own.replace(',', " ,\n"),
+            &"[]".to_string(),
+        ] {
+            let states = legacy_sender_key::parse(row).expect("own row");
+            let expected = JsStorageAdapter::migrate_sender_states(row).unwrap();
+            assert!(Some(encode_sender_states(states)) == expected, "{row}");
+        }
+    }
+
+    #[test]
+    fn leaves_damaged_and_unusual_rows_to_the_js_reader() {
+        let [own, received] = rows();
+        let seed = r#""data":"CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk=""#;
+        let public = own.split(r#""public":"#).nth(1).unwrap();
+        let public = &public[..=public.find('}').unwrap()];
+        let as_list = KEY
+            .replace(r#"{"iteration":"#, "[")
+            .replace(r#""seed":"#, "");
+        for row in [
+            own.replace(":7,", ":4294967296,"),
+            own.replace(":42,", ":1.5,"),
+            own.replace(":42,", ":-1,"),
+            own.replace(":42,", ":null,"),
+            own.replacen("Buffer", "Other", 1),
+            own.replace(seed, r#""data":"""#),
+            own.replace(seed, r#""data":"!!!!""#),
+            own.replace(seed, r#""data":[9,9,9]"#),
+            own.replace(public, r#"{"type":"Buffer","data":""}"#),
+            own.replace(r#","senderMessageKeys":[]"#, ""),
+            own.replace("[]", "[{}]"),
+            own.replace("[]", "{}"),
+            own.replace(
+                "[]",
+                &format!("[{}]", KEY.replace("AQEBAQEBAQE=", "AQEBAQE=")),
+            ),
+            own.replace("[]", &format!("[{}]", as_list.replace("}}", "}]"))),
+            own.replace("[{", r#"[{"more":0,"#),
+            own.replace(r#""iteration""#, r#""more":0,"iteration""#),
+            own.replace(r#""public""#, r#""more":0,"public""#),
+            own.replacen(r#""type""#, r#""more":0,"type""#, 1),
+            own.replace("[{", r#"[{"senderKeyId":1,"#),
+            own.replace("}]", "}"),
+            format!("{own}]"),
+            received.replace("},{", "}{"),
+            received.replace(&KEY[..15], "{"),
+        ] {
+            assert!(row != own && row != received, "nothing changed: {row}");
+            assert!(legacy_sender_key::parse(&row).is_none(), "{row}");
+        }
+    }
 
     fn record() -> SenderKeyRecord {
         let mut rng = rand::make_rng::<rand::rngs::StdRng>();
