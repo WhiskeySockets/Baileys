@@ -679,7 +679,8 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 					close()
 				}
 			} finally {
-				db.close()
+				if (driver === 'bun:sqlite') (db as unknown as BunSqliteDatabase).close(true)
+				else db.close()
 			}
 		} finally {
 			await removeDb(path)
