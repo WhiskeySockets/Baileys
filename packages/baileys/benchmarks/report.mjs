@@ -41,6 +41,8 @@ export const MEMORY = {
 	heapAfter: 'each connection: in use, after the messages'
 }
 
+export const LIFETIME_PEAK = '200 connections: process memory, lifetime peak'
+
 const NOT_COVERED = [
 	'WhatsApp itself: its server, its limits and the network',
 	'other key stores than `useSqliteAuthState`, and databases that wait for the network',
@@ -174,9 +176,11 @@ const compareRun = (runtime, { names, metrics, samples, sides }) => {
 		problems.get(key).metrics.push(metric)
 	}
 
+	const memory = { ...MEMORY }
+	if ([base, again, head].some(side => side.results.memory?.[LIFETIME_PEAK])) memory.peak = LIFETIME_PEAK
 	for (const metric of metrics) {
 		const packages = [...new Set([head, base].flatMap(side => Object.keys(side.results.size ?? {})))]
-		const rows = { memory: Object.values(MEMORY), size: packages }[metric] ?? names
+		const rows = { memory: Object.values(memory), size: packages }[metric] ?? names
 		if (!rows.length) {
 			isBroken = true
 			addProblem('everything', metric, 'head')

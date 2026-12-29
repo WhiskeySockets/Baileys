@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { addCases, compareResult, makeReport, median, MEMORY, selectRuns } from './report.mjs'
+import { addCases, compareResult, LIFETIME_PEAK, makeReport, median, MEMORY, selectRuns } from './report.mjs'
 
 const WORK = ['instructions', 'storeCalls', 'sqlReads', 'cpu']
 const SAMPLES = 8
@@ -220,6 +220,22 @@ test('a case that fails on the base is reported without a comparison', () => {
 	assert.match(text, /\*\*a\*\* \(Node\): on the base, it fails: not a function/)
 	assert.match(text, /1000 \(not compared\)/)
 	assert.deepEqual([worse, isBroken], [[], false])
+})
+
+test('a lifetime peak is labelled separately and never compared with a reset peak', () => {
+	const saved = run()
+	const { base, again, head } = saved.runtimes.node.sides
+	for (const side of [base, again, head]) {
+		side.results.memory[LIFETIME_PEAK] = side.results.memory[MEMORY.peak]
+		delete side.results.memory[MEMORY.peak]
+	}
+
+	const report = makeReport({ runs: [saved] })
+	assert.equal(report.isBroken, false)
+	assert.match(report.text, /lifetime peak/)
+	assert.doesNotMatch(report.text, /peak while/)
+	saved.runtimes.node.sides.head = side()
+	assert.equal(makeReport({ runs: [saved] }).isBroken, true)
 })
 
 test('a missing sample count and missing values make the report incomplete', () => {

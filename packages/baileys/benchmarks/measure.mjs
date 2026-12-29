@@ -173,21 +173,35 @@ const withConnections = async (baileys, server, read) => {
 
 const LINUX = process.platform === 'linux'
 /** Linux can forget the peak so far. Elsewhere it is the peak since the process started. */
-const resetPeak = () => LINUX && writeFileSync('/proc/self/clear_refs', '5')
-const readPeak = () =>
-	LINUX
+export const resetPeak = (write = writeFileSync) => {
+	try {
+		write('/proc/self/clear_refs', '5')
+		return true
+	} catch {
+		return false
+	}
+}
+
+const readPeak = reset =>
+	reset
 		? Number(/VmHWM:\s+(\d+) kB/.exec(readFileSync('/proc/self/status', 'latin1'))[1]) * 1024
 		: process.resourceUsage().maxRSS * 1024
 
 /** What the operating system gives to the process. Nothing here collects garbage: that is up to the runtime. */
-const processMemory = (...library) =>
-	withConnections(...library, async phase => {
-		const peak = readPeak()
+const processMemory = (...library) => {
+	let reset = false
+	return withConnections(...library, async phase => {
+		const peak = phase === 'after' && readPeak(reset)
 		await sleep(3000)
 		const used = process.memoryUsage.rss()
-		resetPeak()
-		return phase === 'idle' ? { idle: used } : { peak, after: used }
+		if (phase === 'idle') {
+			reset = LINUX && resetPeak()
+			return { idle: used }
+		}
+
+		return { [reset ? 'peak' : 'lifetimePeak']: peak, after: used }
 	})
+}
 
 /** What is still in use after a collection, per connection. */
 const heapMemory = async (baileys, server) => {

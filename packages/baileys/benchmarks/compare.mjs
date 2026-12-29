@@ -14,7 +14,7 @@ import { cases } from './cases.mjs'
 import { CASE_NAME } from './comment.mjs'
 import { OWN_PACKAGE, WARM_UP } from './library.mjs'
 import { times } from './people.mjs'
-import { addCases, MEMORY, METRICS } from './report.mjs'
+import { addCases, LIFETIME_PEAK, MEMORY, METRICS } from './report.mjs'
 import { print } from './summary.mjs'
 
 const run = promisify(execFile)
@@ -138,7 +138,10 @@ const measureTime = async (runtime, side) => {
 const measureMemory = async (runtime, side) => {
 	const process = await measure(runtime, 'memory', side)
 	const heap = await measure(runtime, 'heap', side)
-	for (const phase of ['idle', 'peak', 'after']) add(side, 'memory', MEMORY[phase], process[phase])
+	add(side, 'memory', MEMORY.idle, process.idle)
+	if (process.lifetimePeak !== undefined) add(side, 'memory', LIFETIME_PEAK, process.lifetimePeak)
+	else add(side, 'memory', MEMORY.peak, process.peak)
+	add(side, 'memory', MEMORY.after, process.after)
 	add(side, 'memory', MEMORY.heapIdle, heap.idle)
 	add(side, 'memory', MEMORY.heapAfter, heap.after)
 }
