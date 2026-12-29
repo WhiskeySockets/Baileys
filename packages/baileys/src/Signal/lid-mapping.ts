@@ -1,5 +1,5 @@
 import type { LIDMapping, SignalKeyStoreWithTransaction } from '../Types'
-import { afterTransaction, sealedTransaction } from '../Utils/async-context'
+import { afterTransaction, runOutsideContext, sealedTransaction } from '../Utils/async-context'
 import { LiveMap } from '../Utils/live-map'
 import type { ILogger } from '../Utils/logger'
 import { type MappingTransaction, mappingTransactions, memberInsert } from '../Utils/member-pairs'
@@ -20,7 +20,9 @@ const isPn = (jid: string) => isPnUser(jid) || isHostedPnUser(jid)
 type Pair = {
 	source: LIDMapping
 	companions?: string[]
-	superseded?: boolean
+	emit?: boolean
+	/** another save of the contact ended while this one was being written; 'reported': it sent the event of this pair */
+	superseded?: 'reported' | 'unreported'
 	pnUser: string
 	lidUser: string
 	pnServer: string
@@ -35,8 +37,8 @@ const newPairs = (pairs: Pair[], stored: Record<string, string>) =>
 
 /** The pairs of a save, by phone number and by LID. */
 type SavedPairs = {
-	byPn: ReadonlyMap<string, Pair>
-	byLid: ReadonlyMap<string, string>
+	byPn: Map<string, Pair>
+	byLid: Map<string, string>
 	/** the transaction whose end the pairs wait for */
 	staged?: MappingTransaction
 }
@@ -63,8 +65,8 @@ export class LIDMappingStore {
 
 	/** the saves that may be changing the store right now */
 	private readonly saving = new Set<SavedPairs>()
-	/** the last save of each pair in a transaction, which decides about the event */
-	private readonly lastSaves = new WeakMap<MappingTransaction, Map<string, Pair>>()
+	/** what a transaction saved. The last save of a pair decides about its event */
+	private readonly stagedPairs = new WeakMap<MappingTransaction, SavedPairs>()
 	/** for each read that is still in use: the saves that may have changed the store since it began */
 	private readonly reads = new Set<SavedPairs[]>()
 
@@ -97,8 +99,7 @@ export class LIDMappingStore {
 				if (!value || typeof value !== 'string') continue
 				const { pnUser, lidUser } = toPair(id, value)
 				if (savesSince.some(({ byPn, byLid }) => byPn.has(pnUser) || byLid.has(lidUser))) continue
-				this.mappingCache.set(`pn:${pnUser}`, lidUser)
-				this.mappingCache.set(`lid:${lidUser}`, pnUser)
+				this.cachePair(pnUser, lidUser)
 			}
 
 			return stored
@@ -107,9 +108,27 @@ export class LIDMappingStore {
 		}
 	}
 
+	/** Drops entries together with the other direction, as half a pair would stay when the contact changes later. */
+	private uncache(...keys: string[]) {
+		for (const key of keys) {
+			const other = this.mappingCache.get(key)
+			this.mappingCache.del(key)
+			if (other) this.mappingCache.del(key.startsWith('pn:') ? `lid:${other}` : `pn:${other}`)
+		}
+	}
+
+	private cachePair(pnUser: string, lidUser: string) {
+		if (this.mappingCache.get(`pn:${pnUser}`) !== lidUser) this.uncache(`pn:${pnUser}`)
+		if (this.mappingCache.get(`lid:${lidUser}`) !== pnUser) this.uncache(`lid:${lidUser}`)
+		this.mappingCache.set(`pn:${pnUser}`, lidUser)
+		this.mappingCache.set(`lid:${lidUser}`, pnUser)
+	}
+
 	private startSave(pairs: SavedPairs, ownRead: SavedPairs[]) {
 		this.saving.add(pairs)
-		for (const savesSince of this.reads) if (savesSince !== ownRead) savesSince.push(pairs)
+		for (const savesSince of this.reads) {
+			if (savesSince !== ownRead && !savesSince.includes(pairs)) savesSince.push(pairs)
+		}
 	}
 
 	async storeLIDPNMappings(
@@ -157,13 +176,16 @@ export class LIDMappingStore {
 		// New pairs need both directions to find stale entries. Each user occurs at most once.
 		const pending: Pair[] = []
 		let insert = options?.fresh ? memberInsert(this.keys) : undefined
+		// What this transaction saved counts for it, not what others saved in the meantime.
+		const staged = this.saving.size ? mappingTransactions.get(this.keys)?.()?.mutations['lid-mapping'] : undefined
 		for (const pair of byPn.values()) {
 			const { pnUser, lidUser } = pair
 			if (this.mappingCache.size) {
 				const lid = this.mappingCache.get(`pn:${pnUser}`)
 				const pn = this.mappingCache.get(`lid:${lidUser}`)
 				const failed = this.mappingCache.get(`failed:${pnUser}`)
-				if (lid === lidUser && pn === pnUser && failed !== lidUser) continue
+				const isStaged = staged && (pnUser in staged || `${lidUser}_reverse` in staged)
+				if (!isStaged && lid === lidUser && pn === pnUser && failed !== lidUser) continue
 				if (lid || pn || failed) insert = undefined
 			}
 
@@ -245,8 +267,7 @@ export class LIDMappingStore {
 						const isSaved = savedLid === lidUser && savedPn === pnUser
 						if (!stale && isSaved && this.mappingCache.get(`failed:${pnUser}`) !== lidUser) {
 							if (!inTransaction && !isSaving(pair)) {
-								this.mappingCache.set(`pn:${pnUser}`, lidUser)
-								this.mappingCache.set(`lid:${lidUser}`, pnUser)
+								this.cachePair(pnUser, lidUser)
 							}
 
 							continue
@@ -287,13 +308,12 @@ export class LIDMappingStore {
 						}
 
 						this.logger.trace({ count: writes.length }, 'storing pn mappings')
-						this.startSave(saved, savesSince)
 						if (tx) {
 							// too late, the transaction no longer takes writes
 							if (tx.sealed) return
-							for (const key of cacheEvictions) this.mappingCache.del(key)
-							this.publishAfter(tx, saved, writes, options?.emit)
-						}
+							this.uncache(...cacheEvictions)
+							this.publishAfter(tx, writes, savesSince, options?.emit)
+						} else this.startSave(saved, savesSince)
 
 						await this.keys.set({ 'lid-mapping': batchData })
 					}, 'lid-mapping')
@@ -303,83 +323,128 @@ export class LIDMappingStore {
 				}
 			}
 
-			for (const key of cacheEvictions) this.mappingCache.del(key)
+			this.uncache(...cacheEvictions)
 			if (tx) return
 		} finally {
-			if (!saved.staged) this.saving.delete(saved)
+			this.saving.delete(saved)
 			this.reads.delete(savesSince)
 		}
 
-		this.publish(writes, options?.emit, known)
+		for (const pair of writes) pair.emit = options?.emit
+		this.publish(writes, known)
 	}
 
 	/** Registered before the write, as the transaction may end while the write returns. */
-	private publishAfter(tx: MappingTransaction, saved: SavedPairs, writes: Pair[], emit?: boolean) {
-		let last = this.lastSaves.get(tx)
-		if (!last) this.lastSaves.set(tx, (last = new Map()))
-		// The transaction can read its own rows. Other callers must still see the committed pair.
-		for (const pair of writes) {
-			this.mappingCache.del(`pn:${pair.pnUser}`)
-			this.mappingCache.del(`lid:${pair.lidUser}`)
-			last.set(`${pair.pnUser}:${pair.lidUser}`, pair)
+	private publishAfter(tx: MappingTransaction, writes: Pair[], ownRead: SavedPairs[], emit?: boolean) {
+		let saved = this.stagedPairs.get(tx)
+		if (!saved) {
+			this.stagedPairs.set(tx, (saved = { byPn: new Map(), byLid: new Map(), staged: tx }))
+			;(tx.onEnd ??= []).push((committed, saveFailed) => this.endStaged(tx, saved!, committed, saveFailed))
 		}
 
-		saved.staged = tx
-		;(tx.onEnd ??= []).push((committed, saveFailed) => {
-			this.saving.delete(saved)
-			const rows = tx.mutations['lid-mapping']
-			if (!rows || (!committed && !saveFailed)) return
-			// Another save in this transaction may have replaced the pair again, or saved it once more.
-			const final: Pair[] = []
-			for (const pair of writes) {
-				const { pnUser, lidUser } = pair
-				if (rows[pnUser] !== lidUser || rows[`${lidUser}_reverse`] !== pnUser) continue
-				if (last.get(`${pnUser}:${lidUser}`) !== pair) continue
-				if (!pair.superseded) final.push(pair)
-				else if (committed) {
-					// Both commits overlapped, so only the store knows which one was last.
-					this.mappingCache.del(`pn:${pnUser}`)
-					this.mappingCache.del(`lid:${lidUser}`)
-				}
-			}
+		// The transaction can read its own rows. Other callers must still see the committed pair.
+		for (const pair of writes) {
+			this.uncache(`pn:${pair.pnUser}`, `lid:${pair.lidUser}`)
+			pair.emit = emit
+			saved.byPn.set(pair.pnUser, pair)
+			saved.byLid.set(pair.lidUser, pair.pnUser)
+		}
 
-			if (committed) this.publish(final, emit)
-			else for (const { pnUser, lidUser } of final) this.mappingCache.set(`failed:${pnUser}`, lidUser)
-		})
+		this.startSave(saved, ownRead)
 	}
 
-	private publish(writes: Pair[], emit?: boolean, known?: Set<string>) {
-		// A store may finish an older write after acknowledging a newer one.
+	private endStaged(tx: MappingTransaction, saved: SavedPairs, committed: boolean, saveFailed: boolean) {
+		this.saving.delete(saved)
+		const rows = tx.mutations['lid-mapping']
+		if (!rows || (!committed && !saveFailed)) return
+		// Somebody else may have saved a pair whose row this transaction removed.
+		for (const id in rows) {
+			if (rows[id] !== null) continue
+			const lidUser = id.endsWith('_reverse') ? id.slice(0, -'_reverse'.length) : undefined
+			this.uncache(lidUser === undefined ? `pn:${id}` : `lid:${lidUser}`)
+			if (lidUser === undefined) this.supersede(id, undefined, false)
+			else this.supersede(undefined, lidUser, false)
+		}
+
+		// Another save in this transaction may have replaced the pair again.
+		const final = [...saved.byPn.values()].filter(
+			({ pnUser, lidUser }) => rows[pnUser] === lidUser && rows[`${lidUser}_reverse`] === pnUser
+		)
+		if (committed) return this.publish(final)
+		for (const { pnUser, lidUser } of final) {
+			// Nobody knows what was saved.
+			this.uncache(`pn:${pnUser}`, `lid:${lidUser}`)
+			this.mappingCache.set(`failed:${pnUser}`, lidUser)
+		}
+	}
+
+	/** A store may finish an older write after acknowledging a newer one. */
+	private supersede(pnUser: string | undefined, lidUser: string | undefined, isReported: boolean) {
+		for (const other of this.saving) {
+			// a transaction that has not started to commit will be the newer one
+			if (other.staged && !other.staged.sealed) continue
+			const otherPn = lidUser === undefined ? undefined : other.byLid.get(lidUser)
+			for (const user of [pnUser, otherPn]) {
+				const pair = user === undefined ? undefined : other.byPn.get(user)
+				if (!pair) continue
+				if (pair.pnUser !== pnUser || pair.lidUser !== lidUser) pair.superseded = 'unreported'
+				else if (isReported) pair.superseded = 'reported'
+				else pair.superseded ??= 'unreported'
+			}
+		}
+	}
+
+	private publish(saved: Pair[], known?: Set<string>) {
+		const writes: Pair[] = []
+		const unsure: Pair[] = []
+		for (const pair of saved) {
+			if (!pair.superseded) {
+				writes.push(pair)
+				continue
+			}
+
+			// Both commits overlapped, so only the store knows which one was last.
+			this.uncache(`pn:${pair.pnUser}`, `lid:${pair.lidUser}`)
+			if (pair.superseded !== 'reported' && pair.emit !== false && !known?.has(pair.pnUser)) unsure.push(pair)
+		}
+
+		if (unsure.length && this.onMappingUpdate) void runOutsideContext(() => this.reportStored(unsure))
+
 		if (this.saving.size) {
-			for (const other of this.saving) {
-				// a transaction that has not started to commit will be the newer one
-				if (!other.staged?.sealed) continue
-				for (const { pnUser, lidUser } of writes) {
-					const byNumber = other.byPn.get(pnUser)
-					const otherPn = other.byLid.get(lidUser)
-					const byLid = otherPn && other.byPn.get(otherPn)
-					if (byNumber) byNumber.superseded = true
-					if (byLid) byLid.superseded = true
-				}
+			for (const pair of writes) {
+				this.supersede(pair.pnUser, pair.lidUser, pair.emit !== false && !known?.has(pair.pnUser))
 			}
 		}
 
 		for (const { pnUser, lidUser } of writes) {
-			this.mappingCache.set(`pn:${pnUser}`, lidUser)
-			this.mappingCache.set(`lid:${lidUser}`, pnUser)
+			this.cachePair(pnUser, lidUser)
 			this.mappingCache.del(`failed:${pnUser}`)
 		}
 
-		if (emit !== false && this.onMappingUpdate) {
-			for (const { pnUser, lidUser, pnServer, lidServer } of writes) {
-				if (known?.has(pnUser)) continue
-				try {
-					this.onMappingUpdate({ lid: `${lidUser}@${lidServer}`, pn: `${pnUser}@${pnServer}` })
-				} catch (err) {
-					// the pair is saved, so a failing listener must not fail the caller
-					this.logger.error({ err }, 'LID mapping listener failed')
-				}
+		for (const pair of writes) if (pair.emit !== false && !known?.has(pair.pnUser)) this.report(pair)
+	}
+
+	private report({ pnUser, lidUser, pnServer, lidServer }: Pair) {
+		try {
+			this.onMappingUpdate?.({ lid: `${lidUser}@${lidServer}`, pn: `${pnUser}@${pnServer}` })
+		} catch (err) {
+			// the pair is saved, so a failing listener must not fail the caller
+			this.logger.error({ err }, 'LID mapping listener failed')
+		}
+	}
+
+	/** Reports the pairs that the store has after all. */
+	private async reportStored(pairs: Pair[]) {
+		try {
+			const ids = pairs.flatMap(({ pnUser, lidUser }) => [pnUser, `${lidUser}_reverse`])
+			const stored = await this.keys.get('lid-mapping', ids)
+			for (const pair of pairs) {
+				if (stored[pair.pnUser] !== pair.lidUser || stored[`${pair.lidUser}_reverse`] !== pair.pnUser) continue
+				this.supersede(pair.pnUser, pair.lidUser, true)
+				this.report(pair)
 			}
+		} catch (err) {
+			this.logger.warn({ err }, 'could not read saved LID mappings to report them')
 		}
 	}
 
