@@ -102,7 +102,11 @@ describe.each([
  * Starts `work` with sessions under two phone numbers that have a LID. The read of number `heldRead` answers only after
  * the socket has ended.
  */
-const hold = async (work: (sock: ReturnType<typeof makeWASocket>) => unknown, heldRead?: number) => {
+const hold = async (
+	work: (sock: ReturnType<typeof makeWASocket>) => unknown,
+	heldRead?: number,
+	readsLidsTogether = true
+) => {
 	const { creds, records, store } = openInMemory(true)
 	await store.set({
 		session: { '222.0': session, '333.0': session },
@@ -118,6 +122,7 @@ const hold = async (work: (sock: ReturnType<typeof makeWASocket>) => unknown, he
 		get: async (type, ids) => {
 			const found = await store.get(type, ids)
 			if (!isStarted) return found
+			if (!readsLidsTogether && type === 'lid-mapping' && ids.length > 1) throw new Error('too many at once')
 			used.push(`read ${type}`)
 			if (reads++ === heldRead) await released
 			return found
@@ -148,28 +153,27 @@ const hold = async (work: (sock: ReturnType<typeof makeWASocket>) => unknown, he
 const receive = (node: BinaryNode) => (sock: ReturnType<typeof makeWASocket>) =>
 	void sock.ws.emit(`CB:${node.tag}`, node)
 
+const checkTwo = (sock: ReturnType<typeof makeWASocket>) =>
+	sock.assertSessions([PN, '333@s.whatsapp.net']).then(
+		() => 'done',
+		(error: Error) => error.message
+	)
+
 describe('a lookup that waits for the store until the socket has ended', () => {
-	it.each([
+	it.each<[string, (sock: ReturnType<typeof makeWASocket>) => unknown, number, boolean?]>([
 		['of a changed identity', receive(identityChange), 1],
 		['of a request to send a message again', receive(retryRequest), 1],
-		[
-			'before a send',
-			(sock: ReturnType<typeof makeWASocket>) =>
-				sock.assertSessions([PN, '333@s.whatsapp.net']).then(
-					() => 'done',
-					(error: Error) => error.message
-				),
-			2
-		]
-	])('moves no session (%s)', async (_, work, moves) => {
-		const { usedBefore, rowsBefore } = await hold(work)
+		['before a send', checkTwo, 2],
+		['before a send, one by one', checkTwo, 2, false]
+	])('moves no session (%s)', async (_, work, moves, readsLidsTogether = true) => {
+		const { usedBefore, rowsBefore } = await hold(work, undefined, readsLidsTogether)
 		expect(rowsBefore).toContain('9222_1.0')
 		// the reads up to the last move
 		const saves = usedBefore.flatMap((use, i) => (use === 'save session' ? [i] : []))
 		const count = usedBefore.slice(0, saves[moves - 1]).filter(use => use.startsWith('read')).length
 		expect(count).toBeGreaterThan(moves)
 		for (let i = 0; i < count; i++) {
-			const held = await hold(work, i)
+			const held = await hold(work, i, readsLidsTogether)
 			expect([i, held.usedAfter.filter(use => use.startsWith('save'))]).toEqual([i, []])
 			expect([i, held.rowsAfter]).toEqual([i, held.rowsBefore])
 			if (moves === 2) expect(await held.result).toBe('Connection Closed')
