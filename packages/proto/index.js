@@ -153144,7 +153144,7 @@ export const proto = $root.proto = (() => {
 export { $root as default };
 
 /** WhatsApp Web client revision this schema was extracted from. */
-export const revision = 1060740457;
+export const revision = 1060993959;
 
 /** WhatsApp Web version of that revision, in the `[2, 3000, revision]` form Baileys uses. */
-export const waVersion = [2, 3000, 1060740457];
+export const waVersion = [2, 3000, 1060993959];
