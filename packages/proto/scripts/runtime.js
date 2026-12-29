@@ -7,8 +7,8 @@
 // test/pbjs-parity.test.mjs compares the two over the whole schema. It still uses protobufjs for
 // Reader, Writer, Long set-up and utilities, so messages mix freely with a caller's own protobufjs.
 //
-// Parts of this file follow protobuf.js (varint, 64-bit, UTF-8 and group handling),
-// Copyright (c) 2016, Daniel Wirtz, BSD-3-Clause; see LICENSE-protobufjs.
+/*! Parts of this file follow protobuf.js (varint, 64-bit, UTF-8 and group handling),
+ * Copyright (c) 2016, Daniel Wirtz, BSD-3-Clause; see LICENSE-protobufjs. */
 //
 // How it works:
 // - Encoding writes straight into one scratch buffer (`_eb`, filled up to `_ep`) and copies the result
@@ -17,8 +17,8 @@
 // - Decoding passes the position as an argument and returns values directly. A read that moves the
 //   position by an unknown amount leaves the new one in `_rPos`.
 // - Every class and enum is complete from the start: an ordinary property with all its members, as in the
-//   code of protobufjs-cli. Only the field tables and functions behind encode(), decode() and the
-//   conversions (the codec) are built on first use, because most programs use few messages.
+//   code of protobufjs-cli. Specialized operations access fields directly. Generic operations build
+//   their field tables on first use, because most programs use few messages.
 
 import $protobuf from "protobufjs/minimal.js";
 import Long from "long";
@@ -861,6 +861,14 @@ function _fromEnum(values, v, fallback) {
 	return fallback;
 }
 
+// Stored timestamps arrive as decimal strings. Up to 15 digits fit exactly in a Number.
+// Delegate signs, longer values and non-decimal input to Long for its full parsing semantics.
+function _fromLong(v, unsigned) {
+	if (typeof v === "number") return $Long.fromNumber(v, unsigned);
+	if (typeof v === "string" && v.length > 0 && v.length <= 15 && !/[^0-9]/.test(v)) return $Long.fromNumber(+v, unsigned);
+	return $Long.fromValue(v, unsigned);
+}
+
 function _toLong(v, o, unsigned) {
 	if (o.longs === String) return longToString(v, unsigned);
 	if (o.longs === Number) return longToNumber(v, unsigned);
@@ -1031,13 +1039,6 @@ const _toJSON = function toJSON() {
 	return this.constructor.toObject(this, $util.toJSONOptions);
 };
 
-// A direct field access needs no lookup tables. Only construct them on the first fallback,
-// e.g. a field outside the switch, unusual conversion options or a caller's own Reader.
-function _lazyCodec(build, Message, generic, fullName) {
-	let codec;
-	return () => codec || (codec = build(Message, generic, fullName));
-}
-
 // Builds a message class. `oneofs` has the names and fields of its oneofs, unless all of them belong to
 // `optional` fields. `specialized` replaces parts of the codec of the most used types with generated code.
 function $M(fullName, list, oneofs, specialized) {
@@ -1058,7 +1059,13 @@ function $M(fullName, list, oneofs, specialized) {
 		}
 	};
 
-	const use = specialized ? _lazyCodec(specialized, Message, generic, fullName) : generic;
+	if (specialized) {
+		specialized.New.prototype = Message.prototype;
+		specialized.Message = Message;
+		specialized.g = generic;
+		specialized.owner = fullName;
+	}
+	const use = specialized ? () => specialized : generic;
 	_types.push(use);
 
 	const fields = _parseFields(list), prototype = Message.prototype;
@@ -1094,17 +1101,17 @@ function $M(fullName, list, oneofs, specialized) {
 	};
 
 	// Without fields, protobufjs takes anything here.
-	Message.fromObject = fields.length ? function fromObject(d, n) {
-		return use().fromObject(d, n);
+	Message.fromObject = specialized?.fromObject || (fields.length ? function fromObject(d, n) {
+		return generic().fromObject(d, n);
 	} : function fromObject(d, n) {
 		return d instanceof Message ? d : new Message();
-	};
+	});
 
-	Message.toObject = fields.length ? function toObject(m, o, q) {
-		return use().toObject(m, o, q);
+	Message.toObject = specialized?.toObject || (fields.length ? function toObject(m, o, q) {
+		return generic().toObject(m, o, q);
 	} : function toObject() {
 		return {};
-	};
+	});
 
 	Message.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
 		return (typeUrlPrefix === undefined ? "type.googleapis.com" : typeUrlPrefix) + "/" + fullName;

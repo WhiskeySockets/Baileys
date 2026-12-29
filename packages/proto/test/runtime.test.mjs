@@ -52,8 +52,8 @@ describe('types with a fast path', () => {
 				missing.push(path)
 				continue
 			}
-			const line = lines.find(line => line.startsWith(`${path}=$M(`))
-			assert.ok(line.includes('(M,g,owner)=>'), `${path} has no fast path`)
+			const line = lines.find(line => line.includes(`;${path}=$M(`))
+			assert.ok(line?.includes('decode(b,p,end,depth)'), `${path} has no fast path`)
 			for (const name of names ?? []) if (!type.fields[name]) missing.push(`${path}.${name}`)
 		}
 		assert.ok(missing.length < HOT_TYPES.size / 2, `most of HOT_TYPES is missing: ${missing.join(', ')}`)
@@ -286,6 +286,16 @@ describe('classes', () => {
 	})
 })
 
+describe('stored app state keys', () => {
+	it('keeps Long parsing for decimal timestamps, large values and malformed strings', () => {
+		const { AppStateSyncKeyData } = proto.Message
+		for (const timestamp of ['0', '00007', '1783000000000', '999999999999999', '9007199254740993', '-1', '23ms', '12\n']) {
+			assert.deepEqual(AppStateSyncKeyData.fromObject({ timestamp }).timestamp, util.Long.fromValue(timestamp, false))
+		}
+		assert.throws(() => AppStateSyncKeyData.fromObject({ timestamp: '' }), /empty string/)
+	})
+})
+
 describe('messages given as something else than plain objects', () => {
 	it('leaves out what an object only inherits', () => {
 		// Instances of older bindings have defaults like '' on their prototype.
@@ -306,6 +316,26 @@ describe('messages given as something else than plain objects', () => {
 			}
 		}
 		assert.deepEqual({ ...proto.Message.fromObject(new Text()) }, { conversation: 'from a getter' })
+	})
+
+	it('converts a notification with its stub fields before its key and timestamp', () => {
+		const { WebMessageInfo } = proto
+		const notification = {
+			messageStubType: 27,
+			messageStubParameters: ['target'],
+			key: { id: 'abc' },
+			participant: 'sender',
+			messageTimestamp: 1234
+		}
+		const message = WebMessageInfo.fromObject(notification)
+		const bytes = WebMessageInfo.encode(message).finish()
+		const decoded = WebMessageInfo.decode(bytes)
+		assert.deepEqual(WebMessageInfo.toObject(decoded, { longs: Number }), notification)
+		assert.deepEqual(Object.keys(decoded.toJSON()), [
+			'key', 'messageTimestamp', 'participant', 'messageStubType', 'messageStubParameters'
+		])
+		assert.deepEqual(WebMessageInfo.encode(decoded).finish(), bytes)
+		assert.notEqual(message.messageStubParameters, notification.messageStubParameters)
 	})
 
 	it('sets the fields in schema order in fromObject()', () => {
