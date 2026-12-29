@@ -249,6 +249,9 @@ const MAX_WIRE_RETRY_COUNT = 5
 /** how long the end of a connection waits for messages that are being processed */
 const MAX_OPEN_MESSAGE_WAIT_MS = 2_000
 
+/** how long a socket that is destroyed waits for messages whose keys are being saved. The built-in stores give up by then. */
+const MAX_USED_MESSAGE_WAIT_MS = 60_000
+
 /** how long the end of the catch-up waits for the messages before it */
 const MAX_OFFLINE_END_WAIT_MS = 20_000
 
@@ -3524,6 +3527,37 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			onMessagesDone = finish
 		})
 
+	let isDestroyed = false
+	/** direct and group messages that are being handled */
+	const inboundMessages = new Map<InboundDecryption, { done: Promise<void>; finish: () => void }>()
+	const trackInbound = (inbound: InboundDecryption) => {
+		let finish!: () => void
+		const done = new Promise<void>(resolve => (finish = resolve))
+		inboundMessages.set(inbound, { done, finish })
+	}
+
+	/**
+	 * Once a message has used its key, no later socket can read it, so it has to reach the app before the listeners are
+	 * gone, however slow the database is. All others are left to the next socket from here on.
+	 */
+	const finishUsedMessages = async () => {
+		isDestroyed = true
+		const used = [...inboundMessages].filter(([{ hasUsedKey }]) => hasUsedKey).map(([, { done }]) => done)
+		if (!used.length) return
+		let timer: NodeJS.Timeout | undefined
+		const limit = new Promise<void>(resolve => {
+			timer = setTimeout(() => {
+				logger.warn(
+					{ messages: used.length },
+					'the keys of messages took too long to save before the socket was destroyed'
+				)
+				resolve()
+			}, MAX_USED_MESSAGE_WAIT_MS)
+		})
+		await Promise.race([Promise.all(used), limit])
+		clearTimeout(timer)
+	}
+
 	/**
 	 * Sends the delivery receipt for a decrypted message. A failure never stops the message from being emitted:
 	 * the server redelivers it after a reconnect, but the same ciphertext can't be decrypted twice.
@@ -3720,8 +3754,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		// a retry receipt, or the ack in its place, belongs to the connection that delivered the message
 		const connection = offlineConnections.get(node) ?? endedConnections
 		const inbound: InboundDecryption = {
-			isLeftToNextSocket: () => destroyedEmitters.has(ev) && connection > loggedOutConnection
+			isLeftToNextSocket: () => (isDestroyed || destroyedEmitters.has(ev)) && connection > loggedOutConnection
 		}
+		trackInbound(inbound)
 		const handled = handledMessages.get(connection) ?? { open: 0, stopped: 0 }
 		handledMessages.set(connection, handled)
 		handled.open++
@@ -4048,6 +4083,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				)
 			}
 		} finally {
+			inboundMessages.get(inbound)?.finish()
+			inboundMessages.delete(inbound)
 			if (inbound.isStopped) handled.stopped++
 			if (!--handled.open) {
 				handledMessages.delete(connection)
@@ -4490,6 +4527,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 	})
 
+	registerSocketEndHandler(finishUsedMessages)
 	registerSocketEndHandler(() => {
 		newsletterServerIds.clear()
 		fallbackBaseKeys.clear()

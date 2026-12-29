@@ -160,13 +160,13 @@ const setup = async (config: Partial<UserFacingSocketConfig> = {}, waitForHandsh
 
 const turn = () => new Promise<void>(resolve => setImmediate(resolve))
 
-const pastDeadline = async (end: () => Promise<void>) => {
+const pastDeadline = async <T>(end: () => Promise<T>) => {
 	jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick', 'queueMicrotask'] })
 	try {
 		const closing = end()
 		await turn()
 		jest.advanceTimersByTime(10_000)
-		await closing
+		return await closing
 	} finally {
 		jest.useRealTimers()
 	}
@@ -333,6 +333,7 @@ const prepare = async (kind: 'direct' | 'group' | 'both' | 'migration', config: 
 				return rows
 			},
 			set: async (update: object) => {
+				await store.onSave?.()
 				await bob.auth.keys.set(update as never)
 				saved.push(...Object.keys(update))
 			}
@@ -354,7 +355,9 @@ const prepare = async (kind: 'direct' | 'group' | 'both' | 'migration', config: 
 
 	const errors: unknown[] = []
 	const infos: unknown[][] = []
-	const store: { isBroken: boolean; onRead?: (type: string) => void | Promise<void> } = { isBroken: false }
+	const store: { isBroken: boolean; onRead?: (type: string) => void | Promise<void>; onSave?: () => Promise<void> } = {
+		isBroken: false
+	}
 	const first = await open()
 	first.logger.error = ((...args: unknown[]) => errors.push(args[1])) as never
 	first.logger.info = ((...args: unknown[]) => infos.push(args)) as never
@@ -605,19 +608,89 @@ describe('a message that still waits for a key when its socket is destroyed', ()
 		}
 	})
 
-	it('is finished as before when its first part was used', async () => {
+	it('is finished before the close when its first part was used', async () => {
 		const test = await prepare('both')
 		try {
 			void test.receive()
 			await sleep(20)
 			expect(test.saved).toContain('session')
-			await pastDeadline(() => test.first.sock.end(undefined))
+			const closing = await pastDeadline(async () => ({ end: test.first.sock.end(undefined) }))
 			await test.release()
+			await closing.end
 			expect(test.saved.filter(type => type === 'sender-key').length).toBeGreaterThan(0)
+			expect(test.visible).toEqual(['text'])
 			const next = await test.redeliver()
-			expect(test.visible).toEqual([])
+			expect(test.visible).toEqual(['text'])
 			expect(test.replies(next)).toEqual(['ack text 487'])
 		} finally {
+			await test.teardown()
+		}
+	})
+
+	it.each(['end', 'destroy'] as const)(
+		'reaches the app when its keys are saved after the 2 seconds (%s)',
+		async close => {
+			const test = await prepare('direct')
+			let save!: () => void
+			const saving = new Promise<void>(resolve => (save = resolve))
+			let isSaving = false
+			let isClosed = false
+			test.store.onSave = () => {
+				isSaving = true
+				return saving
+			}
+
+			try {
+				await test.release()
+				void test.receive()
+				await until(() => isSaving)
+				const closing = await pastDeadline(async () => ({
+					end: test.first.sock[close](undefined).then(() => (isClosed = true))
+				}))
+				await sleep(20)
+				expect(isClosed).toBe(false)
+				save()
+				await closing.end
+				expect(isClosed).toBe(true)
+				expect(test.visible).toEqual(['text'])
+
+				test.store.onSave = undefined
+				await test.redeliver()
+				expect(test.visible).toEqual(['text'])
+			} finally {
+				save()
+				await test.teardown()
+			}
+		}
+	)
+
+	it('does not hold up the close for ever when its keys are never saved', async () => {
+		const test = await prepare('direct')
+		let isSaving = false
+		let save!: () => void
+		test.store.onSave = () => {
+			isSaving = true
+			return new Promise<void>(resolve => (save = resolve))
+		}
+
+		try {
+			await test.release()
+			void test.receive()
+			await until(() => isSaving)
+			jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick', 'queueMicrotask'] })
+			let isClosed = false
+			const closing = test.first.sock.end(undefined).then(() => (isClosed = true))
+			for (let i = 0; i < 70 && !isClosed; i++) {
+				jest.advanceTimersByTime(1_000)
+				await turn()
+			}
+
+			expect(isClosed).toBe(true)
+			await closing
+		} finally {
+			jest.useRealTimers()
+			test.store.onSave = undefined
+			save?.()
 			await test.teardown()
 		}
 	})
