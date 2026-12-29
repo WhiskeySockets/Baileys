@@ -1,5 +1,5 @@
 import NodeCache from '@cacheable/node-cache'
-import { Boom } from '@hapi/boom'
+import { Boom, isBoom } from '@hapi/boom'
 import { randomBytes } from 'crypto'
 import { promises as fs } from 'fs'
 import { isSignalError } from 'libsignal'
@@ -460,6 +460,7 @@ export const makeMessagesSocket = (
 	const sock = makeNewsletterSocket(config)
 	const {
 		ev,
+		ws,
 		authState,
 		messageMutex,
 		signalRepository,
@@ -1262,6 +1263,20 @@ export const makeMessagesSocket = (
 		}
 	}
 
+	/** From the end of a connection until the next one has logged in, no message can be sent */
+	let isLoginOver = false
+	registerConnectionEndHandler(() => {
+		isLoginOver = true
+	})
+	ws.on('CB:success', () => {
+		isLoginOver = false
+	})
+	const assertLoggedIn = () => {
+		if (!ws.isOpen || isLoginOver) {
+			throw new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
+		}
+	}
+
 	const sendPeerDataOperationMessage = async (
 		pdoMessage: proto.Message.IPeerDataOperationRequestMessage
 	): Promise<string> => {
@@ -1375,7 +1390,12 @@ export const makeMessagesSocket = (
 		/** Optional cache of unpadded protobuf bytes shared across fan-out and reporting-token generation */
 		encodedProtoCache?: Map<proto.IMessage, Uint8Array>,
 		/** Devices that had a session when the send looked. One that is gone by now is set up again, once */
-		ready?: Set<string>
+		ready?: Set<string>,
+		/**
+		 * A message to the phone is useless without a connection. It would fail only after it has used a key of the session,
+		 * which another process with this login can use by now
+		 */
+		isForPhone = false
 	) => {
 		if (!recipientJids.length) {
 			return { nodes: [] as BinaryNode[], shouldIncludeDeviceIdentity: false }
@@ -1428,6 +1448,7 @@ export const makeMessagesSocket = (
 						const mutexKey = jid
 
 						const node = await encryptionMutex.mutex(mutexKey, async () => {
+							if (isForPhone) assertLoggedIn()
 							const { type, ciphertext } = await signalRepository.encryptMessage({ jid, data: bytes })
 
 							if (type === 'pkmsg') {
@@ -1449,6 +1470,7 @@ export const makeMessagesSocket = (
 
 						return node
 					} catch (err) {
+						if (isForPhone && isBoom(err, DisconnectReason.connectionClosed)) throw err
 						failures.push({ jid, cause: err })
 						logger.error({ jid, err }, 'Failed to encrypt for recipient')
 						return null
@@ -2603,7 +2625,8 @@ export const makeMessagesSocket = (
 						!!otherRecipients.length,
 						!isPeerCategory,
 						undefined,
-						ready
+						ready,
+						isPeerCategory
 					),
 					createParticipantNodesInternal(
 						otherRecipients,
@@ -3987,6 +4010,7 @@ export const makeMessagesSocket = (
 		waUploadToServer,
 		fetchPrivacySettings,
 		sendPeerDataOperationMessage,
+		assertLoggedIn,
 		createParticipantNodes,
 		getUSyncDevices,
 		messageRetryManager,
