@@ -8,7 +8,7 @@ const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, m
 
 const setup = (wrap: (keys: SignalKeyStoreWithTransaction) => SignalKeyStoreWithTransaction = keys => keys) => {
 	const rows = new Map<string, string>()
-	const store = { reads: 0, commitMs: 0 }
+	const store = { reads: 0, commitMs: 0, ackMs: 0 }
 	const keys = wrap(
 		addTransactionCapability(
 			{
@@ -17,11 +17,14 @@ const setup = (wrap: (keys: SignalKeyStoreWithTransaction) => SignalKeyStoreWith
 					return Object.fromEntries(ids.filter(id => rows.has(id)).map(id => [id, rows.get(id)])) as never
 				},
 				set: async (data: SignalDataSet) => {
+					const { ackMs } = store
 					if (store.commitMs) await pause(store.commitMs)
 					for (const [id, value] of Object.entries(data['lid-mapping'] ?? {})) {
 						if (value === null) rows.delete(id)
 						else rows.set(id, value)
 					}
+
+					if (ackMs) await pause(ackMs)
 				}
 			},
 			logger,
@@ -35,7 +38,8 @@ const setup = (wrap: (keys: SignalKeyStoreWithTransaction) => SignalKeyStoreWith
 		async () => [],
 		({ pn, lid }) => events.push(`${pn.split('@')[0]}>${lid.split('@')[0]}`)
 	)
-	const save = (pn: number, lid: number) => lids.storeLIDPNMappings([{ pn: `${pn}@s.whatsapp.net`, lid: `${lid}@lid` }])
+	const save = (pn: number, lid: number, options?: { emit?: boolean }) =>
+		lids.storeLIDPNMappings([{ pn: `${pn}@s.whatsapp.net`, lid: `${lid}@lid` }], options)
 	const lookUp = async (pn: number) =>
 		(await lids.getLIDForPN(`${pn}@s.whatsapp.net`, { useUSync: false }))?.split('@')[0]
 	return { rows, store, keys, events, save, lookUp }
@@ -113,4 +117,56 @@ describe('publishing a pair saved in a transaction', () => {
 		end()
 		await app
 	})
+
+	it.each([
+		[false, true],
+		[true, false]
+	])('uses the last save of a pair to decide about its event (emit: %s, then %s)', async (first, last) => {
+		const { keys, events, save, lookUp } = setup()
+		await keys.transaction(async () => {
+			await save(1, 11, { emit: first })
+			await save(1, 12, { emit: false })
+			await save(1, 11, { emit: last })
+		}, 'app')
+		expect(events).toEqual(last ? ['1>11'] : [])
+		expect(await lookUp(1)).toBe('11')
+	})
+
+	it('reports a pair that commits after another save of the same contact', async () => {
+		const { rows, keys, events, save, lookUp } = setup()
+		let end!: () => void
+		const ended = new Promise<void>(resolve => (end = resolve))
+		let staged!: () => void
+		const isStaged = new Promise<void>(resolve => (staged = resolve))
+		const app = keys.transaction(async () => {
+			await save(1, 11)
+			staged()
+			await ended
+		}, 'app')
+		await isStaged
+		await save(1, 12)
+		end()
+		await app
+		expect(rows.get('1')).toBe('11')
+		expect(events).toEqual(['1>12', '1>11'])
+		expect(await lookUp(1)).toBe('11')
+	})
+
+	it.each([true, false])(
+		'asks the store when two commits overlap (transaction written last: %s)',
+		async writtenLast => {
+			const { rows, store, keys, save, lookUp } = setup()
+			const app = keys.transaction(async () => {
+				await save(1, 11)
+				if (writtenLast) store.commitMs = 20
+				else store.ackMs = 20
+			}, 'app')
+			await pause(5)
+			store.commitMs = store.ackMs = 0
+			await save(1, 12)
+			await app
+			expect(rows.get('1')).toBe(writtenLast ? '11' : '12')
+			expect(await lookUp(1)).toBe(rows.get('1'))
+		}
+	)
 })
