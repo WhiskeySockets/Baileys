@@ -12,7 +12,7 @@ import {
 	STATUS_EXPIRY_SECONDS,
 	WA_DEFAULT_EPHEMERAL
 } from '../Defaults'
-import { sessionReaderOf } from '../Signal/libsignal'
+import { lookUpSession, sessionReaderOf } from '../Signal/libsignal'
 import type {
 	AnyMessageContent,
 	AuthenticationCreds,
@@ -1157,7 +1157,7 @@ export const makeMessagesSocket = (
 			if (read.has(jid)) continue
 			// the connection can have ended during the last read
 			checkConnection()
-			const { exists } = await signalRepository.validateSession(jid)
+			const { exists } = await lookUpSession(signalRepository, 'validateSession', jid, checkConnection)
 			// Cached sessions can be checked offline, but the store may close during a read.
 			checkConnection('unchanged')
 			if (exists) found.add(jid)
