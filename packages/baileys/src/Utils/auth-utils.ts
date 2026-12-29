@@ -211,7 +211,7 @@ function cacheKeys(store: SignalKeyStore, logger?: ILogger, _cache?: CacheStore,
 		writing.set(key, others + 1)
 	}
 
-	const endWrite = async (key: string) => {
+	const endWrite = (key: string) => {
 		const others = writing.get(key)! - 1
 		if (others) {
 			writing.set(key, others)
@@ -219,7 +219,7 @@ function cacheKeys(store: SignalKeyStore, logger?: ILogger, _cache?: CacheStore,
 		}
 
 		writing.delete(key)
-		if (outdated.size && outdated.has(key)) await remove(key)
+		if (outdated.size && outdated.has(key)) void remove(key)
 	}
 
 	/** What is being written now can be older than what the store has */
@@ -352,6 +352,7 @@ function cacheKeys(store: SignalKeyStore, logger?: ILogger, _cache?: CacheStore,
 					}
 
 					let updated = 0
+					const isBuiltIn = !_cache
 					for (const type in data) {
 						if (isShared(type)) continue
 						for (const id in data[type as keyof SignalDataTypeMap]) {
@@ -365,7 +366,6 @@ function cacheKeys(store: SignalKeyStore, logger?: ILogger, _cache?: CacheStore,
 							// hit and short-circuit the store lookup, masking
 							// any later writes from sibling adapters until TTL.
 							const isDeleted = value === null || value === undefined
-							const isBuiltIn = !_cache && type === 'lid-mapping'
 							if (isBuiltIn && isDeleted) builtIn.del(key)
 							else if (isBuiltIn) builtIn.set(key, value)
 							else if (isDeleted) await cache.del(key)
