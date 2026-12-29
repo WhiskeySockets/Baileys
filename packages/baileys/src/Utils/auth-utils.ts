@@ -73,6 +73,8 @@ export function makeCacheableSignalKeyStore(
 	const cache: CacheStore = _cache ?? builtIn
 
 	const cacheLocks = makeLockManager()
+	/** `MessageSecretStore` keeps the last message secrets in memory itself, so the built-in cache leaves them out */
+	const isCached = (type: string) => !!_cache || type !== 'message-secret'
 	/** goes up when records leave the cache, so a read that began before doesn't put an old value back */
 	let removals = 0
 	/** goes up before and after the store is cleared, as nobody knows if a save in between came before or after it */
@@ -149,7 +151,7 @@ export function makeCacheableSignalKeyStore(
 					if (item === null || item === undefined) return
 					data[id] = item
 					// what left the cache in the meantime can be newer than this, or deleted
-					return removals === removalsBefore ? item : undefined
+					return removals === removalsBefore && isCached(type) ? item : undefined
 				}
 
 				await forEachRecord(
@@ -205,6 +207,7 @@ export function makeCacheableSignalKeyStore(
 
 				let updated = 0
 				for (const type in data) {
+					if (!isCached(type)) continue
 					for (const id in data[type as keyof SignalDataTypeMap]) {
 						const value = data[type as keyof SignalDataTypeMap]![id]
 						// `null` is the delete sentinel — evict rather than
