@@ -37,15 +37,7 @@ import {
 import { importLids, readAll } from './import'
 import { clearKeys, encodeKeys, type KeyOwner, listKeyIds, readKeys, type Save, saveWith } from './keys'
 import { addPhoneAddress, moveAllToLid } from './lid-rows'
-import {
-	fitsOneStatement,
-	mergeRows,
-	mustStayInOrder,
-	onlySavedRow,
-	type RowChanges,
-	saveOwnedRows,
-	saveRows
-} from './rows'
+import { fitsOneStatement, mergeRows, mustStayInOrder, type RowChanges, saveOwnedRows, saveRows } from './rows'
 import { isOnlyOurs, prepareSchema } from './schema'
 
 type LockedRow = { id: string; jid: string | null; owner: string; next_pre_key_id: number }
@@ -279,34 +271,6 @@ const saveEach = async (db: SqlDatabase, saves: RowSave[]) => {
 	}
 }
 
-/** Saves a SQLite batch whose entries are all single-row owned inserts, matching master's low-overhead path in one commit. */
-const saveSqliteOwnedBatch = async (db: SqlDatabase, saves: RowSave[]): Promise<void> => {
-	let replaced: Map<Handle, unknown> | undefined
-	try {
-		await db.transaction(async sql => {
-			replaced?.clear()
-			for (let i = 0; i < saves.length; i++) {
-				const save = saves[i]!
-				if (replaced?.has(save.handle)) continue
-				if (await saveOwnedRows(sql, save.rows, save.handle.id, save.handle.token)) continue
-				;(replaced ??= new Map()).set(
-					save.handle,
-					replacedError('Another process or socket has this account, or it was deleted')
-				)
-			}
-		})
-		if (!replaced?.size) return
-		for (const save of saves) if (replaced.has(save.handle)) save.failure = { error: replaced.get(save.handle) }
-	} catch (error) {
-		if (!db.isRefusal(error)) {
-			for (const save of saves) save.failure = { error }
-			return
-		}
-
-		await saveEach(db, saves)
-	}
-}
-
 /** Saves some rows with one commit. If the database refuses the rows of one save, the others are saved without it. */
 const saveTogether = async (db: SqlDatabase, saves: RowSave[]): Promise<void> => {
 	if (saves.length === 1) {
@@ -332,26 +296,35 @@ const saveTogether = async (db: SqlDatabase, saves: RowSave[]): Promise<void> =>
 		return
 	}
 
-	if (db.dialect === 'sqlite' && saves.every(save => !save.handle.nextToken && onlySavedRow(save.rows))) {
-		await saveSqliteOwnedBatch(db, saves)
-		return
-	}
-
 	if (mustStayInOrder(saves.map(({ rows }) => rows))) {
 		await saveEach(db, saves)
 		return
 	}
 
-	const byHandle = new Map<Handle, RowSave[]>()
-	for (const save of saves) {
-		const list = byHandle.get(save.handle)
-		if (list) list.push(save)
-		else byHandle.set(save.handle, [save])
+	let all: { handle: Handle; rows: RowChanges }[]
+	const firstHandle = saves[0]!.handle
+	let sameHandle = true
+	for (let i = 1; i < saves.length; i++) {
+		if (saves[i]!.handle !== firstHandle) {
+			sameHandle = false
+			break
+		}
 	}
 
-	const all: { handle: Handle; rows: RowChanges }[] = []
-	for (const [handle, some] of byHandle) {
-		all.push({ handle, rows: mergeRows(some.map(({ rows }) => rows)) })
+	if (sameHandle) {
+		all = [{ handle: firstHandle, rows: mergeRows(saves.map(({ rows }) => rows)) }]
+	} else {
+		const byHandle = new Map<Handle, RowSave[]>()
+		for (const save of saves) {
+			const list = byHandle.get(save.handle)
+			if (list) list.push(save)
+			else byHandle.set(save.handle, [save])
+		}
+
+		all = []
+		for (const [handle, some] of byHandle) {
+			all.push({ handle, rows: mergeRows(some.map(({ rows }) => rows)) })
+		}
 	}
 
 	const first = all[0]!

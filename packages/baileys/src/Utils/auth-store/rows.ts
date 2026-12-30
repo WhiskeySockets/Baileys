@@ -237,7 +237,7 @@ export const saveRows = async (sql: Sql, changes: RowChanges) => {
 const MAX_ROWS = 1000
 
 /** The only change, if it saves a row and needs nothing else. */
-export const onlySavedRow = (changes: RowChanges): Row | undefined => {
+const onlySavedRow = (changes: RowChanges): Row | undefined => {
 	if (changes.length === 0) return undefined
 	if (changes.length === 1) {
 		const row = changes[0]!
