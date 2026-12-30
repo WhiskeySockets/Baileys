@@ -458,6 +458,7 @@ export const makeMessagesSocket = (
 	} = config
 	/** the last recipients of each chat, so messages to the same people share one set */
 	const lastRecipients = new OnDemandLRU<string, Set<string>>(256)
+	// Functions use what is taken out of `sock` here. One that used `sock` would keep all its functions in memory.
 	const sock = makeNewsletterSocket(config)
 	const {
 		ev,
@@ -1054,10 +1055,10 @@ export const makeMessagesSocket = (
 		logger.debug({ jids }, 'assertSessions call with jids')
 
 		// an app may check sessions before it connects
-		const wasOpen = sock.ws.isOpen
+		const wasOpen = ws.isOpen
 		const checkConnection = authState.keys.lidLayout
 			? () => {
-					if (!wasOpen || sock.ws.isOpen) return
+					if (!wasOpen || ws.isOpen) return
 					throw new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
 				}
 			: undefined
@@ -1144,7 +1145,7 @@ export const makeMessagesSocket = (
 			await ensureSessions(jids, false, joinedLids, ready)
 			return undefined
 		} catch (err) {
-			if (authState.keys.lidLayout && (isConnectionClosed(err) || !sock.ws.isOpen)) throw err
+			if (authState.keys.lidLayout && (isConnectionClosed(err) || !ws.isOpen)) throw err
 			logger.warn(
 				{ err: describeError(err), count: jids.length },
 				'could not fetch every session, sending to the devices that have one'
