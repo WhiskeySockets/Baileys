@@ -49,7 +49,7 @@ const checksumFile = join(root, 'dist.sha256')
 // the next bridge release updates dist.sha256.
 const BASE_ARTIFACTS = ['dist/index.js', 'dist/index.d.ts', 'pkg/baileys_core.d.ts']
 const CJS_ARTIFACT = 'dist/index.cjs'
-// Added in 0.6.2; an older pinned release does not have it.
+// Added in 0.6.2. For an older pinned release it becomes a re-export, which works unless it is bundled.
 const BUN_ARTIFACT = 'dist/index.bun.js'
 const WASM_ARTIFACTS = ['dist/wasm/simd.wasm', 'dist/wasm/nosimd.wasm']
 // `dist/index.d.ts` takes types from these; releases before them don't have the files.
@@ -64,6 +64,7 @@ if (process.env.BAILEYS_CORE_SKIP_PREBUILT === '1' || process.env.WHATSAPP_RUST_
 
 // Reject partial external builds while still accepting the checksummed legacy inline bundle.
 if (hasCompleteLocalArtifacts()) {
+	if (!existsSync(join(root, BUN_ARTIFACT))) writeBunReexport()
 	console.log('[baileys-core] dist artifacts already present, skipping prebuilt fetch.')
 	process.exit(0)
 }
@@ -170,6 +171,8 @@ try {
 		: [...BASE_ARTIFACTS, ...typeArtifacts]
 	if (existsSync(join(pkgRoot, BUN_ARTIFACT))) {
 		artifactsToCopy.push(BUN_ARTIFACT)
+	} else {
+		writeBunReexport()
 	}
 	for (const file of artifactsToCopy) {
 		const dst = join(root, file)
@@ -218,6 +221,10 @@ async function sha256File(path) {
 		hash.update(chunk)
 	}
 	return hash.digest('hex')
+}
+
+function writeBunReexport() {
+	writeFileSync(join(root, BUN_ARTIFACT), "export * from './index.js'\n")
 }
 
 /** The declaration files that the `dist/index.d.ts` of a package refers to. */
