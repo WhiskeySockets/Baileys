@@ -57,6 +57,8 @@ Most projects need no changes. Check these if they apply to you:
 - **Your own changes in groups that use LIDs** now have `fromMe: true`. ([#3395](https://github.com/WhiskeySockets/Baileys/pull/3395))
 - **History sync** goes on after the next login if the connection ended in the middle of it, so a part of it can arrive twice in `messaging-history.set`. If you wrote your own credentials store, it has to keep fields that it doesn't know. ([#3604](https://github.com/WhiskeySockets/Baileys/pull/3604))
 - **Requests that wait when the connection ends** fail right away, with the error the connection ended with. They used to wait for their timeout. ([#3315](https://github.com/WhiskeySockets/Baileys/pull/3315))
+- **`connection: 'close'`** now waits until contact tokens are saved. If your key store hangs, that can take up to 30 seconds. ([#3616](https://github.com/WhiskeySockets/Baileys/pull/3616))
+- **An error in your own `connection.update` or `creds.update` listener** while Baileys connects, shows a QR code or logs in is now logged. The login goes on, and the error no longer reaches `uncaughtException`. ([#3624](https://github.com/WhiskeySockets/Baileys/pull/3624))
 - **Retries stop at 5**, as in WhatsApp Web. A higher `maxMsgRetryCount` no longer changes that. ([#3391](https://github.com/WhiskeySockets/Baileys/pull/3391))
 - **Payment buttons with raw parameters** go out under the name of their own flow, so Android shows them. `nativeFlow.bizMode: 'compat'` brings the old name back. ([#3431](https://github.com/WhiskeySockets/Baileys/pull/3431))
 - **A custom `upload` function** can get a new media type, `chat-wallpaper-image`, if you send chat themes with your own picture. ([#3340](https://github.com/WhiskeySockets/Baileys/pull/3340))
@@ -218,6 +220,7 @@ See [Business](/features/business).
 - A sleeping laptop or a busy server no longer looks like a lost connection. ([#3385](https://github.com/WhiskeySockets/Baileys/pull/3385))
 - Baileys answers the server's pings, and closing doesn't wait for a server that is gone. ([#3310](https://github.com/WhiskeySockets/Baileys/pull/3310), [#3316](https://github.com/WhiskeySockets/Baileys/pull/3316))
 - Sending during the login no longer blocks the connection. ([#3551](https://github.com/WhiskeySockets/Baileys/pull/3551))
+- Closed connections release their timers and memory. ([#3616](https://github.com/WhiskeySockets/Baileys/pull/3616))
 - A key store that doesn't answer for 30 seconds is reported in the log. ([#3352](https://github.com/WhiskeySockets/Baileys/pull/3352))
 - Errors of a key store are logged without the data it was saving. ([#3550](https://github.com/WhiskeySockets/Baileys/pull/3550))
 

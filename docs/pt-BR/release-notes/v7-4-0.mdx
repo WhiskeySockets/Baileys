@@ -57,6 +57,8 @@ A maioria dos projetos não precisa mudar nada. Confira estes pontos se eles val
 - **As suas próprias mudanças em grupos que usam LIDs** agora têm `fromMe: true`. ([#3395](https://github.com/WhiskeySockets/Baileys/pull/3395))
 - **A sincronização do histórico** continua depois do próximo login se a conexão terminou no meio dela, então uma parte pode chegar duas vezes em `messaging-history.set`. Se você escreveu o seu próprio armazenamento de credenciais, ele precisa guardar os campos que não conhece. ([#3604](https://github.com/WhiskeySockets/Baileys/pull/3604))
 - **Pedidos em espera quando a conexão termina** falham na hora, com o erro que encerrou a conexão. Antes eles esperavam o próprio tempo limite. ([#3315](https://github.com/WhiskeySockets/Baileys/pull/3315))
+- **`connection: 'close'`** agora espera até que os tokens dos contatos sejam salvos. Se o seu armazenamento de chaves travar, isso pode levar até 30 segundos. ([#3616](https://github.com/WhiskeySockets/Baileys/pull/3616))
+- **Um erro no seu próprio listener de `connection.update` ou `creds.update`** enquanto o Baileys conecta, mostra um QR code ou faz login agora vai para o log. O login continua, e o erro não chega mais ao `uncaughtException`. ([#3624](https://github.com/WhiskeySockets/Baileys/pull/3624))
 - **As novas tentativas param em 5**, como no WhatsApp Web. Um `maxMsgRetryCount` maior não muda mais isso. ([#3391](https://github.com/WhiskeySockets/Baileys/pull/3391))
 - **Botões de pagamento com parâmetros próprios** saem com o nome do seu próprio fluxo, para que o Android os mostre. `nativeFlow.bizMode: 'compat'` traz o nome antigo de volta. ([#3431](https://github.com/WhiskeySockets/Baileys/pull/3431))
 - **Uma função `upload` própria** pode receber um novo tipo de mídia, `chat-wallpaper-image`, se você envia temas de conversa com a sua própria imagem. ([#3340](https://github.com/WhiskeySockets/Baileys/pull/3340))
@@ -218,6 +220,7 @@ Veja [Empresas](/pt-BR/features/business).
 - Um notebook em repouso ou um servidor ocupado não parece mais uma conexão perdida. ([#3385](https://github.com/WhiskeySockets/Baileys/pull/3385))
 - O Baileys responde aos pings do servidor, e fechar não espera por um servidor que já não responde. ([#3310](https://github.com/WhiskeySockets/Baileys/pull/3310), [#3316](https://github.com/WhiskeySockets/Baileys/pull/3316))
 - Enviar durante o login não trava mais a conexão. ([#3551](https://github.com/WhiskeySockets/Baileys/pull/3551))
+- Conexões fechadas liberam os seus timers e a memória. ([#3616](https://github.com/WhiskeySockets/Baileys/pull/3616))
 - Um armazenamento de chaves que não responde por 30 segundos aparece no log. ([#3352](https://github.com/WhiskeySockets/Baileys/pull/3352))
 - Erros do armazenamento de chaves vão para o log sem os dados que estavam sendo salvos. ([#3550](https://github.com/WhiskeySockets/Baileys/pull/3550))
 
