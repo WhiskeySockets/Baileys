@@ -77,6 +77,13 @@ describe("keyhelper", () => {
     },
   );
 
+  it("writes into the given buffer only if it has the size of the batch", () => {
+    const right = new Uint8Array(128);
+    expect(_generatePreKeyBatch(2, right)).toBe(right);
+    right.fill(0);
+    expect(_generatePreKeyBatch(0, new Uint8Array(64))).toHaveLength(0);
+  });
+
   it.each([4, 28, 31, 812])(
     "leaves no private key bytes in WASM memory after generating %i keys",
     (count) => {

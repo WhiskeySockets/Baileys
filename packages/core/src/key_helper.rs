@@ -203,9 +203,6 @@ mod batch {
 /// a new JS `Uint8Array`. The caller must clear the buffer after copying the pairs into its key store.
 #[wasm_bindgen(js_name = _generatePreKeyBatch)]
 pub fn generate_pre_key_batch(count: u32, out: Option<Uint8Array>) -> Result<Uint8Array, JsValue> {
-    if count == 0 {
-        return Ok(out.unwrap_or_else(|| Uint8Array::new_with_length(0)));
-    }
     let packed = batch::pack_pre_keys_with(count as usize, getrandom::fill);
     // The scalar backend can spill copies even after PrivateKey::drop. Scrub
     // the returned frame before another call reuses it, including on RNG error.
