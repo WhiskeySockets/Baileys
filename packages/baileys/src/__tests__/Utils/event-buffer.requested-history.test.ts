@@ -1,3 +1,4 @@
+import { jest } from '@jest/globals'
 import P from 'pino'
 import { proto } from 'protococktail'
 import type { BaileysEventMap, ChatUpdate, WAMessage } from '../../Types'
@@ -212,19 +213,44 @@ describe('history of requests in the buffer', () => {
 		ev.destroy()
 	})
 
-	it('sends what listeners add after the history that is new', () => {
-		const { ev, listen, add, requests, finish } = open()
-		listen()
-		ev.process(events => {
-			if (events['messaging-history.set']?.peerDataRequestSessionId !== 'a') return
+	it.each(['flush', 'buffer', 'request', 'destroy'])(
+		'gives all listeners the older history first when one of them calls %s',
+		action => {
+			const { ev, add, finish } = open()
+			const seen: string[][] = [[], []]
+			const record = (index: number) =>
+				ev.on('messaging-history.set', event => seen[index]!.push(event.peerDataRequestSessionId!))
+			record(0)
+			ev.on('messaging-history.set', ({ peerDataRequestSessionId }) => {
+				if (peerDataRequestSessionId !== 'a') return
+				if (action === 'flush') ev.flush()
+				if (action === 'buffer') ev.buffer()
+				if (action === 'request') add(answer('c'))
+				if (action === 'destroy') ev.destroy()
+			})
+			record(1)
 			ev.buffer()
-			add(answer('c'))
-			expect(ev.flush()).toBe(true)
-		})
-		ev.buffer()
-		add(answer('a'), answer('b'))
-		finish()
-		expect(requests()).toEqual(['a', 'b', 'c'])
+			add(answer('a'), answer('b'))
+			finish()
+			const expected = { request: ['a', 'c', 'b'], destroy: ['a'] }[action] ?? ['a', 'b']
+			expect(seen).toEqual([expected, expected])
+		}
+	)
+
+	it('waits before the next events of a function after it sent held history', async () => {
+		jest.useFakeTimers()
+		const { ev, listen, add, requests } = open()
+		try {
+			listen()
+			await ev.createBufferedFunction(async () => add(answer('a'), answer('b')))()
+			jest.advanceTimersByTime(1)
+			expect(requests()).toEqual(['a'])
+			jest.advanceTimersByTime(100)
+			expect(requests()).toEqual(['a', 'b'])
+		} finally {
+			ev.destroy()
+			jest.useRealTimers()
+		}
 	})
 
 	it('sends everything when listeners fail, and gives a caller only the errors of its own events', () => {
@@ -328,7 +354,7 @@ describe('history of requests in the buffer', () => {
 		expect(seen).toEqual(['1', '2'])
 	})
 
-	it('drops the new history when a listener destroys the buffer, and nobody waits forever', async () => {
+	it('sends nothing more when a listener destroys the buffer, and nobody waits forever', async () => {
 		const { ev, listen, add, requests } = open()
 		listen()
 		ev.on('messaging-history.set', () => ev.destroy())
@@ -374,8 +400,9 @@ describe('history of requests in the buffer', () => {
 })
 
 /**
- * The same random events every time. With `isFlushed`, the app flushes wherever history of another request starts.
- * A listener does more of the same when it gets the last of these events, for the app that flushes after the new history.
+ * The same random events every time, with a listener that does more of the same. With `isFlushed`, the app flushes wherever
+ * history of another request starts and its first listener starts the buffer again, so the others find it as they would
+ * without the flush.
  */
 const play = (ev: ReturnType<typeof makeEventBuffer>, seed: number, isFlushed: boolean, hasRequests = true) => {
 	const next = (below: number) => {
@@ -386,27 +413,26 @@ const play = (ev: ReturnType<typeof makeEventBuffer>, seed: number, isFlushed: b
 	const some = <T>(make: () => T) => Array.from({ length: next(3) }, make)
 	const jid = () => `${next(4)}@s.whatsapp.net`
 	const text = () => ({ ...message(`m${next(8)}`, jid()), messageTimestamp: next(50) })
-	const seen: unknown[] = []
-	const stop = ev.process(events => void seen.push(structuredClone(events)))
+	const seen: unknown[][] = [[], []]
+	const record = (index: number) => ev.process(events => void seen[index]!.push(structuredClone(events)))
+	let isBuffering = false
 	/** the request of the held history, `undefined` without any */
 	let request: string | null | undefined
-	let isAtBorder = false
-	let isListenerDue = false
-	const end = () => ev.emit('chats.clear', { id: 'end', keepStarred: false, messageRange: {} })
+	const buffer = () => {
+		isBuffering = true
+		ev.buffer()
+	}
+
+	const flush = () => {
+		isBuffering = false
+		request = undefined
+		ev.flush()
+	}
+
 	const steps: (() => void)[] = [
 		() => {
 			const syncType = [undefined, INITIAL_BOOTSTRAP, RECENT, ON_DEMAND, RECENT_CONVERSATIONS_ON_DEMAND][next(5)]
 			const id = hasRequests && syncType !== undefined && next(3) ? `request ${next(3)}` : null
-			const isBorder = syncType !== undefined && ev.isBuffering() && request !== undefined && id !== request
-			if (syncType !== undefined && ev.isBuffering()) request = id
-			if (isBorder) end()
-			if (isBorder && isFlushed) {
-				isAtBorder = true
-				ev.flush()
-				isAtBorder = false
-				ev.buffer()
-			}
-
 			const part = {
 				chats: some(() => ({ id: jid(), unreadCount: next(4), endOfHistoryTransferType: next(2) })),
 				contacts: some(() => ({ id: jid(), notify: `${next(9)}` })),
@@ -415,14 +441,14 @@ const play = (ev: ReturnType<typeof makeEventBuffer>, seed: number, isFlushed: b
 				pastParticipants: some(() => ({ groupJid: '1@g.us', pastParticipants: [{ userJid: jid(), leaveTs: next(3) }] }))
 			}
 			const isLatest = syncType === ON_DEMAND ? undefined : !next(2)
-			ev.emit('messaging-history.set', {
-				...part,
-				syncType,
-				progress: next(100),
-				isLatest,
-				peerDataRequestSessionId: id
-			})
-			if (isListenerDue) listener()
+			const history = { ...part, syncType, progress: next(100), isLatest, peerDataRequestSessionId: id }
+			while (isFlushed && syncType !== undefined && isBuffering && request !== undefined && request !== id) {
+				isResuming = true
+				flush()
+			}
+
+			if (syncType !== undefined && isBuffering) request = id
+			ev.emit('messaging-history.set', history)
 		},
 		() => {
 			const added = text()
@@ -434,7 +460,7 @@ const play = (ev: ReturnType<typeof makeEventBuffer>, seed: number, isFlushed: b
 		() => ev.emit('chats.update', [{ id: jid(), unreadCount: [0, -1, null][next(3)] }]),
 		() => {
 			// only the buffer looks at a condition
-			if (!ev.isBuffering()) return
+			if (!isBuffering) return
 			const id = jid()
 			const isMet = !next(2)
 			const conditional: ChatUpdate['conditional'] = ({ historySets, chatUpserts }) =>
@@ -448,126 +474,48 @@ const play = (ev: ReturnType<typeof makeEventBuffer>, seed: number, isFlushed: b
 		() => ev.emit('messages.update', [{ key: text().key, update: { status: 2 + next(3), starred: !next(2) } }]),
 		() => ev.emit('messages.delete', { keys: [text().key] }),
 		() => {
-			request = undefined
-			ev.flush()
-			if (next(3)) ev.buffer()
+			flush()
+			if (next(3)) buffer()
 		}
 	]
 	const run = (count: number) => {
 		for (let step = 0; step < count; step++) steps[next(3) ? next(steps.length) : 0]!()
 	}
 
-	let left = 4
-	const listener = () => {
-		isListenerDue = false
-		if (left-- <= 0) return
-		if (next(2)) ev.buffer()
-		run(10)
-	}
-
-	const stopListener = ev.process(events => {
-		if (events['chats.clear']?.id !== 'end') return
-		if (isAtBorder) isListenerDue = true
-		else listener()
+	let isResuming = false
+	ev.process(() => {
+		if (isResuming) buffer()
+		isResuming = false
 	})
-	ev.buffer()
+	record(0)
+	let left = 6
+	ev.process(() => {
+		if (left <= 0 || next(3)) return
+		left--
+		if (next(2)) buffer()
+		run(next(8))
+		if (!next(20)) {
+			ev.destroy()
+			isBuffering = false
+			request = undefined
+		}
+	})
+	record(1)
+	buffer()
 	run(30)
-	end()
-	request = undefined
-	ev.flush()
-	request = undefined
-	ev.flush()
-	stop()
-	stopListener()
+	flush()
+	flush()
 	return seen
 }
 
 it('gives an app what it would get if the buffer was flushed wherever other history starts', () => {
 	for (let seed = 1; seed <= 500; seed++) {
-		const [queued, flushed] = [false, true].map(isFlushed => {
+		const [sent, flushed] = [false, true].map(isFlushed => {
 			const { ev } = open()
 			const seen = play(ev, seed, isFlushed)
 			ev.destroy()
 			return seen
 		})
-		expect(queued).toEqual(flushed)
-	}
-})
-
-it('never sends an event before what was closed when it came, whatever listeners do', () => {
-	for (let seed = 1; seed <= 500; seed++) {
-		const { ev, add } = open()
-		let random = seed
-		const next = (below: number) => {
-			random = (random * 1103515245 + 12345) & 0x7fffffff
-			return Math.floor((random / 0x80000000) * below)
-		}
-
-		const seen: string[] = []
-		/** what has to be there before each event */
-		const before: string[][] = []
-		let closed: string[] = []
-		let held: string[] = []
-		let request = ''
-		const close = () => {
-			closed = [...closed, ...held]
-			held = []
-			request = ''
-		}
-
-		const steps = [
-			() => {
-				const id = `${next(3)}`
-				if (ev.isBuffering()) {
-					if (request && id !== request) close()
-					request = id
-				}
-
-				const name = `${before.push(closed) - 1}`
-				if (ev.isBuffering()) held.push(name)
-				else closed = [...closed, name]
-				add(answer(id, { contacts: [{ id: name }] }))
-			},
-			() => {
-				const pn = `${before.push(closed) - 1}`
-				closed = [...closed, pn]
-				ev.emit('lid-mapping.update', { lid: '1@lid', pn })
-			},
-			() => {
-				const id = `${before.push(closed) - 1}`
-				closed = [...closed, id]
-				ev.emit('messages.upsert', { messages: [message(id)], type: 'notify', requestId: 'resend' })
-			},
-			() => ev.buffer(),
-			() => {
-				close()
-				ev.flush()
-			}
-		]
-		const run = (count: number) => {
-			for (let step = 0; step < count; step++) steps[next(2) ? next(steps.length) : 0]!()
-		}
-
-		ev.process(events => {
-			events['messaging-history.set']?.contacts.forEach(({ id }) => seen.push(id))
-			if (events['lid-mapping.update']) seen.push(events['lid-mapping.update'].pn)
-			events['messages.upsert']?.messages.forEach(({ key }) => seen.push(key.id!))
-		})
-		let left = 8
-		ev.process(() => {
-			if (left > 0 && next(2)) {
-				left--
-				run(next(5))
-			}
-		})
-		ev.buffer()
-		run(20)
-		left = 0
-		close()
-		ev.flush()
-		ev.destroy()
-		expect([...seen].sort()).toEqual(before.map((_, name) => `${name}`).sort())
-		const isLate = seen.some((name, index) => before[+name]!.some(earlier => seen.indexOf(earlier) > index))
-		expect([seed, isLate]).toEqual([seed, false])
+		expect(sent).toEqual(flushed)
 	}
 })

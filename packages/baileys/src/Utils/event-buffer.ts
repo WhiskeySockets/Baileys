@@ -344,14 +344,15 @@ export const makeEventBufferWith = (
 		bufferCount++
 	}
 
-	/** Empties the buffer and gives what it held, in the order it goes out. Gives nothing if it was empty. */
-	function takeHeld() {
+	/** Sends what is held and empties the buffer */
+	function sendHeld() {
 		// Clear history cache if it exceeds the max size
 		if (historyCache.size > MAX_HISTORY_CACHE_SIZE) {
 			logger.debug({ cacheSize: historyCache.size }, 'Clearing history cache')
 			historyCache.clear()
 		}
 
+		// Fast path: nothing was buffered during this window
 		if (!isHolding()) return
 
 		const pendingSingleEvents = singleEvents
@@ -371,6 +372,8 @@ export const makeEventBufferWith = (
 
 		if (shownData.has(data)) dirtyMask = DIRTY_ALL
 		const consolidatedData = consolidateEvents(data, pendingSeparateUpdates, dirtyMask)
+		// a flush without events is no reason for the next ones to wait
+		if (consolidatedData || pendingSingleEvents.length) lastSent = Date.now()
 
 		// Swap `data` to the new (empty) buffer BEFORE invoking the
 		// synchronous `ev.emit`. EventEmitter listeners run synchronously
@@ -389,33 +392,26 @@ export const makeEventBufferWith = (
 
 		if (consolidatedData) pendingSingleEvents.unshift(consolidatedData)
 		if (reads.length) pendingSingleEvents.unshift({ 'chats.update': reads })
-		return pendingSingleEvents
-	}
-
-	/** Sends what was taken and tells who waits for it */
-	function sendTaken(events: BaileysEventData[], waiters: typeof sentWaiters) {
+		const waiters = sentWaiters
+		sentWaiters = undefined
 		try {
-			send(events)
+			send(pendingSingleEvents)
 		} finally {
 			waiters?.forEach(onSent => onSent())
 		}
 	}
 
-	/**
-	 * Takes what is held if this history can't join it, because they answer different requests.
-	 * @returns sends what was taken, for when the new history is in the buffer
-	 */
-	function takeOtherHistory(added: BaileysEventMap['messaging-history.set']) {
-		const held = data.historySets
-		// imported history has no syncType and can join any other
-		if (typeof held.syncType !== 'number' || typeof added.syncType !== 'number') return
-		if ((held.peerDataRequestSessionId || undefined) === (added.peerDataRequestSessionId || undefined)) return
-		const events = takeHeld()!
-		const waiters = sentWaiters
-		sentWaiters = undefined
-		return () => {
+	/** History of different requests can't be joined, so what is held goes out first, as with a flush. */
+	function sendOtherHistory({ syncType, peerDataRequestSessionId }: BaileysEventMap['messaging-history.set']) {
+		// Imported history has no syncType and can join any other. A listener can add other history again.
+		while (
+			isBuffering &&
+			typeof syncType === 'number' &&
+			typeof data.historySets.syncType === 'number' &&
+			(data.historySets.peerDataRequestSessionId || undefined) !== (peerDataRequestSessionId || undefined)
+		) {
 			try {
-				sendTaken(events, waiters)
+				sendHeld()
 			} catch (err) {
 				// the new history has nothing to do with it
 				logger.error({ err }, 'a listener failed on held events')
@@ -450,19 +446,7 @@ export const makeEventBufferWith = (
 			conditionalChatUpdatesLeft += updates.length
 		}
 
-		const held = takeHeld()
-		// Fast path: nothing was buffered during this window
-		if (!held) {
-			logger.trace({ conditionalChatUpdatesLeft }, 'released buffered events')
-			return true
-		}
-
-		// a flush without events is no reason for the next ones to wait
-		if (held.length) lastSent = Date.now()
-		const waiters = sentWaiters
-		sentWaiters = undefined
-		sendTaken(held, waiters)
-
+		sendHeld()
 		logger.trace({ conditionalChatUpdatesLeft }, 'released buffered events')
 
 		return true
@@ -480,6 +464,8 @@ export const makeEventBufferWith = (
 			}
 		},
 		emit<T extends BaileysEvent>(event: BaileysEvent, evData: BaileysEventMap[T]) {
+			if (event === 'messaging-history.set') sendOtherHistory(evData as BaileysEventMap['messaging-history.set'])
+
 			// Messages the phone sent back for a request (placeholder resend) carry its requestId. They go out
 			// at once as their own event, so they keep the requestId and never mix with buffered messages.
 			// They never added to the unread count, so nothing buffered needs them later.
@@ -611,27 +597,19 @@ export const makeEventBufferWith = (
 			}
 
 			if (dirtyBit) {
-				const sendOther =
-					event === 'messaging-history.set' && takeOtherHistory(evData as BaileysEventMap['messaging-history.set'])
 				// before `append`: what it added before an error still goes out, and a callback can flush
 				dirtyMask |= dirtyBit
-				try {
-					append(
-						data,
-						historyCache,
-						pendingChatUpdates,
-						absorbedMessageChanges,
-						readChats,
-						recoveredMessages,
-						event as BufferableEvent,
-						evData,
-						logger
-					)
-				} finally {
-					// not earlier, so what listeners send comes after the new history
-					if (sendOther) sendOther()
-				}
-
+				append(
+					data,
+					historyCache,
+					pendingChatUpdates,
+					absorbedMessageChanges,
+					readChats,
+					recoveredMessages,
+					event as BufferableEvent,
+					evData,
+					logger
+				)
 				return true
 			}
 
