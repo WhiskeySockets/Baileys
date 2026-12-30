@@ -75,7 +75,7 @@ import {
 	withDisappearingMode
 } from '../Utils/account-notifications'
 import { makeNonAdminMessageCheck } from '../Utils/admin-only-groups'
-import { afterTransaction, captureContext } from '../Utils/async-context'
+import { captureContext, runAfterTransaction } from '../Utils/async-context'
 import { isBotJid } from '../Utils/bot-message'
 import { OnDemandLRU } from '../Utils/bounded-lru'
 import { communityOwnerUpdate } from '../Utils/community'
@@ -296,6 +296,10 @@ const isLeftToServer = async (config: SocketConfig, chat: string | null | undefi
 	// after a logout the server sends nothing again, so the message is read, unless the socket is destroyed:
 	// nobody would get it, and the app may be deleting the auth state
 	return config.autoConnect !== false || (await arrival.isSentAgain) !== false
+}
+
+const assertWsOpen = (ws: { isOpen: boolean }) => {
+	if (!ws.isOpen) throw new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
 }
 
 export const makeMessagesRecvSocket = (config: SocketConfig) => {
@@ -1982,14 +1986,15 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		return true
 	}
 
-	const sendRetryRequest = async (
+	const sendRetryRequest = (
 		node: BinaryNode,
 		forceIncludeKeys = false,
 		statusSessionMode = config.getStatusSessionMode?.(),
 		decodedStatusKind?: WAMessage['statusKind']
-	) => {
-		await sendRetryReceipt(node, endedConnections, forceIncludeKeys, statusSessionMode, decodedStatusKind)
-	}
+	) =>
+		runAfterTransaction(authState.keys, async () => {
+			await sendRetryReceipt(node, endedConnections, forceIncludeKeys, statusSessionMode, decodedStatusKind)
+		})
 
 	// Mirrors WAWeb/Handle/PreKeyLow.js: skip a re-issued notification with the same stanza id.
 	const inFlightPreKeyLow = new Set<string>()
@@ -2029,10 +2034,6 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		})().catch(err => {
 			logger.debug({ jid: from, err: err?.message }, 'failed to re-issue tctoken after identity change')
 		})
-	}
-
-	const assertOpen = () => {
-		if (!ws.isOpen) throw new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
 	}
 
 	const handleEncryptNotification = async (node: BinaryNode) => {
@@ -2079,11 +2080,13 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			const result = await handleIdentityChange(node, {
 				meId: authState.creds.me?.id,
 				meLid: authState.creds.me?.lid,
-				validateSession: async jid => {
-					// nothing may read or move the session once the socket has ended. The server sends the notification again
-					assertOpen()
-					return lookUpSession(signalRepository, 'validateSession', jid, assertOpen)
-				},
+				validateSession: authState.keys.lidLayout
+					? async jid => {
+							// nothing may read or move the session once the socket has ended. The server sends the notification again
+							assertWsOpen(ws)
+							return lookUpSession(signalRepository, 'validateSession', jid, () => assertWsOpen(ws))
+						}
+					: signalRepository.validateSession,
 				assertSessions,
 				debounceCache: identityAssertDebounce,
 				inFlightRefreshes: inFlightIdentityRefreshes,
@@ -3100,10 +3103,13 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 
 		// with `lidLayout`, looking up a session can move it to the LID, which must not happen once the socket has ended
-		if (authState.keys.lidLayout && !ws.isOpen) {
+		const hasLidLayout = !!authState.keys.lidLayout
+		if (hasLidLayout && !ws.isOpen) {
 			logger.debug({ jid: remoteJid, ids }, 'connection ended before the messages were sent again')
 			return
 		}
+
+		const assertOpen = hasLidLayout ? () => assertWsOpen(ws) : undefined
 
 		let injectedFromBundle = false
 		const isOfflineRetry = receiptNode.attrs.offline !== undefined
@@ -3114,7 +3120,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			if (isOfflineRetry) {
 				// WAWebProcessRetryKeyBundle: an offline retry bundle may be stale after a reinstall;
 				// only inject it when we already have a session with a matching registrationId.
-				const existingInfo = await lookUpSession(signalRepository, 'getSessionInfo', participant, assertOpen)
+				const existingInfo = assertOpen
+					? await lookUpSession(signalRepository, 'getSessionInfo', participant, assertOpen)
+					: await signalRepository.getSessionInfo(participant)
 				if (!existingInfo) {
 					logger.debug({ participant, retryCount }, 'skipping offline retry key bundle without local session')
 					allowInject = false
@@ -3142,7 +3150,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		if (!injectedFromBundle) {
 			const receivedRegId = getBinaryNodeChildUInt(receiptNode, 'registration', 4)
 			if (typeof receivedRegId === 'number' && Number.isInteger(receivedRegId)) {
-				const info = await lookUpSession(signalRepository, 'getSessionInfo', participant, assertOpen)
+				const info = assertOpen
+					? await lookUpSession(signalRepository, 'getSessionInfo', participant, assertOpen)
+					: await signalRepository.getSessionInfo(participant)
 				if (info && info.registrationId !== 0 && info.registrationId !== receivedRegId) {
 					logger.info(
 						{ participant, stored: info.registrationId, received: receivedRegId },
@@ -3154,7 +3164,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 
 		const BASE_KEY_CHECK_RETRY = 2
-		const sessionInfo = await lookUpSession(signalRepository, 'getSessionInfo', participant, assertOpen)
+		const sessionInfo = assertOpen
+			? await lookUpSession(signalRepository, 'getSessionInfo', participant, assertOpen)
+			: await signalRepository.getSessionInfo(participant)
 		// after the session lookup, which can learn the LID of a phone number
 		const sessionId = await resolveCanonicalSessionId(participant)
 		if (msgId && sessionInfo) {
@@ -3174,7 +3186,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 		if (hasMessage && enableAutoSessionRecreation && messageRetryManager && retryCount > 1 && !injectedFromBundle) {
 			try {
-				const hasSession = await lookUpSession(signalRepository, 'validateSession', participant, assertOpen)
+				const hasSession = assertOpen
+					? await lookUpSession(signalRepository, 'validateSession', participant, assertOpen)
+					: await signalRepository.validateSession(participant)
 				const result = messageRetryManager.shouldRecreateSession(sessionId, hasSession.exists)
 				shouldRecreateSession = result.recreate
 				recreateReason = result.reason
@@ -3185,7 +3199,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				}
 			} catch (error) {
 				// a lookup that stopped with the socket must not lead to a resend
-				if (authState.keys.lidLayout) assertOpen()
+				assertOpen?.()
 				logger.warn({ error, participant }, 'failed to check session recreation for outgoing retry')
 			}
 		}
@@ -4584,7 +4598,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 	return Object.assign(sock, {
 		sendMessageAck,
-		sendRetryRequest: afterTransaction(authState.keys, sendRetryRequest),
+		sendRetryRequest,
 		rejectCall,
 		setCallStanzaHandler,
 		fetchMessageHistory,

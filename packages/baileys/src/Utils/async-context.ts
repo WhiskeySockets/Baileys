@@ -14,6 +14,13 @@ export const transactionContexts = new WeakMap<
 
 export const sealedTransaction = (keys: object) => transactionContexts.get(keys)?.()
 
+export const runAfterTransaction = <R>(keys: object, work: () => Promise<R>): Promise<R> => {
+	const previous = sealedTransaction(keys)
+	if (!previous) return work()
+	const run = () => previous.outside(work)
+	return previous.saving ? previous.saving.then(run, run) : run()
+}
+
 /**
  * A new job must leave the old transaction before its first read. Otherwise its own
  * transactions commit while its direct writes are discarded with the old work.

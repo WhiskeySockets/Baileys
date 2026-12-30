@@ -80,7 +80,7 @@ import {
 	writeRandomPadMax16
 } from '../Utils'
 import { registerAppStateKeyRequester } from '../Utils/app-state'
-import { afterTransaction } from '../Utils/async-context'
+import { afterTransaction, runAfterTransaction } from '../Utils/async-context'
 import {
 	buildBotInvokeCopy,
 	buildDirectBotNode,
@@ -434,6 +434,9 @@ const hasSameItems = (one: Set<string>, other: Set<string>) => {
 	for (const item of one) if (!other.has(item)) return false
 	return true
 }
+
+const isConnectionClosed = (err: unknown) =>
+	err instanceof Boom && err.output.statusCode === DisconnectReason.connectionClosed
 
 export const makeMessagesSocket = (
 	config: SocketConfig,
@@ -1034,10 +1037,8 @@ export const makeMessagesSocket = (
 		}
 	}
 
-	const isConnectionClosed = (err: unknown) =>
-		err instanceof Boom && err.output.statusCode === DisconnectReason.connectionClosed
-
-	const assertSessions = (jids: string[], force?: boolean) => ensureSessions(jids, force)
+	const assertSessions = (jids: string[], force?: boolean) =>
+		runAfterTransaction(authState.keys, () => ensureSessions(jids, force))
 
 	/**
 	 * @param joinedLids - given by a send, which asks once more for main devices so a bad answer does not keep the message
@@ -1055,16 +1056,23 @@ export const makeMessagesSocket = (
 
 		// an app may check sessions before it connects
 		const wasOpen = sock.ws.isOpen
-		const checkConnection = () => {
-			if (!wasOpen || sock.ws.isOpen) return
-			throw new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
-		}
+		const checkConnection = authState.keys.lidLayout
+			? () => {
+					if (!wasOpen || sock.ws.isOpen) return
+					throw new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
+				}
+			: undefined
 
 		for (const jid of uniqueJids) {
 			if (!force && joinedLids?.get(jid) !== 'fetch') {
-				const sessionValidation = await lookUpSession(signalRepository, 'validateSession', jid, checkConnection)
+				const sessionValidation = checkConnection
+					? await lookUpSession(signalRepository, 'validateSession', jid, checkConnection)
+					: await signalRepository.validateSession(jid)
 				// what a send encrypts after this could not go out any more
-				checkConnection()
+				if (wasOpen && !sock.ws.isOpen) {
+					throw new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
+				}
+
 				if (sessionValidation.exists) {
 					ready?.add(jid)
 					continue
@@ -3818,7 +3826,7 @@ export const makeMessagesSocket = (
 		unscheduleMessage,
 		issuePrivacyTokens,
 		reportChat,
-		assertSessions: afterTransaction(authState.keys, assertSessions),
+		assertSessions,
 		relayMessage,
 		sendGroupHistory,
 		resetGroupSenderKeyMemory,
@@ -3851,7 +3859,9 @@ export const makeMessagesSocket = (
 		fetchPrivacySettings,
 		sendPeerDataOperationMessage,
 		assertLoggedIn,
-		createParticipantNodes: afterTransaction(authState.keys, createParticipantNodes),
+		createParticipantNodes: authState.keys.lidLayout
+			? afterTransaction(authState.keys, createParticipantNodes)
+			: createParticipantNodes,
 		getUSyncDevices: afterTransaction(authState.keys, getUSyncDevices),
 		messageRetryManager,
 		updateMemberLabel,
