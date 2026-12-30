@@ -22,6 +22,8 @@ pub mod protocol_address;
 pub mod sender_key_name;
 pub mod session_record;
 mod session_step;
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+mod simd_prekeys;
 pub mod snapshot_api;
 pub mod snapshot_store;
 #[cfg(feature = "sticker")]
