@@ -46,15 +46,27 @@ describe('Batched key generation', () => {
 			)
 		).toBe(true)
 		const { newPreKeys } = generateOrGetPreKeys(creds, 28)
-		expect(batch).toHaveBeenLastCalledWith(28, expect.any(Uint8Array))
-		expect(batch).toHaveBeenCalledTimes(hasNativeX25519KeyPair ? 1 : 2)
+		if (hasNativeX25519KeyPair) {
+			expect(batch).not.toHaveBeenCalled()
+			expect(newPreKeys[1]?.private.byteLength).toBe(32)
+			expect(newPreKeys[28]?.public.byteLength).toBe(32)
+
+			const { newPreKeys: secondBatch } = generateOrGetPreKeys(initAuthCreds(), 28)
+			expect(batch).toHaveBeenLastCalledWith(28, expect.any(Uint8Array))
+			expect(batch).toHaveBeenCalledTimes(1)
+			expect(secondBatch[1]?.private.byteLength).toBe(32)
+			expect(secondBatch[28]?.public.byteLength).toBe(32)
+		} else {
+			expect(batch).toHaveBeenLastCalledWith(28, expect.any(Uint8Array))
+			expect(batch).toHaveBeenCalledTimes(2)
+			expect(newPreKeys[1]?.private.byteLength).toBe(32)
+			expect(newPreKeys[28]?.public.byteLength).toBe(32)
+		}
+
 		for (const result of batch.mock.results) {
 			expect(result.type).toBe('return')
 			if (result.type === 'return') expect(result.value.every(byte => byte === 0)).toBe(true)
 		}
-
-		expect(newPreKeys[1]?.private.byteLength).toBe(32)
-		expect(newPreKeys[28]?.public.byteLength).toBe(32)
 	})
 })
 

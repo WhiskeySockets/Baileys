@@ -74,6 +74,9 @@ const { _generatePreKeyBatch: makeBatch, __wasmSimdActive: wasmSimdActive } = co
 	__wasmSimdActive?: boolean
 }
 const SIMD_BATCH_MIN_KEYS = 28
+// On runtimes with native X25519 keygen, keep the first large batch native so a single
+// login in a fresh process avoids one-time WASM JIT compilation, then batch from the second on.
+let nativeLargeBatchSeen = false
 
 // Each key half gets its own 32-byte backing buffer so public.buffer never shares
 // memory with private key bytes and retaining one key never pins another.
@@ -133,10 +136,15 @@ export const generateOrGetPreKeys = (creds: AuthenticationCreds, range: number) 
 	const newPreKeys: { [id: number]: KeyPair } = {}
 	if (remaining > 0) {
 		// Use the SIMD batch when available; on runtimes with native X25519 keygen,
-		// require active WASM SIMD and at least 28 keys so small or non-SIMD calls stay native.
-		const useBatch =
+		// require active WASM SIMD and at least 28 keys, keeping the first large batch native.
+		const canBatch =
 			typeof makeBatch === 'function' &&
 			(hasNativeX25519KeyPair ? wasmSimdActive === true && remaining >= SIMD_BATCH_MIN_KEYS : remaining >= 2)
+		const useBatch = canBatch && (!hasNativeX25519KeyPair || nativeLargeBatchSeen)
+		if (canBatch && hasNativeX25519KeyPair && !nativeLargeBatchSeen) {
+			nativeLargeBatchSeen = true
+		}
+
 		if (useBatch) {
 			try {
 				fillBatchPreKeys(makeBatch, newPreKeys, creds.nextPreKeyId, remaining)
