@@ -288,6 +288,18 @@ impl GroupCallHost for JsHost {
         let value = js::call_async(&self.host, "groupParticipants", &[group.to_string().into()])
             .await
             .map_err(setup)?;
+        Ok(Self::jids_from(&value))
+    }
+
+    async fn voice_chat_participants(&self, group: &Jid) -> Result<Vec<Jid>, CallError> {
+        let value = js::call_async(
+            &self.host,
+            "groupParticipants",
+            &[group.to_string().into(), JsValue::TRUE],
+        )
+        .await
+        .map_err(setup)?;
+        // Dropping a malformed member would compute a hash for the wrong roster.
         js_sys::Array::from(&value)
             .iter()
             .map(|member| {

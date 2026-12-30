@@ -1,9 +1,9 @@
-import { EventEmitter, once } from 'node:events'
 import { jidNormalizedUser, type WASocket } from 'baileys'
+import { EventEmitter, once } from 'node:events'
+import { createNodeDatachannelDialer } from './relay/node.js'
 import { type CallStanzaAck, createVoipHost, tapCallStanzas } from './baileys-host.js'
 import { Call, type CallKind, CallStatus } from './call.js'
 import type { RelayDialer, VoipHost } from './host.js'
-import { createNodeDatachannelDialer } from './relay/node.js'
 import { forwardEngineLogs, loadEngine, type VoipEngine, type WasmCall } from './wasm.js'
 import type {
 	CallLink,
@@ -317,13 +317,16 @@ export class CallManager extends EventEmitter {
 			if (options.video) {
 				throw new Error('Lightweight voice chat calls are audio-only')
 			}
+
 			const groupJid = typeof targets === 'string' ? targets : options.group
 			if (!groupJid) {
 				throw new Error('Lightweight voice chat requires a bound group JID')
 			}
+
 			const explicitTargets = typeof targets === 'string' ? undefined : targets
 			return this.startVoiceChat(groupJid, explicitTargets)
 		}
+
 		const engine = await this.ready
 		const video = !!options.video
 		const placing =
@@ -379,6 +382,7 @@ export class CallManager extends EventEmitter {
 			if (timeoutMs !== undefined || signal) {
 				await this.untilActive(call, controller.signal)
 			}
+
 			return call
 		} catch (error) {
 			const reason = controller.signal.aborted ? controller.signal.reason : error
@@ -405,6 +409,7 @@ export class CallManager extends EventEmitter {
 		if (groupJid && (this.chats.has(groupJid) || this.starting.has(groupJid))) {
 			throw new Error(`Already in the voice chat of ${groupJid}`)
 		}
+
 		if (this.accepting.has(callId) || this.calls.has(callId)) throw new Error('Already joining this voice chat')
 		const ring = this.pending.get(callId)
 		if (ring) {
@@ -415,6 +420,7 @@ export class CallManager extends EventEmitter {
 			) {
 				throw new Error('Conflicting invitation for this call')
 			}
+
 			return ring.accept()
 		}
 
@@ -429,6 +435,7 @@ export class CallManager extends EventEmitter {
 				await call.hangup()
 				throw new Error('Already in this voice chat')
 			}
+
 			if (group) this.enterVoiceChat(group, call)
 			this.waves.delete(callId)
 			if (this.pending.delete(callId)) engine.forget(callId)
@@ -588,16 +595,19 @@ export class CallManager extends EventEmitter {
 				this.off('incoming', onIncoming)
 				this.joining.delete(cancel)
 			}
+
 			const cancel = (error: unknown) => {
 				cleanup()
 				reject(error)
 			}
+
 			const onAbort = () => cancel(signal?.reason)
 			const onIncoming = (call: IncomingCall) => {
 				if (!matches(call)) return
 				cleanup()
 				resolve(call)
 			}
+
 			const timer = setTimeout(() => cancel(new Error(`Nobody rang from the voice chat of ${groupJid}`)), timeoutMs)
 			this.on('incoming', onIncoming)
 			this.joining.add(cancel)
@@ -618,6 +628,7 @@ export class CallManager extends EventEmitter {
 						void created.terminate().catch(() => {})
 						return
 					}
+
 					resolve(created)
 				},
 				error => {
@@ -714,6 +725,7 @@ export class CallManager extends EventEmitter {
 						const oldest = this.waves.values().next()
 						if (!oldest.done) this.waves.delete(oldest.value)
 					}
+
 					this.waves.add(action.call_id)
 					this.emit('voiceChat', {
 						callId: action.call_id,

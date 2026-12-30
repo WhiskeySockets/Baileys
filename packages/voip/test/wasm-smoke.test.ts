@@ -155,6 +155,11 @@ test('a group call sends a call-scoped offer listing every target device', async
 test('a group call bound to a WhatsApp group lists its members, with us as the creator', async () => {
 	const host = fakeHost()
 	const engine = new VoipEngine(host)
+	host.groupParticipants = async (group, voiceChat) => {
+		assert.equal(group, '120363000000000000@g.us')
+		assert.equal(voiceChat, undefined)
+		return ['111@lid', '222@lid', '888@lid']
+	}
 	const placing = engine.groupCallById('120363000000000000@g.us', true)
 	const failed = assert.rejects(placing)
 	const offer = await within(host.nextSent())
@@ -269,6 +274,20 @@ test('voice chat uses a complete large roster or an explicit device list and nev
 		await within(failed)
 		engine.disconnect()
 	}
+})
+
+test('the WASM engine requests the complete roster only for a whole-group voice chat', async () => {
+	const host = fakeHost()
+	const requests: [string, boolean | undefined][] = []
+	host.groupParticipants = async (group, voiceChat) => {
+		requests.push([group, voiceChat])
+		return ['888@lid', '111@lid', 'invalid member']
+	}
+	const engine = new VoipEngine(host)
+	await assert.rejects(within(engine.voiceChat('123@g.us')), /invalid group member/)
+	assert.deepEqual(requests, [['123@g.us', true]])
+	assert.equal(host.sent.length, 0)
+	engine.disconnect()
 })
 
 test('a missing LID in a large group stops the offer before it is sent', async () => {

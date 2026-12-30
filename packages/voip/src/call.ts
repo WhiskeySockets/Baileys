@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events'
 import type { AudioPlayer, FrameSink } from './player.js'
 import { CallReceiver } from './receiver.js'
-import { VideoPlayer, type VideoFrameSink } from './video-player.js'
+import { type VideoFrameSink, VideoPlayer } from './video-player.js'
 import { VideoReceiver } from './video-receiver.js'
 import type { WasmCall } from './wasm.js'
 import type {
