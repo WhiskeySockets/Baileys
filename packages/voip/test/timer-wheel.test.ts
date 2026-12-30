@@ -311,7 +311,7 @@ test('shared timer wheel serves staggered concurrent calls, mid-callback hangup,
 })
 
 test('event loop exits naturally after the last call ends (no lingering timer handles)', () => {
-	const wasmUrl = new URL('../dist/wasm.js', import.meta.url).href
+	const wasmUrl = new URL('../src/wasm.ts', import.meta.url).href
 	const script = `
 		const { loadEngine } = await import(${JSON.stringify(wasmUrl)});
 		const { VoipEngine } = await loadEngine();
@@ -330,7 +330,7 @@ test('event loop exits naturally after the last call ends (no lingering timer ha
 		await call.terminate();
 		engine.disconnect();
 	`
-	const res = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+	const res = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script], {
 		cwd: fileURLToPath(new URL('..', import.meta.url)),
 		timeout: 5_000,
 		encoding: 'utf8'
