@@ -33,7 +33,8 @@ import type {
 	WAPrivacyMessagesValue,
 	WAPrivacyOnlineValue,
 	WAPrivacyValue,
-	WAReadReceiptsValue
+	WAReadReceiptsValue,
+	WASocketChats
 } from '../Types'
 import type { ResolvedUsername, UsernameAvailability, UsernameInfo, UsernameUpdate } from '../Types'
 import { ALL_WA_PATCH_NAMES, DisconnectReason, QueryIds } from '../Types'
@@ -1581,13 +1582,14 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		return child?.attrs?.token
 	}
 
-	const sendPresenceUpdate = async (type: WAPresence, toJid?: string) => {
+	const sendPresence = async (type: WAPresence, toJid?: string, onConnect = false) => {
 		const me = authState.creds.me!
 		const isAvailableType = type === 'available'
 		if (isAvailableType || type === 'unavailable') {
 			ev.emit('connection.update', { isOnline: isAvailableType })
 
-			if (isAvailableType) {
+			// The base socket already shares the session at open, including when automatic presence is off.
+			if (isAvailableType && !onConnect) {
 				void sendUnifiedSession()
 			}
 
@@ -1620,6 +1622,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			})
 		}
 	}
+
+	const sendPresenceUpdate: WASocketChats['sendPresenceUpdate'] = sendPresence
 
 	/**
 	 * @param toJid the jid to subscribe to
@@ -2449,7 +2453,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				executeInitQueries().catch(error => onUnexpectedError(error, 'init queries'))
 			}
 
-			sendPresenceUpdate(markOnlineOnConnect ? 'available' : 'unavailable').catch(error =>
+			sendPresence(markOnlineOnConnect ? 'available' : 'unavailable', undefined, true).catch(error =>
 				onUnexpectedError(error, 'presence update requests')
 			)
 		}
