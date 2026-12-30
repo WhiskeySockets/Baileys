@@ -101,7 +101,9 @@ When a frame arrives, Baileys decodes it and calls the matching `CB:` callbacks:
 
 ## Build and send a message yourself
 
-Use this when `sendMessage` has no option for the content you need, or to upload a file once and send it many times. `prepareWAMessageMedia` uploads the media, `generateWAMessageFromContent` adds the key, quote and timer, and `relayMessage` encrypts and sends it:
+To send a protobuf message, pass it to `sendMessage` as `raw`. It uploads the files and adds everything around the message for you. See [Send raw messages](/advanced/raw-messages).
+
+To do each step yourself, use the functions behind it. `prepareWAMessageMedia` uploads the media, `generateWAMessageFromContent` adds the key, quote and timer, and `relayMessage` encrypts and sends it:
 
 ```typescript
 import { generateWAMessageFromContent, prepareWAMessageMedia, proto } from 'baileys'
