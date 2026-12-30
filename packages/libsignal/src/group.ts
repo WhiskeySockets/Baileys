@@ -109,6 +109,7 @@ const runGroup = <T>(
 			let stored: Uint8Array | null | undefined
 			let pending: Uint8Array | undefined
 			let ignoreStored = false
+			let created = false
 			let replaced = false
 			const storage: CoreStorage = {
 				legacySenderKeyWrites: (options.senderKeyFormat ?? 'legacy') === 'legacy',
@@ -139,7 +140,10 @@ const runGroup = <T>(
 				}
 
 				// create() only writes when it made a key. This also covers rows the core treats as missing.
-				if (own && stored !== undefined && stored !== null && pending) replaced = true
+				if (own && pending) {
+					if (stored == null) created = true
+					else replaced = true
+				}
 				return result
 			}
 
@@ -155,6 +159,7 @@ const runGroup = <T>(
 				throw fromCoreError(error, 'SENDER_KEY_ERROR')
 			}
 
+			if (created) await options.onSenderKeyCreated?.()
 			if (replaced) await options.onSenderKeyReplaced?.()
 			if (pending) await store.commit({ senderKeys: { [id]: pending } })
 			return result

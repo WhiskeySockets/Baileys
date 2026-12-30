@@ -112,7 +112,7 @@ Baileys never adds the hosting attributes (`actual_actors`, `host_storage`, `pri
 
 Native flow replies carry `native_flow_name` on the `<enc>` node. Baileys sets `messageVersion: 1` on native flow and carousel payloads, because WhatsApp Web shows nothing without it.
 
-If you build the proto yourself and send it with `relayMessage`, add the node with `getBizNodeForMessage`:
+If you build the proto yourself, send it as [`raw`](/advanced/raw-messages) and Baileys adds this node. With `relayMessage`, add the node with `getBizNodeForMessage`:
 
 ```typescript
 import { getBizNodeForMessage } from 'baileys'

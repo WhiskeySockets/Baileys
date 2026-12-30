@@ -218,6 +218,15 @@ const decodePadded = (data: Uint8Array) =>
 	proto.Message.toObject(proto.Message.decode(unpadRandomMax16(data))) as proto.IMessage
 
 describe('sending to a native bot', () => {
+	it('uses the supplied bot node once in place of the direct chat marker', async () => {
+		await withSocket({}, async ({ sock }) => {
+			const bot = { tag: 'bot', attrs: { custom: '1' } }
+			await sock.sendMessage(BOT, { text: 'hi' }, { additionalNodes: [bot] })
+			const stanza = (await sentNodes()).find(node => node.tag === 'message')
+			expect(getAllBinaryNodeChildren(stanza!).filter(node => node.tag === 'bot')).toEqual([bot])
+		})
+	})
+
 	it('sends the bot a message carrying a messageSecret, persona and direct <bot> node, and keeps them on the message', async () => {
 		await withSocket({}, async ({ sock, encrypted }) => {
 			const message: proto.IMessage = { conversation: 'hi' }

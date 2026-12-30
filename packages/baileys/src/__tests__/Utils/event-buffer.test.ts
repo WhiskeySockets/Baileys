@@ -585,6 +585,191 @@ describe('event-buffer', () => {
 			// the last pair wins, so a repeated one keeps its latest position
 			expect(receivedEvents[0]!.lidPnMappings).toEqual([second, first])
 		})
+
+		const { INITIAL_BOOTSTRAP, RECENT, ON_DEMAND } = proto.HistorySync.HistorySyncType
+		const answer = { syncType: ON_DEMAND, isLatest: undefined, peerDataRequestSessionId: 'request' }
+		const imported = {}
+		it.each<[string, Partial<BaileysEventMap['messaging-history.set']>[], (boolean | undefined)[]]>([
+			['an on-demand answer', [answer], [undefined]],
+			['two chunks of an on-demand answer', [answer, answer], [undefined]],
+			['an on-demand answer and imported history', [answer, imported], [undefined]],
+			['imported history and an on-demand answer', [imported, answer], [undefined]],
+			['imported history', [imported], [false]],
+			['a chunk with false', [{ syncType: RECENT, isLatest: false }], [false]],
+			[
+				'chunks with false, then true',
+				[
+					{ syncType: INITIAL_BOOTSTRAP, isLatest: false },
+					{ syncType: RECENT, isLatest: true }
+				],
+				[true]
+			],
+			[
+				'a chunk with false and an on-demand answer',
+				[{ syncType: RECENT, isLatest: false }, answer],
+				[false, undefined]
+			],
+			[
+				'an on-demand answer and a chunk with false',
+				[answer, { syncType: RECENT, isLatest: false }],
+				[undefined, false]
+			],
+			['a chunk with true and an on-demand answer', [{ syncType: RECENT, isLatest: true }, answer], [true, undefined]],
+			['an on-demand answer and a chunk with true', [answer, { syncType: RECENT, isLatest: true }], [undefined, true]]
+		])('gives the right isLatest for %s', (_, chunks, isLatest) => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const receivedEvents: BaileysEventMap['messaging-history.set'][] = []
+			ev.on('messaging-history.set', data => receivedEvents.push(data))
+
+			ev.buffer()
+			for (const chunk of chunks) {
+				ev.emit('messaging-history.set', { chats: [], contacts: [], messages: [], ...chunk })
+			}
+
+			ev.flush()
+			ev.destroy()
+
+			expect(receivedEvents.map(event => event.isLatest)).toEqual(isLatest)
+		})
+
+		it('preserves isLatest as undefined for buffered ON_DEMAND empty history responses', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const receivedEvents: BaileysEventMap['messaging-history.set'][] = []
+			ev.on('messaging-history.set', data => receivedEvents.push(data))
+
+			ev.buffer()
+			ev.emit('messaging-history.set', {
+				chats: [],
+				contacts: [],
+				messages: [],
+				syncType: 6,
+				isLatest: undefined,
+				peerDataRequestSessionId: 'req-empty-on-demand'
+			})
+			ev.flush()
+
+			expect(receivedEvents).toHaveLength(1)
+			expect(receivedEvents[0]!.isLatest).toBeUndefined()
+			expect(receivedEvents[0]!.syncType).toBe(6)
+			expect(receivedEvents[0]!.peerDataRequestSessionId).toBe('req-empty-on-demand')
+			ev.destroy()
+		})
+
+		it('flushes earlier non-ON_DEMAND history before buffering an ON_DEMAND response so isLatest and requestId do not mix', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const receivedEvents: BaileysEventMap['messaging-history.set'][] = []
+			ev.on('messaging-history.set', data => receivedEvents.push(data))
+
+			ev.buffer()
+			ev.emit('messaging-history.set', {
+				chats: [],
+				contacts: [],
+				messages: [],
+				syncType: 3,
+				isLatest: false,
+				peerDataRequestSessionId: null
+			})
+			ev.emit('messaging-history.set', {
+				chats: [],
+				contacts: [],
+				messages: [],
+				syncType: 6,
+				isLatest: undefined,
+				peerDataRequestSessionId: 'req-on-demand-2'
+			})
+			ev.flush()
+
+			expect(receivedEvents).toHaveLength(2)
+			expect(receivedEvents[0]!.isLatest).toBe(false)
+			expect(receivedEvents[0]!.peerDataRequestSessionId).toBeNull()
+			expect(receivedEvents[1]!.isLatest).toBeUndefined()
+			expect(receivedEvents[1]!.peerDataRequestSessionId).toBe('req-on-demand-2')
+			ev.destroy()
+		})
+
+		it.each([
+			// the history cache leaves out a chat that was there before, as after a flush
+			[2, 1],
+			[0, 1],
+			[undefined, 1]
+		] as const)(
+			'keeps the end marker of held history when an on-demand response supplies %s for the same chat',
+			(marker, expected) => {
+				const ev = makeEventBuffer(makeTestLogger())
+				const chunks: BaileysEventMap['messaging-history.set'][] = []
+				const id = 'a@s.whatsapp.net'
+				ev.on('messaging-history.set', chunk => chunks.push(chunk))
+				ev.buffer()
+				ev.emit('messaging-history.set', {
+					chats: [{ id, endOfHistoryTransferType: 1 }],
+					contacts: [],
+					messages: [],
+					syncType: 3
+				})
+				ev.emit('messaging-history.set', {
+					chats: [{ id, endOfHistoryTransferType: marker }],
+					contacts: [],
+					messages: [],
+					syncType: 6,
+					peerDataRequestSessionId: 'r'
+				})
+				ev.flush()
+				ev.destroy()
+
+				expect(chunks.flatMap(chunk => chunk.chats)).toEqual([{ id, endOfHistoryTransferType: expected }])
+				expect(chunks[1]?.peerDataRequestSessionId).toBe('r')
+			}
+		)
+
+		it('counts a live message once across history requests', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const id = 'a@s.whatsapp.net'
+			const counts: number[] = []
+			ev.on('messaging-history.set', ({ chats }) => counts.push(...chats.map(chat => chat.unreadCount ?? 0)))
+			ev.on('chats.update', changes => counts.push(...changes.map(chat => chat.unreadCount ?? 0)))
+			ev.buffer()
+			ev.emit('messaging-history.set', { chats: [{ id, unreadCount: 2 }], contacts: [], messages: [], syncType: 3 })
+			ev.emit('messaging-history.set', {
+				chats: [],
+				contacts: [],
+				messages: [],
+				syncType: 6,
+				peerDataRequestSessionId: 'r'
+			})
+			ev.emit('chats.update', [{ id, unreadCount: 1 }])
+			ev.flush()
+			ev.destroy()
+			expect(counts).toEqual([2, 1])
+		})
+
+		it('preserves true when a buffered isLatest=false event is followed by isLatest=true', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const receivedEvents: BaileysEventMap['messaging-history.set'][] = []
+			ev.on('messaging-history.set', data => receivedEvents.push(data))
+
+			ev.buffer()
+			ev.emit('messaging-history.set', {
+				chats: [],
+				contacts: [],
+				messages: [],
+				syncType: 3,
+				isLatest: false,
+				peerDataRequestSessionId: null
+			})
+			ev.emit('messaging-history.set', {
+				chats: [],
+				contacts: [],
+				messages: [],
+				syncType: 3,
+				isLatest: true,
+				peerDataRequestSessionId: null
+			})
+			ev.flush()
+
+			expect(receivedEvents).toHaveLength(1)
+			expect(receivedEvents[0]!.isLatest).toBe(true)
+			ev.destroy()
+		})
 	})
 
 	describe('messages.upsert requestId preservation (placeholder resend PDO)', () => {
@@ -1522,4 +1707,27 @@ it('does not give a buffered timer without a setting time the time and mode of a
 		{ id, conversationTimestamp: 2, ephemeralExpiration: 604800 },
 		{ id, conversationTimestamp: 3, ephemeralExpiration: 604800 }
 	])
+})
+
+it('keeps the next history request when a listener fails on the previous one', () => {
+	const ev = makeEventBuffer(makeTestLogger())
+	const seen: string[] = []
+	ev.on('messaging-history.set', batch => {
+		seen.push(...batch.messages.map(message => message.key.id!))
+		if (seen.length === 1) throw new Error('listener failed')
+	})
+	ev.buffer()
+	for (const id of ['first', 'second']) {
+		ev.emit('messaging-history.set', {
+			chats: [],
+			contacts: [],
+			messages: [{ key: { remoteJid: '1@s.whatsapp.net', id } }],
+			syncType: proto.HistorySync.HistorySyncType.ON_DEMAND,
+			peerDataRequestSessionId: id
+		})
+	}
+
+	ev.flush()
+	expect(seen).toEqual(['first', 'second'])
+	ev.destroy()
 })
