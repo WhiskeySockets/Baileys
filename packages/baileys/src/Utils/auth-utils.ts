@@ -29,7 +29,7 @@ import {
 	withMemberInsert,
 	withSessionWatch
 } from './member-pairs'
-import { PreKeyManager } from './pre-key-manager'
+import { getAllocationHooks, type PreKeyAllocationHooks, PreKeyManager } from './pre-key-manager'
 import { SignalKeyCache } from './signal-key-cache'
 import { hasNativeX25519KeyPair } from './x25519-native'
 
@@ -616,9 +616,10 @@ export const addTransactionCapability = (
 	const hasClaim = !!state.claim
 
 	/**
-	 * Commit transaction with retries
+	 * Commit transaction with retries. By the time of a retry, the socket of an `allocation` may have been replaced by
+	 * one that saved other pre-keys at the same IDs. Those are on the server, so they must not be replaced.
 	 */
-	function commitWithRetry(mutations: SignalDataSet): Promise<void> | undefined {
+	function commitWithRetry(mutations: SignalDataSet, allocation?: PreKeyAllocationHooks): Promise<void> | undefined {
 		const types = Object.keys(mutations)
 		if (types.length === 0) {
 			logger.trace('no mutations in transaction')
@@ -627,16 +628,41 @@ export const addTransactionCapability = (
 
 		logger.trace('committing transaction')
 		// Not awaited here, as this runs for every message and one async function around the save is enough.
-		return retryCommit(types.length, () => watchStoreCall(logger, 'set', types, state.set(mutations)))
+		return retryCommit(
+			types.length,
+			() => watchStoreCall(logger, 'set', types, state.set(mutations)),
+			allocation,
+			mutations
+		)
 	}
 
-	async function retryCommit<T>(mutationCount: number, commit: () => Promise<T>): Promise<T | undefined> {
+	async function retryCommit<T>(
+		mutationCount: number,
+		commit: () => Promise<T>,
+		allocation?: PreKeyAllocationHooks,
+		mutations?: SignalDataSet
+	): Promise<T | undefined> {
 		for (let attempt = 0; attempt < commitAttempts; attempt++) {
+			let isTaken = false
 			try {
+				allocation?.assertNeeded()
+				if (allocation && attempt > 0 && mutations) {
+					isTaken = await preKeyManager.isTaken(mutations)
+					// it can end during the read
+					allocation.assertNeeded()
+					if (isTaken) {
+						allocation.onTaken?.()
+						throw new Boom('another socket saved other pre-keys at these IDs', { statusCode: 409 })
+					}
+				}
+
 				const saved = await commit()
 				logger.trace({ mutationCount }, 'committed transaction')
 				return saved
 			} catch (error) {
+				// neither gets better with another try
+				allocation?.assertNeeded()
+				if (isTaken) throw error
 				// The store belongs to another socket or process now, so trying again can only fail.
 				if (hasClaim && (error as Boom)?.output?.statusCode === DisconnectReason.connectionReplaced) throw error
 				const retriesLeft = commitAttempts - attempt - 1
@@ -831,7 +857,7 @@ export const addTransactionCapability = (
 				try {
 					const result = await txStorage.run(ctx, work)
 					ctx.sealed = true
-					ctx.saving = commitWithRetry(ctx.mutations)
+					ctx.saving = commitWithRetry(ctx.mutations, getAllocationHooks(work, ctx.mutations))
 					await ctx.saving
 					if (ctx.onEnd) finishTransaction(ctx, true)
 					logger.trace({ dbQueries: ctx.dbQueries }, 'transaction completed')

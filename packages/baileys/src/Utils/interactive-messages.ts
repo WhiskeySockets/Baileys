@@ -25,6 +25,7 @@ import type {
 import { type BinaryNode, isHostedLidUser, isLidUser, jidDecode } from '../WABinary'
 import { buildFormNativeFlow, FORM_NATIVE_FLOW, parseFormAnswers } from './form-message'
 import { getFutureProofMessage } from './future-proof-message'
+import { bizModes, type NamedBizMode, noHybridInteractivePatch } from './interactive-choices'
 import type { ILogger } from './logger'
 import { buildPaymentButton } from './payment-buttons'
 
@@ -310,12 +311,6 @@ const nativeFlowButtonsBreakGrouping = (
 	})
 }
 
-/** The shape a caller chose for the name of the flow in the `<biz>` node */
-type NamedBizMode = 'merchant' | 'interactive'
-
-/** Kept beside the message, so the choice also applies when a retry sends the same message again */
-const bizModes = new WeakMap<proto.Message.IInteractiveMessage, NamedBizMode | 'compat'>()
-
 /**
  * Flows that go out under their own name unless the caller chose a `bizMode`: forms, and the payment flows
  * Android drops without a notice under the name `mixed`. `payment_request` and `order_status` are fine as `mixed`.
@@ -335,9 +330,6 @@ const firstNativeFlow = (message: proto.Message.IInteractiveMessage) =>
 /** The caller's choice, or else what the first button needs. It depends on the message only, so retries agree. */
 const getBizMode = (message: proto.Message.IInteractiveMessage): NamedBizMode | 'compat' =>
 	bizModes.get(message) ?? (NAMED_FLOWS.has(firstNativeFlow(message) ?? '') ? 'interactive' : 'compat')
-
-/** Interactive messages whose caller opted out of automatic per-device `cta_copy` patching */
-const noHybridInteractivePatch = new WeakSet<proto.Message.IInteractiveMessage>()
 
 /**
  * An explicitly named flow takes its name from the first button only, as in
@@ -576,7 +568,13 @@ const hasCopyButton = (message: proto.Message.IInteractiveMessage | null | undef
 	!!message?.nativeFlowMessage?.buttons?.some(button => button.name === COPY_NATIVE_FLOW)
 
 const hasHeaderMedia = (header: proto.Message.InteractiveMessage.IHeader | null | undefined): boolean =>
-	!!(header?.imageMessage || header?.videoMessage || header?.documentMessage || header?.locationMessage)
+	!!(
+		header?.imageMessage ||
+		header?.videoMessage ||
+		header?.documentMessage ||
+		header?.locationMessage ||
+		header?.productMessage
+	)
 
 const parseCopyButtonParams = (
 	paramsJson: string | null | undefined
