@@ -44,8 +44,15 @@ const decode = (value: string | undefined, label: string): Uint8Array => {
 	return Buffer.from(value, 'base64')
 }
 
-const encode = (value: Uint8Array): string =>
+const encodeWithBuffer = (value: Uint8Array): string =>
 	Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString('base64')
+
+// Faster, but not in Node.js 24 and older.
+const { toBase64 } = Uint8Array.prototype as { toBase64?: (this: Uint8Array) => string }
+
+const encode = toBase64
+	? (value: Uint8Array): string => (value instanceof Uint8Array ? toBase64.call(value) : encodeWithBuffer(value))
+	: encodeWithBuffer
 
 const toTypedChain = (ratchetKey: string, chain: LegacyChainJson): LegacySessionChainV1 => {
 	const messageKeys: LegacySessionMessageKeyV1[] = []

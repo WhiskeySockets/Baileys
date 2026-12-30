@@ -93,6 +93,13 @@ type ProcessMessageContext = {
 	messageSecretStore?: MessageSecretStore
 }
 
+/** The key of the message that an edit or a delete changes. That one may come from another device. */
+const getChangedMessageKey = (key: WAMessageKey, id: string | null | undefined): WAMessageKey => {
+	const changed = { ...key, id }
+	delete changed.device
+	return changed
+}
+
 /**
  * The revoked message's key from our side. The revoke carries it from the
  * revoker's side: an admin revoke names the original sender as participant,
@@ -109,7 +116,7 @@ const getRevokedMessageKey = (
 		return { remoteJid: revokeKey.remoteJid, id: targetKey.id, fromMe: isMe, participant: sender }
 	}
 
-	return { ...revokeKey, id: targetKey.id }
+	return getChangedMessageKey(revokeKey, targetKey.id)
 }
 
 const REAL_MSG_STUB_TYPES = new Set([
@@ -549,7 +556,7 @@ async function processMessageAddon(
 
 			ev.emit('messages.update', [
 				{
-					key: { ...message.key, id: result.targetKey.id },
+					key: getChangedMessageKey(message.key, result.targetKey.id),
 					update: {
 						message: { editedMessage: { message: edit.editedMessage } },
 						messageTimestamp: edit.timestampMs
@@ -988,10 +995,7 @@ const processMessage = async (
 
 					ev.emit('messages.update', [
 						{
-							key: {
-								...message.key,
-								id: protocolMsg.key!.id
-							},
+							key: getChangedMessageKey(message.key, protocolMsg.key!.id),
 							update: { message: null, messageStubType: WAMessageStubType.REVOKE, key: message.key }
 						}
 					])
@@ -1100,7 +1104,7 @@ const processMessage = async (
 					ev.emit('messages.update', [
 						{
 							// flip the sender / fromMe properties because they're in the perspective of the sender
-							key: { ...message.key, id: protocolMsg.key?.id },
+							key: getChangedMessageKey(message.key, protocolMsg.key?.id),
 							update: {
 								message: {
 									editedMessage: {

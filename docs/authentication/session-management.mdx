@@ -9,7 +9,7 @@ The auth state holds the credentials and encryption keys of one linked device. S
 |---|---|
 | [`useSqliteAuthState`](#sqlite-sessions) | Most apps, also in production, when a number stays on one machine |
 | [Your own database](/authentication/custom-auth-store) | Several machines that share the sessions |
-| [`useMultiFileAuthState`](#a-folder-of-files) | Development and first tests |
+| [`useMultiFileAuthState`](#a-folder-of-files) | Deprecated. Only for sessions you haven't [moved](#move-a-session-to-another-store) yet |
 
 ## SQLite sessions
 
@@ -131,7 +131,7 @@ await own.saveCreds()
 `useMultiFileAuthState` writes the credentials and every key as a JSON file in a folder, which it creates when needed.
 
 <Warning>
-  It is deprecated for production. A busy account creates thousands of small files, a write of several keys isn't atomic, and two processes must never share a folder. Use `useSqliteAuthState` or your own database there.
+  It is deprecated, use `useSqliteAuthState` or your own database instead. A busy account creates thousands of small files, a write of several keys isn't atomic, and two processes must never share a folder.
 </Warning>
 
 ```typescript

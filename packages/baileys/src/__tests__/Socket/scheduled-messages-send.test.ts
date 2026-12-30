@@ -162,6 +162,8 @@ describe('sending scheduled messages', () => {
 		const [posted] = upserts
 		expect(upsertMessage).not.toHaveBeenCalled()
 		expect(posted!.key).toMatchObject({ remoteJid: peer, fromMe: true, id: sent!.key.id })
+		expect(sent!.key.device).toBe(1)
+		expect(posted!.key.device).toBe(1)
 		expect(posted!.message?.extendedTextMessage?.text ?? posted!.message?.conversation).toBe('posted later')
 		expect(posted!.status).not.toBe(proto.WebMessageInfo.Status.DELIVERY_ACK)
 		expect(Number(posted!.messageTimestamp)).toBe(FUTURE)
