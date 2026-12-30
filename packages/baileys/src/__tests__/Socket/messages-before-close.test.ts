@@ -1850,8 +1850,12 @@ describe('held sender lookup across reconnects', () => {
 					t: '1700000000',
 					server_id: id
 				},
-				content: [{ tag: 'plaintext', attrs: {}, content: encodeWAMessage({ conversation: id }) }]
+				content: [
+					{ tag: 'plaintext', attrs: {}, content: proto.Message.encode({ conversation: `text of ${id}` }).finish() }
+				]
 			})
+		const texts: (string | null | undefined)[] = []
+		sock.ev.on('messages.upsert', ({ messages }) => texts.push(...messages.map(m => m.message?.conversation)))
 		try {
 			finishDecryption()
 			ws.emit('CB:message', textMessage('OLD', { offline: '0', sender_pn: '15550000002@s.whatsapp.net' }))
@@ -1867,6 +1871,7 @@ describe('held sender lookup across reconnects', () => {
 				return seen.length >= 3
 			})
 			expect(seen).toEqual(['close', '100', '101'])
+			expect(texts).toEqual(['text of 100', 'text of 101'])
 		} finally {
 			resume()
 			await teardown()

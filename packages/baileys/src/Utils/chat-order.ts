@@ -1,4 +1,21 @@
+import { jidNormalizedUser } from '../WABinary'
 import { LiveMap } from './live-map'
+
+/** A person or group without a device, which is what most chats already are */
+const PLAIN_CHAT = /^[^@:_]+@(?:s\.whatsapp\.net|lid|g\.us)$/
+
+/**
+ * The chat in which the app gets a message (see `cleanMessage`). Every device of a contact writes in the same chat,
+ * so their messages wait for each other. Everything that locks a chat in `messageMutex` uses this key.
+ */
+export const getChatKey = (jid: string | null | undefined) => {
+	if (jid && PLAIN_CHAT.test(jid)) return jid
+	const normalized = jidNormalizedUser(jid ?? undefined)
+	if (!normalized) return '__no-chat__'
+	if (normalized.endsWith('@hosted.lid')) return `${normalized.slice(0, -11)}@lid`
+	if (normalized.endsWith('@hosted')) return `${normalized.slice(0, -7)}@s.whatsapp.net`
+	return normalized
+}
 
 /** Maximum time that messages of a chat wait for earlier ones, counted once for all that wait together */
 const MAX_WAIT_MS = 1_000

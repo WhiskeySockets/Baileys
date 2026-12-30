@@ -80,7 +80,7 @@ import { makeNonAdminMessageCheck } from '../Utils/admin-only-groups'
 import { afterTransaction, captureContext } from '../Utils/async-context'
 import { isBotJid } from '../Utils/bot-message'
 import { OnDemandLRU } from '../Utils/bounded-lru'
-import { ChatOrder, type ChatOrderSlot } from '../Utils/chat-order'
+import { ChatOrder, type ChatOrderSlot, getChatKey } from '../Utils/chat-order'
 import { communityOwnerUpdate } from '../Utils/community'
 import { describeError } from '../Utils/describe-error'
 import { getFirstSync } from '../Utils/first-sync-settings'
@@ -304,22 +304,6 @@ const isLeftToServer = async (config: SocketConfig, chat: string | null | undefi
 	// after a logout the server sends nothing again, so the message is read, unless the socket is destroyed:
 	// nobody would get it, and the app may be deleting the auth state
 	return config.autoConnect !== false || (await arrival.isSentAgain) !== false
-}
-
-/** A person or group without a device, which is what most chats already are */
-const PLAIN_CHAT = /^[^@:_]+@(?:s\.whatsapp\.net|lid|g\.us)$/
-
-/**
- * The chat in which the app gets a message (see `cleanMessage`). Every device of a contact writes in the same chat,
- * so their messages wait for each other.
- */
-const getChatKey = (jid: string | null | undefined) => {
-	if (jid && PLAIN_CHAT.test(jid)) return jid
-	const normalized = jidNormalizedUser(jid ?? undefined)
-	if (!normalized) return '__no-chat__'
-	if (normalized.endsWith('@hosted.lid')) return `${normalized.slice(0, -11)}@lid`
-	if (normalized.endsWith('@hosted')) return `${normalized.slice(0, -7)}@s.whatsapp.net`
-	return normalized
 }
 
 const assertWsOpen = (ws: { isOpen: boolean }) => {
