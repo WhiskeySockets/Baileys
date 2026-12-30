@@ -195,7 +195,8 @@ export async function openSqliteAuthStore(opts: SqliteAuthStoreOptions): Promise
 				const pragma = (name: string) =>
 					Number((db.prepare(`PRAGMA ${name}`).get() as Record<string, number> | undefined)?.[name])
 				const limit = pragma('journal_size_limit')
-				const size = pragma('wal_autocheckpoint') * pragma('page_size')
+				// The log starts with a header of 32 bytes, and each page in it has one of 24 bytes
+				const size = 32 + pragma('wal_autocheckpoint') * (24 + pragma('page_size'))
 				if (limit > 0 && limit < size) db.exec(`PRAGMA journal_size_limit = ${size}`)
 			}
 

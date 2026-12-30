@@ -241,7 +241,7 @@ describe.each(DRIVERS)('the file of a store (%s)', driver => {
 					wal_autocheckpoint: number
 				}
 				const { page_size: pageSize } = this.prepare('PRAGMA page_size').get() as { page_size: number }
-				checked = { limit, walTarget: pages * pageSize }
+				checked = { limit, walTarget: 32 + pages * (24 + pageSize) }
 				return result
 			}
 		}
