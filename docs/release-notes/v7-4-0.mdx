@@ -74,6 +74,7 @@ What changed:
 - **Reading and writing:** Baileys turns messages into WhatsApp's binary format and back with far fewer temporary objects. ([#3608](https://github.com/WhiskeySockets/Baileys/pull/3608), [#3611](https://github.com/WhiskeySockets/Baileys/pull/3611))
 - **Memory:** caches start small and grow when you use them, the cache of phone numbers and LIDs has a limit, connections share their timers, and each connection is one object instead of several copies. ([#3344](https://github.com/WhiskeySockets/Baileys/pull/3344), [#3354](https://github.com/WhiskeySockets/Baileys/pull/3354), [#3599](https://github.com/WhiskeySockets/Baileys/pull/3599), [#3600](https://github.com/WhiskeySockets/Baileys/pull/3600), [#3625](https://github.com/WhiskeySockets/Baileys/pull/3625))
 - **Catching up:** thousands of waiting messages no longer hold up your bot after a reconnect. It gets them in parts. ([#3380](https://github.com/WhiskeySockets/Baileys/pull/3380), [#3493](https://github.com/WhiskeySockets/Baileys/pull/3493))
+- **Fewer saves, if you want them:** with `persistAllMessageSecrets: false`, Baileys saves only the secrets of polls, events and bot prompts, which means far fewer database writes. Encrypted edits, reactions and comments on other messages then need your `getMessage`. ([#3634](https://github.com/WhiskeySockets/Baileys/pull/3634))
 - **Large files:** Baileys encrypts them in small slices, so your bot keeps answering. ([#3372](https://github.com/WhiskeySockets/Baileys/pull/3372))
 - **Connecting:** logins send fewer requests and save less, and a connection that drops after 10 seconds or more is opened again at once. ([#3595](https://github.com/WhiskeySockets/Baileys/pull/3595), [#3622](https://github.com/WhiskeySockets/Baileys/pull/3622), [#3522](https://github.com/WhiskeySockets/Baileys/pull/3522))
 - **Voice calls:** `baileys-voip` 0.1.4 uses 22% less CPU for a call on Node and 15% less on Bun, with the same audio. ([#3607](https://github.com/WhiskeySockets/Baileys/pull/3607))
@@ -209,6 +210,7 @@ See [Business](/features/business).
 
 ### Lost and repeated messages
 
+- Messages of a chat reach your bot in the order they arrive, also while it catches up after a reconnect. ([#3618](https://github.com/WhiskeySockets/Baileys/pull/3618))
 - What Baileys has received reaches your bot before the connection closes. ([#3317](https://github.com/WhiskeySockets/Baileys/pull/3317), [#3414](https://github.com/WhiskeySockets/Baileys/pull/3414), [#3558](https://github.com/WhiskeySockets/Baileys/pull/3558), [#3564](https://github.com/WhiskeySockets/Baileys/pull/3564), [#3591](https://github.com/WhiskeySockets/Baileys/pull/3591))
 - A message that can't be decrypted no longer replaces the readable copy you already have. ([#3562](https://github.com/WhiskeySockets/Baileys/pull/3562))
 - Direct messages reach devices that a contact linked a moment ago, and `sendMessage` no longer skips a device whose session is gone. ([#3483](https://github.com/WhiskeySockets/Baileys/pull/3483), [#3458](https://github.com/WhiskeySockets/Baileys/pull/3458))
