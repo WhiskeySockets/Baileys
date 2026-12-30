@@ -60,6 +60,7 @@ import {
 	NO_MESSAGE_FOUND_ERROR_TEXT,
 	normalizeMessageContent,
 	parseSharableEventNotification,
+	promiseTimeout,
 	runDetached,
 	SERVER_ERROR_CODES,
 	toNumber,
@@ -232,8 +233,8 @@ function isSessionPaired(creds: AuthenticationCreds) {
 
 type PlaceholderResends = {
 	locks: ReturnType<typeof makeLockManager>
-	/** For each request that the phone hasn't answered: ends the wait, after which the entry in the cache is cleared */
-	timers: LiveMap<string, NodeJS.Timeout>
+	/** The request that wrote each cache entry, including its two-second delay before a timer is armed. */
+	owners: LiveMap<string, symbol>
 }
 /**
  * Shared by every socket that uses the same cache, so a socket that closes can't clear an entry
@@ -243,7 +244,7 @@ const placeholderResendsByCache = new WeakMap<object, PlaceholderResends>()
 const getPlaceholderResends = (cache: object | undefined) => {
 	let resends = cache && placeholderResendsByCache.get(cache)
 	if (!resends) {
-		resends = { locks: makeLockManager(), timers: new LiveMap() }
+		resends = { locks: makeLockManager(), owners: new LiveMap() }
 		if (cache) placeholderResendsByCache.set(cache, resends)
 	}
 
@@ -255,6 +256,9 @@ const MAX_WIRE_RETRY_COUNT = 5
 
 /** how long the end of the catch-up waits for the messages before it */
 const MAX_OFFLINE_END_WAIT_MS = 20_000
+
+/** Allow the default store retries (nine intervals of three seconds) before giving up on the index. */
+const MAX_INDEX_SAVE_WAIT_MS = 30_000
 
 const EXCLUDED_PLACEHOLDER_UNAVAILABLE_TYPES = new Set([
 	'sender_drop',
@@ -576,8 +580,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	 * issue the placeholder resend. The lock collapses the get + set into
 	 * one critical section per id.
 	 */
-	const { locks: placeholderResendLocks, timers: placeholderResendTimers } =
-		getPlaceholderResends(placeholderResendCache)
+	const { locks: placeholderResendLocks, owners: placeholderOwners } = getPlaceholderResends(placeholderResendCache)
+	/** timers scheduled by this socket so socket teardown cancels them without disturbing another socket sharing the cache */
+	const ownPlaceholderResendTimers = new Map<string, { token: symbol; timer: ReturnType<typeof setTimeout> }>()
 	/**
 	 * ids whose resend request is still in its delay, each with the token of the request that owns it.
 	 * A decrypted message removes its id to cancel the request; a newer request replaces the token.
@@ -717,19 +722,46 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		})
 	}
 
+	// Both attempts hold the same per-message lock, so a newer request cannot take ownership between deletes.
+	const deletePlaceholderEntry = async (msgId: string) => {
+		try {
+			await placeholderResendCache.del(msgId)
+		} catch {
+			await placeholderResendCache.del(msgId)
+		}
+	}
+
 	/**
 	 * Cancels a pending placeholder resend at once: the request checks its marker before it asks the phone.
 	 * The cache entry is cleared in the background, after any cache write in progress, and is left alone
 	 * if a newer request took it.
 	 */
-	const cancelPlaceholderResend = (msgId: string) => {
-		pendingPlaceholderResends.delete(msgId)
+	const cancelPlaceholderResend = (msgId: string, token: symbol, timedOutKey?: WAMessageKey) => {
+		if (pendingPlaceholderResends.get(msgId) === token) pendingPlaceholderResends.delete(msgId)
+		const armed = ownPlaceholderResendTimers.get(msgId)
+		if (armed?.token === token) {
+			clearTimeout(armed.timer)
+			ownPlaceholderResendTimers.delete(msgId)
+		}
+
 		placeholderResendLocks
 			.withLock({ namespace: 'placeholder-resend', id: msgId }, async () => {
-				if (pendingPlaceholderResends.has(msgId)) return
-				await placeholderResendCache.del(msgId)
+				if (placeholderOwners.get(msgId) !== token) return
+				try {
+					if (timedOutKey) {
+						if (!(await placeholderResendCache.get(msgId))) return
+						logger.debug(
+							{ messageKey: timedOutKey },
+							'PDO message without response after 8 seconds. Phone possibly offline'
+						)
+					}
+
+					await deletePlaceholderEntry(msgId)
+				} finally {
+					placeholderOwners.delete(msgId)
+				}
 			})
-			.catch(error => logger.warn({ error, msgId }, 'failed to clear placeholder resend cache'))
+			.catch(err => logger.warn({ err, msgId }, 'failed to clear placeholder resend cache'))
 	}
 
 	const requestPlaceholderResend = async (
@@ -776,7 +808,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					return true
 				}
 
-				if (markedEarly && pendingPlaceholderResends.get(resendId) !== attemptToken) {
+				if (openMessages.isDestroyed || (markedEarly && pendingPlaceholderResends.get(resendId) !== attemptToken)) {
 					logger.debug({ messageKey }, 'message received while resend requested')
 					return true
 				}
@@ -792,10 +824,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				// mark first, so a message that arrives while the cache write is pending still cancels this request
 				// (cancellation clears the marker at once, and clears the cache entry under this lock afterwards)
 				pendingPlaceholderResends.set(resendId, attemptToken)
-				// that of an earlier request would clear this entry
-				clearTimeout(placeholderResendTimers.get(resendId))
-				placeholderResendTimers.delete(resendId)
 				await placeholderResendCache.set(resendId, cachedMetadata || true)
+				placeholderOwners.set(resendId, attemptToken)
 				return false
 			})
 			.catch(error => {
@@ -807,24 +837,29 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			return
 		}
 
-		const ownsAttempt = () => pendingPlaceholderResends.get(resendId) === attemptToken
+		const ownsAttempt = () =>
+			pendingPlaceholderResends.get(resendId) === attemptToken && placeholderOwners.get(resendId) === attemptToken
 		let shouldSend = false
 		try {
 			await delay(2000)
 			// keep the marker through the cache read, so a message arriving during it still cancels this request
 			shouldSend = ownsAttempt() && !!(await placeholderResendCache.get(resendId)) && ownsAttempt()
+		} catch (error) {
+			cancelPlaceholderResend(resendId, attemptToken)
+			throw error
 		} finally {
 			releaseAttempt()
 		}
 
 		if (!shouldSend) {
+			if (placeholderOwners.get(resendId) === attemptToken) cancelPlaceholderResend(resendId, attemptToken)
 			logger.debug({ messageKey }, 'message received while resend requested')
 			return 'RESOLVED'
 		}
 
 		const skipIfClosed = (error: unknown) => {
 			if (isConnectionClosed(error)) {
-				cancelPlaceholderResend(resendId)
+				cancelPlaceholderResend(resendId, attemptToken)
 				skippedPlaceholderResends.set(resendId, true)
 			}
 
@@ -853,21 +888,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			peerDataOperationRequestType: proto.Message.PeerDataOperationRequestType.PLACEHOLDER_MESSAGE_RESEND
 		}
 
-		const timer = setTimeout(async () => {
-			try {
-				await placeholderResendLocks.withLock({ namespace: 'placeholder-resend', id: resendId }, async () => {
-					if (placeholderResendTimers.get(resendId) !== timer) return
-					placeholderResendTimers.delete(resendId)
-					if (await placeholderResendCache.get(resendId)) {
-						logger.debug({ messageKey }, 'PDO message without response after 8 seconds. Phone possibly offline')
-						await placeholderResendCache.del(resendId)
-					}
-				})
-			} catch (error) {
-				logger.warn({ error, msgId: resendId }, 'failed to clear placeholder resend cache')
-			}
-		}, 8_000)
-		placeholderResendTimers.set(resendId, timer)
+		const timer = setTimeout(() => cancelPlaceholderResend(resendId, attemptToken, messageKey), 8_000)
+		clearTimeout(ownPlaceholderResendTimers.get(resendId)?.timer)
+		ownPlaceholderResendTimers.set(resendId, { timer, token: attemptToken })
 
 		const requestId = await sendPeerDataOperationMessage(pdoMessage).catch(skipIfClosed)
 		requestedPlaceholderResends.set(resendId, true)
@@ -2025,13 +2048,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				getPNForLID
 			)
 			const result = await issuePrivacyTokens([issueJid], senderTs)
-			await storeTcTokensFromIqResult({
-				result,
-				fallbackJid: tcJid,
-				keys: authState.keys,
-				getLIDForPN,
-				onNewJidStored: trackTcTokenJid
-			})
+			await storeIncomingTcTokens(result, tcJid)
 		})().catch(err => {
 			logger.debug({ jid: from, err: err?.message }, 'failed to re-issue tctoken after identity change')
 		})
@@ -2795,39 +2812,101 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	 */
 	const tcTokenKnownJids = new Set<string>()
 
+	let tcTokenIndexDirty = false
 	let tcTokenIndexTimer: ReturnType<typeof setTimeout> | undefined
+	let tcTokenIndexSave: Promise<void> | undefined
+	let tcTokenAbort: AbortController | undefined
+	const tcTokenWrites = new LiveMap<Promise<void>, true>()
 
-	async function flushTcTokenIndex() {
-		if (tcTokenIndexTimer) {
-			clearTimeout(tcTokenIndexTimer)
-			tcTokenIndexTimer = undefined
+	async function storeIncomingTcTokens(result: BinaryNode, fallbackJid: string) {
+		if (isConnectionOver || openMessages.isDestroyed) return
+		const connection = endedConnections
+		const { signal } = (tcTokenAbort ??= new AbortController())
+		const write = storeTcTokensFromIqResult({
+			result,
+			fallbackJid,
+			keys: authState.keys,
+			getLIDForPN,
+			signal,
+			onNewJidStored: jid => {
+				// A write already in the store can finish after close timed out. Keep it for the next login
+				// only if this socket still belongs to the same account.
+				if (signal.aborted && (connection <= loggedOutConnection || openMessages.isDestroyed)) return
+				if (!jid || jid === TC_TOKEN_INDEX_KEY || tcTokenKnownJids.has(jid)) return
+				tcTokenKnownJids.add(jid)
+				tcTokenIndexDirty = true
+				if (!signal.aborted || sock.getStatus() === 'open') scheduleTcTokenIndexSave()
+			}
+		})
+		await trackTcTokenWrite(write)
+	}
+
+	async function trackTcTokenWrite(write: Promise<void>) {
+		tcTokenWrites.set(write, true)
+		try {
+			await write
+		} finally {
+			tcTokenWrites.delete(write)
 		}
-
-		// The read+write is
-		// wrapped in `transactWith` on the index record so a concurrent
-		// `commitTcTokenWithIndex` on the send path can't observe the same
-		// pre-merge state and clobber the merged additions.
-		await commitTcTokenWithIndex(authState.keys, tcTokenKnownJids)
 	}
 
 	function scheduleTcTokenIndexSave() {
-		if (tcTokenIndexTimer) {
-			clearTimeout(tcTokenIndexTimer)
-		}
-
-		tcTokenIndexTimer = setTimeout(() => {
-			tcTokenIndexTimer = undefined
-			flushTcTokenIndex().catch(err => {
-				logger.warn({ err: err?.message }, 'failed to save tctoken index')
-			})
-		}, 5000)
+		tcTokenAbort ??= new AbortController()
+		clearTimeout(tcTokenIndexTimer)
+		tcTokenIndexTimer = setTimeout(flushTcTokenIndex, 5000)
 	}
 
-	function trackTcTokenJid(jid: string) {
-		if (jid && jid !== TC_TOKEN_INDEX_KEY && !tcTokenKnownJids.has(jid)) {
-			tcTokenKnownJids.add(jid)
-			scheduleTcTokenIndexSave()
+	function flushTcTokenIndex() {
+		clearTimeout(tcTokenIndexTimer)
+		tcTokenIndexTimer = undefined
+		// The transaction locks the index record, so the last save waits for earlier saves too.
+		const saving = commitTcTokenWithIndex(authState.keys, tcTokenKnownJids, undefined, tcTokenAbort?.signal)
+			.then(() => {
+				// A timed-out save can finish after a reconnect or after another JID was added.
+				if (tcTokenIndexSave === saving && !tcTokenIndexTimer) tcTokenIndexDirty = false
+			})
+			.catch(err => logger.warn({ err: describeError(err) }, 'failed to save tctoken index'))
+			.finally(() => {
+				if (tcTokenIndexSave === saving) tcTokenIndexSave = undefined
+			})
+		tcTokenIndexSave = saving
+	}
+
+	function finishTcTokenIndex(error?: Error) {
+		const controller = tcTokenAbort
+		if (isBoom(error, DisconnectReason.loggedOut)) {
+			controller?.abort()
+			tcTokenIndexDirty = false
+			clearTimeout(tcTokenIndexTimer)
+			tcTokenIndexTimer = undefined
+			tcTokenKnownJids.clear()
 		}
+
+		if (!controller) return
+
+		// A slow token write can add a JID after close starts. Finish those writes before
+		// saving the index, while the app still has its store open.
+		const finish = async () => {
+			if (tcTokenWrites.size) await Promise.allSettled(tcTokenWrites.keys())
+			if (controller !== tcTokenAbort) return
+			if (tcTokenIndexTimer) flushTcTokenIndex()
+			await tcTokenIndexSave
+		}
+
+		return promiseTimeout<void>(MAX_INDEX_SAVE_WAIT_MS, (resolve, reject) => {
+			finish().then(resolve, reject)
+		})
+			.catch(err => {
+				controller.abort()
+				clearTimeout(tcTokenIndexTimer)
+				tcTokenIndexTimer = undefined
+				tcTokenWrites.clear()
+				tcTokenIndexSave = undefined
+				logger.warn({ err: describeError(err) }, 'timed out saving tctoken index on close')
+			})
+			.finally(() => {
+				tcTokenAbort = undefined
+			})
 	}
 
 	const handlePrivacyTokenNotification = async (node: BinaryNode) => {
@@ -2846,13 +2925,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 		logger.debug({ from, storageJid: fallbackJid }, 'processing privacy token notification')
 
-		await storeTcTokensFromIqResult({
-			result: node,
-			fallbackJid,
-			keys: authState.keys,
-			getLIDForPN,
-			onNewJidStored: trackTcTokenJid
-		})
+		await storeIncomingTcTokens(node, fallbackJid)
 	}
 
 	async function decipherLinkPublicKey(data: Uint8Array | Buffer) {
@@ -3938,10 +4011,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				} else {
 					if (msg.key.id && category !== 'peer') {
 						messageRetryManager?.cancelPendingPhoneRequest(msg.key.id)
-						if (pendingPlaceholderResends.has(msg.key.id)) {
-							// the message is here, so its delivery never waits for the cache store
-							cancelPlaceholderResend(msg.key.id)
-						}
+						// A duplicate may be checking the cache while the first request waits for the phone.
+						const pending = pendingPlaceholderResends.get(msg.key.id)
+						if (pending) cancelPlaceholderResend(msg.key.id, pending)
+						const armed = ownPlaceholderResendTimers.get(msg.key.id)
+						if (armed) cancelPlaceholderResend(msg.key.id, armed.token)
 					}
 
 					if (await isBlockedNonAdminMessage(msg)) {
@@ -4197,13 +4271,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 								getPNForLID
 							)
 							const result = await issuePrivacyTokens([issueJid], unixTimestampSeconds())
-							await storeTcTokensFromIqResult({
-								result,
-								fallbackJid: tcStorageJid,
-								keys: authState.keys,
-								getLIDForPN,
-								onNewJidStored: trackTcTokenJid
-							})
+							await storeIncomingTcTokens(result, tcStorageJid)
 							logger.debug({ from: ackFrom }, 'completed 463 token recovery issuance')
 						} catch (err: any) {
 							logger.debug({ from: ackFrom, err: err?.message }, 'failed 463 token recovery issuance')
@@ -4461,6 +4529,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 		if (connection === 'open') {
 			pendingHistory.onLogin()
+			if (tcTokenIndexDirty && !tcTokenIndexTimer && !tcTokenIndexSave) scheduleTcTokenIndexSave()
+
 			// What waited goes to the app while it is handled. The first sync builds chats out of history and settings, so
 			// its events stay together
 			try {
@@ -4479,18 +4549,6 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			logger.trace(`sendActiveReceipts set to "${sendActiveReceipts}"`)
 		}
 
-		// Flush pending tctoken index save on disconnect to avoid writing after close
-		if (connection === 'close' && tcTokenIndexTimer) {
-			clearTimeout(tcTokenIndexTimer)
-			tcTokenIndexTimer = undefined
-			// Best-effort flush — may fail if store is already closed
-			try {
-				void Promise.resolve(flushTcTokenIndex()).catch(() => {})
-			} catch {
-				/* ignore sync errors */
-			}
-		}
-
 		// Prune expired tctokens when coming online, at most once per 24 hours
 		// Matches WA Web's CLEAN_TC_TOKENS task
 		// Note: don't gate on tcTokenKnownJids.size — the index may still be loading
@@ -4504,13 +4562,18 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 	})
 
-	registerSocketEndHandler(() => {
+	registerSocketEndHandler(error => {
 		newsletterServerIds.clear()
 		fallbackBaseKeys.clear()
 		sentMessageRecipients.clear()
+
 		// a cache passed in by the caller can outlive this socket, so don't leave entries that block later requests
-		for (const msgId of [...pendingPlaceholderResends.keys()]) {
-			cancelPlaceholderResend(msgId)
+		for (const [msgId, token] of pendingPlaceholderResends) {
+			cancelPlaceholderResend(msgId, token)
+		}
+
+		for (const [msgId, { token }] of ownPlaceholderResendTimers) {
+			cancelPlaceholderResend(msgId, token)
 		}
 
 		if (!config.msgRetryCounterCache && msgRetryCache.close) {
@@ -4526,6 +4589,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 
 		identityAssertDebounce.close()
+		return finishTcTokenIndex(error)
 	})
 
 	registerConnectionEndHandler(error => {
@@ -4544,14 +4608,21 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		sendActiveReceipts = false
 		passkeyRequiredNotified = false
 		lastReachoutTimelockRefreshTs = undefined
-		return openMessages.endConnection()
+		const messages = openMessages.endConnection()
+		const index = finishTcTokenIndex(error)
+		return index ? Promise.all([messages, index]).then(() => {}) : messages
 	})
 
 	async function pruneExpiredTcTokens() {
+		if (isConnectionOver || openMessages.isDestroyed) return
+		const controller = (tcTokenAbort ??= new AbortController())
+		const stopped = () =>
+			controller !== tcTokenAbort || controller.signal.aborted || isConnectionOver || openMessages.isDestroyed
 		try {
 			// Union with the persisted index picks up JIDs added by other layers
 			// (history sync) without needing inter-module wiring.
 			const persisted = await readTcTokenIndex(authState.keys)
+			if (stopped()) return
 			for (const jid of persisted) tcTokenKnownJids.add(jid)
 			if (!tcTokenKnownJids.size) return
 
@@ -4590,16 +4661,21 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				}
 			}
 
-			if (mutated === 0) return
+			if (!mutated || stopped()) return
 
-			await authState.keys.set({
-				tctoken: {
-					...writes,
-					[TC_TOKEN_INDEX_KEY]: {
-						token: Buffer.from(JSON.stringify([...survivors]))
-					}
-				}
-			})
+			await trackTcTokenWrite(
+				Promise.resolve(
+					authState.keys.set({
+						tctoken: {
+							...writes,
+							[TC_TOKEN_INDEX_KEY]: {
+								token: Buffer.from(JSON.stringify([...survivors]))
+							}
+						}
+					})
+				)
+			)
+			if (controller.signal.aborted) return
 
 			tcTokenKnownJids.clear()
 			for (const jid of survivors) tcTokenKnownJids.add(jid)
