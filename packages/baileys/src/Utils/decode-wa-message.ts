@@ -204,12 +204,11 @@ export const unwrapDeviceSentMessage = (msg: proto.IMessage): proto.IMessage => 
 
 /** WhatsApp writes the phone, device 0, without a device number. Channels and bots have no devices. */
 const getSenderDevice = (author: string) => {
-	const decoded = jidDecode(author)
-	if (!decoded || decoded.server === 'newsletter' || decoded.server === 'bot') {
+	if (isJidNewsletter(author) || isBotJid(author)) {
 		return undefined
 	}
 
-	return decoded.device ?? WADeviceId.PRIMARY
+	return jidDecode(author)?.device ?? WADeviceId.PRIMARY
 }
 
 /**

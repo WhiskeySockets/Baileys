@@ -846,7 +846,8 @@ describe('key.device', () => {
 			WADeviceId.COEXISTENCE
 		],
 		['a channel', { from: '120363000000000000@newsletter' }, undefined],
-		['a bot', { from: '867051314767696@bot' }, undefined]
+		['a bot', { from: '867051314767696@bot' }, undefined],
+		['a bot with a phone number', { from: '13135550002@s.whatsapp.net' }, undefined]
 	])('names the device that sent it: %s', (_, attrs, expected) => {
 		const stanza = message({ id: 'FD', ...attrs })
 		expect(decodeMessageNode(stanza, ME_ID, ME_LID).fullMessage.key.device).toBe(expected)
