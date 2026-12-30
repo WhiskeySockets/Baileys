@@ -439,6 +439,26 @@ const hasSameItems = (one: Set<string>, other: Set<string>) => {
 const isConnectionClosed = (err: unknown) =>
 	err instanceof Boom && err.output.statusCode === DisconnectReason.connectionClosed
 
+const isPlainNormalizedJid = (jid: string): boolean => {
+	const at = jid.indexOf('@')
+	if (at <= 0) return false
+	const restLen = jid.length - at
+	if (restLen === 4) {
+		if (!jid.endsWith('@lid')) return false
+	} else if (restLen === 15) {
+		if (!jid.endsWith('@s.whatsapp.net')) return false
+	} else {
+		return false
+	}
+
+	for (let i = 0; i < at; i++) {
+		const c = jid.charCodeAt(i)
+		if (c < 48 || c > 57) return false
+	}
+
+	return true
+}
+
 export const makeMessagesSocket = (
 	config: SocketConfig,
 	pendingMessageAcks = new Map<string, PendingNewsletterAck>(),
@@ -1690,7 +1710,7 @@ export const makeMessagesSocket = (
 		const addRetryRecipient = (recipientJid: string | undefined | null) => {
 			if (!recipientJid || !sentMessageRecipients || participant) return
 			if (recipientUsersForRetry?.has(recipientJid)) return
-			const normalized = jidNormalizedUser(recipientJid)
+			const normalized = isPlainNormalizedJid(recipientJid) ? recipientJid : jidNormalizedUser(recipientJid)
 			if (!normalized) return
 			recipientUsersForRetry ??= new Set()
 			recipientUsersForRetry.add(normalized)
