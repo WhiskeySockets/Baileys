@@ -63,8 +63,12 @@ export interface PostgresPool {
 	connect(): Promise<PostgresClient>
 	/** Listens for the loss of a connection that nobody uses. Without a listener, `pg` lets it end the process. */
 	on?(event: 'error', listener: (error: Error) => void): unknown
+	/** Listens for a connection that `connect` is about to give out. */
+	on?(event: 'acquire', listener: (client: PostgresClient) => void): unknown
 	/** Stops listening. */
 	removeListener?(event: 'error', listener: (error: Error) => void): unknown
+	/** Stops listening. */
+	removeListener?(event: 'acquire', listener: (client: PostgresClient) => void): unknown
 }
 
 const insertInto = (table: string, columns: readonly string[]) => `INSERT INTO ${table} (${columns.join(', ')}) VALUES `
@@ -278,7 +282,17 @@ export const openPostgresDatabase = (pool: PostgresPool, logger: ILogger): SqlDa
 	const onIdleLost = ({ message, code }: Error & { code?: unknown }) =>
 		// not the error itself: `pg` adds the connection to it, with the password
 		logger.warn({ message, code }, 'lost an idle connection to Postgres')
+	// The pool stops listening before `connect` resolves. If the same data from the server also says that the connection
+	// is lost, `pg` reports it in between, and the next query fails.
+	const onAcquire = (client: PostgresClient) => {
+		const ignore = () => {}
+
+		client.on?.('error', ignore)
+		process.nextTick(() => client.removeListener?.('error', ignore))
+	}
+
 	pool.on?.('error', onIdleLost)
+	pool.on?.('acquire', onAcquire)
 	const texts = new Map<string, string>()
 	const numbered = (text: string) => {
 		let count = 0
@@ -366,6 +380,9 @@ export const openPostgresDatabase = (pool: PostgresPool, logger: ILogger): SqlDa
 		isUnclear,
 		isRefusal: isPostgresRefusal,
 		// the app made the pool and closes it
-		close: async () => void pool.removeListener?.('error', onIdleLost)
+		close: async () => {
+			pool.removeListener?.('error', onIdleLost)
+			pool.removeListener?.('acquire', onAcquire)
+		}
 	}
 }
