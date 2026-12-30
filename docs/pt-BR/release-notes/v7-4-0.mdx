@@ -70,7 +70,7 @@ A maioria dos projetos não precisa mudar nada. Confira estes pontos se eles val
 
 O que mudou:
 
-- **Criptografia:** uma mensagem para muitos dispositivos é codificada uma só vez, as chaves salvas são lidas em menos etapas, o próprio runtime criptografa mensagens mais longas quando isso é mais rápido, e o próprio Bun faz uma parte maior da criptografia. ([#3357](https://github.com/WhiskeySockets/Baileys/pull/3357), [#3451](https://github.com/WhiskeySockets/Baileys/pull/3451), [#3610](https://github.com/WhiskeySockets/Baileys/pull/3610), [#3630](https://github.com/WhiskeySockets/Baileys/pull/3630), [#3632](https://github.com/WhiskeySockets/Baileys/pull/3632))
+- **Criptografia:** uma mensagem para muitos dispositivos é codificada uma só vez, as chaves salvas são lidas em menos etapas, o próprio runtime criptografa mensagens mais longas quando isso é mais rápido, e o próprio Bun faz uma parte maior da criptografia. ([#3357](https://github.com/WhiskeySockets/Baileys/pull/3357), [#3451](https://github.com/WhiskeySockets/Baileys/pull/3451), [#3610](https://github.com/WhiskeySockets/Baileys/pull/3610), [#3630](https://github.com/WhiskeySockets/Baileys/pull/3630), [#3632](https://github.com/WhiskeySockets/Baileys/pull/3632), [#3631](https://github.com/WhiskeySockets/Baileys/pull/3631))
 - **Leitura e escrita:** o Baileys converte as mensagens para o formato binário do WhatsApp e de volta com muito menos objetos temporários. ([#3608](https://github.com/WhiskeySockets/Baileys/pull/3608), [#3611](https://github.com/WhiskeySockets/Baileys/pull/3611))
 - **Memória:** os caches começam pequenos e crescem com o uso, o cache de números e LIDs tem um limite, as conexões dividem os seus timers, e cada conexão é um só objeto em vez de várias cópias. ([#3344](https://github.com/WhiskeySockets/Baileys/pull/3344), [#3354](https://github.com/WhiskeySockets/Baileys/pull/3354), [#3599](https://github.com/WhiskeySockets/Baileys/pull/3599), [#3600](https://github.com/WhiskeySockets/Baileys/pull/3600), [#3625](https://github.com/WhiskeySockets/Baileys/pull/3625))
 - **Mensagens acumuladas:** milhares de mensagens em espera não travam mais o seu bot depois de uma reconexão. Ele as recebe em partes. ([#3380](https://github.com/WhiskeySockets/Baileys/pull/3380), [#3493](https://github.com/WhiskeySockets/Baileys/pull/3493))
@@ -83,7 +83,7 @@ Todo pull request que mexe nesse código agora é medido, então uma perda de de
 
 ## Um só lugar para todas as suas contas
 
-`openSqliteAuthStore` e `openPostgresAuthStore` guardam quantas contas você quiser em um só banco. ([#3529](https://github.com/WhiskeySockets/Baileys/pull/3529), [#3621](https://github.com/WhiskeySockets/Baileys/pull/3621))
+`openSqliteAuthStore` e `openPostgresAuthStore` guardam quantas contas você quiser em um só banco. ([#3529](https://github.com/WhiskeySockets/Baileys/pull/3529), [#3621](https://github.com/WhiskeySockets/Baileys/pull/3621), [#3633](https://github.com/WhiskeySockets/Baileys/pull/3633))
 
 ```ts
 import makeWASocket, { openSqliteAuthStore } from 'baileys'
