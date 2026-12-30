@@ -1,4 +1,3 @@
-import NodeCache from '@cacheable/node-cache'
 import { Boom, isBoom } from '@hapi/boom'
 import { randomBytes } from 'crypto'
 import { promises as fs } from 'fs'
@@ -129,6 +128,7 @@ import {
 	sentScheduledMessageCacheKey
 } from '../Utils/scheduled-messages'
 import { getSentUploads, rememberUploads } from '../Utils/sent-uploads'
+import { makeSmallNodeCache } from '../Utils/small-node-cache'
 import {
 	isRegularUser,
 	issueTcTokenIfNeeded,
@@ -482,12 +482,7 @@ export const makeMessagesSocket = (
 
 	const getLIDForPN = signalRepository.lidMapping.getLIDForPN.bind(signalRepository.lidMapping)
 
-	const userDevicesCache =
-		config.userDevicesCache ||
-		new NodeCache<FullJid[]>({
-			stdTTL: DEFAULT_CACHE_TTLS.USER_DEVICES, // 5 minutes
-			useClones: false
-		})
+	const userDevicesCache = config.userDevicesCache || makeSmallNodeCache<FullJid[]>(DEFAULT_CACHE_TTLS.USER_DEVICES) // 5 minutes
 	/** Serializes writes to userDevicesCache across USync refresh and device-notification handling. */
 	const devicesMutex = makeMutex()
 	// Created only after a mismatch. A group stays stale until a refresh succeeds, with one attempt a minute.
@@ -500,10 +495,7 @@ export const makeMessagesSocket = (
 	/** scheduled messages waiting to be revealed or posted, and reveal keys that came before their message */
 	const scheduledMessageCache: CacheStore =
 		config.scheduledMessageCache ||
-		(new NodeCache<string | PendingScheduledMessage>({
-			stdTTL: SCHEDULED_MESSAGE_RETENTION_SECONDS,
-			useClones: false
-		}) as CacheStore)
+		(makeSmallNodeCache<string | PendingScheduledMessage>(SCHEDULED_MESSAGE_RETENTION_SECONDS) as CacheStore)
 
 	// Initialize message retry manager if enabled
 	const messageRetryManager = enableRecentMessageCache
