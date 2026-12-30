@@ -4855,6 +4855,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		const index = finishTcTokenIndex(error)
 		return index ? Promise.all([messages, index]).then(() => {}) : messages
 	})
+	// last, so that everything above knows of the end before anything waits
+	registerConnectionEndHandler(() => messageSecretStore.finish())
 
 	async function pruneExpiredTcTokens() {
 		if (isConnectionOver || openMessages.isDestroyed) return
