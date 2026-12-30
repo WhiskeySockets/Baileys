@@ -153,6 +153,7 @@ import {
 	isLidUser,
 	isPnUser,
 	jidDecode,
+	jidEncode,
 	jidNormalizedUser,
 	S_WHATSAPP_NET
 } from '../WABinary'
@@ -322,6 +323,28 @@ const REPLACEMENT_KEYS_TIMEOUT_MS = 5000
 
 const assertWsOpen = (ws: { isOpen: boolean }) => {
 	if (!ws.isOpen) throw new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
+}
+
+/**
+ * Returns the chat JID for retry lookups and per-chat serialization without a device suffix, mapping hosted user
+ * domains to the plain user chat (WAWebRetryRequestChatResolution.getTargetChat, WAWebWidFactory.asUserWidOrThrow).
+ */
+const normalizeRetryChatJid = (jid: string): string => {
+	if (isHostedLidUser(jid)) {
+		const user = jidDecode(jid)?.user
+		return user ? jidEncode(user, 'lid') : jid
+	}
+
+	if (isHostedPnUser(jid)) {
+		const user = jidDecode(jid)?.user
+		return user ? jidEncode(user, 's.whatsapp.net') : jid
+	}
+
+	if (isPnUser(jid) || isLidUser(jid)) {
+		return jidNormalizedUser(jid)
+	}
+
+	return jid
 }
 
 export const makeMessagesRecvSocket = (config: SocketConfig) => {
@@ -3052,8 +3075,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 	/** Normalized requester user JID plus its local LID/PN alternate (without network USync). */
 	const getRetryRequesterCandidates = async (requester: string): Promise<string[]> => {
-		const user = jidNormalizedUser(requester)
-		const candidates = [user]
+		const user = normalizeRetryChatJid(requester)
+		const rawUser = jidNormalizedUser(requester)
+		const candidates = user === rawUser ? [user] : [user, rawUser]
 		try {
 			const alternate = isLidJid(user)
 				? await signalRepository.lidMapping.getPNForLID(user)
@@ -3074,7 +3098,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			return true
 		}
 
-		const user = jidNormalizedUser(requester)
+		const user = normalizeRetryChatJid(requester)
 		if (isGroupHistoryReceiver(bundle.messageHistoryMetadata, [user])) {
 			return true
 		}
@@ -3246,9 +3270,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				msg = undefined
 				deniedUnauthorized = true
 			} else if (msg && messageRetryManager && !isJidBroadcast(remoteJid)) {
-				// Keep broadcast/status payloads cached so other audience members can still retry.
-				// Another device can ask for the same patch, and getMessage only restores the content.
-				messageRetryManager.markRetrySuccess(id, remoteJid, !!sendOverrides)
+				// Keep cached payloads for other devices (linked devices of the contact or ours) and for per-send overrides;
+				// the cache is bounded by maxMessages/ttlMs and cleared on revoke and socket end.
+				messageRetryManager.markRetrySuccess(id, remoteJid, true)
 			}
 
 			if (msg && sendOverrides) (overrides ??= new Map()).set(msgs.length, sendOverrides)
@@ -3469,13 +3493,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 		try {
 			await Promise.all([
-				// Per-chat receipt serialization: keyed on `remoteJid`
-				// so receipts for different chats process in parallel; same-chat
-				// receipts still serialize to preserve per-chat ordering.
-				// `remoteJid ?? '__no-chat__'` falls back to a sentinel so a
-				// receipt without a chat id (rare; defensive) doesn't try to
-				// acquire an empty-string key bucket.
-				receiptMutex.mutex(remoteJid ?? '__no-chat__', async () => {
+				// Per-chat receipt serialization: keyed on the normalized chat JID
+				// so receipts from different devices of the same chat serialize while
+				// different chats process in parallel.
+				// `'__no-chat__'` falls back to a sentinel so a receipt without a chat
+				// id (rare; defensive) doesn't try to acquire an empty-string key bucket.
+				receiptMutex.mutex(remoteJid ? normalizeRetryChatJid(remoteJid) : '__no-chat__', async () => {
 					const participants = Array.isArray(content) && getBinaryNodeChild(node, 'participants')
 					if (participants) {
 						if (remoteJid && (isJidGroup(remoteJid) || isJidStatusBroadcast(remoteJid))) {
@@ -3521,8 +3544,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					}
 
 					if (attrs.type === 'retry') {
-						// correctly set who is asking for the retry
+						// correctly set who is asking for the retry, while using the chat JID without device for lookups
+						// (WAWebRetryRequestChatResolution.getTargetChat)
 						key.participant = key.participant || attrs.from
+						if (key.remoteJid) key.remoteJid = normalizeRetryChatJid(key.remoteJid)
 						const retryNode = getBinaryNodeChild(node, 'retry')
 						if (!retryNode) {
 							logger.warn({ attrs, key }, 'recv retry receipt missing <retry> node')
