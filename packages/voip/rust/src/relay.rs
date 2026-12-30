@@ -46,9 +46,6 @@ impl JsRelayFactory {
 
 struct JsRelayTransport {
     channel: JsValue,
-    send_fn: Function,
-    buffered_amount_fn: Option<Function>,
-    close_fn: Option<Function>,
     detached: std::rc::Rc<std::cell::Cell<bool>>,
     /// The dialer and parameters this channel was opened with, kept so a relay migration can
     /// redial without a new factory.
@@ -59,9 +56,7 @@ struct JsRelayTransport {
 impl Drop for JsRelayTransport {
     fn drop(&mut self) {
         self.detached.set(true);
-        if let Some(close_fn) = &self.close_fn {
-            let _ = close_fn.call0(&self.channel);
-        }
+        let _ = js::call(&self.channel, "close", &[]);
     }
 }
 
@@ -179,17 +174,10 @@ impl RelayTransportFactory for JsRelayFactory {
             .map_err(|_| RelayTransportError::new(RelayTransportErrorKind::Closed))?;
         connected.set(true);
 
-        let send_fn = js::method(&channel, "send").map_err(relay_error)?;
-        let buffered_amount_fn = js::method(&channel, "bufferedAmount").ok();
-        let close_fn = js::method(&channel, "close").ok();
-
         guard.1 = true;
         Ok((
             Arc::new(JsRelayTransport {
                 channel,
-                send_fn,
-                buffered_amount_fn,
-                close_fn,
                 detached,
                 dial: self.dial.clone(),
                 endpoint: self.endpoint.clone(),
@@ -202,24 +190,23 @@ impl RelayTransportFactory for JsRelayFactory {
 #[async_trait(?Send)]
 impl RelayTransport for JsRelayTransport {
     async fn send(&self, data: Bytes) -> RelayResult<()> {
-        self.send_fn
+        js::method(&self.channel, "send")
+            .map_err(relay_error)?
             .call1(&self.channel, &js::bytes(&data))
             .map(drop)
             .map_err(|error| relay_error(js::describe(&error)))
     }
 
     async fn disconnect(&self) {
-        if let Some(close_fn) = &self.close_fn {
-            let _ = close_fn.call0(&self.channel);
-        }
+        let _ = js::call(&self.channel, "close", &[]);
     }
 
     /// The data channel's `bufferedAmount`, so the driver drops queued video whole once the link
     /// falls behind; 0 for a channel that does not report it.
     fn send_backlog(&self) -> usize {
-        self.buffered_amount_fn
-            .as_ref()
-            .and_then(|f| f.call0(&self.channel).ok())
+        js::method(&self.channel, "bufferedAmount")
+            .ok()
+            .and_then(|method| method.call0(&self.channel).ok())
             .and_then(|value| value.as_f64())
             .filter(|bytes| bytes.is_finite() && *bytes > 0.0)
             .map_or(0, |bytes| bytes as usize)

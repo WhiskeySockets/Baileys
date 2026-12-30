@@ -6,6 +6,7 @@ import { test } from 'node:test'
 import { decodeBinaryNode, encodeBinaryNode, getBinaryNodeChild } from 'baileys'
 import { FRAME_SAMPLES, SAMPLE_RATE } from '../src/audio.js'
 import { Call, CallStatus } from '../src/call.js'
+import type { RelayChannel, RelayDialer } from '../src/host.js'
 import { createAudioPlayer } from '../src/player.js'
 import { createUdpDialer } from '../src/relay/udp.js'
 import { createAudioResource, StreamType } from '../src/resource.js'
@@ -71,7 +72,11 @@ async function createRawWasmPair(VoipEngine: WasmModule['VoipEngine'], idx: numb
 		tag: 'relay',
 		attrs: {},
 		content: [
-			{ tag: 'key', attrs: {}, content: Buffer.from(Buffer.from('0123456789abcdef0123456789abcdef').toString('base64')) },
+			{
+				tag: 'key',
+				attrs: {},
+				content: Buffer.from(Buffer.from('0123456789abcdef0123456789abcdef').toString('base64'))
+			},
 			{ tag: 'warp_mi_tag_len', attrs: {}, content: Buffer.from('4') },
 			{ tag: 'token', attrs: { id: '0' }, content: Buffer.from([0xaa, 0xbb, 0xcc, 0xdd]) },
 			{
@@ -82,8 +87,18 @@ async function createRawWasmPair(VoipEngine: WasmModule['VoipEngine'], idx: numb
 		]
 	}
 
-	const dialRelay = createUdpDialer()
-	const makeHost = (ownLid: string, ownPn: string, onSend: (node: Awaited<ReturnType<typeof decodeBinaryNode>>) => void) => {
+	const udp = createUdpDialer()
+	const channels: RelayChannel[] = []
+	const dialRelay: RelayDialer = async (endpoint, events) => {
+		const channel = await udp(endpoint, events)
+		channels.push(channel)
+		return channel
+	}
+	const makeHost = (
+		ownLid: string,
+		ownPn: string,
+		onSend: (node: Awaited<ReturnType<typeof decodeBinaryNode>>) => void
+	) => {
 		let req = 0
 		const waiters = new Map<string, (b: Uint8Array) => void>()
 		return {
@@ -105,7 +120,10 @@ async function createRawWasmPair(VoipEngine: WasmModule['VoipEngine'], idx: numb
 				resolvePeer: async (jid: string) => jid.replace(/:\d+@/, '@'),
 				prepareKeys: async (peer: string, pt: Uint8Array) => {
 					const dev = peer.replace('@', ':1@')
-					return { deviceKeys: [{ jid: dev, type: 'msg' as const, ciphertext: Uint8Array.from(pt) }], ringDevices: [dev] }
+					return {
+						deviceKeys: [{ jid: dev, type: 'msg' as const, ciphertext: Uint8Array.from(pt) }],
+						ringDevices: [dev]
+					}
 				},
 				userDevices: async (users: string[]) => users.map(u => u.replace('@', ':1@')),
 				groupParticipants: async () => [],
@@ -213,6 +231,7 @@ async function createRawWasmPair(VoipEngine: WasmModule['VoipEngine'], idx: numb
 	player.play(createAudioResource(makeStream(makeTonePcm(2.5)), { inputType: StreamType.Raw }))
 
 	return {
+		channels,
 		aliceCall,
 		bobWasm: bobWasm as WasmCall & { onPcm: (cb: (f: Int16Array) => void) => () => void },
 		async close() {
@@ -306,3 +325,55 @@ test('ending the call inside an onPcm callback terminates cleanly', async () => 
 		await pair.close()
 	}
 })
+
+test('an open relay uses replacement send and close methods', async () => {
+	const { VoipEngine } = await loadEngine()
+	const pair = await createRawWasmPair(VoipEngine, 4)
+	let sent = 0
+	let closed = 0
+	try {
+		for (const channel of pair.channels) {
+			const { send, close } = channel
+			channel.send = function (packet) {
+				sent++
+				send.call(this, packet)
+			}
+			channel.close = function () {
+				closed++
+				close.call(this)
+			}
+		}
+		for (let i = 0; i < 10; i++) await pair.bobWasm.pullPcm()
+	} finally {
+		await pair.close()
+	}
+	assert.ok(sent > 0, 'replacement send was called')
+	assert.ok(closed > 0, 'replacement close was called')
+})
+
+test(
+	'two PCM consumers can unsubscribe independently and hand the stream back to pull',
+	{ timeout: 8000 },
+	async () => {
+		const { VoipEngine } = await loadEngine()
+		const pair = await createRawWasmPair(VoipEngine, 5)
+		try {
+			const counts = [0, 0]
+			const consume = (index: number) =>
+				new Promise<void>(resolve => {
+					const stop = pair.bobWasm.onPcm(() => {
+						counts[index] = counts[index]! + 1
+						if (counts[index] === 3) {
+							stop()
+							resolve()
+						}
+					})
+				})
+			await Promise.all([consume(0), consume(1)])
+			assert.ok((await pair.bobWasm.pullPcm()) instanceof Int16Array)
+			assert.deepEqual(counts, [3, 3])
+		} finally {
+			await pair.close()
+		}
+	}
+)
