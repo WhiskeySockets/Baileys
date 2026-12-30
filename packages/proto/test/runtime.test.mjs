@@ -745,6 +745,31 @@ describe('text in a Uint8Array', () => {
 		assert.equal(read(text, shared), 'é漢😀'.repeat(10))
 		assert.equal(read([...text, 0xff], shared), expected(Uint8Array.from([...text, 0xff])))
 	})
+
+	it('reads short non-ASCII, offset views, and long invalid UTF-8 while keeping bytes field types', () => {
+		for (const sample of ['Olá! 🚀', 'café', '👍', 'Привет', '日本語']) {
+			const raw = proto.Message.encode({
+				conversation: sample,
+				messageContextInfo: { messageSecret: Buffer.alloc(32, 7) }
+			}).finish()
+			const padded = new Uint8Array(raw.length + 6)
+			padded.fill(0xff)
+			padded.set(raw, 3)
+			const view = new Uint8Array(padded.buffer, 3, raw.length)
+			const fromU8 = proto.Message.decode(view)
+			const fromBuf = proto.Message.decode(Buffer.from(raw))
+			assert.equal(fromU8.conversation, sample)
+			assert.equal(fromBuf.conversation, sample)
+			assert.equal(Buffer.isBuffer(fromU8.messageContextInfo.messageSecret), false)
+			assert.equal(fromU8.messageContextInfo.messageSecret instanceof Uint8Array, true)
+			assert.equal(Buffer.isBuffer(fromBuf.messageContextInfo.messageSecret), true)
+		}
+
+		// Multi-chunk invalid UTF-8 (> 4094 code units)
+		const longInvalid = new Array(5000)
+		for (let i = 0; i < longInvalid.length; i++) longInvalid[i] = i % 11 === 0 ? 0xff : (i % 7 === 0 ? 0xc0 : 0x61 + (i % 26))
+		assert.equal(read(longInvalid), expected(Uint8Array.from(longInvalid)))
+	})
 })
 
 describe('oneofs in toObject()', () => {

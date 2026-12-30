@@ -658,22 +658,67 @@ function _rStr(b, p, end) {
 
 const _utf8Dec = typeof TextDecoder === "function" ? new TextDecoder("utf-8", { ignoreBOM: true }) : null;
 
+const _utf8Chunk = [];
+function _utf8Compat(b, start, end) {
+	let parts = null;
+	const chunk = _utf8Chunk;
+	let n = 0;
+	for (let i = start; i < end;) {
+		const t = b[i++];
+		if (t <= 0x7f) chunk[n++] = t;
+		else if (t >= 0xc0 && t < 0xe0) {
+			const c2 = ((t & 0x1f) << 6) | ((i < end ? b[i] : 0) & 0x3f);
+			i++;
+			chunk[n++] = c2 >= 0x80 ? c2 : 0xfffd;
+		} else if (t >= 0xe0 && t < 0xf0) {
+			const c3 = ((t & 0x0f) << 12) | (((i < end ? b[i] : 0) & 0x3f) << 6) | ((i + 1 < end ? b[i + 1] : 0) & 0x3f);
+			i += 2;
+			chunk[n++] = c3 >= 0x800 ? c3 : 0xfffd;
+		} else if (t >= 0xf0) {
+			let t2 =
+				((t & 7) << 18) |
+				(((i < end ? b[i] : 0) & 0x3f) << 12) |
+				(((i + 1 < end ? b[i + 1] : 0) & 0x3f) << 6) |
+				((i + 2 < end ? b[i + 2] : 0) & 0x3f);
+			i += 3;
+			if (t2 < 0x10000 || t2 > 0x10ffff) chunk[n++] = 0xfffd;
+			else {
+				t2 -= 0x10000;
+				chunk[n++] = 0xd800 + (t2 >> 10);
+				chunk[n++] = 0xdc00 + (t2 & 0x3ff);
+			}
+		}
+		if (n >= 4094) {
+			if (parts === null) parts = [];
+			chunk.length = n;
+			parts.push(String.fromCharCode.apply(null, chunk));
+			n = 0;
+		}
+	}
+	if (n) {
+		chunk.length = n;
+		const tail = String.fromCharCode.apply(null, chunk);
+		chunk.length = 0;
+		return parts === null ? tail : (parts.push(tail), parts.join(""));
+	}
+	chunk.length = 0;
+	return parts === null ? "" : parts.join("");
+}
+
 function _utf8(b, start, end) {
 	if (b.utf8Slice !== undefined) return b.utf8Slice(start, end);
 	const len = end - start;
 	if (len === 0) return "";
-	if ($Buffer && b[start] < 128) {
-		let i = start + 1;
-		while (i < end && b[i] < 128) i++;
-		if (i === end) return $Buffer.prototype.latin1Slice.call(b, start, end);
-	}
-	if (_utf8Dec !== null && len >= 32) {
+	if ($Buffer) {
+		const s = $Buffer.prototype.utf8Slice.call(b, start, end);
+		if (!s.includes("\ufffd")) return s;
+	} else if (_utf8Dec !== null) {
 		try {
 			const s = _utf8Dec.decode(b.subarray(start, end));
 			if (!s.includes("\ufffd")) return s;
 		} catch {} // Shared memory, for example.
 	}
-	return $util.utf8.read(b.subarray(start, end), 0, len);
+	return _utf8Compat(b, start, end);
 }
 
 function _rValue(tc, b, p, end) {
