@@ -344,6 +344,85 @@ export const makeEventBufferWith = (
 		bufferCount++
 	}
 
+	/** Empties the buffer and gives what it held, in the order it goes out. Gives nothing if it was empty. */
+	function takeHeld() {
+		// Clear history cache if it exceeds the max size
+		if (historyCache.size > MAX_HISTORY_CACHE_SIZE) {
+			logger.debug({ cacheSize: historyCache.size }, 'Clearing history cache')
+			historyCache.clear()
+		}
+
+		if (!isHolding()) return
+
+		const pendingSingleEvents = singleEvents
+		singleEvents = []
+		isClearHeld = false
+		const pendingSeparateUpdates = separateUpdates
+		separateUpdates = []
+
+		// a listener of these messages called this, so they are on their way already
+		if (isSendingHeldMessages) data.messageUpserts = {}
+
+		// A count above 0 adds to the one the app has, so a read goes out before the messages that came after it
+		const reads: ChatUpdate[] = []
+		for (const id of readChats.keys()) {
+			if ((data.chatUpdates[id]?.unreadCount ?? 0) > 0) reads.push({ id, unreadCount: 0 })
+		}
+
+		if (shownData.has(data)) dirtyMask = DIRTY_ALL
+		const consolidatedData = consolidateEvents(data, pendingSeparateUpdates, dirtyMask)
+
+		// Swap `data` to the new (empty) buffer BEFORE invoking the
+		// synchronous `ev.emit`. EventEmitter listeners run synchronously
+		// inside `emit`; if a listener re-enters `buffer() + emit(...)`, the
+		// re-entrant event must land in the NEW buffer instead of the
+		// about-to-be-overwritten old one. Previously this swap happened
+		// AFTER the emit, opening a silent lost-event window.
+		// Nothing is emptied in place, because a `conditional` callback can still have the old one.
+		if (dirtyMask) {
+			dirtyMask = 0
+			data = makeBufferData()
+			absorbedMessageChanges = new Map()
+			readChats = new Map()
+			recoveredMessages = new Map()
+		}
+
+		if (consolidatedData) pendingSingleEvents.unshift(consolidatedData)
+		if (reads.length) pendingSingleEvents.unshift({ 'chats.update': reads })
+		return pendingSingleEvents
+	}
+
+	/** Sends what was taken and tells who waits for it */
+	function sendTaken(events: BaileysEventData[], waiters: typeof sentWaiters) {
+		try {
+			send(events)
+		} finally {
+			waiters?.forEach(onSent => onSent())
+		}
+	}
+
+	/**
+	 * Takes what is held if this history can't join it, because they answer different requests.
+	 * @returns sends what was taken, for when the new history is in the buffer
+	 */
+	function takeOtherHistory(added: BaileysEventMap['messaging-history.set']) {
+		const held = data.historySets
+		// imported history has no syncType and can join any other
+		if (typeof held.syncType !== 'number' || typeof added.syncType !== 'number') return
+		if ((held.peerDataRequestSessionId || undefined) === (added.peerDataRequestSessionId || undefined)) return
+		const events = takeHeld()!
+		const waiters = sentWaiters
+		sentWaiters = undefined
+		return () => {
+			try {
+				sendTaken(events, waiters)
+			} catch (err) {
+				// the new history has nothing to do with it
+				logger.error({ err }, 'a listener failed on held events')
+			}
+		}
+	}
+
 	function flush() {
 		if (!isBuffering) {
 			return false
@@ -366,67 +445,23 @@ export const makeEventBufferWith = (
 			flushPendingTimeout = null
 		}
 
-		// Clear history cache if it exceeds the max size
-		if (historyCache.size > MAX_HISTORY_CACHE_SIZE) {
-			logger.debug({ cacheSize: historyCache.size }, 'Clearing history cache')
-			historyCache.clear()
-		}
-
 		let conditionalChatUpdatesLeft = 0
 		for (const updates of pendingChatUpdates.values()) {
 			conditionalChatUpdatesLeft += updates.length
 		}
 
+		const held = takeHeld()
 		// Fast path: nothing was buffered during this window
-		if (!isHolding()) {
+		if (!held) {
 			logger.trace({ conditionalChatUpdatesLeft }, 'released buffered events')
 			return true
 		}
 
-		const pendingSingleEvents = singleEvents
-		singleEvents = []
-		isClearHeld = false
-		const pendingSeparateUpdates = separateUpdates
-		separateUpdates = []
-
-		// a listener of these messages called this, so they are on their way already
-		if (isSendingHeldMessages) data.messageUpserts = {}
-
-		// A count above 0 adds to the one the app has, so a read goes out before the messages that came after it
-		const reads: ChatUpdate[] = []
-		for (const id of readChats.keys()) {
-			if ((data.chatUpdates[id]?.unreadCount ?? 0) > 0) reads.push({ id, unreadCount: 0 })
-		}
-
-		if (shownData.has(data)) dirtyMask = DIRTY_ALL
-		const consolidatedData = consolidateEvents(data, pendingSeparateUpdates, dirtyMask)
 		// a flush without events is no reason for the next ones to wait
-		if (consolidatedData || pendingSingleEvents.length) lastSent = Date.now()
-
-		// Swap `data` to the new (empty) buffer BEFORE invoking the
-		// synchronous `ev.emit`. EventEmitter listeners run synchronously
-		// inside `emit`; if a listener re-enters `buffer() + emit(...)`, the
-		// re-entrant event must land in the NEW buffer instead of the
-		// about-to-be-overwritten old one. Previously this swap happened
-		// AFTER the emit, opening a silent lost-event window.
-		// Nothing is emptied in place, because a `conditional` callback can still have the old one.
-		if (dirtyMask) {
-			dirtyMask = 0
-			data = makeBufferData()
-			absorbedMessageChanges = new Map()
-			readChats = new Map()
-			recoveredMessages = new Map()
-		}
-
-		if (consolidatedData) pendingSingleEvents.unshift(consolidatedData)
-		if (reads.length) pendingSingleEvents.unshift({ 'chats.update': reads })
+		if (held.length) lastSent = Date.now()
 		const waiters = sentWaiters
 		sentWaiters = undefined
-		try {
-			send(pendingSingleEvents)
-		} finally {
-			waiters?.forEach(onSent => onSent())
-		}
+		sendTaken(held, waiters)
 
 		logger.trace({ conditionalChatUpdatesLeft }, 'released buffered events')
 
@@ -576,19 +611,27 @@ export const makeEventBufferWith = (
 			}
 
 			if (dirtyBit) {
+				const sendOther =
+					event === 'messaging-history.set' && takeOtherHistory(evData as BaileysEventMap['messaging-history.set'])
 				// before `append`: what it added before an error still goes out, and a callback can flush
 				dirtyMask |= dirtyBit
-				append(
-					data,
-					historyCache,
-					pendingChatUpdates,
-					absorbedMessageChanges,
-					readChats,
-					recoveredMessages,
-					event as BufferableEvent,
-					evData,
-					logger
-				)
+				try {
+					append(
+						data,
+						historyCache,
+						pendingChatUpdates,
+						absorbedMessageChanges,
+						readChats,
+						recoveredMessages,
+						event as BufferableEvent,
+						evData,
+						logger
+					)
+				} finally {
+					// not earlier, so what listeners send comes after the new history
+					if (sendOther) sendOther()
+				}
+
 				return true
 			}
 

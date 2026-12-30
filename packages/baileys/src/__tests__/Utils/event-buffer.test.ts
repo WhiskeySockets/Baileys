@@ -589,25 +589,33 @@ describe('event-buffer', () => {
 		const { INITIAL_BOOTSTRAP, RECENT, ON_DEMAND } = proto.HistorySync.HistorySyncType
 		const answer = { syncType: ON_DEMAND, isLatest: undefined, peerDataRequestSessionId: 'request' }
 		const imported = {}
-		it.each<[string, Partial<BaileysEventMap['messaging-history.set']>[], boolean | undefined]>([
-			['an on-demand answer', [answer], undefined],
-			['two chunks of an on-demand answer', [answer, answer], undefined],
-			['an on-demand answer and imported history', [answer, imported], undefined],
-			['imported history and an on-demand answer', [imported, answer], undefined],
-			['imported history', [imported], false],
-			['a chunk with false', [{ syncType: RECENT, isLatest: false }], false],
+		it.each<[string, Partial<BaileysEventMap['messaging-history.set']>[], (boolean | undefined)[]]>([
+			['an on-demand answer', [answer], [undefined]],
+			['two chunks of an on-demand answer', [answer, answer], [undefined]],
+			['an on-demand answer and imported history', [answer, imported], [undefined]],
+			['imported history and an on-demand answer', [imported, answer], [undefined]],
+			['imported history', [imported], [false]],
+			['a chunk with false', [{ syncType: RECENT, isLatest: false }], [false]],
 			[
 				'chunks with false, then true',
 				[
 					{ syncType: INITIAL_BOOTSTRAP, isLatest: false },
 					{ syncType: RECENT, isLatest: true }
 				],
-				true
+				[true]
 			],
-			['a chunk with false and an on-demand answer', [{ syncType: RECENT, isLatest: false }, answer], false],
-			['an on-demand answer and a chunk with false', [answer, { syncType: RECENT, isLatest: false }], false],
-			['a chunk with true and an on-demand answer', [{ syncType: RECENT, isLatest: true }, answer], true],
-			['an on-demand answer and a chunk with true', [answer, { syncType: RECENT, isLatest: true }], true]
+			[
+				'a chunk with false and an on-demand answer',
+				[{ syncType: RECENT, isLatest: false }, answer],
+				[false, undefined]
+			],
+			[
+				'an on-demand answer and a chunk with false',
+				[answer, { syncType: RECENT, isLatest: false }],
+				[undefined, false]
+			],
+			['a chunk with true and an on-demand answer', [{ syncType: RECENT, isLatest: true }, answer], [true, undefined]],
+			['an on-demand answer and a chunk with true', [answer, { syncType: RECENT, isLatest: true }], [undefined, true]]
 		])('gives the right isLatest for %s', (_, chunks, isLatest) => {
 			const ev = makeEventBuffer(makeTestLogger())
 			const receivedEvents: BaileysEventMap['messaging-history.set'][] = []
@@ -621,8 +629,7 @@ describe('event-buffer', () => {
 			ev.flush()
 			ev.destroy()
 
-			expect(receivedEvents).toHaveLength(1)
-			expect(receivedEvents[0]!.isLatest).toBe(isLatest)
+			expect(receivedEvents.map(event => event.isLatest)).toEqual(isLatest)
 		})
 
 		it('preserves isLatest as undefined for buffered ON_DEMAND empty history responses', () => {
@@ -681,11 +688,12 @@ describe('event-buffer', () => {
 		})
 
 		it.each([
-			[2, 2],
-			[0, 0],
+			// the history cache leaves out a chat that was there before, as after a flush
+			[2, 1],
+			[0, 1],
 			[undefined, 1]
 		] as const)(
-			'keeps the end marker when an on-demand response supplies %s for an already held chat',
+			'keeps the end marker of held history when an on-demand response supplies %s for the same chat',
 			(marker, expected) => {
 				const ev = makeEventBuffer(makeTestLogger())
 				const chunks: BaileysEventMap['messaging-history.set'][] = []
