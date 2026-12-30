@@ -133,4 +133,4 @@ A Baileys release (`publish-release.yml`) refuses to publish unless the `protoco
 
 ## License
 
-MIT. Parts of the runtime follow protobuf.js, which is under the BSD 3-Clause license in `LICENSE-protobufjs`.
+MIT. Parts of the runtime follow protobuf.js, which is under the BSD 3-Clause license included at the top of `index.js` and `scripts/runtime.js` (and in `LICENSE-protobufjs`).
