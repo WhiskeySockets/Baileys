@@ -66,7 +66,23 @@ A maioria dos projetos não precisa mudar nada. Confira estes pontos se eles val
 
 ## Mais rápido e mais leve
 
-@@NUMBERS@@
+Com 250 conexões em um processo, um bot em repouso precisa de menos da metade da memória que usava na 7.3.0. Mensagens diretas levam cerca de metade do tempo no Node e 39% menos no Bun.
+
+| 7.3.0 → 7.4.0 | Node | Bun |
+|---|---|---|
+| Atraso de uma mensagem direta | 4,45 → 2,37 ms (**-49%**) | 2,23 → 1,35 ms (**-39%**) |
+| 1% das mensagens diretas mais lentas | 26,4 → 11,2 ms (**-58%**) | 10,0 → 6,0 ms (**-43%**) |
+| Atraso de uma mensagem em grupo | 19,81 → 16,33 ms (**-17%**) | 14,26 → 11,43 ms (**-20%**) |
+| Primeira mensagem para um grupo novo | 1.022 → 781 ms (**-23%**) | 831 → 548 ms (**-34%**) |
+| CPU por mensagem direta | 5,45 → 3,58 ms (**-34%**) | 3,13 → 2,27 ms (**-26%**) |
+| CPU por mensagem em grupo | 1,73 → 1,44 ms (**-13%**) | 1,31 → 0,93 ms (**-28%**) |
+| CPU por primeira mensagem para um grupo novo | 6,26 → 4,43 ms (**-29%**) | 4,44 → 2,86 ms (**-34%**) |
+| CPU por mensagem, tráfego misto | 9,21 → 9,25 ms (**+3%**) | 4,41 → 3,63 ms (**-17%**) |
+| Memória em repouso | 810 → 358 MB (**-56%**) | 783 → 285 MB (**-64%**) |
+| Pico de memória | 1.335 → 1.057 MB (**-22%**) | 1.566 → 722 MB (**-54%**) |
+| Conectar todas as 250 | 19,8 → 16,6 s (**-16%**) | 16,2 → 9,5 s (**-41%**) |
+
+Rodamos as duas versões 16 vezes no nosso próprio servidor de testes, com o estado de autenticação na memória. Cada porcentagem é a mediana da mudança entre essas rodadas, então pode diferir um pouco dos dois valores ao lado.
 
 O que mudou:
 
