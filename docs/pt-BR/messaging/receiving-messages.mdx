@@ -108,8 +108,9 @@ Reações e edições feitas no celular também contam. Para incluir quem respon
 ```typescript
 import { jidDecode, type WAMessage } from 'baileys'
 
-const ownDevice = jidDecode(sock.user?.id)?.device
-const isByHand = (msg: WAMessage) => msg.fromDevice !== undefined && msg.fromDevice !== ownDevice
+// sock.user is only known once the account is linked, so read it for each message
+const isByHand = (msg: WAMessage) =>
+  msg.fromDevice !== undefined && msg.fromDevice !== jidDecode(sock.user?.id)?.device
 ```
 
 `fromDevice` não existe nas mensagens de outras pessoas, nem quando o WhatsApp não diz qual foi o dispositivo, como nas [conversas antigas](/pt-BR/concepts/history-sync). Ele não faz parte do protobuf, então salve-o à parte se você guarda mensagens codificadas.

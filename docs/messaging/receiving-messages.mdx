@@ -108,8 +108,9 @@ Reactions and edits made on the phone count too. To include people who answer in
 ```typescript
 import { jidDecode, type WAMessage } from 'baileys'
 
-const ownDevice = jidDecode(sock.user?.id)?.device
-const isByHand = (msg: WAMessage) => msg.fromDevice !== undefined && msg.fromDevice !== ownDevice
+// sock.user is only known once the account is linked, so read it for each message
+const isByHand = (msg: WAMessage) =>
+  msg.fromDevice !== undefined && msg.fromDevice !== jidDecode(sock.user?.id)?.device
 ```
 
 `fromDevice` is missing on messages from other people, and when WhatsApp doesn't say, as for [old chats](/concepts/history-sync). It isn't part of the protobuf, so save it separately if you store encoded messages.
