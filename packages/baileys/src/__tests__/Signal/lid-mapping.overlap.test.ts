@@ -14,8 +14,8 @@ const gate = () => {
 	return { open, opened }
 }
 
-/** `rows`: only so many are saved */
-type Step = { before?: number; after?: number; fail?: 'before' | 'after'; rows?: number }
+/** `rows`: only so many are saved, `hold`: wait for it before saving */
+type Step = { hold?: Promise<void>; before?: number; after?: number; fail?: 'before' | 'after'; rows?: number }
 const setup = () => {
 	const rows = new Map<string, string>()
 	const plan: Step[] = []
@@ -32,6 +32,7 @@ const setup = () => {
 			},
 			set: async (data: SignalDataSet) => {
 				const step = plan.shift() ?? {}
+				await step.hold
 				if (step.before) await pause(step.before)
 				if (step.fail === 'before') throw new Error('disk full')
 				for (const [id, v] of Object.entries(data['lid-mapping'] ?? {}).slice(0, step.rows)) {
@@ -236,12 +237,14 @@ describe('half pairs in the cache', () => {
 	it('leaves none when such a lookup ends while a save waits for the lock', async () => {
 		const k = setup()
 		k.rows.set('2', '11')
-		k.plan.push({ before: 20 })
+		const { open, opened } = gate()
+		k.plan.push({ hold: opened })
 		const first = k.save(5, 15)
 		await pause(5)
 		const second = k.save(1, 11)
 		await pause(5)
 		expect(await k.lid(2)).toBe('11')
+		open()
 		await Promise.all([first, second])
 		expect(await k.pn(11)).toBe('1')
 		expect(k.halfPairs()).toEqual([])
