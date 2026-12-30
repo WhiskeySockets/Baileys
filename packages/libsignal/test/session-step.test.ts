@@ -6,6 +6,7 @@ import {
 	decrypt,
 	encrypt,
 	type EncryptedMessage,
+	generateIdentityKeyPair,
 	processPreKeyBundle,
 	type SignalAddress,
 	type SignalStore
@@ -300,6 +301,41 @@ describe('the next message of an open session', () => {
 		alice.identities.delete(addressToString(b))
 		expect(step(alice, b, true, text('m'))).toBeUndefined()
 		expect(bob.sessions.size).toBe(1)
+	})
+
+	short('takes up to 40 archived sessions and only own keys of the session map', async () => {
+		const { alice, bob } = await startOver(1)
+		const row = rowOf(alice, b)
+		const [archive, open] = entriesOf(row)
+		const withArchives = (count: number) => {
+			const sessions: Record<string, LegacyEntryJson> = {}
+			for (let i = 1; i <= count; i++) {
+				const baseKey = Buffer.from(generateIdentityKeyPair().public).toString('base64')
+				sessions[baseKey] = { ...archive, indexInfo: { ...archive!.indexInfo, baseKey, closed: i, used: i } }
+			}
+
+			sessions[open!.indexInfo!.baseKey!] = { ...open, indexInfo: { ...open!.indexInfo, used: count + 1 } }
+			return { _sessions: sessions, version: 'v1' }
+		}
+
+		const message = await encrypt(bob.store(), a, text('m'))
+		for (const [sending, payload] of [
+			[true, text('m')],
+			[false, message.ciphertext]
+		] as const) {
+			const most = withArchives(40)
+			const before = JSON.stringify(most)
+			expect(Object.keys(step(alice, b, sending, payload, most)!.row._sessions!)).toHaveLength(41)
+			expect(JSON.stringify(most)).toBe(before)
+			expect(step(alice, b, sending, payload, withArchives(41))).toBeUndefined()
+
+			const inherited: object = Object.assign(Object.create({ inherited: open }), row._sessions)
+			const same = { ...row, _sessions: inherited as typeof row._sessions }
+			expect(step(alice, b, sending, payload, same)?.output).toEqual(step(alice, b, sending, payload)!.output)
+			const odd = structuredClone(row)
+			Object.defineProperty(odd._sessions, '__proto__', { value: open, enumerable: true })
+			expect(step(alice, b, sending, payload, odd)).toBeUndefined()
+		}
 	})
 
 	it('is given out only after its state is saved, and changes nothing when that fails', async () => {
