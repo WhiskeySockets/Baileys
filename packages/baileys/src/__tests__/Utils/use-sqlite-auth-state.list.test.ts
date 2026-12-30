@@ -6,7 +6,6 @@ import { BufferJSON } from '../../Utils/generics'
 import {
 	type BunSqliteDatabase,
 	type NodeSqliteDatabase,
-	openSqliteAuthStore,
 	type SqliteAuthStateDriver,
 	sqliteDriverLoaders,
 	useSqliteAuthState
@@ -52,17 +51,6 @@ const STORES = {
 		open: (dbPath: string, driver: SqliteAuthStateDriver) => useSqliteAuthState({ dbPath, driver }),
 		rows: "signal_keys WHERE type = 'session'",
 		insert: "INSERT INTO signal_keys (type, id, value) VALUES ('session', CAST(? AS TEXT), ?)"
-	},
-	openSqliteAuthStore: {
-		open: async (dbPath: string, driver: SqliteAuthStateDriver) => {
-			const store = await openSqliteAuthStore({ dbPath, driver })
-			const other = await store.account('other')
-			await other.state.keys.set({ session: { a1000: session(0), c: session(0) } })
-			return { ...(await store.account('mine')), close: () => store.close() }
-		},
-		rows: "baileys_account_keys WHERE account_id = 'mine' AND type = 'session'",
-		insert:
-			"INSERT INTO baileys_account_keys (account_id, type, id, value) VALUES ('mine', 'session', CAST(? AS TEXT), ?)"
 	}
 }
 
@@ -72,7 +60,7 @@ describe.each(DRIVERS)('listing with %s', driver => {
 		const load = sqliteDriverLoaders[driver]
 		let dir: string
 		let auth: Awaited<ReturnType<typeof store.open>>
-		/** A second connection. It also saves the IDs, because the shared store refuses most of these. */
+		/** A second connection. It also saves the IDs. */
 		let other: NodeSqliteDatabase
 
 		const openWith = async (ids: Buffer[]) => {

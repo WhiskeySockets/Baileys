@@ -1,19 +1,19 @@
 import { Boom } from '@hapi/boom'
-import { AsyncLocalStorage } from 'async_hooks'
-import { randomBytes } from 'crypto'
+import { randomBytes, randomUUID } from 'crypto'
 import { DEFAULT_CACHE_TTLS } from '../Defaults'
-import type {
-	AuthenticationCreds,
-	CacheStore,
-	RecordRef,
-	SignalDataSet,
-	SignalDataTypeMap,
-	SignalKeyStore,
-	SignalKeyStoreWithRecordTransaction,
-	TransactionCapabilityOptions,
-	TransactionScope
+import {
+	type AuthenticationCreds,
+	type CacheStore,
+	DisconnectReason,
+	type RecordRef,
+	type SignalDataSet,
+	type SignalDataTypeMap,
+	type SignalKeyStore,
+	type SignalKeyStoreWithRecordTransaction,
+	type TransactionCapabilityOptions,
+	type TransactionScope
 } from '../Types'
-import { runOutsideContext, transactionContexts } from './async-context'
+import { runOutsideContext, sharedTxStorage, transactionContexts, transactionOwners } from './async-context'
 import { Curve, signedKeyPair } from './crypto'
 import { describeError } from './describe-error'
 import { delay, generateRegistrationId } from './generics'
@@ -24,6 +24,7 @@ import {
 	type MappingTransaction,
 	mappingTransactions,
 	memberInsert,
+	sessionMoves,
 	withMemberInsert,
 	withSessionWatch
 } from './member-pairs'
@@ -109,8 +110,20 @@ export function makeCacheableSignalKeyStore(
 	logger?: ILogger,
 	_cache?: CacheStore
 ): SignalKeyStore {
+	return cacheKeys(store, logger, _cache)
+}
+
+/**
+ * What can change in a store with the layout of whatsmeow without a save under the same name, so that a copy would get
+ * outdated: records that have two names, and the LIDs, which other accounts save too.
+ */
+const isSharedKeyType = (type: string) => type === 'lid-mapping' || type === 'message-secret' || type === 'tctoken'
+
+/** @param prefix - comes before the names of all records in the cache */
+function cacheKeys(store: SignalKeyStore, logger?: ILogger, _cache?: CacheStore, prefix = ''): SignalKeyStore {
 	const builtIn = new SignalKeyCache(DEFAULT_CACHE_TTLS.SIGNAL_STORE)
 	const cache: CacheStore = _cache ?? builtIn
+	const hasLidLayout = !!store.lidLayout
 
 	// Reads from the built-in cache need no lock manager until the first write.
 	let cacheLocks: ReturnType<typeof makeLockManager> | undefined
@@ -126,7 +139,7 @@ export function makeCacheableSignalKeyStore(
 	const pairSaves: NonNullable<SignalDataSet['lid-mapping']>[] = []
 
 	function getUniqueId(type: string, id: string) {
-		return `${type}.${id}`
+		return prefix ? `${prefix}${type}.${id}` : `${type}.${id}`
 	}
 
 	/**
@@ -218,6 +231,7 @@ export function makeCacheableSignalKeyStore(
 	const updateBuiltIn = (data: SignalDataSet) => {
 		let updated = 0
 		for (const type in data) {
+			if (hasLidLayout && isSharedKeyType(type)) continue
 			const records: { [id: string]: unknown } = data[type as keyof SignalDataTypeMap]!
 			for (const id in records) {
 				const key = getUniqueId(type, id)
@@ -236,6 +250,7 @@ export function makeCacheableSignalKeyStore(
 	const updateCache = async (data: SignalDataSet) => {
 		let updated = 0
 		for (const type in data) {
+			if (hasLidLayout && isSharedKeyType(type)) continue
 			const records: { [id: string]: unknown } = data[type as keyof SignalDataTypeMap]!
 			for (const id in records) {
 				const key = getUniqueId(type, id)
@@ -252,6 +267,7 @@ export function makeCacheableSignalKeyStore(
 
 	const cached: SignalKeyStore = {
 		async get(type, ids) {
+			if (hasLidLayout && isSharedKeyType(type)) return store.get(type, ids)
 			const data: { [_: string]: SignalDataTypeMap[typeof type] } = {}
 			const idsToFetch: string[] = []
 
@@ -359,6 +375,7 @@ export function makeCacheableSignalKeyStore(
 			const save = async () => {
 				const keys: string[] = []
 				for (const type in data) {
+					if (hasLidLayout && isSharedKeyType(type)) continue
 					for (const id in data[type as keyof SignalDataTypeMap]) keys.push(getUniqueId(type, id))
 				}
 
@@ -409,6 +426,19 @@ export function makeCacheableSignalKeyStore(
 				await cache.flushAll()
 			}
 		},
+		...(store.lidLayout ? { lidLayout: store.lidLayout } : {}),
+		...(store.claim
+			? {
+					claim: (onReplaced: (error: Error) => void) => {
+						const claimed = store.claim!(onReplaced)
+						if (!_cache) return cacheKeys(claimed, logger)
+						// Someone else can have changed the records since this cache was filled, and the socket before this one can
+						// still be writing to it. So this one uses names of its own. The others stay, as to empty the cache now could
+						// also remove what this one saves meanwhile, and what other accounts have in it.
+						return cacheKeys(claimed, logger, _cache, `${randomUUID()}.`)
+					}
+				}
+			: {}),
 		// Enumeration cannot be satisfied from the sparse in-memory cache — pass through.
 		// A long-running enumeration must not block point reads/writes for the
 		// duration of a full-store walk.
@@ -498,15 +528,6 @@ const createStoreWatchdog = (logger: ILogger) => {
 }
 
 /**
- * A single AsyncLocalStorage shared by all stores, holding each store's transaction
- * context keyed by store. On Node versions where AsyncLocalStorage is built on
- * async_hooks, an instance that has run once stays registered for the life of
- * the process, so creating one per socket made every later async operation
- * pay for every socket ever created.
- */
-const sharedTxStorage = new AsyncLocalStorage<Map<object, TransactionContext>>()
-
-/**
  * Adds transactions to a key store. Changes made inside one are saved with a single `set()` at the end, and another
  * transaction of the same kind on the same records waits. Whether a failed save can leave some of the changes behind
  * depends on the store. The socket does this for you.
@@ -524,7 +545,7 @@ export const addTransactionCapability = (
 	// key into the shared transaction storage; contexts of other stores stay invisible here
 	const owner = {}
 	const txStorage = {
-		getStore: () => sharedTxStorage.getStore()?.get(owner),
+		getStore: () => sharedTxStorage.getStore()?.get(owner) as TransactionContext | undefined,
 		run: <T>(ctx: TransactionContext, work: () => Promise<T>) => {
 			const contexts = new Map(sharedTxStorage.getStore())
 			contexts.set(owner, ctx)
@@ -569,6 +590,8 @@ export const addTransactionCapability = (
 		return !!txStorage.getStore()
 	}
 
+	const hasClaim = !!state.claim
+
 	/**
 	 * Commit transaction with retries
 	 */
@@ -591,6 +614,8 @@ export const addTransactionCapability = (
 				logger.trace({ mutationCount }, 'committed transaction')
 				return saved
 			} catch (error) {
+				// The store belongs to another socket or process now, so trying again can only fail.
+				if (hasClaim && (error as Boom)?.output?.statusCode === DisconnectReason.connectionReplaced) throw error
 				const retriesLeft = commitAttempts - attempt - 1
 				logger.warn(`failed to commit mutations, retries left=${retriesLeft}`)
 
@@ -815,7 +840,8 @@ export const addTransactionCapability = (
 			const withLocks = <R>(refs: LockRef[], run: () => Promise<R>) =>
 				locks().withLocks(refs, run, { later: !!existing })
 
-			noteUse(lockRefs)
+			const notedRefs = sessionMoves.has(scope.records) ? [] : lockRefs
+			noteUse(notedRefs)
 			return withLocks(lockRefs, async () => {
 				if (existing) {
 					// Nested transaction — share outer's ctx, mark the newly held
@@ -824,7 +850,7 @@ export const addTransactionCapability = (
 					try {
 						return await work()
 					} finally {
-						noteEnd(lockRefs)
+						noteEnd(notedRefs)
 						for (const k of newLockKeys) existing.heldLocks.delete(k)
 					}
 				}
@@ -855,11 +881,14 @@ export const addTransactionCapability = (
 					throw err
 				} finally {
 					ctx.saving = undefined
-					noteEnd(lockRefs)
+					noteEnd(notedRefs)
 				}
 			})
 		},
 
+		...(state.lidLayout ? { lidLayout: state.lidLayout } : {}),
+		// The auth state of a socket can be used for the next one. That one adds transactions itself.
+		...(state.claim ? { claim: (onReplaced: (error: Error) => void) => state.claim!(onReplaced) } : {}),
 		// Enumeration pass-throughs. Transactions over `list`
 		// would require a holistic snapshot the cache layer can't provide — these
 		// reads bypass the per-key tx cache by design. The built-in adapters
@@ -876,6 +905,7 @@ export const addTransactionCapability = (
 				}
 			: {})
 	}
+	transactionOwners.set(keys, owner)
 	mappingTransactions.set(keys, txStorage.getStore)
 	transactionContexts.set(keys, () => {
 		const ctx = txStorage.getStore()
