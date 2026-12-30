@@ -1,4 +1,4 @@
-import { sha256 } from '../Utils/crypto'
+import { createHash } from 'crypto'
 import { jidDecode } from '../WABinary'
 
 // WAWebPhashUtils.phashV2 uses Wid.toString({legacy:true, formatFull:true}),
@@ -11,10 +11,5 @@ export function groupDistributionHash(devices: { jid: string }[], meLid: string)
 
 	const addresses = devices.map(device => full(device.jid))
 	addresses.push(full(meLid))
-	return (
-		'2:' +
-		sha256(Buffer.from(addresses.sort().join('')))
-			.subarray(0, 6)
-			.toString('base64')
-	)
+	return '2:' + createHash('sha256').update(addresses.sort().join('')).digest().subarray(0, 6).toString('base64')
 }

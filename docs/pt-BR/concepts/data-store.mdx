@@ -138,7 +138,7 @@ import makeWASocket, {
   updateMessageWithPollAddOption,
   updateMessageWithPollUpdate,
   updateMessageWithReaction,
-  useMultiFileAuthState,
+  useSqliteAuthState,
 } from 'baileys'
 
 // Simple in-memory containers
@@ -181,7 +181,7 @@ function applyUpdate(msg: WAMessage, update: Partial<WAMessage>) {
   }
 }
 
-const { state, saveCreds } = await useMultiFileAuthState('baileys_auth_info')
+const { state, saveCreds } = await useSqliteAuthState({ dbPath: './session.db' })
 
 const sock = makeWASocket({
   auth: state,

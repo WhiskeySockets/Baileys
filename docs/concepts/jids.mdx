@@ -114,6 +114,15 @@ To ask someone for their phone number, or to share yours, send a [phone number r
 
 An account has several devices, and some JIDs name one of them: `19999999999:2@s.whatsapp.net` or `123456789012345:3@lid`. The part before the `:` is the person, the number after it is the device.
 
+Two numbers always mean the same, and `WADeviceId` names them:
+
+| Constant | Number | Device |
+|---|---|---|
+| `WADeviceId.PRIMARY` | `0` | The phone. A JID without a device number means it too |
+| `WADeviceId.COEXISTENCE` | `99` | The WhatsApp Business Platform, for a business that uses it together with the WhatsApp Business app |
+
+Every other number is a linked device, such as WhatsApp Web or your socket. [`msg.key.device`](/messaging/receiving-messages#let-a-person-take-over-a-chat) says which one sent a message.
+
 ## Compare and read JIDs
 
 <Warning>

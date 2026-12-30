@@ -652,6 +652,64 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 			expect((await state.keys.get('session', ['peer'])).peer?.[0]).toBe(5)
 			close()
 		})
+
+		itBuiltIn('calls exec() for COMMIT and ROLLBACK on a caller-supplied subclass', async () => {
+			const Base = (await sqliteDriverLoaders[driver]()) as unknown as new (path: string) => NodeSqliteDatabase
+			const seen: string[] = []
+			// Named like the built-in class so a name/prototype check cannot bypass the subclass override.
+			class DatabaseSync extends Base {
+				override exec(sql: string) {
+					seen.push(sql)
+					return super.exec(sql)
+				}
+			}
+
+			const database = new DatabaseSync(':memory:')
+			const { state, close } = await useSqliteAuthState({ dbPath: ':memory:', database })
+			seen.length = 0
+			await state.keys.set({ session: { a: sampleSession(1), b: sampleSession(2) } })
+			expect(seen).toContain('COMMIT')
+
+			seen.length = 0
+			const circular: any = {}
+			circular.self = circular
+			await expect(state.keys.set({ session: { a: sampleSession(3), bad: circular } })).rejects.toThrow()
+			expect(seen).toContain('ROLLBACK')
+			close()
+		})
+	})
+
+	it.each([false, true])('leaves the type index as it was (already present: %s)', async existing => {
+		const path = tempDbPath('type-index')
+		const Database = (await sqliteDriverLoaders[driver]()) as unknown as new (path: string) => NodeSqliteDatabase
+		try {
+			const first = await useSqliteAuthState({ dbPath: path })
+			await first.state.keys.set({ session: { b: sampleSession(2), a: sampleSession(1) } })
+			first.close()
+			const db = new Database(path)
+			try {
+				if (existing) db.exec('CREATE INDEX signal_keys_type_idx ON signal_keys(type)')
+				const { state, close } = await useSqliteAuthState({ dbPath: path })
+				try {
+					const ids: string[] = []
+					for await (const [id, bytes] of state.keys.list!('session')) {
+						ids.push(id)
+						expect(bytes).toEqual(sampleSession(id === 'a' ? 1 : 2))
+					}
+
+					expect(ids).toEqual(['a', 'b'])
+					const index = db.prepare("SELECT name FROM sqlite_master WHERE name = 'signal_keys_type_idx'").get()
+					expect(!!index).toBe(existing)
+				} finally {
+					close()
+				}
+			} finally {
+				if (driver === 'bun:sqlite') (db as unknown as BunSqliteDatabase).close(true)
+				else db.close()
+			}
+		} finally {
+			await removeDb(path)
+		}
 	})
 
 	it('clear() empties signal_keys but keeps creds', async () => {

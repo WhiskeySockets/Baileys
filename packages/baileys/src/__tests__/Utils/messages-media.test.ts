@@ -756,17 +756,45 @@ describe.each([
 		const { createConnection } = agent
 		agent.createConnection = () => net.connect((server.address() as net.AddressInfo).port, '127.0.0.1')
 
+		const OriginalHeaders = globalThis.Headers
+		const constructed = jest.fn()
+		globalThis.Headers = class extends OriginalHeaders {
+			constructor(init?: HeadersInit) {
+				super(init)
+				constructed()
+			}
+		}
+
 		try {
 			await expect(upload()).resolves.toMatchObject({ directPath: '/media' })
+			if (!bunVersion) expect(constructed).not.toHaveBeenCalled()
 			expect(received).toHaveLength(1)
+			expect(received[0]!.headers['content-type']).toBe('application/octet-stream')
+			expect(received[0]!.headers.origin).toBe('https://web.whatsapp.com')
 			expect(received[0]!.body).toBe(content)
 			expect(received[0]!.headers['content-length']).toBe(content.length.toString())
 			expect(received[0]!.headers['transfer-encoding']).toBeUndefined()
 		} finally {
+			globalThis.Headers = OriginalHeaders
 			agent.createConnection = createConnection
 			server.closeAllConnections()
 			await new Promise(resolve => server.close(resolve))
 		}
+	})
+
+	it('keeps supplied headers in the same order as Headers when passing them to a dispatcher', async () => {
+		const names: string[] = []
+		const dispatcher = {
+			dispatch: () => true,
+			request: async ({ headers, body }: { headers: Record<string, string>; body: Readable }) => {
+				names.push(...Object.keys(headers))
+				await toBuffer(body)
+				return { statusCode: 200, headers: {}, body: Readable.from([Buffer.from('{"direct_path":"/media"}')]) }
+			}
+		}
+
+		await upload(dispatcher, { headers: { 'X-Trace': 'id' } })
+		expect(names).toEqual(['content-type', 'origin', 'x-trace', 'Content-Length'])
 	})
 
 	it('sends the file through an undici dispatcher, also after a redirect', async () => {
@@ -780,6 +808,8 @@ describe.each([
 				body: Readable
 				headersTimeout?: number
 			}) => {
+				expect(options.headers['content-length']).toBeUndefined()
+				expect(options.headers.origin).toBe('https://web.whatsapp.com')
 				requests.push({
 					url: options.origin + options.path,
 					authorization: options.headers.authorization,
@@ -793,7 +823,7 @@ describe.each([
 			}
 		}
 
-		const headers = { authorization: 'secret' }
+		const headers = { authorization: 'secret', 'Content-Length': '1', Origin: 'https://other.example.com' }
 		await expect(upload(dispatcher, { headers })).resolves.toMatchObject({ directPath: '/media' })
 		const file = { length: content.length.toString(), body: content, idleTimeout: 60_000 }
 		expect(requests).toEqual([
@@ -2008,6 +2038,36 @@ describe('real media fixtures sidecars', () => {
 			expect(result.scansSidecar).toBeUndefined()
 		} finally {
 			await cleanupTempFile(result.encFilePath)
+		}
+	})
+
+	const box = (type: string, size: number, wide = false) => {
+		const header = Buffer.alloc(wide ? 16 : 8)
+		header.writeUInt32BE(wide ? 1 : size + 8)
+		header.write(type, 4, 'latin1')
+		if (wide) header.writeBigUInt64BE(BigInt(size + 16), 8)
+		return Buffer.concat([header, Buffer.alloc(size, 7)])
+	}
+
+	const ftyp = box('ftyp', 24)
+	it.each([
+		['the index comes first', [ftyp, box('moov', 300), box('mdat', 5000)], true],
+		['the index comes last', [ftyp, box('mdat', 5000), box('moov', 300)], false],
+		['a long filler comes before the media', [ftyp, box('free', 90_000), box('mdat', 5000), box('moov', 300)], false],
+		['a box has a 64-bit size', [ftyp, box('free', 40, true), box('mdat', 5000, true), box('moov', 300)], false],
+		['a box has an impossible size', [ftyp, Buffer.from([0, 0, 0, 3, 0x66, 0x72, 0x65, 0x65]), box('mdat', 50)], true],
+		['it is not an MP4', [Buffer.from('OggS'), Buffer.alloc(500, 1), box('mdat', 50)], true]
+	])('sends a streaming sidecar only if the file plays while it downloads: %s', async (_, parts, hasSidecar) => {
+		const file = Buffer.concat(parts)
+		const chunks = Array.from({ length: Math.ceil(file.length / 7) }, (_, i) => file.subarray(i * 7, i * 7 + 7))
+		for (const media of [file, { stream: Readable.from(chunks) }]) {
+			const result = await encryptedStream(media, 'video', { mediaKey })
+			try {
+				expect(!!result.streamingSidecar?.length).toBe(hasSidecar)
+				expect(result.fileLength).toBe(file.length)
+			} finally {
+				await cleanupTempFile(result.encFilePath)
+			}
 		}
 	})
 

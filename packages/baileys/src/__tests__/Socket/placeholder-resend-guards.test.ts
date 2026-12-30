@@ -1,3 +1,4 @@
+import { Boom } from '@hapi/boom'
 import { jest } from '@jest/globals'
 import P from 'pino'
 import { AbstractSocketClient } from '../../Socket/Client/types'
@@ -498,6 +499,141 @@ describe('placeholder resend guards (#2591)', () => {
 			expect(await second.peerMessages()).toHaveLength(1)
 		} finally {
 			await second.end()
+		}
+	})
+
+	it.each([true, false])(
+		'keeps a replacement cache entry during an overlapping read (old timer armed: %s)',
+		async armed => {
+			jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })
+			const shared = makeMapCache()
+			const first = setup({ sharedPlaceholderCache: shared })
+			const second = setup({ sharedPlaceholderCache: shared })
+			const key = { remoteJid: CONTACT, id: 'overlap', fromMe: false }
+			try {
+				if (armed) {
+					const original = first.sock.requestPlaceholderResend(key)
+					await jest.advanceTimersByTimeAsync(2100)
+					expect(await original).toBeTruthy()
+					shared.data.delete(key.id)
+				}
+
+				let release!: () => void
+				const gate = new Promise<void>(resolve => (release = resolve))
+				const get = shared.cache.get
+				shared.cache.get = async <T>(id: string) => {
+					await gate
+					return (await get<T>(id)) as T
+				}
+
+				const replacement = second.sock.requestPlaceholderResend(key)
+				if (!armed) void first.sock.requestPlaceholderResend(key)
+				await new Promise(resolve => setImmediate(resolve))
+				await first.end()
+				release()
+				await jest.advanceTimersByTimeAsync(2100)
+				expect(await replacement).toBeTruthy()
+				expect(await second.peerMessages()).toHaveLength(1)
+			} finally {
+				await first.end()
+				await second.end()
+			}
+		}
+	)
+
+	it('does not let a queued duplicate reserve the shared cache after its socket ends', async () => {
+		jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })
+		const shared = makeMapCache()
+		const first = setup({ sharedPlaceholderCache: shared })
+		const second = setup({ sharedPlaceholderCache: shared })
+		const key = { remoteJid: CONTACT, id: 'queued', fromMe: false }
+		let release!: () => void
+		const gate = new Promise<void>(resolve => (release = resolve))
+		const get = shared.cache.get
+		shared.cache.get = async <T>(id: string) => {
+			await gate
+			return (await get<T>(id)) as T
+		}
+
+		try {
+			const old = Promise.allSettled([
+				first.sock.requestPlaceholderResend(key),
+				first.sock.requestPlaceholderResend(key)
+			])
+			await new Promise(resolve => setImmediate(resolve))
+			await first.end()
+			const replacement = second.sock.requestPlaceholderResend(key)
+			release()
+			await jest.advanceTimersByTimeAsync(2100)
+			await old
+			expect(await replacement).toBeTruthy()
+			expect(await second.peerMessages()).toHaveLength(1)
+		} finally {
+			release()
+			await first.end()
+			await second.end()
+		}
+	})
+
+	it.each(['throw', 'reject', 'late 428'])('retries a failed cache delete after a 428 (%s)', async failure => {
+		jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })
+		const shared = makeMapCache()
+		let deletes = 0
+		shared.cache.del = id => {
+			if (++deletes === 1) {
+				const error = new Error('cache unavailable')
+				if (failure === 'throw') throw error
+				return Promise.reject(error)
+			}
+
+			shared.data.delete(id)
+		}
+
+		const first = setup({ sharedPlaceholderCache: shared })
+		const second = setup({ sharedPlaceholderCache: shared })
+		const key = { remoteJid: CONTACT, id: 'failed-send', fromMe: false }
+		const closed = new Boom('Connection Closed', { statusCode: 428 })
+		first.sock.ws.send = (_data, cb) => {
+			if (failure === 'late 428') setTimeout(() => cb?.(closed), 8500)
+			else cb?.(closed)
+			return false
+		}
+
+		try {
+			const failed = expect(first.sock.requestPlaceholderResend(key)).rejects.toBe(closed)
+			await jest.advanceTimersByTimeAsync(failure === 'late 428' ? 10_600 : 2100)
+			await failed
+			await first.end()
+			await new Promise(resolve => setImmediate(resolve))
+			expect(deletes).toBe(2)
+			expect(shared.data.has(key.id)).toBe(false)
+
+			const replacement = second.sock.requestPlaceholderResend(key)
+			await jest.advanceTimersByTimeAsync(8100)
+			expect(await replacement).toBeTruthy()
+			expect(shared.data.has(key.id)).toBe(true)
+			expect(deletes).toBe(2)
+		} finally {
+			await first.end()
+			await second.end()
+		}
+	})
+
+	it('clears the armed timer and cache when the message decrypts after the phone request', async () => {
+		jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })
+		const plaintext = encodeWAMessage({ conversation: 'recovered from sender' })
+		const client = setup({ decryptMessage: async () => plaintext })
+		const key = { remoteJid: CONTACT, id: 'late-decrypt', fromMe: false }
+		try {
+			const request = client.sock.requestPlaceholderResend(key)
+			await jest.advanceTimersByTimeAsync(2100)
+			expect(await request).toBeTruthy()
+			expect(client.placeholderData.has(key.id)).toBe(true)
+			await client.handleMessage(encryptedMessage(key.id))
+			await new Promise(resolve => setImmediate(resolve))
+			expect(client.placeholderData.has(key.id)).toBe(false)
+		} finally {
+			await client.end()
 		}
 	})
 

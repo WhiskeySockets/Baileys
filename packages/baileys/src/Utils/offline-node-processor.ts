@@ -11,6 +11,8 @@ export type OfflineNodeProcessorDeps = {
 	isWsOpen: () => boolean
 	onUnexpectedError: (error: Error, msg: string) => void
 	yieldToEventLoop: () => Promise<void>
+	/** Used when a batch ran entirely in the microtasks of the previous check phase */
+	yieldAgain?: () => Promise<void>
 	/** Called when no node waits any more */
 	onEmpty?: () => void
 }
@@ -31,6 +33,8 @@ export function makeOfflineNodeProcessor(
 ) {
 	let nodes: OfflineNode[] = []
 	let isProcessing = false
+	/** goes up when a connection ends, so a handler that is stuck doesn't hold up the nodes of the next one */
+	let run = 0
 
 	const enqueue = (type: MessageType, node: BinaryNode) => {
 		nodes.push({ type, node })
@@ -44,13 +48,15 @@ export function makeOfflineNodeProcessor(
 		}
 
 		isProcessing = true
+		const ownRun = run
 
 		const promise = async () => {
 			let processedInBatch = 0
+			let inCheck = false
 			let turnStartedAt = performance.now()
 
 			try {
-				while (nodes.length && deps.isWsOpen()) {
+				while (ownRun === run && nodes.length && deps.isWsOpen()) {
 					const { type, node } = nodes.shift()!
 
 					const nodeProcessor = nodeProcessorMap.get(type)
@@ -72,15 +78,24 @@ export function makeOfflineNodeProcessor(
 					// This prevents blocking the event loop for too long when there are many offline nodes
 					if (processedInBatch >= batchSize || performance.now() - turnStartedAt >= MAX_TURN_MS) {
 						processedInBatch = 0
-						await deps.yieldToEventLoop()
+						await (inCheck && deps.yieldAgain ? deps.yieldAgain() : deps.yieldToEventLoop())
+						// A store read can resume in poll. A nextTick scheduled from this promise
+						// runs when its microtasks drain, before any later I/O callback.
+						if (deps.yieldAgain) {
+							inCheck = true
+							process.nextTick(() => {
+								inCheck = false
+							})
+						}
+
 						turnStartedAt = performance.now()
 					}
 				}
 			} finally {
-				isProcessing = false
+				if (ownRun === run) isProcessing = false
 			}
 
-			if (!nodes.length) deps.onEmpty?.()
+			if (ownRun === run && !nodes.length) deps.onEmpty?.()
 		}
 
 		promise().catch(error => deps.onUnexpectedError(error, 'processing offline nodes'))
@@ -89,7 +104,16 @@ export function makeOfflineNodeProcessor(
 	/** Forgets the nodes of a connection that ended, except those to keep. The server sends them again, as nothing answered them */
 	const clear = (isKept: (node: BinaryNode) => boolean) => {
 		nodes = nodes.filter(({ node }) => isKept(node))
+		run++
+		isProcessing = false
 	}
 
-	return { enqueue, start, clear }
+	return {
+		enqueue,
+		start,
+		clear,
+		get isProcessing() {
+			return isProcessing
+		}
+	}
 }

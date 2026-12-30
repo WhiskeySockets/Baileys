@@ -24,7 +24,8 @@ export class AudioResource<T = unknown> {
 	/** Milliseconds played so far. */
 	playbackDuration = 0
 	readonly volume?: { volume: number; setVolume(volume: number): void }
-	private readonly frames: Int16Array[] = []
+	private frames: (Int16Array | undefined)[] = []
+	private head = 0
 	private readonly splitter = new FrameSplitter()
 	private sourceEnded = false
 	/** Why the input stopped early, when it did (for example FFmpeg missing or a bad file). */
@@ -46,7 +47,7 @@ export class AudioResource<T = unknown> {
 		stream.on('data', (chunk: Buffer) => {
 			// One large chunk can hold more frames than a spread call takes arguments.
 			for (const frame of this.splitter.push(chunk)) this.frames.push(frame)
-			if (this.frames.length > 32) stream.pause()
+			if (this.frames.length - this.head > 32) stream.pause()
 		})
 		stream.once('end', () => {
 			const last = this.splitter.flush()
@@ -65,18 +66,26 @@ export class AudioResource<T = unknown> {
 
 	/** True once every frame was read. */
 	get ended(): boolean {
-		return this.sourceEnded && this.frames.length === 0
+		return this.sourceEnded && this.head >= this.frames.length
 	}
 
 	/** True when at least one frame is ready. */
 	get readable(): boolean {
-		return this.frames.length > 0
+		return this.head < this.frames.length
 	}
 
 	/** @internal The next frame, or undefined when none is buffered yet. */
 	read(): Int16Array | undefined {
-		const frame = this.frames.shift()
-		if (this.frames.length < 8 && this.stream.isPaused()) this.stream.resume()
+		const frame = this.frames[this.head]
+		if (frame) this.frames[this.head++] = undefined
+		if (this.head >= this.frames.length) {
+			this.frames.length = 0
+			this.head = 0
+		} else if (this.head >= 32 && this.head * 2 >= this.frames.length) {
+			this.frames = this.frames.slice(this.head)
+			this.head = 0
+		}
+		if (this.frames.length - this.head < 8 && this.stream.isPaused()) this.stream.resume()
 		if (!frame) return undefined
 		this.playbackDuration += FRAME_MS
 		const gain = this.volume?.volume ?? 1
