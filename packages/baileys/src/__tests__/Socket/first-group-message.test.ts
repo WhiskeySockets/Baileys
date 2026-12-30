@@ -113,6 +113,8 @@ const setup = async (members: Contact[], transactionOpts = { maxCommitRetries: 1
 	const friend = makeContact(FRIEND)
 	const contacts = new Map([friend, makeContact(MY_PHONE), ...members].map(contact => [contact.jid, contact]))
 	const state = {
+		/** the devices of a person, only the phone if not given */
+		devices: {} as Record<string, number[]>,
 		members: members.map(({ jid }) => jid),
 		refuseKeysOnce: false,
 		keysCanGo: undefined as Promise<void> | undefined
@@ -142,12 +144,18 @@ const setup = async (members: Contact[], transactionOpts = { maxCommitRetries: 1
 					content = [{ tag: 'group', attrs, content: participants }]
 				} else if (node.attrs.xmlns === 'usync') {
 					const list = getBinaryNodeChild(getBinaryNodeChild(node, 'usync'), 'list')
-					const device = { tag: 'device', attrs: { id: '0' } }
-					const devices = { tag: 'devices', attrs: {}, content: [{ tag: 'device-list', attrs: {}, content: [device] }] }
+					const devicesOf = (jid: string) => {
+						const list = (state.devices[jid] ?? [0]).map(id => ({
+							tag: 'device',
+							attrs: { id: String(id), 'key-index': '1' }
+						}))
+						return { tag: 'devices', attrs: {}, content: [{ tag: 'device-list', attrs: {}, content: list }] }
+					}
+
 					const users = getBinaryNodeChildren(list, 'user').map(({ attrs }) => ({
 						tag: 'user',
 						attrs: { jid: attrs.jid! },
-						content: [devices, { tag: 'lid', attrs: { val: lidOf(attrs.jid!) } }]
+						content: [devicesOf(attrs.jid!), { tag: 'lid', attrs: { val: lidOf(attrs.jid!) } }]
 					}))
 					content = [{ tag: 'usync', attrs: {}, content: [{ tag: 'list', attrs: {}, content: users }] }]
 				} else if (node.attrs.xmlns === 'encrypt' && getBinaryNodeChild(node, 'key')) {
@@ -194,7 +202,7 @@ const setup = async (members: Contact[], transactionOpts = { maxCommitRetries: 1
 		expect(sessions()).toBeLessThan(members.length)
 	}
 
-	return { ...(await connect()), connect, state, friend, sessions, halfway, rows, store }
+	return { ...(await connect()), connect, state, contacts, friend, sessions, halfway, rows, store }
 }
 
 const receivers = (message: BinaryNode) =>
@@ -264,6 +272,125 @@ describe('the first message to a large group', () => {
 		expect(Buffer.from(await sock.signalRepository.decryptMessage({ jid: FRIEND, ...reply })).toString()).toBe('fine')
 		await group
 		expect((await messages()).map(({ attrs }) => attrs.id)).toEqual(['hello', 'how', 'are you', 'group'])
+	})
+
+	/** a friend with six devices, who is in the group too */
+	const startWithFriend = async () => {
+		const all = await start([...everyone(), makeContact(FRIEND)])
+		const devices = [0, 1, 2, 3, 4, 5]
+		const jids = devices.map(id => (id ? FRIEND.replace('@', `:${id}@`) : FRIEND))
+		all.state.devices[FRIEND] = devices
+		for (const jid of jids) all.contacts.set(jid, makeContact(jid))
+		return { ...all, friends: jids.map(jid => all.contacts.get(jid)!) }
+	}
+
+	it.each([0, 30])('keeps the order of direct messages when keys arrive after %d ms', async delay => {
+		const { send, messages, state, friends } = await startWithFriend()
+		Object.defineProperty(state, 'keysCanGo', {
+			get: () => (delay ? new Promise(resolve => setTimeout(resolve, delay)) : undefined)
+		})
+		const all = [send('group')]
+		const ids = Array.from({ length: 10 }, (_, i) => `m${i}`)
+		for (const id of ids) {
+			all.push(send(id, FRIEND))
+			await new Promise(resolve => setTimeout(resolve, delay / 4))
+		}
+
+		await Promise.all(all)
+		const sent = (await messages()).filter(({ attrs }) => attrs.to === FRIEND)
+		expect(sent.map(({ attrs }) => attrs.id)).toEqual(ids)
+		for (const device of friends) {
+			for (const message of sent) expect((await readOwnPart(device, message))?.conversation).toBe(message.attrs.id)
+		}
+	})
+
+	it('sends the next direct message when the one before it fails', async () => {
+		const { sock, send, messages } = await start()
+		jest.spyOn(sock.signalRepository, 'encryptMessage').mockImplementationOnce(async () => {
+			throw new Error('no key')
+		})
+		jest.spyOn(sock.signalRepository.lidMapping, 'getLIDsForPNs').mockImplementationOnce(async () => {
+			throw new Error('lookup failed')
+		})
+		const [one, two] = await Promise.allSettled([send('one', FRIEND), send('two', FRIEND)])
+		expect(one.status).toBe('rejected')
+		expect(two.status).toBe('fulfilled')
+		expect((await messages()).map(({ attrs }) => attrs.id)).toEqual(['two'])
+	})
+
+	it('ends direct messages that wait for an earlier one with their connection', async () => {
+		const { sock, state, send, messages, store, keysAskedFor } = await start()
+		sock.ev.on('connection.update', ({ connection }) => {
+			if (connection === 'close') store.isClosed = true
+		})
+		state.keysCanGo = new Promise(() => {})
+		const all = ['one', 'two'].map(id => send(id, FRIEND).catch(error => error.output.statusCode))
+		while (keysAskedFor().length < 2) await pass()
+		await sock.disconnect()
+		expect(await Promise.all(all)).toEqual([428, 428])
+		for (let i = 0; i < 10; i++) await pass()
+		expect(store.callsAfterClose).toBe(0)
+		expect(await messages()).toEqual([])
+	})
+
+	it.each(['closes', 'clears'])('replaces no session for a retry in a store that the app %s', async how => {
+		const { sock, send, keysAskedFor, store, rows } = await start()
+		await send('hello', FRIEND)
+		const asked = keysAskedFor().length
+		sock.ev.on('connection.update', ({ connection }) => {
+			if (connection !== 'close') return
+			if (how === 'closes') store.isClosed = true
+			else rows.clear()
+		})
+		// others take all turns
+		let isBusy = true
+		for (let i = 0; i < 16; i++) {
+			void (async () => {
+				while (isBusy) await takeHandshakeTurn()
+			})()
+		}
+
+		const retry = { count: '1', id: 'hello', t: '1700000000', v: '1', error: '7' }
+		sock.ws.emit('CB:receipt', {
+			tag: 'receipt',
+			attrs: { from: FRIEND, id: 'hello', type: 'retry', t: '1700000000' },
+			content: [{ tag: 'retry', attrs: retry }]
+		})
+		while (keysAskedFor().length === asked) await pass()
+		await pass()
+		await sock.end(undefined)
+		isBusy = false
+		for (let i = 0; i < 40; i++) await pass()
+		expect(store.callsAfterClose).toBe(0)
+		if (how === 'clears') expect([...rows.keys()]).toEqual([])
+	})
+
+	it('does not go out without the key of a new member when the connection ends as a lost session is set up', async () => {
+		const [late, ...others] = everyone() as [Contact, ...Contact[]]
+		const { sock, state, send, messages } = await start([late, ...others])
+		state.members = others.map(({ jid }) => jid)
+		await send('one')
+		state.members.push(late.jid)
+		const node = {
+			tag: 'notification',
+			attrs: { id: 'n1', from: GROUP, type: 'w:gp2', t: '1', participant: others[0]!.jid },
+			content: [{ tag: 'add', attrs: {}, content: [{ tag: 'participant', attrs: { jid: late.jid } }] }]
+		}
+		sock.ws.emit('CB:notification,type:w:gp2', node)
+		sock.ws.emit('CB:notification', node)
+		const { encryptMessage, injectE2ESession } = sock.signalRepository
+		jest.spyOn(sock.signalRepository, 'encryptMessage').mockImplementationOnce(async message => {
+			await sock.signalRepository.deleteSession([late.jid])
+			jest.spyOn(sock.signalRepository, 'injectE2ESession').mockImplementationOnce(async bundle => {
+				await injectE2ESession(bundle)
+				await sock.disconnect()
+				void sock.connect().catch(() => {})
+				await pass()
+			})
+			return encryptMessage(message)
+		})
+		await expect(send('two')).rejects.toThrow('Connection Closed')
+		expect((await messages()).map(({ attrs }) => attrs.id)).toEqual(['one'])
 	})
 
 	it('reaches everyone with the next connection when the socket ends meanwhile', async () => {

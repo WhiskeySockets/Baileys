@@ -1061,6 +1061,33 @@ export const makeMessagesSocket = (
 
 	type Turns = ReturnType<typeof makeTurns>
 
+	/** The latest message of each direct chat that isn't ready to be encrypted yet */
+	const directSetups = new Map<string, Promise<void>>()
+
+	/**
+	 * Direct chats have no queue, so a message that finds the sessions ready could overtake those that still wait for
+	 * them. All prepare at the same time, but each one is encrypted only when the earlier ones are ready or have failed.
+	 */
+	const startDirectSetup = (jid: string) => {
+		const checkConnection = watchConnection()
+		const earlier = directSetups.get(jid)
+		let resolve!: () => void
+		const setup = new Promise<void>(done => (resolve = done))
+		directSetups.set(jid, setup)
+		return {
+			waitForEarlier:
+				earlier &&
+				(async () => {
+					await earlier
+					checkConnection()
+				}),
+			finish: () => {
+				if (directSetups.get(jid) === setup) directSetups.delete(jid)
+				resolve()
+			}
+		}
+	}
+
 	/** Lets the next send refresh the rosters of refused companions in its normal batched USync query. */
 	const forgetRefusedRosters = async (wireJids: string[], mapped: LIDMapping[], response?: BinaryNode) => {
 		const keys = refusedCompanionRosters(wireJids, mapped, response)
@@ -1114,7 +1141,7 @@ export const makeMessagesSocket = (
 	 */
 	const ensureSessions = async (jids: string[], force?: boolean, joinedLids?: JoinedLids, ready?: Set<string>) => {
 		let didFetchNewSession = false
-		const ended = endedConnections
+		const assertConnection = watchConnection()
 		const uniqueJids = [...new Set(jids)]
 		const jidsRequiringFetch: string[] = []
 
@@ -1123,10 +1150,7 @@ export const makeMessagesSocket = (
 		// an app may check sessions before it connects
 		const wasOpen = ws.isOpen
 		const checkConnection = authState.keys.lidLayout
-			? () => {
-					if (endedConnections === ended && (!wasOpen || ws.isOpen)) return
-					throw new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
-				}
+			? () => assertConnection(wasOpen ? 'open' : 'unchanged')
 			: undefined
 
 		for (const jid of uniqueJids) {
@@ -1135,9 +1159,7 @@ export const makeMessagesSocket = (
 					? await lookUpSession(signalRepository, 'validateSession', jid, checkConnection)
 					: await signalRepository.validateSession(jid)
 				// Cached sessions can be checked offline, but the store may close during a read.
-				if (endedConnections !== ended) {
-					throw new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
-				}
+				assertConnection('unchanged')
 
 				// what a send encrypts after this could not go out any more
 				checkConnection?.()
@@ -1151,12 +1173,7 @@ export const makeMessagesSocket = (
 		}
 
 		if (jidsRequiringFetch.length) {
-			const checkTurnConnection = () => {
-				if (endedConnections === ended && ws.isOpen) return
-				throw new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
-			}
-
-			const turns = makeTurns(checkTurnConnection)
+			const turns = makeTurns(assertConnection)
 			// LID if mapped, otherwise original
 			const pns = jidsRequiringFetch.filter(jid => !!isPnUser(jid) || !!isHostedPnUser(jid))
 			const deviceOf = (jid: string) => {
@@ -1201,7 +1218,7 @@ export const makeMessagesSocket = (
 			}
 
 			// The last session write can finish on a later connection, with no next turn to check it.
-			checkTurnConnection()
+			assertConnection()
 			if (ready && !hasStoreFailed) {
 				for (const [jid, wireJid] of wireJidOf) if (!missing.has(wireJid)) ready.add(jid)
 			}
@@ -1775,6 +1792,7 @@ export const makeMessagesSocket = (
 
 		const extraAttrs: BinaryNodeAttributes = {}
 		let newKeyHolders: BinaryNode[] = []
+		let directSetup: ReturnType<typeof startDirectSetup> | undefined
 		let recipientUsersForRetry: Set<string> | undefined
 		const addRetryRecipient = (recipientJid: string | undefined | null) => {
 			if (!recipientJid || !sentMessageRecipients || participant) return
@@ -2432,6 +2450,7 @@ export const makeMessagesSocket = (
 							undefined,
 							ready
 						).catch((err: unknown) => {
+							if (isConnectionClosed(err)) throw err
 							// with no device able to decrypt the skmsg, the send has failed
 							if (!anyDeviceHasKey) {
 								throw sessionError ?? err
@@ -2519,6 +2538,8 @@ export const makeMessagesSocket = (
 						// In the chat with ourselves they are the same user, and each device gets one copy
 						// (WAWebDBDeviceListFanout).
 						const users = user === ownUser ? [senderIdentity] : [senderIdentity, jid]
+
+						directSetup = startDirectSetup(jid)
 						const sessionDevices = await lookUpDevices(users, true, false, joinedLids)
 						devices.push(...sessionDevices)
 						if (trackParentAck && !isBot) {
@@ -2572,6 +2593,8 @@ export const makeMessagesSocket = (
 				}
 
 				const sessionError = await assertSessionsForSend(allRecipients, joinedLids, ready)
+				if (directSetup?.waitForEarlier) await directSetup.waitForEarlier()
+				directSetup?.finish()
 
 				const isPeerCategory = additionalAttributes?.['category'] === 'peer'
 				const [
@@ -3015,6 +3038,7 @@ export const makeMessagesSocket = (
 				sentMessageRecipients?.delete(`${destinationJid}\u0000${revokedKey.id}`)
 			}
 		})().catch(err => {
+			directSetup?.finish()
 			if (revokedKey?.id) revokedMessages.delete(revokedKey.id)
 			throw err
 		})

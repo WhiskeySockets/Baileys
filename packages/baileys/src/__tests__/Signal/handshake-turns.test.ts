@@ -263,6 +263,12 @@ describe('setting up many sessions at once', () => {
 		jest.useFakeTimers()
 		try {
 			await Promise.all(Array.from({ length: 12 }, () => takeHandshakeTurn()))
+			// Bun changes the clock itself
+			if (process.versions.bun) return
+			// the faked clock stands still, and nobody answers
+			const connection = {}
+			await Promise.all(Array.from({ length: 4 }, () => takeKeysTurn(400, { connection })))
+			endHandshakeTurns(connection)
 		} finally {
 			jest.useRealTimers()
 		}
