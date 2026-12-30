@@ -34,7 +34,7 @@ describe('WebSocketClient', () => {
 			jest.runOnlyPendingTimers()
 			await rejected
 			expect(socket.listenerCount('close')).toBe(0)
-			expect(socket.terminate).toHaveBeenCalledTimes(method === 'close' ? 0 : 1)
+			expect(socket.terminate).toHaveBeenCalledTimes(1)
 		} finally {
 			jest.useRealTimers()
 		}

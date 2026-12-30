@@ -121,6 +121,58 @@ describe('socket waiters and close lifecycle', () => {
 		}
 	})
 
+	describe.each(['creds', 'open'] as const)('a %s listener that ends the connection during login', event => {
+		it.each([
+			['end', true],
+			['disconnect', true],
+			['destroy', true],
+			['end', false],
+			['disconnect', false],
+			['destroy', false]
+		] as const)('with %s() stops the login (throws: %s)', async (method, throws) => {
+			const { state, clear } = await makeSession()
+			state.creds.me = { id: '15550000001:1@s.whatsapp.net', name: 'Test' }
+			const sock = makeSocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, autoConnect: false, reconnect: false })
+			const ws = sock.ws as unknown as FakeSocketClient
+			const failure = new Error('save failed')
+			let ended: Promise<unknown> | undefined
+			let opened = 0
+			const stop = () => {
+				ended = Promise.resolve(sock[method](failure))
+				if (throws) throw failure
+			}
+
+			sock.ev.on('connection.update', ({ connection }) => {
+				if (connection !== 'open') return
+				opened++
+				if (event === 'open') stop()
+			})
+			sock.ev.on('creds.update', ({ me }) => {
+				if (event === 'creds' && me?.lid) stop()
+			})
+			try {
+				const connected = sock.connect().then(
+					() => 'connected',
+					() => 'rejected'
+				)
+				await new Promise(resolve => setImmediate(resolve))
+				ws.state = 'open'
+				ws.onSentNode = (_, cb) => {
+					cb?.(new Error('skip login queries'))
+					return true
+				}
+
+				ws.emit('CB:success', { tag: 'success', attrs: { lid: '9990001:1@lid' } })
+				expect(await raceTimeout(connected)).toBe('rejected')
+				await ended
+				expect(opened).toBe(event === 'open' ? 1 : 0)
+			} finally {
+				await sock.destroy()
+				await clear()
+			}
+		})
+	})
+
 	it('keeps rotating QR codes when a listener throws on the timer', async () => {
 		const { state, clear } = await makeSession()
 		const sock = makeSocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, autoConnect: false, qrTimeout: 10 })

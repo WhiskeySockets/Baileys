@@ -127,6 +127,15 @@ export class WebSocketClient extends AbstractSocketClient {
 				} catch (err) {
 					cleanup()
 					reject(err)
+					// without this the connection stays open, and the next one can't start
+					if (method === 'close') {
+						try {
+							socket.terminate()
+						} catch {
+							// the caller already gets the first error
+						}
+					}
+
 					return
 				}
 

@@ -2241,6 +2241,9 @@ export const makeSocket = (config: SocketConfig) => {
 			}
 		}
 
+		// a listener can end the connection
+		if (currentConnection() !== generation) return
+
 		status = 'open'
 		reconnectAttempt = 0
 		// An application listener can throw before the remaining login work runs.
@@ -2250,6 +2253,8 @@ export const makeSocket = (config: SocketConfig) => {
 		} catch (error) {
 			logger.error({ error: describeError(error) }, 'a listener failed on open update')
 		}
+
+		if (currentConnection() !== generation) return
 
 		settleConnect()
 
