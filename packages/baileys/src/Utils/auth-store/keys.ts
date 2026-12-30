@@ -182,6 +182,8 @@ const sharedTable = <T extends KeyType>(type: T, layout: Layout<T>): KeyTable<T>
 	const insert =
 		`INSERT INTO ${table} (${names.join(', ')}) SELECT ${names.map(() => '?').join(', ')} ` +
 		'FROM baileys_sql_accounts WHERE id = ? AND owner = ?'
+	const ownedSqliteSql = `${insert} ${onConflict}`
+	const ownedPgSql = `${insert} FOR UPDATE ${onConflict} RETURNING 1`
 	return {
 		read: async (sql, owner, ids) => {
 			const wanted = new Map<string, SqlValue[]>()
@@ -266,8 +268,12 @@ const sharedTable = <T extends KeyType>(type: T, layout: Layout<T>): KeyTable<T>
 			if (saved.length === 1 && !removed.length && !saveOthers && !layout.before && !layout.after) {
 				// A takeover must wait for the insert to finish. SQLite already holds the write lock.
 				save.owned = async (sql, id, token) => {
-					const lock = sql.dialect === 'postgres' ? ' FOR UPDATE' : ''
-					const rows = await sql.all(`${insert}${lock} ${onConflict} RETURNING 1`, [owner.jid, ...saved[0]!, id, token])
+					const params = [owner.jid, ...saved[0]!, id, token]
+					if (sql.runChanges) {
+						return (await sql.runChanges(ownedSqliteSql, params)) === 1
+					}
+
+					const rows = await sql.all(sql.dialect === 'postgres' ? ownedPgSql : `${ownedSqliteSql} RETURNING 1`, params)
 					return rows.length === 1
 				}
 			}
@@ -610,11 +616,89 @@ const tokenColumns = ({ token, timestamp, senderTimestamp }: Token): SqlValue[] 
 	return [token, issued, senderTimestamp ?? null]
 }
 
+const TC_TOKEN_ONE_PAIR_SQL =
+	'SELECT 0 AS src, their_jid, token, timestamp, sender_timestamp, NULL AS own_value ' +
+	'FROM whatsmeow_privacy_tokens WHERE our_jid = ? AND (their_jid = ? OR their_jid = ?) ' +
+	'UNION ALL ' +
+	'SELECT 1 AS src, id AS their_jid, NULL, NULL, NULL, value AS own_value ' +
+	"FROM baileys_sql_keys WHERE our_jid = ? AND type = 'tctoken' AND id = ?"
+
+const TC_TOKEN_ONE_LID_SQL =
+	'SELECT 0 AS src, their_jid, token, timestamp, sender_timestamp, NULL AS own_value ' +
+	'FROM whatsmeow_privacy_tokens WHERE our_jid = ? AND ' +
+	"(their_jid = ? OR their_jid = (SELECT pn || '@s.whatsapp.net' FROM whatsmeow_lid_map WHERE lid = ?)) " +
+	'UNION ALL ' +
+	'SELECT 1 AS src, id AS their_jid, NULL, NULL, NULL, value AS own_value ' +
+	"FROM baileys_sql_keys WHERE our_jid = ? AND type = 'tctoken' AND id = ?"
+
+const TC_TOKEN_ONE_PN_SQL =
+	'SELECT 0 AS src, their_jid, token, timestamp, sender_timestamp, NULL AS own_value ' +
+	'FROM whatsmeow_privacy_tokens WHERE our_jid = ? AND ' +
+	"(their_jid = ? OR their_jid = (SELECT lid || '@lid' FROM whatsmeow_lid_map WHERE pn = ?)) " +
+	'UNION ALL ' +
+	'SELECT 1 AS src, id AS their_jid, NULL, NULL, NULL, value AS own_value ' +
+	"FROM baileys_sql_keys WHERE our_jid = ? AND type = 'tctoken' AND id = ?"
+
+const TC_TOKEN_ONE_OTHER_SQL =
+	'SELECT 0 AS src, their_jid, token, timestamp, sender_timestamp, NULL AS own_value ' +
+	'FROM whatsmeow_privacy_tokens WHERE our_jid = ? AND their_jid = ? ' +
+	'UNION ALL ' +
+	'SELECT 1 AS src, id AS their_jid, NULL, NULL, NULL, value AS own_value ' +
+	"FROM baileys_sql_keys WHERE our_jid = ? AND type = 'tctoken' AND id = ?"
+
 const tcToken: KeyTable<'tctoken'> = {
 	read: async (sql, owner, ids) => {
 		const jids = ids.filter(id => id !== TC_TOKEN_INDEX_KEY)
 		const found: Found<'tctoken'> = new Map()
-		if (jids.length) {
+		if (jids.length === 1 && sql.dialect === 'sqlite') {
+			const jid = jids[0]!
+			const ownPn = jidDecode(owner.jid)?.user
+			const ownLid = jidDecode(owner.lid)?.user
+			let rows: SqlRow[]
+			if (jid.endsWith('@lid')) {
+				const user = jid.slice(0, -4)
+				rows =
+					ownPn && ownLid && user === ownLid
+						? await sql.all(TC_TOKEN_ONE_PAIR_SQL, [owner.jid, jid, `${ownPn}@s.whatsapp.net`, owner.jid, jid])
+						: await sql.all(TC_TOKEN_ONE_LID_SQL, [owner.jid, jid, user, owner.jid, jid])
+			} else if (jid.endsWith('@s.whatsapp.net')) {
+				const user = jid.slice(0, -15)
+				rows =
+					ownPn && ownLid && user === ownPn
+						? await sql.all(TC_TOKEN_ONE_PAIR_SQL, [owner.jid, jid, `${ownLid}@lid`, owner.jid, jid])
+						: await sql.all(TC_TOKEN_ONE_PN_SQL, [owner.jid, jid, user, owner.jid, jid])
+			} else {
+				rows = await sql.all(TC_TOKEN_ONE_OTHER_SQL, [owner.jid, jid, owner.jid, jid])
+			}
+
+			if (rows.length) {
+				let row: SqlRow | undefined
+				let mine: Token | undefined
+				for (const candidate of rows) {
+					if (candidate.src === 1) {
+						mine = decodeOwn('tctoken', candidate.own_value as string)
+					} else if (
+						!row ||
+						Number(candidate.timestamp) > Number(row.timestamp) ||
+						(Number(candidate.timestamp) === Number(row.timestamp) && candidate.their_jid === jid)
+					) {
+						row = candidate
+					}
+				}
+
+				if (!row) {
+					if (mine) found.set(jid, mine)
+				} else {
+					const sent = row.sender_timestamp ?? undefined
+					const senderTimestamp = sent === undefined ? mine?.senderTimestamp : Number(sent)
+					found.set(jid, {
+						token: bytesOf(row.token),
+						timestamp: String(row.timestamp),
+						...(senderTimestamp === undefined ? {} : { senderTimestamp })
+					})
+				}
+			}
+		} else if (jids.length) {
 			const others = await otherJids(sql, owner, jids)
 			const { condition, param } = sql.among('their_jid', [...new Set([...jids, ...others.values()])])
 			const rows = await sql.all(

@@ -10,6 +10,8 @@ export interface Sql {
 	readonly dialect: 'sqlite' | 'postgres'
 	all(text: string, params?: SqlValue[]): Promise<SqlRow[]>
 	run(text: string, params?: SqlValue[]): Promise<void>
+	/** Runs a write statement and returns the number of affected rows when the driver reports it without RETURNING. */
+	runChanges?(text: string, params?: SqlValue[]): Promise<number>
 	/** Inserts rows, with `onConflict` as the end of the statement. No two rows may have the same key. */
 	insert(table: string, columns: readonly string[], rows: SqlValue[][], onConflict: string): Promise<void>
 	/** A condition for a column whose value is in a list, and the one parameter it takes. */
@@ -102,13 +104,36 @@ export const openSqliteDatabase = (db: SqliteConnection): SqlDatabase => {
 	}
 
 	// SQLite has no booleans, and the drivers refuse them
-	const bind = (params: SqlValue[]) => params.map(value => (typeof value === 'boolean' ? Number(value) : value))
+	const bind = (params: SqlValue[]) => {
+		for (let i = 0; i < params.length; i++) {
+			if (typeof params[i] === 'boolean') {
+				const out = new Array<SqlValue>(params.length)
+				for (let j = 0; j < params.length; j++) {
+					const value = params[j]!
+					out[j] = typeof value === 'boolean' ? Number(value) : value
+				}
+
+				return out
+			}
+		}
+
+		return params
+	}
+
 	const sql: Sql = {
 		dialect: 'sqlite',
-		all: async (text, params = []) => [...prepare(text).iterate(...bind(params))] as SqlRow[],
+		all: async (text, params = []) => {
+			const stmt = prepare(text)
+			const bound = bind(params)
+			// node:sqlite's cached StatementSync.all() can keep an earlier column list for SELECT * after ALTER TABLE.
+			const useAll = stmt.all && (db.driver !== 'node:sqlite' || !text.includes('*'))
+			return (useAll ? stmt.all!(...bound) : [...stmt.iterate(...bound)]) as SqlRow[]
+		},
 		run: async (text, params = []) => {
 			prepare(text).run(...bind(params))
 		},
+		runChanges: async (text, params = []) =>
+			Number((prepare(text).run(...bind(params)) as { changes: number | bigint }).changes),
 		insert: async (table, columns, rows, onConflict) => {
 			if (!rows.length) return
 			const prefix = insertInto(table, columns)
@@ -123,12 +148,18 @@ export const openSqliteDatabase = (db: SqliteConnection): SqlDatabase => {
 			}
 		},
 		// JSON has no bytes. Comparing them as text can't use an index, but all lists of bytes are short.
-		among: (column, values) => ({
-			condition: `${values[0] instanceof Uint8Array ? `hex(${column})` : column} IN (SELECT value FROM json_each(?))`,
-			param: JSON.stringify(
-				values.map(value => (value instanceof Uint8Array ? Buffer.from(value).toString('hex').toUpperCase() : value))
-			)
-		})
+		among: (column, values) => {
+			if (values.length === 1 && (typeof values[0] === 'string' || typeof values[0] === 'number')) {
+				return { condition: `${column} = ?`, param: values[0] }
+			}
+
+			return {
+				condition: `${values[0] instanceof Uint8Array ? `hex(${column})` : column} IN (SELECT value FROM json_each(?))`,
+				param: JSON.stringify(
+					values.map(value => (value instanceof Uint8Array ? Buffer.from(value).toString('hex').toUpperCase() : value))
+				)
+			}
+		}
 	}
 
 	let isClosed = false
