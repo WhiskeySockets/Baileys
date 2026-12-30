@@ -67,7 +67,89 @@ const NO_PRIVATE_KEY = Buffer.alloc(32).toString('base64')
 
 const invalid = (what: string) => new Boom(`invalid Signal record: ${what}`, { statusCode: 500 })
 
-const base64 = (bytes: Uint8Array) => Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64')
+const uint8ToBase64 = (Uint8Array.prototype as { toBase64?: (this: Uint8Array) => string }).toBase64
+const base64 = uint8ToBase64
+	? (bytes: Uint8Array) => uint8ToBase64.call(bytes)
+	: (bytes: Uint8Array) => Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64')
+
+const taggedKeyScratch = new Uint8Array(33)
+taggedKeyScratch[0] = 5
+
+const encodeKey = (value: Uint8Array | undefined, field: number, length = 32): string => {
+	if (value?.length !== length) throw invalid(`field ${field}`)
+	return base64(value)
+}
+
+const encodePublicKey = (value: Uint8Array | undefined, field: number): string => {
+	if (value?.length === 32) {
+		taggedKeyScratch.set(value, 1)
+		return base64(taggedKeyScratch)
+	}
+
+	if (value?.length !== 33 || value[0] !== 5) throw invalid(`field ${field}`)
+	return base64(value)
+}
+
+/** Single-pass protobuf wire walker without generator or wrapper-object allocations. */
+const walkFields = (
+	buf: Uint8Array,
+	onVarint: (field: number, value: number) => void,
+	onBytes: (field: number, value: Uint8Array) => void
+) => {
+	const len = buf.length
+	let pos = 0
+
+	const readVarint = () => {
+		let result = 0
+		let shift = 0
+		for (;;) {
+			if (pos >= len) {
+				throw new Boom('truncated varint in protobuf data', { statusCode: 400 })
+			}
+
+			const byte = buf[pos++]!
+			if (shift === 63 && byte > 1) {
+				throw new Boom('invalid varint in protobuf data', { statusCode: 400 })
+			}
+
+			result += (byte & 0x7f) * 2 ** shift
+			if (!(byte & 0x80)) {
+				return result
+			}
+
+			shift += 7
+		}
+	}
+
+	while (pos < len) {
+		const key = readVarint()
+		const field = Math.floor(key / 8)
+		if (field === 0 || key > 0xffffffff) {
+			throw new Boom('invalid field tag in protobuf data', { statusCode: 400 })
+		}
+
+		const wireType = key % 8
+		if (wireType === 0) {
+			onVarint(field, readVarint())
+		} else if (wireType === 2) {
+			const size = readVarint()
+			if (pos + size > len) {
+				throw new Boom('truncated field in protobuf data', { statusCode: 400 })
+			}
+
+			onBytes(field, buf.subarray(pos, pos + size))
+			pos += size
+		} else if (wireType === 1) {
+			if (pos + 8 > len) throw new Boom('truncated field in protobuf data', { statusCode: 400 })
+			pos += 8
+		} else if (wireType === 5) {
+			if (pos + 4 > len) throw new Boom('truncated field in protobuf data', { statusCode: 400 })
+			pos += 4
+		} else {
+			throw new Boom(`unsupported wire type ${wireType} in protobuf data`, { statusCode: 400 })
+		}
+	}
+}
 
 const unbase64 = (value: GoBytes | undefined, length: number, what: string) => {
 	const bytes = Buffer.from(value ?? '', 'base64')
@@ -246,91 +328,187 @@ class Fields {
 	}
 }
 
-const messageKeyToGo = (bytes: Uint8Array): GoMessageKey => {
-	const key = new Fields(bytes)
-	const Index = key.number(1) ?? 0
-	if (key.bytes(2)?.length === 32 && key.bytes(3)?.length === 32 && key.bytes(4)?.length === 16) {
-		return { CipherKey: key.key(2), MacKey: key.key(3), IV: key.key(4, 16), Index }
+const messageKeyToGoJson = (bytes: Uint8Array): string => {
+	let index = 0
+	let cipherKey: Uint8Array | undefined
+	let macKey: Uint8Array | undefined
+	let iv: Uint8Array | undefined
+	let seed: Uint8Array | undefined
+	walkFields(
+		bytes,
+		(field, value) => {
+			if (field === 1) index = value
+		},
+		(field, value) => {
+			if (field === 2) cipherKey = value
+			else if (field === 3) macKey = value
+			else if (field === 4) iv = value
+			else if (field === 100) seed = value
+		}
+	)
+	if (cipherKey?.length === 32 && macKey?.length === 32 && iv?.length === 16) {
+		return `{"CipherKey":"${base64(cipherKey)}","MacKey":"${base64(macKey)}","IV":"${base64(iv)}","Index":${index}}`
 	}
 
 	// The core stores the seed of a skipped key, Go what is derived from it.
-	const seed = key.bytes(100)
 	if (seed?.length !== 32) throw invalid('message key')
 	const derived = Buffer.from(hkdfSync('sha256', seed, NO_SALT, 'WhisperMessageKeys', 80))
-	return {
-		CipherKey: base64(derived.subarray(0, 32)),
-		MacKey: base64(derived.subarray(32, 64)),
-		IV: base64(derived.subarray(64)),
-		Index
-	}
+	return `{"CipherKey":"${base64(derived.subarray(0, 32))}","MacKey":"${base64(derived.subarray(32, 64))}","IV":"${base64(derived.subarray(64))}","Index":${index}}`
 }
 
-const chainToGo = (chain: Fields, rootKey: Uint8Array, privateKey: GoBytes, reservedUntil = 0): GoChain => {
-	const position = new Fields(chain.bytes(3) ?? new Uint8Array())
-	let Index = position.number(1) ?? 0
+const chainToGoJson = (bytes: Uint8Array, rootKey: Uint8Array, isSender: boolean, reservedUntil = 0): string => {
+	let ratchetPub: Uint8Array | undefined
+	let ratchetPriv: Uint8Array | undefined
+	let chainKeyBytes: Uint8Array | undefined
+	let messageKeys: Uint8Array[] | undefined
+	walkFields(
+		bytes,
+		() => {},
+		(field, value) => {
+			if (field === 1) ratchetPub = value
+			else if (field === 2) ratchetPriv = value
+			else if (field === 3) chainKeyBytes = value
+			else if (field === 4) (messageKeys ??= []).push(value)
+		}
+	)
+
+	let index = 0
+	let keyBytes: Uint8Array | undefined
+	if (chainKeyBytes) {
+		walkFields(
+			chainKeyBytes,
+			(field, value) => {
+				if (field === 1) index = value
+			},
+			(field, value) => {
+				if (field === 2) keyBytes = value
+			}
+		)
+	}
+
+	if (isSender && !keyBytes) throw invalid('closed sending chain')
 	// Rows moved from 6.x have receiving chains that were closed and have no
 	// key left. Go needs one. It must stay secret, or anyone could write
 	// messages for that chain, and it must not be the real one, which is gone.
 	let key: Uint8Array =
-		position.bytes(2) ??
+		keyBytes ??
 		createHmac('sha256', rootKey)
 			.update('closed receiving chain')
-			.update(chain.bytes(1) ?? '')
+			.update(ratchetPub ?? '')
 			.digest()
 	if (key.length !== 32) throw invalid('chain key')
-	if (reservedUntil - Index > MAX_RESERVED_STEPS) throw invalid('reserved counters')
+	if (reservedUntil - index > MAX_RESERVED_STEPS) throw invalid('reserved counters')
 	// Counters below a reservation may already be on the wire, and Go knows no
 	// reservations, so the row it reads has to start after them.
-	for (; Index < reservedUntil; Index++)
+	for (; index < reservedUntil; index++)
 		key = createHmac('sha256', key)
 			.update(Buffer.from([2]))
 			.digest()
 
-	return {
-		SenderRatchetKeyPublic: chain.publicKey(1),
-		SenderRatchetKeyPrivate: privateKey,
-		ChainKey: { Key: base64(key), Index },
-		MessageKeys: chain.all(4).map(messageKeyToGo)
+	const pubStr = encodePublicKey(ratchetPub, 1)
+	const privJson = isSender ? `"${encodeKey(ratchetPriv, 2)}"` : 'null'
+	let mkJson = ''
+	if (messageKeys) {
+		for (let i = 0; i < messageKeys.length; i++) {
+			if (i > 0) mkJson += ','
+			mkJson += messageKeyToGoJson(messageKeys[i]!)
+		}
 	}
+
+	return `{"SenderRatchetKeyPublic":"${pubStr}","SenderRatchetKeyPrivate":${privJson},"ChainKey":{"Key":"${base64(key)}","Index":${index}},"MessageKeys":[${mkJson}]}`
 }
 
-const stateToGo = (bytes: Uint8Array, reservedUntil?: number): GoState => {
-	const state = new Fields(bytes)
-	const rootKey = state.bytes(4)
-	const senderBytes = state.bytes(6)
+const stateToGoJson = (bytes: Uint8Array, reservedUntil?: number): string => {
+	let version: number | undefined
+	let localIdentity: Uint8Array | undefined
+	let remoteIdentity: Uint8Array | undefined
+	let rootKey: Uint8Array | undefined
+	let previousCounter = 0
+	let senderBytes: Uint8Array | undefined
+	let receiverChains: Uint8Array[] | undefined
+	let pendingBytes: Uint8Array | undefined
+	let remoteReg = 0
+	let localReg = 0
+	let needsRefresh = 0
+	let baseKey: Uint8Array | undefined
+
+	walkFields(
+		bytes,
+		(field, value) => {
+			if (field === 1) version = value
+			else if (field === 5) previousCounter = value
+			else if (field === 10) remoteReg = value
+			else if (field === 11) localReg = value
+			else if (field === 12) needsRefresh = value
+		},
+		(field, value) => {
+			if (field === 2) localIdentity = value
+			else if (field === 3) remoteIdentity = value
+			else if (field === 4) rootKey = value
+			else if (field === 6) senderBytes = value
+			else if (field === 7) (receiverChains ??= []).push(value)
+			else if (field === 9) pendingBytes = value
+			else if (field === 13) baseKey = value
+		}
+	)
+
 	if (!rootKey || !senderBytes) throw invalid('session without a sending chain')
 
-	const sender = new Fields(senderBytes)
-	if (!new Fields(sender.bytes(3) ?? new Uint8Array()).bytes(2)) throw invalid('closed sending chain')
-	const pendingBytes = state.bytes(9)
-	const pending = pendingBytes && new Fields(pendingBytes)
-	if (state.number(1) !== SESSION_VERSION || pending?.number(4) !== undefined || pending?.bytes(5)) {
+	let pendingJson = 'null'
+	if (pendingBytes) {
+		let preKeyId: number | undefined
+		let pendingBaseKey: Uint8Array | undefined
+		let signedPreKeyId = 0
+		let kyberId: number | undefined
+		let kyberCiphertext: Uint8Array | undefined
+		walkFields(
+			pendingBytes,
+			(field, value) => {
+				if (field === 1) preKeyId = value
+				else if (field === 3) signedPreKeyId = value
+				else if (field === 4) kyberId = value
+			},
+			(field, value) => {
+				if (field === 2) pendingBaseKey = value
+				else if (field === 5) kyberCiphertext = value
+			}
+		)
+		if (version !== SESSION_VERSION || kyberId !== undefined || kyberCiphertext) {
+			throw invalid('post-quantum or unknown session version')
+		}
+
+		const preKeyJson = preKeyId === undefined ? 'null' : `{"Value":${preKeyId},"IsEmpty":false}`
+		pendingJson = `{"PreKeyID":${preKeyJson},"SignedPreKeyID":${signedPreKeyId},"BaseKey":"${encodePublicKey(pendingBaseKey, 2)}"}`
+	} else if (version !== SESSION_VERSION) {
 		throw invalid('post-quantum or unknown session version')
 	}
 
-	const preKeyId = pending?.number(1)
-	// Go writes the fields in this order. Keeping it makes an unchanged session the same bytes.
-	return {
-		LocalIdentityPublic: state.publicKey(2),
-		LocalRegistrationID: state.number(11) ?? 0,
-		NeedsRefresh: !!state.number(12),
-		PendingKeyExchange: null,
-		PendingPreKey: pending
-			? {
-					PreKeyID: preKeyId === undefined ? null : { Value: preKeyId, IsEmpty: false },
-					SignedPreKeyID: pending.number(3) ?? 0,
-					BaseKey: pending.publicKey(2)
-				}
-			: null,
-		PreviousCounter: state.number(5) ?? 0,
-		ReceiverChains: state.all(7).map(chain => chainToGo(new Fields(chain), rootKey, null)),
-		RemoteIdentityPublic: state.publicKey(3),
-		RemoteRegistrationID: state.number(10) ?? 0,
-		RootKey: state.key(4),
-		SenderBaseKey: state.publicKey(13),
-		SenderChain: chainToGo(sender, rootKey, sender.key(2), reservedUntil),
-		SessionVersion: SESSION_VERSION
+	// Validate sender chain before encoding receivers, matching the original order.
+	const senderJson = chainToGoJson(senderBytes, rootKey, true, reservedUntil)
+	let receiversJson = ''
+	if (receiverChains) {
+		for (let i = 0; i < receiverChains.length; i++) {
+			if (i > 0) receiversJson += ','
+			receiversJson += chainToGoJson(receiverChains[i]!, rootKey, false)
+		}
 	}
+
+	// Go writes the fields in this order. Keeping it makes an unchanged session the same bytes.
+	return (
+		`{"LocalIdentityPublic":"${encodePublicKey(localIdentity, 2)}",` +
+		`"LocalRegistrationID":${localReg},` +
+		`"NeedsRefresh":${needsRefresh ? 'true' : 'false'},` +
+		`"PendingKeyExchange":null,` +
+		`"PendingPreKey":${pendingJson},` +
+		`"PreviousCounter":${previousCounter},` +
+		`"ReceiverChains":[${receiversJson}],` +
+		`"RemoteIdentityPublic":"${encodePublicKey(remoteIdentity, 3)}",` +
+		`"RemoteRegistrationID":${remoteReg},` +
+		`"RootKey":"${encodeKey(rootKey, 4)}",` +
+		`"SenderBaseKey":"${encodePublicKey(baseKey, 13)}",` +
+		`"SenderChain":${senderJson},` +
+		`"SessionVersion":${SESSION_VERSION}}`
+	)
 }
 
 export type GoSessionRow = {
@@ -342,20 +520,41 @@ export type GoSessionRow = {
 
 /** A native session record as a whatsmeow row. */
 export const sessionToGo = (record: Uint8Array): GoSessionRow => {
-	const session = new Fields(record)
-	const current = session.bytes(1)
-	const previous = session.all(2)
-	if (!current) return { dropped: previous.length }
-
-	const PreviousStates = previous.flatMap(state => {
-		try {
-			return [stateToGo(state)]
-		} catch {
-			return []
+	let current: Uint8Array | undefined
+	let previous: Uint8Array[] | undefined
+	let reservedUntil: number | undefined
+	walkFields(
+		record,
+		(field, value) => {
+			if (field === 100) reservedUntil = value
+		},
+		(field, value) => {
+			if (field === 1) current = value
+			else if (field === 2) (previous ??= []).push(value)
 		}
-	})
-	const row: GoSession = { SessionState: stateToGo(current, session.number(100)), PreviousStates }
-	return { row: Buffer.from(JSON.stringify(row)), dropped: previous.length - PreviousStates.length }
+	)
+	if (!current) return { dropped: previous?.length ?? 0 }
+
+	let prevJson = ''
+	let keptPrevious = 0
+	if (previous) {
+		for (let i = 0; i < previous.length; i++) {
+			try {
+				const encoded = stateToGoJson(previous[i]!)
+				if (keptPrevious > 0) prevJson += ','
+				prevJson += encoded
+				keptPrevious++
+			} catch {
+				// Archived states Go cannot read are omitted.
+			}
+		}
+	}
+
+	const currentJson = stateToGoJson(current, reservedUntil)
+	return {
+		row: Buffer.from(`{"SessionState":${currentJson},"PreviousStates":[${prevJson}]}`),
+		dropped: (previous?.length ?? 0) - keptPrevious
+	}
 }
 
 /** A whatsmeow sender key row as the core's native record. */
