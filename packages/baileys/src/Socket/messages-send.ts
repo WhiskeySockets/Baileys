@@ -1575,6 +1575,7 @@ export const makeMessagesSocket = (
 		const joinedLids: JoinedLids = new Map()
 		const ready = new Set<string>()
 		let reportingMessage: proto.IMessage | undefined
+		let peerPnLookup: (() => Promise<string | null>) | undefined
 		const encodedProtoCache = new Map<proto.IMessage, Uint8Array>()
 
 		// stored before the send so a fast addon reply (vote, bot answer) already finds it
@@ -2439,9 +2440,21 @@ export const makeMessagesSocket = (
 					allRecipients.push(jid)
 				}
 
+				const isPeerCategory = additionalAttributes?.['category'] === 'peer'
+				if (
+					isLid &&
+					!isRetryResend &&
+					!isPeerCategory &&
+					isRegularUser(destinationJid) &&
+					!additionalAttributes?.['recipient_pn'] &&
+					!(meLid && areJidsSameUser(destinationJid, meLid))
+				) {
+					// for peer_recipient_pn below: the store can answer while the message is encrypted
+					peerPnLookup = signalRepository.lidMapping.startPNLookup?.(destinationJid)
+				}
+
 				const sessionError = await assertSessionsForSend(allRecipients, joinedLids, ready)
 
-				const isPeerCategory = additionalAttributes?.['category'] === 'peer'
 				const [
 					{ nodes: meNodes, shouldIncludeDeviceIdentity: s1 },
 					{ nodes: otherNodes, shouldIncludeDeviceIdentity: s2 }
@@ -2616,9 +2629,9 @@ export const makeMessagesSocket = (
 						const peerPn =
 							meLid && areJidsSameUser(destinationJid, meLid)
 								? meId
-								: await signalRepository.lidMapping
-										.getPNForLID?.(destinationJid, { acceptRecentMiss: true })
-										.catch(() => null)
+								: await (peerPnLookup?.() ?? signalRepository.lidMapping.getPNForLID?.(destinationJid))?.catch(
+										() => null
+									)
 						const normalizedPeerPn = peerPn ? jidNormalizedUser(peerPn) : undefined
 						if (normalizedPeerPn && isPnUser(normalizedPeerPn)) {
 							peerRecipientAttrs.peer_recipient_pn = normalizedPeerPn

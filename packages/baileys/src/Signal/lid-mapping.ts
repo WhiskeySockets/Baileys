@@ -96,8 +96,6 @@ export class LIDMappingStore {
 		stdTTL: 3 * 24 * 60 * 60, // 3 days
 		updateAgeOnGet: true
 	})
-	/** LIDs that had no phone number a moment ago, only for callers that ask for it */
-	private recentMisses?: TtlCache<true>
 	private readonly keys: SignalKeyStoreWithTransaction
 	private readonly logger: ILogger
 
@@ -109,6 +107,8 @@ export class LIDMappingStore {
 
 	/** the saves that may be changing the store right now */
 	private readonly saving = new Set<SavedPairs>()
+	/** how many saves have begun */
+	private saveCount = 0
 	/** what a transaction saved. The last save of a pair decides about its event */
 	private stagedPairs?: WeakMap<MappingTransaction, SavedPairs>
 	/** for each read that is still in use: the saves that may have changed the store since it began */
@@ -185,9 +185,8 @@ export class LIDMappingStore {
 	}
 
 	private startSave(pairs: SavedPairs, ownRead: SavedPairs[]) {
+		this.saveCount++
 		this.saving.add(pairs)
-		// Also when the save fails or another one overlaps it, as the pair may be in the store then.
-		if (this.recentMisses?.size) for (const lidUser of pairs.byLid.keys()) this.recentMisses.del(lidUser)
 		for (const savesSince of this.reads) {
 			if (savesSince !== ownRead && !savesSince.includes(pairs)) savesSince.push(pairs)
 		}
@@ -721,35 +720,30 @@ export class LIDMappingStore {
 		return pairs.length ? pairs : null
 	}
 
+	async getPNForLID(lid: string): Promise<string | null> {
+		return (await this.getPNsForLIDs([lid]))?.[0]?.pn || null
+	}
+
 	/**
-	 * @param options.acceptRecentMiss - if the store had no phone number for this LID in the last minute, don't read it
-	 * again. A pair that another process saved since then stays unknown for that long, so use it only where a missing
-	 * phone number costs nothing.
+	 * Begins `getPNForLID` early, so that the caller can do other work while the store answers. The returned function
+	 * gives the number as of the time it is called. It needs no cleanup, and an unused lookup never rejects.
 	 */
-	async getPNForLID(lid: string, options?: { acceptRecentMiss?: boolean }): Promise<string | null> {
-		// A wrapped store doesn't show when its transaction ends, and only then is the pair in the store.
-		if (!options?.acceptRecentMiss || !mappingTransactions.has(this.keys) || this.keys.isInTransaction?.()) {
-			return (await this.getPNsForLIDs([lid]))?.[0]?.pn || null
-		}
+	startPNLookup(lid: string): () => Promise<string | null> {
+		// reads of a transaction keep their order
+		if (this.keys.isInTransaction?.()) return () => this.getPNForLID(lid)
 
-		const lidUser = isLid(lid) ? jidDecode(lid)?.user : undefined
-		if (!lidUser) return null
-		if (this.recentMisses?.get(lidUser) && !this.mappingCache.get(`lid:${lidUser}`)) return null
-
-		// A lookup that already runs may have read before a save that has ended by now. After any save during the read the
-		// answer isn't remembered, as a transaction can drop a LID from its pairs and still save a row of it.
-		const isShared = !!this.inflightPNLookups?.has(lid)
-		const savesSince = this.startRead()
-		try {
-			const pn = (await this.getPNsForLIDs([lid]))?.[0]?.pn || null
-			if (!pn && !isShared && !savesSince.length) {
-				this.recentMisses ??= new TtlCache({ stdTTL: 60 })
-				this.recentMisses.set(lidUser, true)
+		const saveCount = this.saving.size ? undefined : this.saveCount
+		const isMissing = this.getPNForLID(lid).then(
+			pn => pn === null,
+			() => false
+		)
+		return async () => {
+			// A number that was found is cached now. Read again if that failed or if a save may have added the number.
+			if ((await isMissing) && saveCount === this.saveCount && !this.mappingCache.get(`lid:${jidDecode(lid)?.user}`)) {
+				return null
 			}
 
-			return pn
-		} finally {
-			this.reads.delete(savesSince)
+			return this.getPNForLID(lid)
 		}
 	}
 
@@ -844,7 +838,6 @@ export class LIDMappingStore {
 	 */
 	close(): void {
 		this.mappingCache.close()
-		this.recentMisses?.close()
 	}
 }
 

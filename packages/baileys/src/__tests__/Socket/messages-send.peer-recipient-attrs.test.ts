@@ -74,6 +74,9 @@ type SetupOptions = {
 	usernameContactDisplay?: boolean
 	/** when we last sent the peer a tctoken; `null` for never. By default just now, which prevents the IQ */
 	tcTokenSentAt?: number | null
+	/** called before the store answers a read of LID mappings */
+	onMappingRead?: (ids: string[]) => void | Promise<void>
+	onEncrypt?: (jid: string) => void | Promise<void>
 }
 
 const setupSocket = async (opts: SetupOptions = {}) => {
@@ -90,7 +93,6 @@ const setupSocket = async (opts: SetupOptions = {}) => {
 
 	const usyncSpy = jest.fn(async () => undefined)
 	const tcTokenReads: string[] = []
-	const mappingReads: string[] = []
 	let getLIDForPNSpy:
 		| jest.SpiedFunction<(pn: string, options?: { useUSync?: boolean }) => Promise<string | null>>
 		| undefined
@@ -105,7 +107,7 @@ const setupSocket = async (opts: SetupOptions = {}) => {
 			keys: {
 				get: async <T extends keyof SignalDataTypeMap>(type: T, ids: string[]) => {
 					if (type === 'lid-mapping') {
-						mappingReads.push(...ids)
+						await opts.onMappingRead?.(ids)
 						const out: Record<string, string> = {}
 						for (const id of ids) {
 							if (lidMappingStore[id]) out[id] = lidMappingStore[id]!
@@ -125,7 +127,12 @@ const setupSocket = async (opts: SetupOptions = {}) => {
 
 					return {}
 				},
-				set: async () => {}
+				set: async data => {
+					for (const [id, value] of Object.entries(data['lid-mapping'] ?? {})) {
+						if (value) lidMappingStore[id] = value
+						else delete lidMappingStore[id]
+					}
+				}
 			}
 		},
 		cachedGroupMetadata: async () => ({
@@ -143,7 +150,10 @@ const setupSocket = async (opts: SetupOptions = {}) => {
 				validateSession: async () => ({ exists: true }),
 				hasSenderKey: async () => true,
 				getSenderKeyDistributionMessage: async () => new Uint8Array([9]),
-				encryptMessage: async () => ({ type: 'msg' as const, ciphertext: new Uint8Array([1, 2, 3]) }),
+				encryptMessage: async ({ jid }) => {
+					await opts.onEncrypt?.(jid)
+					return { type: 'msg' as const, ciphertext: new Uint8Array([1, 2, 3]) }
+				},
 				encryptGroupMessage: async () => ({
 					ciphertext: new Uint8Array([1, 2, 3]),
 					senderKeyDistributionMessage: new Uint8Array([9])
@@ -193,7 +203,7 @@ const setupSocket = async (opts: SetupOptions = {}) => {
 		teardown,
 		usyncSpy,
 		tcTokenReads,
-		mappingReads,
+		lidMappingStore,
 		getLIDForPNSpy: () => getLIDForPNSpy!
 	}
 }
@@ -225,22 +235,6 @@ describe('1:1 send peer_recipient_* attributes (WAWebSendMsgCreateFanoutStanza /
 				expect(stanza.attrs.peer_recipient_lid).toBeUndefined()
 				expect(stanza.attrs.peer_recipient_username).toBeUndefined()
 				expect(usyncSpy).not.toHaveBeenCalled()
-			} finally {
-				await teardown()
-			}
-		})
-
-		it('asks the store once for an unknown PN, and sends it as soon as it is learned', async () => {
-			const { sock, relayAndCapture, teardown, mappingReads } = await setupSocket()
-			try {
-				for (let i = 0; i < 20; i++) {
-					expect((await relayAndCapture(PEER_LID)).attrs.peer_recipient_pn).toBeUndefined()
-				}
-
-				expect(mappingReads).toEqual(['222222222222222_reverse'])
-
-				await sock.signalRepository.lidMapping.storeLIDPNMappings([{ lid: PEER_LID, pn: PEER_PN }])
-				expect((await relayAndCapture(PEER_LID)).attrs.peer_recipient_pn).toBe(PEER_PN)
 			} finally {
 				await teardown()
 			}
@@ -535,6 +529,146 @@ describe('1:1 send peer_recipient_* attributes (WAWebSendMsgCreateFanoutStanza /
 				await teardown()
 			}
 		})
+	})
+})
+
+describe('lookup of the phone number for a 1:1 send to @lid', () => {
+	const reverseRow = `${PEER_LID.split('@')[0]}_reverse`
+	const pnUser = PEER_PN.split('@')[0]!
+
+	/** the reads of the peer's number and the encryption for the peer, in order */
+	const recordSteps = (hooks: Pick<SetupOptions, 'onMappingRead' | 'onEncrypt'> = {}) => {
+		const steps: string[] = []
+		const opts: SetupOptions = {
+			onMappingRead: async ids => {
+				if (!ids.includes(reverseRow)) return
+				steps.push('read')
+				await hooks.onMappingRead?.(ids)
+			},
+			onEncrypt: async jid => {
+				if (!jid.startsWith(PEER_LID.split('@')[0]!)) return
+				steps.push('encrypt')
+				await hooks.onEncrypt?.(jid)
+			}
+		}
+		return { steps, opts }
+	}
+
+	it.each([
+		['before the encryption ends', 0, 20],
+		['after it', 20, 0]
+	])('reads once, before it encrypts (the store answers %s)', async (_, readTime, encryptTime) => {
+		const { steps, opts } = recordSteps({
+			onMappingRead: () => new Promise(resolve => setTimeout(resolve, readTime)),
+			onEncrypt: () => new Promise(resolve => setTimeout(resolve, encryptTime))
+		})
+		const { relayAndCapture, teardown } = await setupSocket(opts)
+		try {
+			const stanza = await relayAndCapture(PEER_LID)
+			expect(stanza.attrs.peer_recipient_pn).toBeUndefined()
+			expect(steps).toEqual(['read', 'encrypt'])
+
+			await relayAndCapture(PEER_LID)
+			expect(steps).toEqual(['read', 'encrypt', 'read', 'encrypt'])
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('waits for a slow store before it sends', async () => {
+		const { opts } = recordSteps({ onMappingRead: () => new Promise(resolve => setTimeout(resolve, 50)) })
+		const { relayAndCapture, teardown } = await setupSocket({ ...opts, lidToPn: { [PEER_LID]: PEER_PN } })
+		try {
+			expect((await relayAndCapture(PEER_LID)).attrs.peer_recipient_pn).toBe(PEER_PN)
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('attaches a number that is saved while the message is encrypted', async () => {
+		const hooks: Pick<SetupOptions, 'onEncrypt'> = {}
+		const { opts } = recordSteps(hooks)
+		const { sock, relayAndCapture, teardown } = await setupSocket(opts)
+		hooks.onEncrypt = () => sock.signalRepository.lidMapping.storeLIDPNMappings([{ lid: PEER_LID, pn: PEER_PN }])
+		try {
+			expect((await relayAndCapture(PEER_LID)).attrs.peer_recipient_pn).toBe(PEER_PN)
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('corrects a cached pair that another writer changed', async () => {
+		const oldLid = '333333333333333@lid'
+		const { sock, relayAndCapture, teardown, lidMappingStore } = await setupSocket({ lidToPn: { [oldLid]: PEER_PN } })
+		const { lidMapping } = sock.signalRepository
+		try {
+			expect(await lidMapping.getLIDForPN(PEER_PN)).toBe(oldLid)
+			expect((await relayAndCapture(PEER_LID)).attrs.peer_recipient_pn).toBeUndefined()
+
+			delete lidMappingStore['333333333333333_reverse']
+			lidMappingStore[pnUser] = PEER_LID.split('@')[0]!
+			lidMappingStore[reverseRow] = pnUser
+
+			expect((await relayAndCapture(PEER_LID)).attrs.peer_recipient_pn).toBe(PEER_PN)
+			expect(await lidMapping.getLIDForPN(PEER_PN)).toBe(PEER_LID)
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('reads again after a failed read, and sends without the number if that fails too', async () => {
+		let failures = 1
+		const { steps, opts } = recordSteps({
+			onMappingRead: () => {
+				if (failures-- > 0) throw new Error('store is down')
+			}
+		})
+		const { relayAndCapture, teardown } = await setupSocket({ ...opts, lidToPn: { [PEER_LID]: PEER_PN } })
+		try {
+			failures = 2
+			expect((await relayAndCapture(PEER_LID)).attrs.peer_recipient_pn).toBeUndefined()
+			failures = 1
+			expect((await relayAndCapture(PEER_LID)).attrs.peer_recipient_pn).toBe(PEER_PN)
+			expect(steps).toEqual(['read', 'encrypt', 'read', 'read', 'encrypt', 'read'])
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('leaves no unhandled rejection when the send fails before the number is needed', async () => {
+		const { opts } = recordSteps({
+			onMappingRead: async () => {
+				await new Promise(resolve => setTimeout(resolve, 10))
+				throw new Error('store is down')
+			},
+			onEncrypt: () => {
+				throw new Error('cannot encrypt')
+			}
+		})
+		const { sock, teardown } = await setupSocket(opts)
+		const unhandled = jest.fn()
+		process.on('unhandledRejection', unhandled)
+		try {
+			await expect(sock.relayMessage(PEER_LID, { conversation: 'hello' }, {})).rejects.toThrow()
+			await new Promise(resolve => setTimeout(resolve, 30))
+			expect(unhandled).not.toHaveBeenCalled()
+		} finally {
+			process.off('unhandledRejection', unhandled)
+			await teardown()
+		}
+	})
+
+	it('reads after the encryption inside a transaction', async () => {
+		const { steps, opts } = recordSteps()
+		const { sock, relayAndCapture, teardown } = await setupSocket(opts)
+		try {
+			await sock.authState.keys.transaction(async () => {
+				await relayAndCapture(PEER_LID)
+			}, 'test')
+			expect(steps).toEqual(['encrypt', 'read'])
+		} finally {
+			await teardown()
+		}
 	})
 })
 
