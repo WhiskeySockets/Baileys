@@ -79,11 +79,39 @@ sock.ev.on('messages.upsert', ({ messages }) => {
 |---|---|
 | `remoteJid` | The chat: a person, a group, a channel or `status@broadcast` |
 | `participant` | Who wrote it, in groups and for Status |
-| `fromMe` | `true` when your account sent it, from this socket or another device |
+| `fromMe` | `true` when your account sent it, from this socket or another device. [`msg.sentFrom`](#let-a-person-take-over-a-chat) says which |
 | `id` | The ID of the message. It is unique only together with the chat, the sender and `fromMe` |
 | `remoteJidAlt`, `participantAlt` | The same chat or person with the other kind of ID, phone number or LID, if WhatsApp sent it |
 
 `msg.pushName` is the name the sender chose for themselves. See [JIDs and LIDs](/concepts/jids) to match the two kinds of ID.
+
+## Let a person take over a chat
+
+When a bot shares its account with people, `msg.sentFrom` tells you which device wrote one of your own messages:
+
+| `msg.sentFrom` | Sent from |
+|---|---|
+| `'this-device'` | This socket |
+| `'phone'` | WhatsApp on your phone |
+| `'other-device'` | Another linked device, such as WhatsApp Web |
+
+So a bot can go quiet as soon as someone answers by hand:
+
+```typescript
+const pausedChats = new Set<string>()
+
+sock.ev.on('messages.upsert', ({ messages }) => {
+  for (const msg of messages) {
+    if (msg.sentFrom === 'phone' || msg.sentFrom === 'other-device') {
+      pausedChats.add(msg.key.remoteJid!) // someone is answering by hand
+    }
+  }
+})
+```
+
+Reactions and edits made by hand count too.
+
+`sentFrom` is missing when someone else sent the message, or when WhatsApp doesn't say which device it was, as for [old chats](/concepts/history-sync). It isn't part of the protobuf, so save it separately if you store encoded messages.
 
 ## When a message changes
 

@@ -16,6 +16,7 @@ import {
 	isJidStatusBroadcast,
 	isLidUser,
 	isPnUser,
+	jidDecode,
 	jidNormalizedUser
 	//	transferDevice
 } from '../WABinary'
@@ -200,6 +201,15 @@ export const unwrapDeviceSentMessage = (msg: proto.IMessage): proto.IMessage => 
 	return inner
 }
 
+/** Tells your own devices apart. WhatsApp writes the phone, device 0, without a device number. */
+const getSentFrom = (author: string, meId: string): WAMessage['sentFrom'] => {
+	const device = jidDecode(author)?.device ?? 0
+	if (!device) return 'phone'
+	const ownDevice = jidDecode(meId)?.device
+	if (ownDevice === undefined) return undefined
+	return device === ownDevice ? 'this-device' : 'other-device'
+}
+
 /**
  * Reads who sent a message, where, and when. Doesn't decrypt it.
  *
@@ -366,6 +376,7 @@ export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: strin
 
 	if (key.fromMe) {
 		fullMessage.status = proto.WebMessageInfo.Status.SERVER_ACK
+		fullMessage.sentFrom = getSentFrom(author, meId)
 	}
 
 	return {

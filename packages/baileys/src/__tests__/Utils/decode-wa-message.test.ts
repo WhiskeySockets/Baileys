@@ -831,3 +831,27 @@ describe('a phone-number envelope with a new LID', () => {
 		expect(pending.fullMessage.message?.conversation).toBe('hi')
 	})
 })
+
+describe('sentFrom', () => {
+	const ME = '5511999999999:34@s.whatsapp.net'
+	const LID = '111111111111111:34@lid'
+	const sentFrom = (attrs: Record<string, string>) =>
+		decodeMessageNode(message({ id: 'SF', ...attrs }), ME, LID).fullMessage.sentFrom
+
+	it.each([
+		['the phone, in a direct chat', { from: ME_ID, recipient: PEER_ID }, 'phone'],
+		['the phone, in a group', { from: GROUP_ID, participant: ME_LID }, 'phone'],
+		['the phone, on Status', { from: 'status@broadcast', participant: ME_ID }, 'phone'],
+		['this device, by phone number', { from: GROUP_ID, participant: ME }, 'this-device'],
+		['this device, by LID', { from: LID, recipient: '222222222222222@lid' }, 'this-device'],
+		['another device', { from: GROUP_ID, participant: '111111111111111:35@lid' }, 'other-device'],
+		['someone else', { from: PEER_ID }, undefined],
+		[
+			'someone else with our device number',
+			{ from: GROUP_ID, participant: '5511888888888:34@s.whatsapp.net' },
+			undefined
+		]
+	])('names %s', (_, attrs, expected) => {
+		expect(sentFrom(attrs as Record<string, string>)).toBe(expected)
+	})
+})

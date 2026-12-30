@@ -79,11 +79,39 @@ sock.ev.on('messages.upsert', ({ messages }) => {
 |---|---|
 | `remoteJid` | A conversa: uma pessoa, um grupo, um canal ou `status@broadcast` |
 | `participant` | Quem escreveu, em grupos e em Status |
-| `fromMe` | `true` quando a sua conta enviou, por este socket ou por outro dispositivo |
+| `fromMe` | `true` quando a sua conta enviou, por este socket ou por outro dispositivo. [`msg.sentFrom`](#deixar-uma-pessoa-assumir-a-conversa) diz qual |
 | `id` | O ID da mensagem. Ele só é único junto com a conversa, o remetente e `fromMe` |
 | `remoteJidAlt`, `participantAlt` | A mesma conversa ou pessoa com o outro tipo de ID, número de telefone ou LID, se o WhatsApp o enviou |
 
 `msg.pushName` é o nome que a pessoa escolheu para si. Veja [JIDs e LIDs](/pt-BR/concepts/jids) para associar os dois tipos de ID.
+
+## Deixar uma pessoa assumir a conversa
+
+Quando um bot divide a conta com pessoas, `msg.sentFrom` diz qual dispositivo escreveu uma das suas próprias mensagens:
+
+| `msg.sentFrom` | Enviada de |
+|---|---|
+| `'this-device'` | Este socket |
+| `'phone'` | O WhatsApp no seu celular |
+| `'other-device'` | Outro dispositivo conectado, como o WhatsApp Web |
+
+Assim, um bot pode parar de responder quando alguém responde à mão:
+
+```typescript
+const pausedChats = new Set<string>()
+
+sock.ev.on('messages.upsert', ({ messages }) => {
+  for (const msg of messages) {
+    if (msg.sentFrom === 'phone' || msg.sentFrom === 'other-device') {
+      pausedChats.add(msg.key.remoteJid!) // someone is answering by hand
+    }
+  }
+})
+```
+
+Reações e edições feitas à mão também contam.
+
+`sentFrom` não existe quando outra pessoa enviou a mensagem, ou quando o WhatsApp não diz qual foi o dispositivo, como nas [conversas antigas](/pt-BR/concepts/history-sync). Ele não faz parte do protobuf, então salve-o à parte se você guarda mensagens codificadas.
 
 ## Quando uma mensagem muda
 
