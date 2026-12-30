@@ -25,7 +25,7 @@ npm install baileys-core
 pnpm add baileys-core
 ```
 
-The published package ships Node.js ESM (`dist/index.js`) and CommonJS (`dist/index.cjs`) entry points plus separate SIMD and non-SIMD modules under `dist/wasm/`. Runtime probes SIMD support and reads only the selected module. Keep the complete installed package when deploying; copying an entry-point file without its adjacent `wasm/` directory is not supported. There are no native dependencies.
+The published package ships Node.js ESM (`dist/index.js`) and CommonJS (`dist/index.cjs`) entry points plus separate SIMD and non-SIMD modules under `dist/wasm/`. Runtime probes SIMD support and reads only the selected module. Keep the complete installed package when deploying; copying an entry-point file without its adjacent `wasm/` directory is not supported. On Bun, `dist/index.bun.js` imports the modules as file assets, so `bun build` copies them next to a bundle and `--compile` embeds them. There are no native dependencies.
 
 To force the non-SIMD variant:
 
