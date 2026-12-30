@@ -130,7 +130,7 @@ Baileys sends this presence on every connect, including the first one after link
 | `retryRequestDelayMs` | `250` | Delay between successive retry requests for failed messages. |
 | `enableAutoPlaceholderResend` | `true` | Ask your phone for messages that can't be decrypted or that are only on the phone. See [Ask your phone for a missing message](/concepts/message-delivery#ask-your-phone-for-a-missing-message). |
 | `placeholderResendCache` | in memory, 1 hour | A `CacheStore` for messages Baileys asked your phone to resend. |
-| `enableAutoSessionRecreation` | `true` | Recreate the Signal session with a contact after repeated decryption retries. |
+| `enableAutoSessionRecreation` | `true` | Recreate the Signal session with a contact after repeated decryption retries, or after the first one if the contact reports that it can't use the session. |
 | `patchMessageBeforeSending` | returns the message unchanged | Changes a message before it is encrypted. See [`patchMessageBeforeSending`](#patchmessagebeforesending). |
 | `scheduledMessageCache` | in memory, 30 days | Scheduled messages that wait for their key. See [`scheduledMessageCache`](#scheduledmessagecache). |
 | `generateHighQualityLinkPreview` | `false` | Sends link previews with a large picture. See [Link previews](/messaging/sending-messages#link-previews). |

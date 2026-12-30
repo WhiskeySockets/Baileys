@@ -585,6 +585,45 @@ describe('event-buffer', () => {
 			// the last pair wins, so a repeated one keeps its latest position
 			expect(receivedEvents[0]!.lidPnMappings).toEqual([second, first])
 		})
+
+		const { INITIAL_BOOTSTRAP, RECENT, ON_DEMAND } = proto.HistorySync.HistorySyncType
+		const answer = { syncType: ON_DEMAND, isLatest: undefined, peerDataRequestSessionId: 'request' }
+		const imported = {}
+		it.each<[string, Partial<BaileysEventMap['messaging-history.set']>[], boolean | undefined]>([
+			['an on-demand answer', [answer], undefined],
+			['two chunks of an on-demand answer', [answer, answer], undefined],
+			['an on-demand answer and imported history', [answer, imported], undefined],
+			['imported history and an on-demand answer', [imported, answer], undefined],
+			['imported history', [imported], false],
+			['a chunk with false', [{ syncType: RECENT, isLatest: false }], false],
+			[
+				'chunks with false, then true',
+				[
+					{ syncType: INITIAL_BOOTSTRAP, isLatest: false },
+					{ syncType: RECENT, isLatest: true }
+				],
+				true
+			],
+			['a chunk with false and an on-demand answer', [{ syncType: RECENT, isLatest: false }, answer], false],
+			['an on-demand answer and a chunk with false', [answer, { syncType: RECENT, isLatest: false }], false],
+			['a chunk with true and an on-demand answer', [{ syncType: RECENT, isLatest: true }, answer], true],
+			['an on-demand answer and a chunk with true', [answer, { syncType: RECENT, isLatest: true }], true]
+		])('gives the right isLatest for %s', (_, chunks, isLatest) => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const receivedEvents: BaileysEventMap['messaging-history.set'][] = []
+			ev.on('messaging-history.set', data => receivedEvents.push(data))
+
+			ev.buffer()
+			for (const chunk of chunks) {
+				ev.emit('messaging-history.set', { chats: [], contacts: [], messages: [], ...chunk })
+			}
+
+			ev.flush()
+			ev.destroy()
+
+			expect(receivedEvents).toHaveLength(1)
+			expect(receivedEvents[0]!.isLatest).toBe(isLatest)
+		})
 	})
 
 	describe('messages.upsert requestId preservation (placeholder resend PDO)', () => {
