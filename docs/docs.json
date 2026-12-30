@@ -733,6 +733,65 @@
             ]
           }
         ]
+      },
+      {
+        "language": "id",
+        "banner": {
+          "content": "Baileys kembali dikembangkan aktif dengan [Baileys Advent](/status) yang dipimpin para maintainer di [Polymorfa](https://polymorfa.com). [Baca rilis terbaru: v7.3.1](/release-notes/v7-3-1)",
+          "dismissible": true
+        },
+        "navbar": {
+          "links": [
+            {
+              "label": "Penjelajah protokol",
+              "href": "https://sentinel.polymorfa.com/protocol/explorer?kind=proto-message",
+              "icon": "magnifying-glass-chart"
+            },
+            {
+              "label": "Discord",
+              "href": "https://whiskey.so/discord",
+              "icon": "discord"
+            },
+            {
+              "label": "Sponsor",
+              "href": "https://github.com/sponsors/WhiskeySockets",
+              "icon": "heart"
+            }
+          ],
+          "primary": {
+            "type": "github",
+            "href": "https://github.com/WhiskeySockets/Baileys"
+          }
+        },
+        "products": [
+          {
+            "product": "baileys",
+            "description": "Pustaka WhatsApp Web",
+            "icon": "comment",
+            "versions": [
+              {
+                "version": "v7.3.1",
+                "tag": "Terbaru",
+                "default": true,
+                "tabs": [
+                  {
+                    "tab": "Dokumentasi",
+                    "groups": [
+                      {
+                        "group": "Mulai di sini",
+                        "pages": [
+                          "id/introduction",
+                          "id/installation",
+                          "id/quickstart"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
       }
     ]
   },

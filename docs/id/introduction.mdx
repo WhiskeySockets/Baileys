@@ -1,0 +1,75 @@
+---
+title: "Pengantar"
+description: "Apa itu Baileys, apa yang bisa kamu bangun dengannya, dan di mana menemukan setiap tugas."
+---
+
+Baileys adalah pustaka TypeScript sumber terbuka yang membuat kodemu bisa memakai akun WhatsApp. Baileys terhubung sebagai perangkat tertaut, sama seperti WhatsApp Web, dan berbicara dengan protokol WhatsApp sendiri lewat WebSocket. Kamu tidak butuh browser, Selenium, atau Chromium.
+
+Kamu menautkan akun sekali saja, dengan kode QR atau kode pairing. Sesudah itu, pesan baru, perubahan grup, dan panggilan masuk ke kodemu sebagai event, dan kodemu memanggil metode untuk mengirim pesan, mengelola grup, atau melakukan panggilan. [Cara kerja Baileys](/concepts/how-it-works) menjelaskan setiap bagiannya.
+
+Baileys adalah pustaka, bukan layanan terkelola. Baileys berjalan di prosesmu sendiri dan berbicara langsung ke WhatsApp, dan kamu menyimpan sesi serta pesannya sendiri. Baileys bekerja dengan akun WhatsApp biasa maupun WhatsApp Business. Baileys bukan klien untuk Cloud API milik Meta.
+
+<CardGroup cols={3}>
+  <Card title="Bangun dengan Baileys" icon="bolt" href="/id/quickstart">
+    Tautkan akun dan balas pesan pertamamu dalam beberapa menit.
+  </Card>
+  <Card title="Kerjakan Baileys" icon="code-pull-request" href="/contribute/overview">
+    Siapkan repositorinya, kenali kodenya, dan kirim perubahan.
+  </Card>
+  <Card title="Perbaiki dokumentasi" icon="pen" href="/contribute/documentation">
+    Perbaiki halaman, tambahkan gambar, atau terjemahkan dokumentasi ke bahasamu.
+  </Card>
+</CardGroup>
+
+<Card title="Berikan dokumentasi ini ke agen AI-mu" icon="plug">
+  Tambahkan server MCP kami ke Claude, Cursor, atau agen lain, dan agen itu bisa mencari serta membaca setiap halaman di sini. Indeks halamannya ada di [llms.txt](https://baileys.wiki/llms.txt).
+
+  ```text MCP server
+  https://baileys.wiki/mcp
+  ```
+</Card>
+
+## Yang bisa kamu bangun
+
+Bot dukungan pelanggan, notifikasi, pengelolaan grup, otomasi chat, dan integrasi lain yang mengirim atau menerima pesan WhatsApp:
+
+- **Pesan**: teks, foto, video, audio, dokumen, stiker, polling, reaksi, lokasi, kontak, tombol, dan formulir
+- **Media**: unggah dan unduh sebagai stream, tanpa memuat seluruh berkas ke memori
+- **Grup, komunitas, dan saluran**: buat, kelola anggota, dan ubah pengaturannya
+- **Akunmu**: profil, nama pengguna, pengaturan privasi, dan pembaruan Status
+- **Panggilan**: suara dan video, satu lawan satu atau grup, dengan [`baileys-voip`](/calls/overview)
+- **Bisnis**: katalog, label, balasan cepat, dan penugasan chat
+- **Event**: pesan, tanda terima, chat, kontak, grup, dan lainnya, sebagai event bertipe
+
+Kamu menautkan akun sekali saja. Sesudah itu, sesi yang tersimpan terhubung lagi dengan sendirinya. Semua tipe publik diekspor, jadi editormu melengkapi dan memeriksa setiap opsi.
+
+## Yang kamu butuhkan
+
+- **Node.js 20 atau lebih baru**, atau **Bun 1.4.4 atau lebih baru**
+- Akun WhatsApp di ponsel, untuk menautkan Baileys sebagai perangkat
+
+TypeScript bersifat opsional. Paketnya sudah menyertakan deklarasi tipenya.
+
+## Temukan tugasmu
+
+| Kamu ingin | Baca |
+|---|---|
+| Menautkan akun | [Kode QR](/authentication/qr-code) atau [Kode pairing](/authentication/pairing-code) |
+| Tetap tertaut sesudah restart | [Pengelolaan sesi](/authentication/session-management) |
+| Memahami sesi, kunci, ID, dan event | [Cara kerja Baileys](/concepts/how-it-works) |
+| Mengirim pesan | [Kirim pesan](/messaging/sending-messages) |
+| Membaca kiriman orang | [Terima pesan](/messaging/receiving-messages) |
+| Mengirim tombol, daftar, atau formulir | [Pesan interaktif](/messaging/interactive-messages) dan [Formulir](/messaging/forms) |
+| Menjawab atau melakukan panggilan | [Gambaran panggilan](/calls/overview) |
+| Mengelola grup | [Grup](/features/groups) |
+| Menjalankan bot untuk pengguna sungguhan | [Jalankan Baileys di produksi](/production) |
+| Mencari metode, opsi, atau event | [Referensi API](/api-reference/overview) |
+| Memperbaiki masalah | [Pemecahan masalah](/troubleshooting) |
+| Memperbaiki atau menerjemahkan dokumentasi ini | [Tulis dokumentasi](/contribute/documentation) |
+| Melihat yang berubah | [Rilis](/release-notes/overview) |
+
+## Penafian
+
+<Warning>
+  Baileys tidak berafiliasi dengan, didukung oleh, atau terhubung secara resmi dengan WhatsApp atau Meta. "WhatsApp" dan merek terkait adalah merek dagang terdaftar milik pemiliknya masing-masing. Penggunaan pustaka ini sepenuhnya atas kebijaksanaanmu sendiri. Para maintainer tidak membenarkan spam, pengiriman pesan massal, stalkerware, atau penggunaan apa pun yang melanggar Ketentuan Layanan WhatsApp.
+</Warning>
