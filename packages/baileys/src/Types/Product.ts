@@ -14,6 +14,7 @@ export type CatalogResult = {
 				after: string
 			}
 		}
+		// eslint-disable-next-line @typescript-eslint/no-explicit-any
 
 		/** The products. */
 		data: any[]
