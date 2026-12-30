@@ -100,6 +100,16 @@ describe('releaseCloneMemory', () => {
 		expect(Object.getOwnPropertyDescriptors(cache)).toEqual(before)
 	})
 
+	it('leaves a field without a class alone before any class is known', async () => {
+		jest.resetModules()
+		const fresh = await import('../../Utils/small-node-cache')
+		expect(fresh.releaseCloneMemory).not.toBe(releaseCloneMemory)
+		const memory = Object.assign(Object.create(null), { clone: () => {} })
+		const cache = { _cacheable: memory }
+		fresh.releaseCloneMemory(cache)
+		expect(Object.getOwnPropertyDescriptor(cache, '_cacheable')?.value).toBe(memory)
+	})
+
 	it('lets the package replace the field', () => {
 		const cache = { _cacheable: new Memory() }
 		releaseCloneMemory(cache)

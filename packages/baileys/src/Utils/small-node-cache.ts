@@ -10,6 +10,7 @@ const isMemory = (value: unknown): value is Memory =>
 let knownClass: unknown
 
 const canMake = (Class: unknown): Class is MemoryClass => {
+	if (typeof Class !== 'function') return false
 	if (Class === knownClass) return true
 	try {
 		if (!isMemory(new (Class as MemoryClass)())) return false
