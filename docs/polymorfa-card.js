@@ -1,47 +1,39 @@
-// Polymorfa Builders Program card. Mintlify loads this file on every page.
-// Wide screens: in the right column, below "On this page".
-// Narrow screens, or pages without that column: a card docked at the bottom of the screen.
-// It follows the Polymorfa promotion card (wordmark, headline, benefits, note, one action)
-// and never throws. If Mintlify's layout changes, the card falls back to the dock or stays hidden.
+// Mintlify loads the note on every page. Keep it below the table of contents
+// or dock it outside the article if Mintlify has no visible right rail.
 ;(function () {
   if (typeof window === 'undefined' || window.__polymorfaCard) return
   window.__polymorfaCard = true
 
-  var PLACEMENT = 'below' // 'above' or 'below' the table of contents
   var HIDE_DAYS = 3 // days before a dismissed card shows again
   var DOCK_DELAY_MS = 4000 // the docked card waits this long before it appears
 
   var ID = 'pmf-card'
   var KEY_DISMISSED = 'polymorfa.baileys-card.dismissedAt'
-  var UTM = 'utm_source=baileys.wiki&utm_medium=docs&utm_campaign=card-'
-
-  var OFFER = {
-    key: 'builders',
+  var NOTE = {
     en: {
-      title: 'Polymorfa Builders Program',
-      headline: 'Build your WhatsApp product on Polymorfa for a whole month, for free.',
-      benefits: ['Weekly video calls with the library maintainers', 'Your own Slack channel with our team', 'Unlimited usage and add-ons all month', 'Hands-on help shipping your workflow'],
-      byline: 'Brought to you by @purpshell and @jlucaso1',
-      note: '10 to 20 teams per cohort.',
-      action: 'Apply',
-      href: 'https://www.polymorfa.com/builders',
+      quote: '“For production, I built Polymorfa.”',
+      role: 'Baileys maintainer and Polymorfa co-founder',
+      body: 'Polymorfa is a managed WhatsApp API. It hosts your connections and keeps up with protocol changes for you.',
+      shortBody: 'A managed WhatsApp API that hosts your connections.',
+      action: 'Learn more',
+      actionLabel: 'Learn more about Polymorfa',
+      dismiss: 'Dismiss Rajeh\'s note',
+      href: 'https://polymorfa.com/',
     },
     pt: {
-      title: 'Programa Polymorfa Builders',
-      headline: 'Construa seu produto de WhatsApp na Polymorfa por um mês inteiro, de graça.',
-      benefits: ['Chamadas semanais por vídeo com os mantenedores das bibliotecas', 'Seu próprio canal no Slack com nossa equipe', 'Uso e add-ons ilimitados durante o mês', 'Ajuda prática para lançar seu fluxo de trabalho'],
-      byline: 'Feito por @purpshell e @jlucaso1',
-      note: 'De 10 a 20 equipes por turma.',
-      action: 'Inscreva-se',
-      href: 'https://www.polymorfa.com/pt-br/builders',
+      quote: '“Para produção, eu criei a Polymorfa.”',
+      role: 'Mantém o Baileys e cofundou a Polymorfa',
+      body: 'A Polymorfa é uma API gerenciada do WhatsApp. Ela hospeda suas conexões e acompanha as mudanças do protocolo para você.',
+      shortBody: 'Uma API gerenciada do WhatsApp que hospeda suas conexões.',
+      action: 'Saiba mais',
+      actionLabel: 'Saiba mais sobre a Polymorfa',
+      dismiss: 'Fechar o recado de Rajeh',
+      href: 'https://polymorfa.com/pt-br',
     },
   }
 
-  var DISMISS = { en: 'Dismiss offer', pt: 'Dispensar oferta' }
-
   var CROSS = '<svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>'
-  var CHECK = '<svg aria-hidden="true" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>'
-  var ARROW = '<svg aria-hidden="true" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M12 5l7 7-7 7"/></svg>'
+  var ARROW = '<svg aria-hidden="true" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M6 6h12v12"/></svg>'
 
   function read(key) {
     try { return localStorage.getItem(key) } catch (e) { return null }
@@ -80,84 +72,49 @@
     return n
   }
 
-  function href(t) {
-    return t.href + (t.href.indexOf('?') < 0 ? '?' : '&') + UTM + OFFER.key
-  }
-
-  // Text with @handles turned into GitHub profile links.
-  function withHandles(text) {
-    var span = el('span')
-    var parts = text.split(/(@[A-Za-z0-9-]+)/)
-    for (var i = 0; i < parts.length; i++) {
-      if (!parts[i]) continue
-      if (parts[i].charAt(0) === '@') {
-        var a = el('a', 'pmf-handle', parts[i])
-        a.href = 'https://github.com/' + parts[i].slice(1)
-        a.target = '_blank'
-        a.rel = 'noopener'
-        span.appendChild(a)
-      } else span.appendChild(document.createTextNode(parts[i]))
-    }
-    return span
-  }
-
-  function build(l) {
-    var t = OFFER[l]
-    var card = el('section', 'pmf-card')
+  function build(l, mode) {
+    var t = NOTE[l]
+    var dock = mode === 'dock'
+    var card = el('aside', 'pmf-card')
     card.id = ID
     card.setAttribute('data-lang', l)
+    card.setAttribute('data-mode', mode)
     card.setAttribute('aria-labelledby', ID + '-title')
 
-    var head = el('div', 'pmf-heading')
-    var brand = el('div', 'pmf-brand')
-    brand.appendChild(el('span', 'pmf-wordmark'))
-    var title = el('h3', 'pmf-sr', t.title)
-    title.id = ID + '-title'
-    brand.appendChild(title)
-    brand.appendChild(el('p', 'pmf-headline', t.headline))
-    head.appendChild(brand)
     var close = el('button', 'pmf-close')
     close.type = 'button'
-    close.setAttribute('aria-label', DISMISS[l])
+    close.setAttribute('aria-label', t.dismiss)
     close.innerHTML = CROSS
     close.addEventListener('click', dismiss)
-    head.appendChild(close)
-    card.appendChild(head)
+    card.appendChild(close)
 
-    var by = el('p', 'pmf-byline')
-    var faces = el('span', 'pmf-faces')
-    faces.setAttribute('aria-hidden', 'true')
-    var handles = t.byline.match(/@[A-Za-z0-9-]+/g) || []
-    for (var h = 0; h < handles.length; h++) {
-      var img = el('img', 'pmf-face')
-      img.src = '/images/polymorfa/' + handles[h].slice(1) + '.jpg'
-      img.alt = ''
-      img.width = 24
-      img.height = 24
-      faces.appendChild(img)
-    }
-    by.appendChild(faces)
-    by.appendChild(withHandles(t.byline))
-    card.appendChild(by)
+    // Keep the repeated note out of search snippets for individual guides.
+    var note = el('div', 'pmf-note')
+    note.setAttribute('data-nosnippet', '')
+    var title = el('h3', 'pmf-quote', t.quote)
+    title.id = ID + '-title'
+    note.appendChild(title)
 
-    var list = el('ul', 'pmf-benefits')
-    for (var i = 0; i < t.benefits.length; i++) {
-      var li = el('li', 'pmf-benefit')
-      li.innerHTML = CHECK + '<span></span>'
-      li.lastChild.textContent = t.benefits[i]
-      list.appendChild(li)
-    }
-    card.appendChild(list)
-    card.appendChild(el('p', 'pmf-note', t.note))
+    var author = el('div', 'pmf-author')
+    var photo = el('img')
+    photo.src = '/images/polymorfa/purpshell.jpg'
+    photo.alt = ''
+    photo.width = photo.height = dock ? 30 : 36
+    var byline = el('p')
+    byline.appendChild(el('strong', null, dock ? 'Rajeh' : 'Rajeh (@purpshell)'))
+    byline.appendChild(document.createTextNode((dock && l === 'en' ? ', ' : ' ') + t.role))
+    author.append(photo, byline)
+    note.appendChild(author)
+    note.appendChild(el('p', 'pmf-body', dock ? t.shortBody : t.body))
 
-    var cta = el('a', 'pmf-cta')
-    cta.href = href(t)
+    var cta = el('a', 'pmf-cta', t.action)
+    cta.href = t.href
     cta.target = '_blank'
-    cta.rel = 'noopener'
-    cta.setAttribute('aria-label', t.action + ': ' + t.title)
-    cta.innerHTML = '<span></span>' + ARROW
-    cta.firstChild.textContent = t.action
-    card.appendChild(cta)
+    cta.rel = 'noopener noreferrer'
+    cta.setAttribute('aria-label', t.actionLabel)
+    cta.insertAdjacentHTML('beforeend', ARROW)
+    note.appendChild(cta)
+    card.appendChild(note)
 
     card.addEventListener('keydown', function (e) {
       if (e.key === 'Escape') {
@@ -215,13 +172,10 @@
           card.remove()
           card = null
         }
-        if (!card) {
-          card = build(l)
-          card.setAttribute('data-mode', 'side')
+        if (!card) card = build(l, 'side')
+        if (card.previousElementSibling !== slot.anchor) {
+          slot.parent.insertBefore(card, slot.anchor.nextSibling)
         }
-        var placed = card.parentElement === slot.parent &&
-          (PLACEMENT === 'above' ? card.nextElementSibling === slot.anchor : card.previousElementSibling === slot.anchor)
-        if (!placed) slot.parent.insertBefore(card, PLACEMENT === 'above' ? slot.anchor : slot.anchor.nextSibling)
         return
       }
 
@@ -233,8 +187,7 @@
         dockTimer = null
         try {
           if (hidden || dismissed() || sideSlot() || document.getElementById(ID)) return
-          var dock = build(lang())
-          dock.setAttribute('data-mode', 'dock')
+          var dock = build(lang(), 'dock')
           dock.setAttribute('data-state', 'entering')
           document.body.appendChild(dock)
           requestAnimationFrame(function () {

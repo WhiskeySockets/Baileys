@@ -161,6 +161,25 @@ describe('picture notification', () => {
 		await client.receive(picture(GROUP, { tag: 'set', attrs: { jid: GROUP, id: '123', author: OTHER_LID } }))
 		expect(client.upserts.map(m => m.messageStubType)).toEqual([WAMessageStubType.GROUP_CHANGE_ICON])
 	})
+
+	it.each(['set', 'delete'])('keeps the author of a group icon %s in the message key', async tag => {
+		await client.receive(
+			picture(GROUP, { tag, attrs: { jid: GROUP, ...(tag === 'set' ? { id: '123' } : {}), author: OTHER_LID } })
+		)
+		expect(
+			client.upserts.map(m => ({
+				stub: m.messageStubType,
+				participant: m.participant,
+				keyParticipant: m.key.participant
+			}))
+		).toEqual([
+			{
+				stub: WAMessageStubType.GROUP_CHANGE_ICON,
+				participant: OTHER_LID,
+				keyParticipant: OTHER_LID
+			}
+		])
+	})
 })
 
 describe('picture notification with an ignored target', () => {
