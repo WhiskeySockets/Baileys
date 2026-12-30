@@ -1,0 +1,162 @@
+---
+title: "Vídeo"
+description: "Envie vídeo em uma chamada, grave o vídeo do outro lado e lide com pedidos de vídeo."
+---
+
+O vídeo funciona como o áudio: um `VideoPlayer` toca `VideoResource`s na chamada, e `call.receiver.video()` te dá o que o outro lado envia.
+
+O formato de vídeo é H.264 Constrained Baseline (`avc1.42E01F`, exportado como `VIDEO_CODEC`) no formato Annex-B, do jeito que o WhatsApp envia. Os timestamps usam um clock de 90 kHz (`VIDEO_CLOCK_RATE`). AV1 não é suportado.
+
+## Requisitos
+
+`createVideoResource` e `createVideoFileWriter` rodam o FFmpeg. A codificação de vídeo precisa de um FFmpeg compilado com libx264, no `PATH` ou em `FFMPEG_PATH`.
+
+## Começar uma chamada de vídeo
+
+Faça uma chamada com `{ video: true }`, ou atenda uma chamada de vídeo com vídeo:
+
+```typescript
+const call = await calls.place(jid, { video: true, fps: 15 })
+
+calls.on('incoming', async offer => {
+	const call = await offer.accept({ video: offer.isVideo })
+})
+```
+
+`call.videoEnabled` é verdadeiro enquanto você envia vídeo.
+
+## Enviar vídeo
+
+```typescript
+import { CallStatus, createVideoPlayer, createVideoResource, entersState } from 'baileys-voip'
+
+await entersState(call, CallStatus.Active, 45_000)
+
+const video = createVideoPlayer()
+call.subscribe(video)
+video.play(createVideoResource('./clip.mp4', { width: 640, height: 360, fps: 15 }))
+```
+
+Uma chamada tem um player de vídeo e um player de áudio. `call.subscribe()` diferencia os dois, então inscreva os dois para enviar o som e a imagem de um arquivo:
+
+```typescript
+const audio = createAudioPlayer()
+call.subscribe(audio)
+audio.play(createAudioResource('./clip.mp4'))
+```
+
+O player de vídeo só envia enquanto o vídeo está ligado: em uma chamada de vídeo, depois de `call.startVideo()` ou de um pedido de vídeo aceito.
+
+O `VideoPlayer` tem os mesmos controles do `AudioPlayer` (`play`, `pause`, `unpause`, `stop`), os mesmos comportamentos de `noSubscriber` e um `VideoPlayerStatus` com os mesmos valores. Ele mantém um único clock de 90 kHz durante toda a vida, então um recurso novo continua a linha do tempo. Ele nunca descarta quadros; depois de um travamento, ele ressincroniza o clock.
+
+## Recursos de vídeo
+
+`createVideoResource(input, options)` aceita um caminho de arquivo, uma URL ou um stream legível. `width` e `height` são obrigatórios e precisam ser números pares positivos.
+
+| Opção | Padrão | Significado |
+| --- | --- | --- |
+| `width`, `height` | | Tamanho de saída. A entrada é redimensionada e recebe bordas para caber |
+| `fps` | 15 | Quadros por segundo |
+| `inputType` | `Arbitrary` | Veja a tabela abaixo |
+| `bitrate` | 600000 | Bitrate alvo em bits por segundo |
+| `keyframeInterval` | 2 segundos de quadros | Quadros entre keyframes periódicos |
+| `inputArgs` | | Argumentos extras do FFmpeg antes de `-i`, para entrada `Arbitrary` |
+| `metadata` | | O que você quiser anexar |
+
+| `VideoStreamType` | Entrada |
+| --- | --- |
+| `Arbitrary` | Qualquer coisa que o FFmpeg lê. Decodificada, redimensionada, com bordas, com novo timing e codificada com libx264 |
+| `Raw` | Quadros yuv420p brutos de exatamente `width` x `height`. Codificados, nada é decodificado |
+| `H264` | Um stream Annex-B que já é Constrained Baseline. Passa sem alteração |
+
+Com `inputArgs` você repete um arquivo em loop, lê o arquivo em tempo real ou usa uma fonte de filtro:
+
+```typescript
+// Loop a file forever
+createVideoResource('./clip.mp4', { width: 640, height: 360, inputArgs: ['-stream_loop', '-1'] })
+
+// A generated test pattern
+createVideoResource('testsrc=size=640x360:rate=15', { width: 640, height: 360, inputArgs: ['-f', 'lavfi'] })
+```
+
+Assim como os recursos de áudio, um recurso de vídeo tem `metadata`, `playbackDuration`, `ended` e `error`.
+
+## Ligar e desligar o vídeo
+
+| Método | O que faz |
+| --- | --- |
+| `call.startVideo()` | Em uma chamada 1:1, pede ao outro lado para passar para vídeo. Em uma chamada em grupo cuja mídia é vídeo, começa a enviar |
+| `call.acceptVideo()` | Aceita o pedido do outro lado para passar para vídeo, e envia o seu vídeo também |
+| `call.stopVideo()` | Para de enviar. O vídeo do outro lado continua chegando |
+| `call.resumeVideo()` | Liga o seu vídeo de novo depois de `stopVideo()` |
+| `call.reRequestVideoUpgrade()` | Envia de novo um pedido de vídeo que ainda não foi respondido |
+
+`startVideo`, `acceptVideo` e `resumeVideo` aceitam `{ fps }`. Sem essa opção, eles usam a taxa do recurso do player inscrito, ou 15.
+
+Quando o outro lado pede para transformar uma chamada de voz em chamada de vídeo, a chamada emite `videoUpgradeRequest(jid)`:
+
+```typescript
+call.on('videoUpgradeRequest', () => void call.acceptVideo().catch(console.error))
+```
+
+`peerVideo(state, jid)` dispara sempre que o estado do vídeo do outro lado muda. `call.videoStates` guarda o estado de vídeo do WhatsApp em cada direção (`{ local, peer }`), com valores como `enabled`, `paused`, `stopped` e `upgradeRequest`.
+
+## Receber vídeo
+
+`call.receiver.video(jid)` retorna um `Readable` de H.264 Annex-B de um remetente. Em uma chamada 1:1 o JID padrão é `call.peer`. Em uma chamada em grupo, passe o JID de usuário ou de dispositivo de um participante. O stream termina com a chamada; destrua o stream para cancelar a inscrição.
+
+Grave em um arquivo com `createVideoFileWriter`, que roda o FFmpeg:
+
+```typescript
+import { createVideoFileWriter } from 'baileys-voip'
+
+const recording = createVideoFileWriter(`${call.id}.mp4`, { fps: 15 })
+call.receiver.video().pipe(recording)
+
+call.once(CallStatus.Ended, async () => {
+	try {
+		await recording.finished
+		console.log(`saved ${call.id}.mp4`)
+	} catch (error) {
+		console.error(`could not save ${call.id}.mp4`, error)
+	}
+})
+```
+
+Por padrão, o writer copia o stream H.264 para o container. Use `transcode: true` para recodificar, para outro codec ou para aplicar filtros em `outputArgs`. `recording.finished` resolve quando o FFmpeg termina de gravar o arquivo e rejeita se o FFmpeg falhar, por exemplo quando não consegue gravar no destino. Trate o erro dentro do listener, porque nada mais captura uma rejeição ali.
+
+### Metadados dos quadros
+
+`call.videoReceiver` emite `frame` para cada access unit recebida, antes de qualquer stream recebê-la:
+
+```typescript
+call.videoReceiver.on('frame', frame => {
+	console.log(frame.sender, frame.device, frame.keyframe, frame.orientation, frame.timestamp)
+})
+```
+
+`orientation` é a rotação que a câmera do remetente informou, em graus no sentido horário (0, 90, 180 ou 270).
+
+## Keyframes
+
+Um decodificador só consegue começar em um keyframe (um IDR), então o pacote pede um quando é necessário:
+
+- Um stream novo de `receiver.video()` descarta quadros até o primeiro keyframe e pede um ao remetente. Passe `{ waitForKeyframe: false }` para receber todos os quadros desde o início.
+- `call.requestKeyframe()` pede um keyframe ao outro lado (a todos que enviam vídeo, em uma chamada em grupo). Os pedidos têm limite de frequência.
+- Quando o engine precisa de um keyframe seu, para um novo receptor ou depois de perda de pacotes, a chamada emite `keyframeNeeded` e o player de vídeo inscrito gera um. Recursos `Arbitrary` e `Raw` reiniciam o encoder para que o próximo quadro seja um IDR. A passagem direta `H264` não consegue gerar um sob demanda.
+
+## Orientação
+
+`call.setVideoOrientation(quarterTurns)` informa a rotação da sua câmera, em quartos de volta no sentido horário, de 0 a 3.
+
+```typescript
+await call.setVideoOrientation(1) // 90 degrees
+```
+
+## Correção de erros
+
+`call.setVideoFec(false)` desliga a correção de erros (FEC) no seu vídeo em uma chamada 1:1. Ela vem ligada por padrão.
+
+## Utilitários Annex-B
+
+O pacote exporta os utilitários H.264 que usa, para quando você mesmo lida com os streams: `AnnexBSplitter` (você envia pedaços e recebe access units inteiras), `splitAccessUnits`, `splitNalUnits`, `joinNalUnits`, `nalType`, `NalUnitType` e `spsCodec`, que lê a string de codec `avc1.PPCCLL` de um SPS.

@@ -1,0 +1,51 @@
+name: Bun
+
+# Runs the library on real Bun: the packed packages installed with `bun install`
+# on the oldest supported version and the latest one, then the unit suite.
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  bun:
+    name: Bun ${{ matrix.bun }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        bun: ['1.4.4', 'latest']
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup workspace
+        uses: ./.github/actions/setup-workspace
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ matrix.bun }}
+
+      - name: Build
+        run: pnpm build
+
+      - name: Install and load the packed packages
+        run: pnpm --filter baileys test:bun-smoke
+
+      - name: Run the Bun specs
+        run: pnpm --filter baileys exec bun test --isolate .spec.ts
+
+      # Bun 1.4.4 lacks the async fake timers that parts of the Jest suite use.
+      - name: Run the unit suite
+        if: matrix.bun == 'latest'
+        run: pnpm --filter baileys test:bun

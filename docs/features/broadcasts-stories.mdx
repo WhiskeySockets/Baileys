@@ -1,0 +1,362 @@
+---
+title: "Status and broadcast lists"
+description: "Post Status updates and group statuses, read those of others, and send to broadcast lists."
+---
+
+A Status is a post your contacts can see for 24 hours. You send it with `sendMessage` to `status@broadcast`. A [group status](#group-statuses) is the same inside a group. A [broadcast list](#send-to-a-broadcast-list) sends one message to several people privately.
+
+## Post a Status
+
+<div className="wa-pictures">
+  <Frame caption="Text status">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/screen-status-open/android-light.webp" alt="An open text status on a blue background" width="360" height="800" />
+        <img className="hidden dark:block" src="/images/messages/screen-status-open/android-dark.webp" alt="An open text status on a blue background" width="360" height="800" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-status-open/web-light.webp" alt="An open text status on a blue background" width="520" height="820" />
+        <img className="hidden dark:block" src="/images/messages/screen-status-open/web-dark.webp" alt="An open text status on a blue background" width="520" height="820" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+await sock.sendMessage('status@broadcast', { text: 'Hello!' }, { backgroundColor: '#1d6ef5', font: 1, statusJidList })
+
+await sock.sendMessage('status@broadcast', { image: { url: './photo.jpg' }, caption: 'Today' }, { statusJidList })
+
+await sock.sendMessage(
+    'status@broadcast',
+    { audio: { url: './note.ogg' }, ptt: true },
+    { backgroundColor: '#1d6ef5', statusJidList }
+)
+```
+
+| Option | What it does |
+|---|---|
+| `statusJidList` | The people who get the Status. You must build this list yourself, for example [from your settings](#post-to-the-audience-from-your-settings). If it is empty, Baileys logs a warning and nobody sees the Status. |
+| `backgroundColor` | The color behind a text or a voice note: `'#1d6ef5'` or a number such as `0xff1d6ef5` |
+| `font` | The font of a text |
+| `broadcast` | Optional. Tells Baileys that this is a broadcast. Sending to `status@broadcast` is what makes it a Status. |
+
+A Status can be a text, a photo or video with an optional `caption`, or a voice note. [`AnyRegularMessageContent`](/api-reference/message-content#anyregularmessagecontent) lists every kind of content.
+
+### Delete a Status
+
+Delete your own Status with its key. Pass the same `statusJidList` you posted it with, so everyone who received it also receives the delete.
+
+```typescript
+const post = await sock.sendMessage('status@broadcast', { text: 'Back at 3pm' }, { statusJidList })
+
+await sock.sendMessage('status@broadcast', { delete: post!.key }, { statusJidList })
+```
+
+## See the Status of others
+
+Status updates arrive in `messages.upsert`, with `statusKind` set to `personal`, `group` or `channel`:
+
+<div className="wa-pictures">
+  <Frame caption="Status list">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/screen-status-list/android-light.webp" alt="The list of statuses with one from Blue Shop" width="360" height="336" />
+        <img className="hidden dark:block" src="/images/messages/screen-status-list/android-dark.webp" alt="The list of statuses with one from Blue Shop" width="360" height="336" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-status-list/web-light.webp" alt="The list of statuses with one from Blue Shop" width="361" height="390" />
+        <img className="hidden dark:block" src="/images/messages/screen-status-list/web-dark.webp" alt="The list of statuses with one from Blue Shop" width="361" height="390" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+sock.ev.on('messages.upsert', ({ messages }) => {
+    for (const msg of messages) {
+        if (msg.statusKind) {
+            console.log(`${msg.statusKind} status from ${msg.key.participant}`)
+        }
+    }
+})
+```
+
+A Status that is only mentioned or quoted in a normal message doesn't set it.
+
+### Statuses from before you linked
+
+When you link a device, the phone also sends the personal Status updates that haven't expired. They come in `statuses` of `messaging-history.set`, oldest first, not in `messages.upsert`. Posts with `ignore` set are ones to hide.
+
+```typescript
+sock.ev.on('messaging-history.set', ({ statuses = [] }) => {
+    for (const post of statuses) {
+        if (!post.ignore) console.log(post.key.participant, post.message)
+    }
+})
+```
+
+### React to a Status
+
+React to a contact's Status with its key from `messages.upsert`. The key must have `participant`, the person who posted it. You don't need `statusJidList`.
+
+```typescript
+await sock.sendMessage('status@broadcast', { react: { text: '\u{1F49A}', key: msg.key } })
+```
+
+Baileys sends the reaction to the poster and to your other devices, as WhatsApp Web does. Send an empty `text` to remove it. If the key has no `participant` and isn't one of your own Status updates, `sendMessage` throws.
+
+### Mute someone's Status updates
+
+`updateStatusMute` mutes the Status updates of a person or a group on all your devices. It doesn't mute the chat. `status-mute.update` fires when this changes, also from your phone. Save what it says: Baileys keeps no list. If you linked the account before this event existed, don't count on hearing what was already muted. With `emitOwnEvents: false`, your own `updateStatusMute` calls don't fire the event.
+
+```typescript
+sock.ev.on('status-mute.update', ({ id, idAlt, muted }) => {
+    console.log(id, muted ? 'muted' : 'unmuted')
+})
+
+await sock.updateStatusMute('1234@s.whatsapp.net', true) // false to unmute
+```
+
+Baileys keeps delivering the Status updates of people you muted, so skip them yourself. `idAlt` is the person's other JID, the phone number or the LID, when Baileys knows it.
+
+## Mention users or groups in a Status
+
+Pass up to five JIDs in `statusMentions` when you publish to `status@broadcast`. A JID can be a contact or a group. Baileys lists them in the Status stanza and then sends each target a short notice: groups get a `groupStatusMentionMessage`, contacts a `statusMentionMessage`. Both point at the Status by its message ID.
+
+```typescript
+await sock.sendMessage(
+    'status@broadcast',
+    { image: { url: './photo.jpg' }, caption: 'Team photo' },
+    {
+        statusJidList: viewers,
+        statusMentions: ['120363000000000000@g.us', '5511999999999@s.whatsapp.net']
+    }
+)
+```
+
+`statusMentions` does not change who can see the Status. Put everyone who should see it in `statusJidList`. If a notice fails, Baileys logs a warning and the Status stays published.
+
+To read a notice you received, use `getStatusMention`:
+
+```typescript
+import { getStatusMention } from 'baileys'
+
+sock.ev.on('messages.upsert', ({ messages }) => {
+    for (const msg of messages) {
+        const mention = getStatusMention(msg.message)
+        if (mention) {
+            console.log(`${msg.key.participant ?? msg.key.remoteJid} mentioned this chat in Status ${mention.statusId}`)
+        }
+    }
+})
+```
+
+## Share a Status with a list
+
+WhatsApp marks a Status shared with close friends or another custom list with a purple ring. Set `statusAudience` to add that mark:
+
+```typescript
+await sock.sendMessage(
+    'status@broadcast',
+    { image: { url: './photo.jpg' }, caption: 'Just for you' },
+    {
+        statusJidList: closeFriends,
+        statusAudience: { name: 'Close friends', emoji: '⭐' }
+    }
+)
+```
+
+`statusJidList` still decides who gets the Status. `statusAudience` only adds the ring, the name and the emoji, and everyone who gets the Status can see them. It works on `status@broadcast` only, not on group statuses.
+
+### Read your lists
+
+Your lists arrive in `settings.update` with `setting: 'statusPrivacy'`, when Baileys first syncs your settings and each time they change. Save the value, because Baileys doesn't keep it:
+
+```typescript
+import { proto } from 'baileys'
+
+let audience: proto.SyncActionValue.IStatusPrivacyAction | undefined
+
+sock.ev.on('settings.update', event => {
+    if (event.setting === 'statusPrivacy') {
+        audience = event.value
+    }
+})
+```
+
+Each entry of `customLists` has a `listId`, `name`, `emoji`, `userJid` (the members) and `isSelected`. The close friends list has the ID `close_friends`. You can pass an entry as `statusAudience`:
+
+```typescript
+const list = audience?.customLists?.find(list => list.name === 'Family')
+if (list) {
+    await sock.sendMessage('status@broadcast', { text: 'Dinner at 8' }, {
+        statusJidList: list.userJid ?? [],
+        statusAudience: list
+    })
+}
+```
+
+### Change your lists
+
+`updateStatusAudience` saves the setting to your account, so your phone uses it too. This adds someone to close friends:
+
+```typescript
+if (audience) {
+    await sock.updateStatusAudience({
+        ...audience,
+        customLists: audience.customLists?.map(list =>
+            list.listId === 'close_friends'
+                ? { ...list, userJid: [...(list.userJid ?? []), '5511999999999@s.whatsapp.net'] }
+                : list
+        )
+    })
+}
+```
+
+<Warning>
+  `updateStatusAudience` replaces the whole setting. Lists you leave out are deleted, and `mode` also changes who sees the Status updates you post from your phone. Always start from the last value you received.
+</Warning>
+
+`updateStatusAudience` saves nothing and throws a `Boom` with status code `409` if another device just changed the setting, or if Baileys could not sync your settings first. A change from another device reaches `settings.update` before the error, so apply your change to the value you saved last and try again.
+
+If several parts of your app change the lists, run the changes one at a time and start each from the newest value. Otherwise the last one replaces the others. With `emitOwnEvents: false`, your own changes don't arrive in `settings.update`, so update your saved value yourself after each one.
+
+### Post to the audience from your settings
+
+`resolveStatusAudience` turns your saved setting into a list for `statusJidList`, so a Status you post through Baileys reaches the same people as one from your phone. It works for contacts, exclusions, "only share with", close friends and custom lists.
+
+```typescript
+import { type LIDMapping, resolveStatusAudience } from 'baileys'
+
+const contacts = new Set<string>() // everyone in your address book
+const mappings = new Map<string, LIDMapping>() // fill it from messaging-history.set and lid-mapping.update
+
+if (audience) {
+    const statusJidList = resolveStatusAudience(audience, {
+        isCurrent: true,
+        contacts: [...contacts],
+        contactsComplete: true,
+        mappings: [...mappings.values()]
+    })
+    await sock.sendMessage('status@broadcast', { text: 'Back at 3pm' }, { statusJidList })
+}
+```
+
+It asks WhatsApp for nothing and works only with what you pass:
+
+- `isCurrent: true` confirms that the setting, contacts and mappings are up to date.
+- `contactsComplete: true` confirms that `contacts` holds your whole address book, without yourself. Only the "only share with" mode works without it.
+- `mappings` needs the LID of every phone number in the lists.
+- `recipients` narrows the result to these people.
+
+It throws a `Boom` when something is missing, rather than post to the wrong people. Save the list you posted with, because you need it to [delete the Status](#delete-a-status).
+
+## Group statuses
+
+A group status is a Status posted inside a group. Only that group's members see it, and it expires after 24 hours like any other Status. On the wire it is a regular group message, encrypted with the group's sender key and wrapped in `groupStatusMessageV2`. The stanza carries `<meta is_group_status="true"/>`.
+
+### Post a group status
+
+Send to the group JID with `groupStatus: true`. Text, images, videos and voice notes work the same way they do for a normal Status, including `backgroundColor` and `font`.
+
+```typescript
+const post = await sock.sendMessage(
+    groupJid,
+    { text: 'Meeting moved to 3pm' },
+    { groupStatus: true, backgroundColor: '#1d6ef5', font: 1 }
+)
+// post.isGroupStatus === true
+// post.message.groupStatusMessageV2.message.extendedTextMessage.text === 'Meeting moved to 3pm'
+```
+
+### Receive group statuses
+
+Incoming group statuses arrive in `messages.upsert` with `key.remoteJid` set to the group, `key.participant` set to the author and `isGroupStatus: true`. The content sits inside `groupStatusMessageV2`, so read it through `normalizeMessageContent`.
+
+```typescript
+import { isGroupStatusMessage, normalizeMessageContent } from 'baileys'
+
+sock.ev.on('messages.upsert', ({ messages }) => {
+    for (const msg of messages) {
+        if (isGroupStatusMessage(msg)) {
+            const content = normalizeMessageContent(msg.message)
+            console.log('group status from', msg.key.participant, content)
+        }
+    }
+})
+```
+
+`isGroupStatus` is set when WhatsApp delivers the post as a `<status>` stanza, when the stanza has the group status meta flag, or when the payload is wrapped in `groupStatusMessageV2`. It is not part of the protobuf, so a store that saves `WebMessageInfo` drops it. `isGroupStatusMessage` also checks the wrapper, so it keeps working on stored messages.
+
+Baileys sends the delivery receipt with `class="status"` when the group status arrives as a `<status>` stanza or with `<meta is_group_status="true"/>`, as WhatsApp Web does. A wrapped post delivered as a plain group `<message>` without that meta flag gets a receipt without `class`.
+
+### React to or reply to a group status
+
+Reactions to a group status are group messages with `<meta is_group_status="true" content_type="add_on"/>`. Baileys adds these flags automatically for group statuses sent or received in the current session, and you can pass `groupStatus: true` explicitly (for example after a restart). The reaction itself is not wrapped.
+
+```typescript
+await sock.sendMessage(groupJid, { react: { text: '\u{1F49A}', key: post.key } }, { groupStatus: true })
+```
+
+A reply is an ordinary group message that quotes the status. Do not pass `groupStatus` for a reply.
+
+<div className="wa-pictures">
+  <Frame caption="Reply to a group status">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/group-status-reply/web-light.webp" alt="A group message that quotes a status" width="440" height="113" />
+        <img className="hidden dark:block" src="/images/messages/group-status-reply/web-dark.webp" alt="A group message that quotes a status" width="440" height="113" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+await sock.sendMessage(groupJid, { text: 'See you there' }, { quoted: post })
+```
+
+### Mark a group status as seen
+
+Use `readMessages` with the key of a group status you received. Baileys sends the receipt to the group with the author as `participant`. It is a `read` receipt, or `read-self` when your read receipts are turned off.
+
+```typescript
+// msg is a group status received in messages.upsert
+await sock.readMessages([msg.key])
+```
+
+Baileys knows which messages are group statuses only in the session that received them. For a key you saved before a restart, use [`sendReceipt`](/messaging/receipts#send-other-receipt-types) with `'status'` as the fifth argument. Pass `'read'` as the type only when your read receipts are on, and `'read-self'` otherwise.
+
+### Delete a group status
+
+Authors delete their own group status, and group admins can delete anyone's. Baileys automatically adds `<meta is_group_status="true"/>` for group statuses sent or received in the current session; pass `groupStatus: true` explicitly if the key comes from storage after a restart. Baileys uses `edit="8"` (admin delete) when the key is not yours and `edit="7"` otherwise.
+
+```typescript
+await sock.sendMessage(groupJid, { delete: post.key }, { groupStatus: true })
+```
+
+### Limitations
+
+- WhatsApp Web, the protocol reference for Baileys, receives group statuses but does not post them. The posting stanza follows what WhatsApp Web accepts on receipt. Test it with your own groups before you rely on it.
+- WhatsApp Web has no group setting for who may post group statuses, so Baileys has no API for one.
+
+## Send to a broadcast list
+
+Use the JID of the list, which ends in `@broadcast`:
+
+```typescript
+// Send a text message to a broadcast list
+await sock.sendMessage('1234567890123456789@broadcast', { text: 'Hello everyone!' })
+```
+
+The number in the JID is the time the list was created. Create lists in the WhatsApp app on your phone: WhatsApp Web has no way to do it, so Baileys hasn't either. You can delete a list with [`chatModify`](/messaging/chat-management#delete-a-chat).
+
+## Status sessions
+
+Personal and group Status updates can arrive as top-level `<status>` stanzas. Baileys decrypts them through the normal message pipeline, including the offline queue, and emits them in `messages.upsert`. Channel Status updates keep their plaintext handling.
+
+When a stanza carries `<meta session_scope="status">`, its pairwise message uses a separate Status session with the sender. The identity key stays shared with the chat session, and sender keys still belong to the group and author. To follow the account's served `status_infra_1_1_session_split` state, pass `getStatusSessionMode` in the socket config. It returns `0` (disabled), `1` (receiver), `2` (sender) or `3` (forced). Without it, only the explicit metadata selects the Status session.
+
+<Note>
+  A custom `signalRepository` must declare `supportsStatusSessions: true` and honor `sessionScope` in `decryptMessage` and `validateSession`, and the optional scope argument of `deleteSession`. Without the flag, Baileys rejects scoped Status stanzas instead of decrypting them with the chat session.
+</Note>

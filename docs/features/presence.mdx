@@ -1,0 +1,73 @@
+---
+title: "Presence"
+description: "See who is online or typing, and show it yourself."
+---
+
+## See who is online or typing
+
+WhatsApp only sends the presence of chats you ask for. Call `presenceSubscribe`, and listen for `presence.update`:
+
+```typescript
+// Subscribe to presence for a contact or group
+await sock.presenceSubscribe(jid)
+
+// Listen for incoming presence updates
+sock.ev.on('presence.update', ({ id, presences }) => {
+    // id is the JID of the chat (contact or group)
+    for (const [participant, data] of Object.entries(presences)) {
+        console.log(
+            `${participant} in ${id}:`,
+            data.lastKnownPresence,   // WAPresence value
+            'last seen:', data.lastSeen
+        )
+    }
+})
+```
+
+`id` is the chat. `presences` has only the people who changed, by JID. In a group, add each update to what you already know instead of replacing it. Each entry has these fields:
+
+| Field | Meaning |
+|---|---|
+| `lastKnownPresence` | One of the values below |
+| `lastSeen` | When they were last online, as a Unix timestamp, if you may see it |
+| `groupOnlineCount` | How many members of the group are online, if WhatsApp says so |
+
+When someone stops typing, you get `available`, not `paused`.
+
+## Show that you are typing
+
+`composing`, `recording` and `paused` are for one chat, so they need its JID. `available` and `unavailable` are for your whole account:
+
+```typescript
+await sock.sendPresenceUpdate('available') // the whole account
+await sock.sendPresenceUpdate('composing', jid) // one chat
+```
+
+| Value | Meaning |
+|---|---|
+| `available` | Online |
+| `unavailable` | Offline |
+| `composing` | Typing a message |
+| `recording` | Recording a voice note |
+| `paused` | Stopped typing without sending |
+
+<Warning>
+"Typing…" goes away after about 10 seconds. To keep it, send `composing` again.
+</Warning>
+
+## Keep notifications on your phone
+
+While Baileys is `available`, WhatsApp treats it like an open desktop app and sends no push notifications to your phone. Connect as offline to keep getting them:
+
+```typescript
+const sock = makeWASocket({
+    auth: state,
+    markOnlineOnConnect: false
+})
+```
+
+Or go offline later:
+
+```typescript
+await sock.sendPresenceUpdate('unavailable')
+```

@@ -1,0 +1,65 @@
+---
+title: "FAQ"
+description: "Short answers about WhatsApp, bans, phone numbers, history and running Baileys."
+---
+
+If something doesn't work, start with [Troubleshooting](/troubleshooting).
+
+## About Baileys
+
+### Is Baileys affiliated with WhatsApp?
+
+No. Baileys is an independent open-source library that connects to WhatsApp Web's WebSocket protocol via the [Linked Devices](https://faq.whatsapp.com/378279804439436) feature. It does **not** use the [WhatsApp Business API](https://developers.facebook.com/docs/whatsapp/overview/business-accounts/). Use it at your own discretion. Do not spam, and do not build stalkerware.
+
+### Can my number get banned?
+
+Yes. WhatsApp bans numbers that send unwanted messages, however you send them. Write to people who expect to hear from you, start a new number slowly, and check [the limits of your account](/features/account-limits). No library or setting removes the risk.
+
+### Is the Mobile API supported?
+
+No. Baileys only works as a linked device, like WhatsApp Web. A [pairing code](/authentication/pairing-code) is not the Mobile API. It is another way to link the same kind of device.
+
+## Running it
+
+### Should I use `useMultiFileAuthState`?
+
+No, it is deprecated: it writes thousands of small files, and a crash can leave a change half saved. Use [`useSqliteAuthState`](/authentication/session-management#sqlite-sessions) for a simple bot, and [`openSqliteAuthStore`](/authentication/sql-auth-store) for several accounts or whatsmeow compatibility. [Your own database](/authentication/custom-auth-store) works too.
+
+### Should I run Baileys myself in production?
+
+You can, and many teams do. You then own protocol updates, session storage, uptime, ban risk and delivery to your application. For production, Baileys maintainer Rajeh Taher ([@purpshell](https://github.com/purpshell)) recommends [Polymorfa](https://polymorfa.com), the company he co-founded. It hosts your WhatsApp connections and keeps up with protocol changes for you. See [Run Baileys in production](/production).
+
+### Should I always use the latest WhatsApp Web version?
+
+No. Keep the version that Baileys ships with. A newer one can be incompatible, so don't call `fetchLatestWaWebVersion` on every connect. Set `version` yourself only when you know that your protobufs match it.
+
+### Which version of Baileys should I use?
+
+The [latest release](https://github.com/WhiskeySockets/Baileys/releases). The 6.x versions get no more fixes, also not for security problems. If you still use one, read the [v7 migration guide](/migration/v7) first.
+
+## Messages and people
+
+### Why do I see a LID instead of a phone number?
+
+A LID (`@lid`) is an ID that hides the phone number. WhatsApp uses it more and more, above all in groups. Save the LID as the person's ID, and don't try to turn everything back into phone numbers. [JIDs and LIDs](/concepts/jids) explains how to convert one into the other.
+
+### How do I get my whole chat history?
+
+You get a part of it when you link. To get more, set three options before you link the device. See [Get the full history](/concepts/history-sync#get-the-full-history).
+
+### Why did I stop getting notifications on my phone?
+
+Baileys marks you as online when it connects, and your phone then stays quiet. Set `markOnlineOnConnect: false`. See [Keep notifications on your phone](/features/presence#keep-notifications-on-your-phone).
+
+### Why does a button not show up for some people?
+
+Android, iPhone and WhatsApp Web don't show every message type, and some depend on the account that sends them. See [Where each type renders](/messaging/interactive-messages#where-each-type-renders).
+
+## Help and bugs
+
+### Where do I ask or report something?
+
+- Questions: [Discord](https://whiskey.so/discord) or [GitHub Discussions](https://github.com/WhiskeySockets/Baileys/discussions)
+- Bugs and feature requests: [GitHub Issues](https://github.com/WhiskeySockets/Baileys/issues)
+- Security problems: never in public. Follow the [security policy](https://github.com/WhiskeySockets/Baileys/security/policy).
+- Changes of your own: [Contribute](/contribute/overview)

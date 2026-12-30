@@ -1,0 +1,964 @@
+---
+title: "Interactive messages"
+description: "Buttons, lists, carousels and forms, and the answers to them."
+---
+
+Guides: [Buttons and lists](/messaging/interactive-messages), [Send forms](/messaging/forms)
+
+## Types
+
+### InteractiveMessageContent
+
+An `interactiveMessage` with native flow buttons or a carousel.
+
+```ts
+type InteractiveMessageContent = {
+  interactive: InteractiveMessageOptions
+} & Mentionable &
+  Contextable
+```
+
+<ResponseField name="interactive" type="InteractiveMessageOptions" required>
+  The text, header and buttons.
+</ResponseField>
+
+<ResponseField name="mentions" type="string[]">
+  The JIDs of the people mentioned in the text. The text needs `@` and the number for each.
+</ResponseField>
+
+<ResponseField name="mentionAll" type="boolean">
+  Mentions everyone in the group.
+</ResponseField>
+
+<ResponseField name="groupMentions" type="GroupMention[]">
+  The groups mentioned in the text, for example other groups of a community. The text needs `@` and the
+  `groupJid` for each. People see the `groupSubject`, and can open the group.
+</ResponseField>
+
+<ResponseField name="contextInfo" type="proto.IContextInfo">
+  Extra fields for the message's `WAContextInfo`. They are merged with the ones Baileys sets.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L592)</div>
+
+### ButtonsMessageContent
+
+Text or media with reply buttons, sent as an `interactiveMessage` with native flow quick replies,
+the form every client renders. Recipients reply with a `templateButtonReplyMessage`, which
+`getInteractiveResponse` reads as `type: 'template'` with the same `id` and `text`.
+
+```ts
+type ButtonsMessageContent = { replyButtons: ReplyButtonsOptions } & Mentionable &
+  Contextable
+```
+
+<ResponseField name="replyButtons" type="ReplyButtonsOptions" required>
+  The text and buttons.
+</ResponseField>
+
+<ResponseField name="mentions" type="string[]">
+  The JIDs of the people mentioned in the text. The text needs `@` and the number for each.
+</ResponseField>
+
+<ResponseField name="mentionAll" type="boolean">
+  Mentions everyone in the group.
+</ResponseField>
+
+<ResponseField name="groupMentions" type="GroupMention[]">
+  The groups mentioned in the text, for example other groups of a community. The text needs `@` and the
+  `groupJid` for each. People see the `groupSubject`, and can open the group.
+</ResponseField>
+
+<ResponseField name="contextInfo" type="proto.IContextInfo">
+  Extra fields for the message's `WAContextInfo`. They are merged with the ones Baileys sets.
+</ResponseField>
+
+```ts Example
+await sock.sendMessage(jid, {
+  replyButtons: {
+    body: 'Continue?',
+    buttons: [
+      { id: 'yes', text: 'Yes' },
+      { id: 'no', text: 'No' }
+    ]
+  }
+})
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L567)</div>
+
+### ListMessageContent
+
+A single-select list, sent as a `listMessage`. Recipients reply with a `listResponseMessage`.
+
+```ts
+type ListMessageContent = { list: ListOptions } & Mentionable & Contextable
+```
+
+<ResponseField name="list" type="ListOptions" required>
+  The text and rows.
+</ResponseField>
+
+<ResponseField name="mentions" type="string[]">
+  The JIDs of the people mentioned in the text. The text needs `@` and the number for each.
+</ResponseField>
+
+<ResponseField name="mentionAll" type="boolean">
+  Mentions everyone in the group.
+</ResponseField>
+
+<ResponseField name="groupMentions" type="GroupMention[]">
+  The groups mentioned in the text, for example other groups of a community. The text needs `@` and the
+  `groupJid` for each. People see the `groupSubject`, and can open the group.
+</ResponseField>
+
+<ResponseField name="contextInfo" type="proto.IContextInfo">
+  Extra fields for the message's `WAContextInfo`. They are merged with the ones Baileys sets.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L585)</div>
+
+### TemplateMessageContent
+
+Text or media with template buttons, sent as a `templateMessage`.
+WhatsApp shows templates only when they come from the Business API, so recipients usually
+see nothing. Prefer `interactive` for new code.
+
+```ts
+type TemplateMessageContent = { template: TemplateOptions } & Mentionable & Contextable
+```
+
+<ResponseField name="template" type="TemplateOptions" required>
+  The text and buttons.
+</ResponseField>
+
+<ResponseField name="mentions" type="string[]">
+  The JIDs of the people mentioned in the text. The text needs `@` and the number for each.
+</ResponseField>
+
+<ResponseField name="mentionAll" type="boolean">
+  Mentions everyone in the group.
+</ResponseField>
+
+<ResponseField name="groupMentions" type="GroupMention[]">
+  The groups mentioned in the text, for example other groups of a community. The text needs `@` and the
+  `groupJid` for each. People see the `groupSubject`, and can open the group.
+</ResponseField>
+
+<ResponseField name="contextInfo" type="proto.IContextInfo">
+  Extra fields for the message's `WAContextInfo`. They are merged with the ones Baileys sets.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L578)</div>
+
+### InteractiveResponse
+
+A reply to buttons, a list, a template or a native flow, normalised by `getInteractiveResponse`.
+
+```ts
+type InteractiveResponse = InteractiveResponseBase &
+  (
+    | { id: string; text: string; type: 'buttons' }
+    | {
+        carouselCardIndex?: number
+        id: string
+        index: number
+        text: string
+        type: 'template'
+      }
+    | { description?: string; id: string; title: string; type: 'list' }
+    | {
+        answers?: FormAnswers
+        id?: string
+        name: string
+        params?: unknown
+        paramsJson?: string
+        text: string
+        type: 'native_flow'
+        version?: number
+      }
+  )
+```
+
+<ResponseField name="quotedId" type="string">
+  ID of the message that was answered (`contextInfo.stanzaId`).
+</ResponseField>
+
+<ResponseField name="quotedParticipant" type="string">
+  Author of the answered message in groups (`contextInfo.participant`).
+</ResponseField>
+
+<ResponseField name="id" type="string">
+  The ID of the button.
+</ResponseField>
+
+<ResponseField name="text" type="string">
+  The text of the button.
+</ResponseField>
+
+<ResponseField name="type" type="'buttons' | 'template' | 'list' | 'native_flow'">
+  Reply to a `buttonsMessage` sent by another client
+</ResponseField>
+
+<ResponseField name="carouselCardIndex" type="number">
+  The card the button is on, starting at 0.
+</ResponseField>
+
+<ResponseField name="index" type="number">
+  The button's place, starting at 0.
+</ResponseField>
+
+<ResponseField name="description" type="string">
+  The smaller line under the title.
+</ResponseField>
+
+<ResponseField name="title" type="string">
+  The text of the row.
+</ResponseField>
+
+<ResponseField name="answers" type="FormAnswers">
+  The answers, if this is the reply to a form.
+</ResponseField>
+
+<ResponseField name="name" type="string">
+  The name of the flow.
+</ResponseField>
+
+<ResponseField name="params" type="unknown">
+  `paramsJson` parsed, or `undefined` when it is missing or not valid JSON.
+</ResponseField>
+
+<ResponseField name="paramsJson" type="string">
+  The answer as JSON.
+</ResponseField>
+
+<ResponseField name="version" type="number">
+  The version of the flow.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L451)</div>
+
+### InteractiveHeader
+
+Header of an interactive message or carousel card.
+Set at most one of `image`, `video`, `document` or `location`.
+
+<ResponseField name="title" type="string">
+  The title, in bold above the text.
+</ResponseField>
+
+<ResponseField name="subtitle" type="string">
+  A second line under the title.
+</ResponseField>
+
+<ResponseField name="jpegThumbnail" type="Uint8Array">
+  JPEG thumbnail shown when the header has no media.
+</ResponseField>
+
+<ResponseField name="image" type="WAMediaUpload">
+  An image.
+</ResponseField>
+
+<ResponseField name="video" type="WAMediaUpload">
+  A video.
+</ResponseField>
+
+<ResponseField name="document" type="WAMediaUpload">
+  A file. Set `mimetype` too.
+</ResponseField>
+
+<ResponseField name="mimetype" type="string">
+  MIME type of `document`. Required with `document`: sending fails with a 400 error without it.
+</ResponseField>
+
+<ResponseField name="fileName" type="string">
+  File name of `document`.
+</ResponseField>
+
+<ResponseField name="location" type="WALocationMessage">
+  WA Web ignores location headers; the phone apps show them.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L9)</div>
+
+### NativeFlowListRow
+
+One row of a `single_select` native flow button.
+
+<ResponseField name="id" type="string" required>
+  The ID you get back when someone picks the row.
+</ResponseField>
+
+<ResponseField name="title" type="string" required>
+  The text of the row.
+</ResponseField>
+
+<ResponseField name="description" type="string">
+  A smaller line under the title.
+</ResponseField>
+
+<ResponseField name="header" type="string">
+  A heading above the title.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L31)</div>
+
+### NativeFlowListSection
+
+A group of rows in a `single_select` button.
+
+<ResponseField name="title" type="string">
+  The heading of the group.
+</ResponseField>
+
+<ResponseField name="highlightLabel" type="string">
+  A badge next to the heading.
+</ResponseField>
+
+<ResponseField name="rows" type="NativeFlowListRow[]" required>
+  The rows.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L43)</div>
+
+### NativeFlowButton
+
+A native flow button.
+
+The typed variants build `buttonParamsJson` for you. Use `{ name, buttonParamsJson }` (or
+`{ name, params }`) for any other flow, for example `galaxy_message`.
+
+WhatsApp Web shows either quick replies only (up to 10) or call-to-action buttons only (up to 3).
+Mixing the two in one message makes WhatsApp Web refuse it.
+
+```ts
+type NativeFlowButton =
+  | PaymentButton
+  | { id: string; text: string; type: 'quick_reply' }
+  | {
+      merchantUrl?: string
+      text: string
+      type: 'cta_url'
+      url: string
+      webview?: boolean
+    }
+  | { phoneNumber: string; text: string; type: 'cta_call' }
+  | { code: string; text: string; type: 'cta_copy' }
+  | { sections: NativeFlowListSection[]; title: string; type: 'single_select' }
+  | { text?: string; type: 'send_location' }
+  | { buttonParamsJson?: string; name: string; params?: Record<string, unknown> }
+```
+
+<ResponseField name="id" type="string">
+  The ID you get back when someone taps the button.
+</ResponseField>
+
+<ResponseField name="text" type="string">
+  The text on the button.
+</ResponseField>
+
+<ResponseField name="merchantUrl" type="string">
+  The link of the business, if it is different.
+</ResponseField>
+
+<ResponseField name="url" type="string">
+  The link to open.
+</ResponseField>
+
+<ResponseField name="webview" type="boolean">
+  Asks WhatsApp to open the page inside the app instead of the browser.
+</ResponseField>
+
+<ResponseField name="phoneNumber" type="string">
+  The number to call.
+</ResponseField>
+
+<ResponseField name="code" type="string">
+  The text to copy.
+</ResponseField>
+
+<ResponseField name="sections" type="NativeFlowListSection[]">
+  The rows to pick from, in groups.
+</ResponseField>
+
+<ResponseField name="title" type="string">
+  The text on the button that opens the list.
+</ResponseField>
+
+<ResponseField name="buttonParamsJson" type="string">
+  The flow's parameters as JSON. Used instead of `params` when both are set.
+</ResponseField>
+
+<ResponseField name="name" type="string">
+  The name of the flow, for example `review_and_pay`.
+</ResponseField>
+
+<ResponseField name="params" type="Record<string, unknown>">
+  The flow's parameters.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L61)</div>
+
+### LimitedTimeOfferOptions
+
+A limited-time offer card rendered at the top of an interactive message on mobile clients
+(Android, Business Android, iPhone and Mac). Tapping the card copies `copyCode` to the clipboard
+when set, or opens `url` otherwise.
+
+<ResponseField name="text" type="string" required>
+  Bold title shown on the offer card.
+</ResponseField>
+
+<ResponseField name="url" type="string">
+  Optional URL opened on tap when `copyCode` is omitted. Ignored when `copyCode` is set. Defaults to `''`.
+</ResponseField>
+
+<ResponseField name="copyCode" type="string">
+  Code copied to the clipboard when the user taps the card.
+</ResponseField>
+
+<ResponseField name="expirationTime" type="number | Date">
+  Optional expiration timestamp in Unix milliseconds (or a `Date`).
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L123)</div>
+
+### NativeFlowOptions
+
+The buttons of an interactive message.
+
+<ResponseField name="buttons" type="NativeFlowButton[]" required>
+  The buttons: up to 10 quick replies, or up to 3 other buttons.
+</ResponseField>
+
+<ResponseField name="messageParamsJson" type="string">
+  Extra parameters of the message as JSON. `limitedTimeOffer` is added to them.
+</ResponseField>
+
+<ResponseField name="limitedTimeOffer" type="LimitedTimeOfferOptions">
+  Optional limited-time offer card serialized into `messageParamsJson.limited_time_offer`.
+</ResponseField>
+
+<ResponseField name="messageVersion" type="number">
+  WhatsApp renders only version 1. Defaults to 1.
+</ResponseField>
+
+<ResponseField name="copyButtonFormat" type="'auto' | 'offer' | 'wrapped' | 'interactive'">
+  How a message carrying a `cta_copy` button goes out.
+
+  - `'auto'` (default): in 1:1 chats, primary phones (`device === 0`) receive a `limited_time_offer`
+    copy card for text-only `cta_copy` (renders and copies natively on consumer Android, Business Android
+    and iPhone with no media header) or a `documentWithCaptionMessage`-wrapped `interactiveMessage` when
+    header media is present, while linked devices (`device > 0`, e.g. WhatsApp Web) receive the unwrapped
+    `interactiveMessage` with `cta_copy` so one-click copying works on Web too. Groups send one unwrapped
+    `interactiveMessage`.
+  - `'offer'`: sends a text-only `cta_copy` as a `limited_time_offer` copy card to every device (renders
+    and copies on consumer Android, Business Android, iPhone and Mac; WhatsApp Web does not render offer
+    cards).
+  - `'wrapped'`: wraps the `interactiveMessage` in `documentWithCaptionMessage` for every device (renders
+    and copies on iPhone, Mac, Business Android, and consumer Android when header media is present; WhatsApp
+    Web cannot load wrapped native flow messages).
+  - `'interactive'`: sends the unwrapped `interactiveMessage` untouched to every device.
+</ResponseField>
+
+<ResponseField name="bizMode" type="'compat' | 'merchant' | 'interactive'">
+  How the stanza names the flow of the buttons. The name always comes from the first button,
+  so put the button that decides the kind of message first.
+
+  By default, a message goes out as `'interactive'` if its first button is `payment_info` (which `pix_key`
+  becomes), `review_and_pay`, `payment_reminder`, `payment_status` or `payment_method`, because Android drops
+  these under the name `mixed`. Every other message goes out as `'compat'`.
+
+  - `'compat'`: the name is always `mixed`.
+  - `'merchant'`: the name is an attribute, `<biz native_flow_name="order_details">` for `review_and_pay`.
+    WhatsApp Web sends orders, order status, payment status and payment methods of a business this way.
+  - `'interactive'`: the name is in a nested node. WhatsApp Web sends Pix codes, Pix keys and
+    payment requests this way.
+
+  With `'merchant'` and `'interactive'`, Baileys does not adapt copy buttons to each device, as `copyButtonFormat`
+  `'auto'` does. The formats `'offer'` and `'wrapped'` still apply. `sendMessage` throws if the first button has no
+  known flow, if it is a copy button that `'offer'` turns into a card, or if the buttons can't be in one message.
+  The server can refuse a named flow that the account may not use. A retry that takes the message from `getMessage`
+  uses the default, because the message does not hold this choice.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L135)</div>
+
+### InteractiveCarouselCard
+
+A card of a carousel. The header must carry an image or a video.
+
+<ResponseField name="header" type="InteractiveHeader" required>
+  The card's image or video, and its title.
+</ResponseField>
+
+<ResponseField name="body" type="string">
+  The card's text.
+</ResponseField>
+
+<ResponseField name="footer" type="string">
+  Small text at the bottom of the card.
+</ResponseField>
+
+<ResponseField name="buttons" type="NativeFlowButton[]" required>
+  The card's buttons.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L186)</div>
+
+### InteractiveCarouselOptions
+
+Cards people can swipe through.
+
+<ResponseField name="cards" type="InteractiveCarouselCard[]" required>
+  The cards.
+</ResponseField>
+
+<ResponseField name="cardType" type="proto.Message.InteractiveMessage.CarouselMessage.CarouselCardType">
+  How the cards look.
+</ResponseField>
+
+<ResponseField name="messageVersion" type="number">
+  WhatsApp renders only version 1. Defaults to 1.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L198)</div>
+
+### FormChoice
+
+One answer people can pick in a form.
+
+<ResponseField name="id" type="string" required>
+  The ID you get back when someone picks it.
+</ResponseField>
+
+<ResponseField name="title" type="string" required>
+  The text of the answer.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L208)</div>
+
+### FormChoiceStep
+
+A question with answers to pick from.
+
+<ResponseField name="type" type="'choice'" required>
+  A question with answers to pick from.
+</ResponseField>
+
+<ResponseField name="id" type="string" required>
+  The name of the question in the answers you get back.
+</ResponseField>
+
+<ResponseField name="label" type="string" required>
+  The question.
+</ResponseField>
+
+<ResponseField name="options" type="FormChoice[]" required>
+  The answers to pick from, 1 to 100.
+</ResponseField>
+
+<ResponseField name="multiple" type="boolean">
+  Lets people pick more than one answer.
+</ResponseField>
+
+<ResponseField name="allowCustomAnswer" type="boolean">
+  Lets people write an answer of their own. You get their text back instead of an option ID.
+</ResponseField>
+
+<ResponseField name="default" type="string | string[]">
+  The option IDs that are picked at the start.
+</ResponseField>
+
+<ResponseField name="button" type="string">
+  The text of the button that leaves this step.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L216)</div>
+
+### FormFollowUp
+
+A follow-up question that shows up when someone picks a pill.
+
+```ts
+type FormFollowUp = Omit<FormChoiceStep, 'type' | 'label' | 'button'> & {
+  label?: string
+}
+```
+
+<ResponseField name="label" type="string">
+  The question.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L236)</div>
+
+### FormPill
+
+An answer shown as a pill.
+
+```ts
+type FormPill = FormChoice & { followUps?: FormFollowUp[] }
+```
+
+<ResponseField name="followUps" type="FormFollowUp[]">
+  Up to 3 questions that show up below once someone picks this pill. Not possible with `multiple`.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L242)</div>
+
+### FormPillStep
+
+A question with its answers in a row of pills, which can open follow-up questions.
+
+```ts
+type FormPillStep = Omit<FormChoiceStep, 'type' | 'options'> & {
+  options: FormPill[]
+  type: 'pills'
+}
+```
+
+<ResponseField name="options" type="FormPill[]" required>
+  The pills, 1 to 14.
+</ResponseField>
+
+<ResponseField name="type" type="'pills'" required>
+  A question with its answers in a row of pills.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L248)</div>
+
+### FormTextField
+
+A text field of a form.
+
+<ResponseField name="id" type="string" required>
+  The name of the field in the answers you get back.
+</ResponseField>
+
+<ResponseField name="label" type="string" required>
+  The text that says what to write.
+</ResponseField>
+
+<ResponseField name="required" type="boolean">
+  People can't go on without filling it in.
+</ResponseField>
+
+<ResponseField name="default" type="string">
+  The text it holds at the start, up to 128 characters.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L256)</div>
+
+### FormTextStep
+
+A step with text fields to fill in.
+
+<ResponseField name="type" type="'text'" required>
+  A step with text fields.
+</ResponseField>
+
+<ResponseField name="label" type="string" required>
+  The heading above the fields.
+</ResponseField>
+
+<ResponseField name="fields" type="FormTextField[]" required>
+  The fields, 1 to 5.
+</ResponseField>
+
+<ResponseField name="button" type="string">
+  The text of the button that leaves this step.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L268)</div>
+
+### FormOptions
+
+A form that opens in the chat. The whole form is in the message, so it needs no setup at Meta.
+
+<ResponseField name="button" type="string" required>
+  The text on the button that opens the form.
+</ResponseField>
+
+<ResponseField name="steps" type="(FormChoiceStep | FormPillStep | FormTextStep)[]" required>
+  The steps, 1 to 3. People see one at a time.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L280)</div>
+
+### FormAnswers
+
+The answers of a form, by the ID of the question or field. Something left empty is missing.
+A question with `multiple` gives a list, but some clients send a single text if someone only wrote
+an answer of their own. `[answers.topics ?? []].flat()` reads both.
+
+```ts
+type FormAnswers = Record<string, string | string[]>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L292)</div>
+
+### InteractiveMessageOptions
+
+An `interactiveMessage`. Set exactly one of `nativeFlow`, `form` or `carousel`.
+
+<ResponseField name="body" type="string">
+  The main text.
+</ResponseField>
+
+<ResponseField name="footer" type="string">
+  Small text under the main text.
+</ResponseField>
+
+<ResponseField name="header" type="InteractiveHeader">
+  A title, or an image, video, file or location above the text.
+</ResponseField>
+
+<ResponseField name="nativeFlow" type="NativeFlowOptions">
+  Buttons under the message.
+</ResponseField>
+
+<ResponseField name="form" type="FormOptions">
+  A form people fill in in the chat.
+</ResponseField>
+
+<ResponseField name="carousel" type="InteractiveCarouselOptions">
+  Cards people can swipe through.
+</ResponseField>
+
+```ts Example
+await sock.sendMessage(jid, {
+  interactive: {
+    body: 'Pick a size',
+    footer: 'Shop',
+    nativeFlow: {
+      buttons: [
+        { type: 'quick_reply', id: 'size_s', text: 'Small' },
+        { type: 'quick_reply', id: 'size_l', text: 'Large' }
+      ]
+    }
+  }
+})
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L313)</div>
+
+### ButtonsHeader
+
+Header of `replyButtons` or a `templateMessage`: a title or one media item.
+`subtitle` and `jpegThumbnail` are not used.
+
+```ts
+type ButtonsHeader = Omit<InteractiveHeader, 'subtitle' | 'jpegThumbnail'>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L332)</div>
+
+### ReplyButtonsOptions
+
+A message with reply buttons.
+
+<ResponseField name="body" type="string" required>
+  Main text, or the caption of the header media.
+</ResponseField>
+
+<ResponseField name="footer" type="string">
+  Small text under the main text.
+</ResponseField>
+
+<ResponseField name="header" type="ButtonsHeader">
+  A title, or an image, video, file or location above the text.
+</ResponseField>
+
+<ResponseField name="buttons" type="ReplyButton[]" required>
+  The buttons.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L335)</div>
+
+### TemplateOptions
+
+A message built like a WhatsApp Business template.
+
+<ResponseField name="body" type="string" required>
+  Main text, or the caption of the header media.
+</ResponseField>
+
+<ResponseField name="footer" type="string">
+  Small text under the main text.
+</ResponseField>
+
+<ResponseField name="header" type="ButtonsHeader">
+  A title, or an image, video, file or location above the text.
+</ResponseField>
+
+<ResponseField name="buttons" type="TemplateButton[]" required>
+  The buttons.
+</ResponseField>
+
+<ResponseField name="templateId" type="string">
+  The template's ID.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L347)</div>
+
+### ListOptions
+
+A message with a button that opens a list.
+
+<ResponseField name="body" type="string" required>
+  Main text.
+</ResponseField>
+
+<ResponseField name="buttonText" type="string" required>
+  Label of the button that opens the list.
+</ResponseField>
+
+<ResponseField name="sections" type="ListSection[]" required>
+  The rows to pick from, in groups.
+</ResponseField>
+
+<ResponseField name="title" type="string">
+  A title above the main text.
+</ResponseField>
+
+<ResponseField name="footer" type="string">
+  Small text under the main text.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L361)</div>
+
+### ReplyButton
+
+A reply button of `replyButtons`, sent as a native flow quick reply. The proto shape is accepted too.
+
+```ts
+type ReplyButton = { id: string; text: string } | proto.Message.ButtonsMessage.IButton
+```
+
+<ResponseField name="id" type="string">
+  The ID you get back when someone taps the button.
+</ResponseField>
+
+<ResponseField name="text" type="string">
+  The text on the button.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L375)</div>
+
+### TemplateButton
+
+A button of a `templateMessage`. The proto shape is accepted too.
+
+```ts
+type TemplateButton =
+  | { id: string; text: string; type: 'quick_reply' }
+  | { text: string; type: 'url'; url: string }
+  | { phoneNumber: string; text: string; type: 'call' }
+  | proto.IHydratedTemplateButton
+```
+
+<ResponseField name="id" type="string">
+  The ID you get back when someone taps the button.
+</ResponseField>
+
+<ResponseField name="text" type="string">
+  The text on the button.
+</ResponseField>
+
+<ResponseField name="url" type="string">
+  The link to open.
+</ResponseField>
+
+<ResponseField name="phoneNumber" type="string">
+  The number to call.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L385)</div>
+
+### ListRow
+
+A row of a `listMessage`. The proto shape (`rowId`) is accepted too.
+
+```ts
+type ListRow =
+  | { description?: string; id: string; title: string }
+  | proto.Message.ListMessage.IRow
+```
+
+<ResponseField name="description" type="string">
+  A smaller line under the title.
+</ResponseField>
+
+<ResponseField name="id" type="string">
+  The ID you get back when someone picks the row.
+</ResponseField>
+
+<ResponseField name="title" type="string">
+  The text of the row.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L410)</div>
+
+### ListSection
+
+A group of rows in a list.
+
+<ResponseField name="title" type="string">
+  The heading of the group.
+</ResponseField>
+
+<ResponseField name="rows" type="ListRow[]" required>
+  The rows.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L422)</div>
+
+### NativeFlowResponseOptions
+
+Payload of an `interactiveResponseMessage` you send in reply to a native flow.
+
+<ResponseField name="name" type="string" required>
+  Native flow name, for example `galaxy_message`.
+</ResponseField>
+
+<ResponseField name="params" type="Record<string, unknown>">
+  Serialised with `JSON.stringify` when `paramsJson` is not set.
+</ResponseField>
+
+<ResponseField name="paramsJson" type="string">
+  The answer as JSON. Used instead of `params` when both are set.
+</ResponseField>
+
+<ResponseField name="version" type="number">
+  Defaults to 1.
+</ResponseField>
+
+<ResponseField name="body" type="string">
+  Text shown in the reply bubble.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L430)</div>
+
+## Functions
+
+### getInteractiveResponse()
+
+Reads what someone chose on buttons, a list, a template, a carousel or a native flow.
+
+```ts
+function getInteractiveResponse(
+  message: proto.IMessage | proto.IWebMessageInfo | WAMessage | undefined | null
+): InteractiveResponse | undefined
+```
+
+<ResponseField name="message" type="proto.IMessage | proto.IWebMessageInfo | WAMessage | undefined | null" required>
+  A message from `messages.upsert`, or its content
+</ResponseField>
+
+**Returns** the choice, or `undefined` if the message isn't one
+
+```ts Example
+const response = getInteractiveResponse(msg)
+```
+
+<div className="ref-links">[Read the answers](/messaging/forms#read-the-answers) [Read the reply](/messaging/interactive-messages#read-the-reply) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/interactive-messages.ts#L1182)</div>

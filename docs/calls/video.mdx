@@ -1,0 +1,162 @@
+---
+title: "Video"
+description: "Send video into a call, record the other side's video and handle video upgrades."
+---
+
+Video works like audio: a `VideoPlayer` plays `VideoResource`s into the call, and `call.receiver.video()` gives you what the other side sends.
+
+The video format is H.264 Constrained Baseline (`avc1.42E01F`, exported as `VIDEO_CODEC`) in Annex-B form, the way WhatsApp sends it. Timestamps run on a 90 kHz clock (`VIDEO_CLOCK_RATE`). AV1 is not supported.
+
+## Requirements
+
+`createVideoResource` and `createVideoFileWriter` run FFmpeg. Video encoding needs an FFmpeg built with libx264, on `PATH` or at `FFMPEG_PATH`.
+
+## Start a video call
+
+Place a call with `{ video: true }`, or answer a video call with video:
+
+```typescript
+const call = await calls.place(jid, { video: true, fps: 15 })
+
+calls.on('incoming', async offer => {
+	const call = await offer.accept({ video: offer.isVideo })
+})
+```
+
+`call.videoEnabled` is true while you send video.
+
+## Send video
+
+```typescript
+import { CallStatus, createVideoPlayer, createVideoResource, entersState } from 'baileys-voip'
+
+await entersState(call, CallStatus.Active, 45_000)
+
+const video = createVideoPlayer()
+call.subscribe(video)
+video.play(createVideoResource('./clip.mp4', { width: 640, height: 360, fps: 15 }))
+```
+
+A call has one video player and one audio player. `call.subscribe()` tells them apart, so subscribe both to send a file's sound and picture:
+
+```typescript
+const audio = createAudioPlayer()
+call.subscribe(audio)
+audio.play(createAudioResource('./clip.mp4'))
+```
+
+The video player only sends while video is on: a video call, `call.startVideo()` or an accepted upgrade.
+
+`VideoPlayer` has the same controls as `AudioPlayer` (`play`, `pause`, `unpause`, `stop`), the same `noSubscriber` behaviors and a `VideoPlayerStatus` with the same values. It keeps one 90 kHz clock for its whole life, so a new resource continues the timeline. It never drops frames; after a stall it resyncs its clock.
+
+## Video resources
+
+`createVideoResource(input, options)` takes a file path, a URL or a readable stream. `width` and `height` are required and must be positive even numbers.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `width`, `height` | | Output size. Input is scaled and padded to fit |
+| `fps` | 15 | Frames per second |
+| `inputType` | `Arbitrary` | See the table below |
+| `bitrate` | 600000 | Target bitrate in bits per second |
+| `keyframeInterval` | 2 seconds of frames | Frames between periodic keyframes |
+| `inputArgs` | | Extra FFmpeg arguments before `-i`, for `Arbitrary` input |
+| `metadata` | | Anything you want to attach |
+
+| `VideoStreamType` | Input |
+| --- | --- |
+| `Arbitrary` | Anything FFmpeg can read. Decoded, scaled, padded, re-timed and encoded with libx264 |
+| `Raw` | Raw yuv420p frames of exactly `width` x `height`. Encoded, nothing decoded |
+| `H264` | An Annex-B stream that is already Constrained Baseline. Passed through untouched |
+
+`inputArgs` is how you loop a file, read it in real time or use a filter source:
+
+```typescript
+// Loop a file forever
+createVideoResource('./clip.mp4', { width: 640, height: 360, inputArgs: ['-stream_loop', '-1'] })
+
+// A generated test pattern
+createVideoResource('testsrc=size=640x360:rate=15', { width: 640, height: 360, inputArgs: ['-f', 'lavfi'] })
+```
+
+Like audio resources, a video resource has `metadata`, `playbackDuration`, `ended` and `error`.
+
+## Turn video on and off
+
+| Method | What it does |
+| --- | --- |
+| `call.startVideo()` | In a 1:1 call, asks the peer to upgrade to video. In a group call whose media is video, starts sending |
+| `call.acceptVideo()` | Accepts the peer's request to upgrade, and sends your video too |
+| `call.stopVideo()` | Stops sending. The peer's video keeps arriving |
+| `call.resumeVideo()` | Turns your video back on after `stopVideo()` |
+| `call.reRequestVideoUpgrade()` | Sends an unanswered upgrade request again |
+
+`startVideo`, `acceptVideo` and `resumeVideo` take `{ fps }`. Without it they use the subscribed player's resource rate, or 15.
+
+When the peer asks to turn a voice call into a video call, the call emits `videoUpgradeRequest(jid)`:
+
+```typescript
+call.on('videoUpgradeRequest', () => void call.acceptVideo().catch(console.error))
+```
+
+`peerVideo(state, jid)` fires whenever the other side's video state changes. `call.videoStates` holds WhatsApp's video state for each direction (`{ local, peer }`), with values such as `enabled`, `paused`, `stopped` and `upgradeRequest`.
+
+## Receive video
+
+`call.receiver.video(jid)` returns a `Readable` of Annex-B H.264 from one sender. In a 1:1 call the default jid is `call.peer`. In a group call pass a participant's user or device jid. The stream ends with the call; destroy it to unsubscribe.
+
+Write it to a file with `createVideoFileWriter`, which runs FFmpeg:
+
+```typescript
+import { createVideoFileWriter } from 'baileys-voip'
+
+const recording = createVideoFileWriter(`${call.id}.mp4`, { fps: 15 })
+call.receiver.video().pipe(recording)
+
+call.once(CallStatus.Ended, async () => {
+	try {
+		await recording.finished
+		console.log(`saved ${call.id}.mp4`)
+	} catch (error) {
+		console.error(`could not save ${call.id}.mp4`, error)
+	}
+})
+```
+
+The writer copies the H.264 stream into the container by default. Set `transcode: true` to re-encode, for a different codec or to apply filters in `outputArgs`. `recording.finished` resolves once FFmpeg has written the file and rejects if FFmpeg fails, for example when it cannot write the destination. Catch it inside the listener, since nothing else catches a rejection there.
+
+### Frame metadata
+
+`call.videoReceiver` emits `frame` for every access unit received, before any stream sees it:
+
+```typescript
+call.videoReceiver.on('frame', frame => {
+	console.log(frame.sender, frame.device, frame.keyframe, frame.orientation, frame.timestamp)
+})
+```
+
+`orientation` is the rotation the sender's camera reported, in degrees clockwise (0, 90, 180 or 270).
+
+## Keyframes
+
+A decoder can only start on a keyframe (an IDR), so the package asks for one when it matters:
+
+- A new `receiver.video()` stream drops frames until the first keyframe and asks the sender for one. Pass `{ waitForKeyframe: false }` to get every frame from the start.
+- `call.requestKeyframe()` asks the other side (every video sender, in a group call) for a keyframe. Requests are throttled.
+- When the engine needs a keyframe from you, for a new receiver or after packet loss, the call emits `keyframeNeeded` and the subscribed video player makes one. `Arbitrary` and `Raw` resources restart their encoder so the next frame is an IDR. `H264` passthrough cannot produce one on demand.
+
+## Orientation
+
+`call.setVideoOrientation(quarterTurns)` reports your camera's rotation, in quarter turns clockwise from 0 to 3.
+
+```typescript
+await call.setVideoOrientation(1) // 90 degrees
+```
+
+## Forward error correction
+
+`call.setVideoFec(false)` turns off forward error correction on your video in a 1:1 call. It is on by default.
+
+## Annex-B helpers
+
+The package exports the H.264 helpers it uses, for when you handle streams yourself: `AnnexBSplitter` (push chunks, get whole access units back), `splitAccessUnits`, `splitNalUnits`, `joinNalUnits`, `nalType`, `NalUnitType` and `spsCodec`, which reads the `avc1.PPCCLL` codec string from an SPS.

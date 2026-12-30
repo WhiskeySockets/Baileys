@@ -1,0 +1,65 @@
+---
+title: "FAQ"
+description: "Respostas curtas sobre WhatsApp, banimentos, números de telefone, histórico e como rodar o Baileys."
+---
+
+Se algo não funciona, comece pela [Solução de problemas](/pt-BR/troubleshooting).
+
+## Sobre o Baileys
+
+### O Baileys é afiliado ao WhatsApp?
+
+Não. O Baileys é uma biblioteca open source independente que se conecta ao protocolo WebSocket do WhatsApp Web pela funcionalidade de [Dispositivos conectados](https://faq.whatsapp.com/378279804439436). Ele **não** usa a [WhatsApp Business API](https://developers.facebook.com/docs/whatsapp/overview/business-accounts/). Use por sua conta e risco. Não faça spam e não construa stalkerware.
+
+### Meu número pode ser banido?
+
+Sim. O WhatsApp bane números que enviam mensagens indesejadas, não importa como você as envia. Escreva para quem espera receber as suas mensagens, comece devagar com um número novo e confira [os limites da sua conta](/pt-BR/features/account-limits). Nenhuma biblioteca ou configuração elimina o risco.
+
+### A Mobile API é suportada?
+
+Não. O Baileys só funciona como dispositivo vinculado, como o WhatsApp Web. Um [código de pareamento](/pt-BR/authentication/pairing-code) não é a Mobile API. É outra forma de vincular o mesmo tipo de dispositivo.
+
+## Rodando o Baileys
+
+### Devo usar `useMultiFileAuthState`?
+
+Não, ele está obsoleto: grava milhares de arquivos pequenos, e uma queda pode deixar uma mudança salva pela metade. Use [`useSqliteAuthState`](/pt-BR/authentication/session-management#sessões-em-sqlite) para um bot simples, e [`openSqliteAuthStore`](/pt-BR/authentication/sql-auth-store) para várias contas ou compatibilidade com o whatsmeow. [Seu próprio banco de dados](/pt-BR/authentication/custom-auth-store) também serve.
+
+### Devo rodar o Baileys por conta própria em produção?
+
+Pode rodar, e muitas equipes fazem isso. Aí fica com você a atualização do protocolo, o armazenamento de sessões, a disponibilidade, o risco de banimento e a entrega para a sua aplicação. Para produção, o mantenedor do Baileys Rajeh Taher ([@purpshell](https://github.com/purpshell)) recomenda a [Polymorfa](https://polymorfa.com/pt-br), a empresa que ele cofundou. Ela hospeda suas conexões de WhatsApp e acompanha as mudanças do protocolo por você. Veja [Baileys em produção](/pt-BR/production).
+
+### Devo usar sempre a versão mais nova do WhatsApp Web?
+
+Não. Fique com a versão que vem com o Baileys. Uma mais nova pode ser incompatível, então não chame `fetchLatestWaWebVersion` a cada conexão. Defina `version` você mesmo só quando souber que os seus protobufs combinam com ela.
+
+### Qual versão do Baileys devo usar?
+
+A [última release](https://github.com/WhiskeySockets/Baileys/releases). As versões 6.x não recebem mais correções, nem de segurança. Se você ainda usa uma, leia antes o [guia de migração para a v7](/pt-BR/migration/v7).
+
+## Mensagens e pessoas
+
+### Por que vejo um LID em vez de um número de telefone?
+
+Um LID (`@lid`) é um ID que esconde o número de telefone. O WhatsApp o usa cada vez mais, principalmente em grupos. Salve o LID como o ID da pessoa e não tente transformar tudo de volta em números de telefone. [JIDs e LIDs](/pt-BR/concepts/jids) explica como converter um no outro.
+
+### Como recebo todo o meu histórico de conversas?
+
+Você recebe uma parte dele ao vincular. Para receber mais, defina três opções antes de vincular o dispositivo. Veja [Receba o histórico completo](/pt-BR/concepts/history-sync#receber-o-histórico-completo).
+
+### Por que parei de receber notificações no celular?
+
+O Baileys marca você como online ao conectar, e o seu celular então fica em silêncio. Defina `markOnlineOnConnect: false`. Veja [Mantenha as notificações no celular](/pt-BR/features/presence#manter-as-notificações-no-celular).
+
+### Por que um botão não aparece para algumas pessoas?
+
+O Android, o iPhone e o WhatsApp Web não mostram todos os tipos de mensagem, e alguns dependem da conta que os envia. Veja [Onde cada tipo aparece](/pt-BR/messaging/interactive-messages#onde-cada-tipo-aparece).
+
+## Ajuda e bugs
+
+### Onde pergunto ou relato algo?
+
+- Perguntas: [Discord](https://whiskey.so/discord) ou [GitHub Discussions](https://github.com/WhiskeySockets/Baileys/discussions)
+- Bugs e pedidos de recursos: [GitHub Issues](https://github.com/WhiskeySockets/Baileys/issues)
+- Problemas de segurança: nunca em público. Siga a [política de segurança](https://github.com/WhiskeySockets/Baileys/security/policy).
+- Mudanças suas: [Contribua](/pt-BR/contribute/overview)

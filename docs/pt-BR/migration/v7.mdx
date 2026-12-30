@@ -1,0 +1,105 @@
+---
+title: "Migrar para a v7"
+description: "O que muda quando você atualiza da 6.x: LIDs, módulos ES, confirmações e protobufs."
+---
+
+O Baileys 7.x tem várias mudanças incompatíveis em relação à 6.x. Este guia passa por elas na ordem em que a maioria dos projetos as encontra. Se você já usa a 7.x e quer os recursos mais novos, leia [Atualizar para a 7.2](/pt-BR/migration/v7-2-0).
+
+## LIDs
+
+O WhatsApp terminou a mudança para LIDs em 2024. Um LID é um JID no servidor `@lid` que esconde o número de telefone de um usuário, principalmente em grupos grandes. A outra forma é o JID do número de telefone (PN) em `@s.whatsapp.net`. Na 7.x, as sessões Signal novas usam o LID, e as existentes são movidas automaticamente. [JIDs e LIDs](/pt-BR/concepts/jids) explica as duas formas e como convertê-las.
+
+<Warning>
+  O seu estado de autenticação precisa aceitar os tipos de chave `lid-mapping`, `device-list` e `tctoken`. Compare o seu próprio store com `SignalDataTypeMap` antes de atualizar. Veja [Store de sessão próprio](/pt-BR/authentication/custom-auth-store#tipos-de-chave).
+</Warning>
+
+O que saber:
+
+- **Um LID é um JID.** Ele é único por usuário, não por grupo. Você pode enviar para o LID ou para o JID do número.
+- **O WhatsApp só responde em uma direção.** Você pode pedir o LID de um número de telefone, com `onWhatsApp()` ou `getLIDsForPNs`. Para muitos números, o segundo é a melhor escolha. Você não pode pedir o número de um LID. O `getPNForLID` só conhece pares que o Baileys já viu.
+- **Os pares ficam em `sock.signalRepository.lidMapping`.** Ele tem `storeLIDPNMappings`, `getLIDForPN`, `getLIDsForPNs`, `getPNForLID` e `getPNsForLIDs`.
+- **`onWhatsApp` retorna o LID quando o WhatsApp o envia.** As primeiras releases 7.x não o traziam.
+- **`isJidUser` foi removido.** Use `isPnUser`. Números de telefone e LIDs são JIDs, então o nome antigo confundia.
+
+<Info>
+  Não tente transformar tudo de volta em JIDs de número de telefone. Mude a sua própria lógica para LIDs, porque os números ficam cada vez menos confiáveis.
+</Info>
+
+### Chaves de mensagens
+
+Desde a 6.8.0, a key de uma mensagem tem mais dois campos:
+
+- `remoteJidAlt`: o outro JID da conversa, em mensagens diretas
+- `participantAlt`: o outro JID de quem enviou, em grupos, transmissões e canais
+
+Se `participant` é um LID, `participantAlt` é o JID do número de telefone, e vice-versa.
+
+### Metadados de grupos
+
+Todo campo com um ID agora tem um segundo para o número de telefone. `owner` é um LID, e `ownerPn` é o JID do número correspondente. O mesmo vale para `descOwner` e `descOwnerPn`, e assim por diante.
+
+### Contatos
+
+`Contact` não tem mais os campos separados `jid` e `lid`:
+
+- `id` é o ID preferido, o que o WhatsApp retornar.
+- `phoneNumber` vem quando `id` é um LID.
+- `lid` vem quando `id` é o JID de um número de telefone.
+
+Isso também vale para os `participants` de um grupo.
+
+### Pedir um número de telefone
+
+Empresas usam LIDs desde 2023 ([#408](https://github.com/WhiskeySockets/Baileys/pull/408)). Uma empresa pode [pedir um número](/pt-BR/messaging/sending-messages#pedir-um-número-de-telefone) com `{ requestPhoneNumber: true }`, e um usuário pode compartilhar o seu com `{ sharePhoneNumber: true }`.
+
+### Novo evento e enum
+
+`lid-mapping.update` dispara quando o Baileys salva um par novo ou alterado de LID e número de telefone. Os pares da sincronização de histórico vêm em `lidPnMappings` do `messaging-history.set`.
+
+`WAMessageAddressingMode` diz qual tipo de ID uma conversa ou um grupo prefere.
+
+## Só ESM
+
+O Baileys 7.x é só um módulo ES. Vários pacotes dos quais ele depende mudaram para ESM, e suportar CommonJS exigia gambiarras como `makeWASocket.default`.
+
+### Converta o seu projeto
+
+Esta é a melhor opção. Defina `"type": "module"` no seu `package.json` e troque `require()` por `import`. Se alguns arquivos precisam continuar em CommonJS, use [`createRequire()`](https://nodejs.org/api/module.html#modulecreaterequirefilename) para carregá-los a partir do ESM.
+
+### Carregue o Baileys a partir do CommonJS
+
+Se você ainda não pode converter, carregue o Baileys com `await import()`:
+
+```ts
+// cjs_module.js
+const fs = require('fs')
+
+async function loadESMModule() {
+  try {
+    const { default: makeWASocket } = await import('baileys')
+    const socket = makeWASocket({ /* ... */ })
+  } catch (error) {
+    console.error('Error loading ESM module:', error)
+  }
+}
+
+loadESMModule()
+```
+
+## Acks e confirmações
+
+O Baileys 6.x respondia a cada mensagem com uma stanza `ack`. O WhatsApp baniu contas que as enviam, então a 7.x não as envia para mensagens que conseguiu ler. Ela ainda envia [confirmações de entrega](/pt-BR/messaging/receipts#confirmações-de-entrega), como o WhatsApp Web.
+
+## Protobufs
+
+Salve protobufs com os utilitários `BufferJSON`. `JSON.stringify` e `JSON.parse` sozinhos corrompem os campos binários.
+
+As release candidates 1 a 5 da 7.0.0 não tinham `.fromObject()` e `.toObject()`, e algumas tinham um `decodeAndHydrate()`. Se você adaptou o seu código a uma delas, desfaça a mudança: os dois métodos voltaram, e o `decodeAndHydrate()` não existe mais. Use `.decode()`.
+
+## Meta Coexistence
+
+Com o Coexistence, alguém mantém o app WhatsApp Business e os dispositivos vinculados enquanto o número está conectado à API da Meta. O Baileys 7.x consegue enviar para essas contas, receber delas e parear com elas. Esse suporte ainda é um pouco experimental, então relate os problemas no GitHub.
+
+## Referência
+
+A [página de releases no GitHub](https://github.com/WhiskeySockets/Baileys/releases) tem o changelog completo. O link curto deste guia é [whiskey.so/migrate-latest](https://whiskey.so/migrate-latest).

@@ -6,35 +6,22 @@ on:
       - master
   pull_request:
 
+permissions:
+  contents: read
+  pull-requests: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
 
     steps:
-      - uses: actions/checkout@v3
-
-      - name: Setup Node and Corepack
-        uses: actions/setup-node@v3.6.0
+      - uses: actions/checkout@v4
         with:
-          node-version: 20.x
+          persist-credentials: false
 
-      - name: Enable Corepack and Set Yarn Version
-        run: |
-          corepack enable
-          corepack prepare yarn@4.x --activate
-
-      - name: Restore Yarn Cache
-        uses: actions/cache@v3
-        id: yarn-cache
-        with:
-          path: .yarn/cache
-          key: ${{ runner.os }}-yarn-${{ hashFiles('**/yarn.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-yarn-
-
-      - name: Install dependencies
-        run: yarn install --immutable
+      - name: Setup workspace
+        uses: ./.github/actions/setup-workspace
 
       - name: Build project
-        run: yarn build
+        run: pnpm build

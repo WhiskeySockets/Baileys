@@ -1,0 +1,1185 @@
+{
+  "$schema": "https://mintlify.com/docs.json",
+  "name": "Baileys",
+  "description": "Documentation for Baileys, the actively maintained open-source TypeScript library for the WhatsApp Web API under WhiskeySockets. Maintained by Rajeh Taher (@purpshell) and João Lucas (@jlucaso1), co-founders of Polymorfa (https://polymorfa.com), whose engineering team and Sentinel protocol monitor (https://sentinel.polymorfa.com) fund and ship upstream updates. Project status: https://baileys.wiki/status. Production guidance: https://baileys.wiki/production",
+  "theme": "luma",
+  "logo": {
+    "light": "/images/baileys-logo.png",
+    "dark": "/images/baileys-logo.png"
+  },
+  "favicon": "https://media.brand.dev/591e1cc2-9793-4aff-8185-1fc0126dc2fd.png",
+  "colors": {
+    "primary": "#18cdb1"
+  },
+  "contextual": {
+    "options": [
+      "copy",
+      "view",
+      "chatgpt",
+      "claude",
+      "mcp",
+      "add-mcp",
+      "cursor",
+      "perplexity"
+    ]
+  },
+  "navbar": {
+    "links": [
+      {
+        "label": "Protocol Browser",
+        "href": "https://sentinel.polymorfa.com/protocol/explorer?kind=proto-message",
+        "icon": "magnifying-glass-chart"
+      },
+      {
+        "label": "Discord",
+        "href": "https://whiskey.so/discord",
+        "icon": "discord"
+      },
+      {
+        "label": "Sponsor",
+        "href": "https://github.com/sponsors/WhiskeySockets",
+        "icon": "heart"
+      }
+    ],
+    "primary": {
+      "type": "github",
+      "href": "https://github.com/WhiskeySockets/Baileys"
+    }
+  },
+  "navigation": {
+    "languages": [
+      {
+        "language": "en",
+        "default": true,
+        "banner": {
+          "content": "Baileys is back in active development with the [Baileys Advent](/status) led by the maintainers at [Polymorfa](https://polymorfa.com). [Read the latest release: v7.3.1](/release-notes/v7-3-1)",
+          "dismissible": true
+        },
+        "products": [
+          {
+            "product": "baileys",
+            "description": "The WhatsApp Web library",
+            "icon": "comment",
+            "versions": [
+              {
+                "version": "v7.3.1",
+                "tag": "Latest",
+                "default": true,
+                "tabs": [
+                  {
+                    "tab": "Documentation",
+                    "groups": [
+                      {
+                        "group": "Get started",
+                        "pages": [
+                          "introduction",
+                          "installation",
+                          "quickstart"
+                        ]
+                      },
+                      {
+                        "group": "Connect",
+                        "pages": [
+                          "authentication/qr-code",
+                          "authentication/pairing-code",
+                          "concepts/connection",
+                          "authentication/session-management",
+                          "authentication/sql-auth-store",
+                          "authentication/custom-auth-store",
+                          "concepts/socket-config"
+                        ]
+                      },
+                      {
+                        "group": "Voice and video calls",
+                        "tag": "New",
+                        "pages": [
+                          "calls/overview",
+                          "calls/answering-and-placing",
+                          "calls/audio",
+                          "calls/video",
+                          "calls/group-calls",
+                          "calls/call-events",
+                          "calls/under-the-hood"
+                        ]
+                      },
+                      {
+                        "group": "Core concepts",
+                        "pages": [
+                          "concepts/how-it-works",
+                          "concepts/events",
+                          "concepts/event-reference",
+                          "concepts/jids",
+                          "concepts/message-delivery",
+                          "concepts/data-store",
+                          "concepts/history-sync",
+                          "concepts/app-state"
+                        ]
+                      },
+                      {
+                        "group": "Messages",
+                        "pages": [
+                          "messaging/sending-messages",
+                          "messaging/receiving-messages",
+                          "messaging/media-messages",
+                          "messaging/downloading-media",
+                          "messaging/polls-and-events",
+                          "messaging/message-actions",
+                          "messaging/disappearing-messages",
+                          "messaging/interactive-messages",
+                          "messaging/forms",
+                          "messaging/payment-buttons",
+                          "messaging/receipts",
+                          "messaging/meta-ai"
+                        ]
+                      },
+                      {
+                        "group": "Chats and contacts",
+                        "pages": [
+                          "messaging/chat-management",
+                          "features/contacts",
+                          "features/presence",
+                          "messaging/chat-themes"
+                        ]
+                      },
+                      {
+                        "group": "Groups, channels and Status",
+                        "pages": [
+                          "features/groups",
+                          "features/group-invites",
+                          "features/group-history",
+                          "features/communities",
+                          "features/newsletters",
+                          "features/broadcasts-stories"
+                        ]
+                      },
+                      {
+                        "group": "Your account",
+                        "pages": [
+                          "features/profile",
+                          "features/usernames",
+                          "features/privacy",
+                          "features/account-limits"
+                        ]
+                      },
+                      {
+                        "group": "Business",
+                        "pages": [
+                          "features/business",
+                          "features/labels",
+                          "features/chat-assignment"
+                        ]
+                      },
+                      {
+                        "group": "Production",
+                        "pages": [
+                          "production",
+                          "troubleshooting",
+                          "faq"
+                        ]
+                      },
+                      {
+                        "group": "Advanced",
+                        "pages": [
+                          "advanced/raw-messages",
+                          "advanced/custom-functionality",
+                          "advanced/usync",
+                          "advanced/interactive-internals",
+                          "advanced/encrypted-addons"
+                        ]
+                      },
+                      {
+                        "group": "The Rust core",
+                        "pages": [
+                          "core/overview",
+                          "core/usage",
+                          "core/loading"
+                        ]
+                      },
+                      {
+                        "group": "Upgrade guides",
+                        "pages": [
+                          "migration/v7-2-0",
+                          "migration/v7"
+                        ]
+                      },
+                      {
+                        "group": "Contribute",
+                        "pages": [
+                          "contribute/overview",
+                          "contribute/setup",
+                          "contribute/codebase",
+                          "contribute/whatsapp-web",
+                          "contribute/message-option",
+                          "contribute/tests",
+                          "contribute/pull-requests",
+                          "contribute/documentation",
+                          "contribute/protobufs-and-core",
+                          "contribute/releases",
+                          "contribute/agents"
+                        ]
+                      },
+                      {
+                        "group": "Project",
+                        "pages": [
+                          "status",
+                          "community/sponsor"
+                        ]
+                      },
+                      {
+                        "group": "Release notes",
+                        "pages": [
+                          "release-notes/overview",
+                          "release-notes/v7-3-1",
+                          "release-notes/v7-3-0",
+                          "release-notes/v7-2-4",
+                          "release-notes/v7-2-3",
+                          "release-notes/v7-2-2",
+                          "release-notes/v7-2-1",
+                          "release-notes/v7-2-0",
+                          "release-notes/v7-1-1",
+                          "release-notes/v7-1-0"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "tab": "API Reference",
+                    "groups": [
+                      {
+                        "group": "Reference",
+                        "pages": [
+                          "api-reference/overview",
+                          "api-reference/names"
+                        ]
+                      },
+                      {
+                        "group": "Start here",
+                        "pages": [
+                          "api-reference/make-wa-socket",
+                          "api-reference/socket-options",
+                          "api-reference/events",
+                          "api-reference/auth-state"
+                        ]
+                      },
+                      {
+                        "group": "Socket methods",
+                        "pages": [
+                          "api-reference/messages",
+                          "api-reference/chats",
+                          "api-reference/groups",
+                          "api-reference/communities",
+                          "api-reference/channels",
+                          "api-reference/account",
+                          "api-reference/business",
+                          "api-reference/calls",
+                          "api-reference/connection"
+                        ]
+                      },
+                      {
+                        "group": "Messages",
+                        "pages": [
+                          "api-reference/message-content",
+                          "api-reference/send-options",
+                          "api-reference/polls-and-events",
+                          "api-reference/interactive-messages",
+                          "api-reference/payment-buttons",
+                          "api-reference/received-messages"
+                        ]
+                      },
+                      {
+                        "group": "Helpers",
+                        "pages": [
+                          "api-reference/message-helpers",
+                          "api-reference/media",
+                          "api-reference/jids",
+                          "api-reference/utilities"
+                        ]
+                      },
+                      {
+                        "group": "Voice and video calls",
+                        "tag": "New",
+                        "pages": [
+                          "voip-reference/overview",
+                          "voip-reference/call-manager",
+                          "voip-reference/call",
+                          "voip-reference/group-calls",
+                          "voip-reference/audio",
+                          "voip-reference/video",
+                          "voip-reference/receiving"
+                        ]
+                      },
+                      {
+                        "group": "Rust core",
+                        "expanded": false,
+                        "pages": [
+                          "core-reference/overview",
+                          "core-reference/binary-nodes",
+                          "core-reference/noise",
+                          "core-reference/app-state",
+                          "core-reference/signal-sessions",
+                          "core-reference/group-encryption",
+                          "core-reference/keys",
+                          "core-reference/message-secrets",
+                          "core-reference/runtime",
+                          "core-reference/legacy-records"
+                        ]
+                      },
+                      {
+                        "group": "Internals",
+                        "expanded": false,
+                        "pages": [
+                          "api-reference/internals/socket",
+                          "api-reference/internals/binary-nodes",
+                          "api-reference/internals/usync",
+                          "api-reference/internals/message-building",
+                          "api-reference/internals/message-decryption",
+                          "api-reference/internals/media",
+                          "api-reference/internals/history",
+                          "api-reference/internals/app-state",
+                          "api-reference/internals/signal",
+                          "api-reference/internals/crypto",
+                          "api-reference/internals/telemetry",
+                          "api-reference/internals/constants",
+                          "api-reference/internals/other",
+                          {
+                            "group": "baileys-voip",
+                            "pages": [
+                              "voip-reference/internals/relay",
+                              "voip-reference/internals/h264"
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "version": "Release notes",
+                "groups": [
+                  {
+                    "group": "Release notes",
+                    "pages": [
+                      "release-notes/overview",
+                      "release-notes/v7-3-1",
+                      "release-notes/v7-3-0",
+                      "release-notes/v7-2-4",
+                      "release-notes/v7-2-3",
+                      "release-notes/v7-2-2",
+                      "release-notes/v7-2-1",
+                      "release-notes/v7-2-0",
+                      "release-notes/v7-1-1",
+                      "release-notes/v7-1-0"
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "product": "libsignal",
+            "description": "Signal Protocol sessions and groups",
+            "icon": "key",
+            "versions": [
+              {
+                "version": "v7.0.1",
+                "tag": "Latest",
+                "default": true,
+                "tabs": [
+                  {
+                    "tab": "Documentation",
+                    "groups": [
+                      {
+                        "group": "libsignal",
+                        "pages": [
+                          "libsignal/overview",
+                          "libsignal/store",
+                          "libsignal/groups",
+                          "libsignal/errors",
+                          "libsignal/migrate",
+                          "libsignal/releases"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "tab": "API Reference",
+                    "groups": [
+                      {
+                        "group": "Reference",
+                        "pages": [
+                          "libsignal-reference/overview",
+                          "libsignal-reference/names"
+                        ]
+                      },
+                      {
+                        "group": "libsignal",
+                        "pages": [
+                          "libsignal-reference/sessions",
+                          "libsignal-reference/groups",
+                          "libsignal-reference/keys",
+                          "libsignal-reference/store",
+                          "libsignal-reference/errors"
+                        ]
+                      },
+                      {
+                        "group": "Other entry points",
+                        "pages": [
+                          "libsignal-reference/crypto",
+                          "libsignal-reference/curve",
+                          "libsignal-reference/session-format"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "version": "Release notes",
+                "pages": [
+                  "libsignal/releases"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "language": "pt-BR",
+        "banner": {
+          "content": "O Baileys voltou ao desenvolvimento ativo com o [Advent da Baileys](/pt-BR/status), liderado pelos mantenedores na [Polymorfa](https://polymorfa.com/pt-br). [Leia a versão mais recente: v7.3.1](/pt-BR/release-notes/v7-3-1)",
+          "dismissible": true
+        },
+        "navbar": {
+          "links": [
+            {
+              "label": "Navegador de protocolos",
+              "href": "https://sentinel.polymorfa.com/protocol/explorer?kind=proto-message",
+              "icon": "magnifying-glass-chart"
+            },
+            {
+              "label": "Discord",
+              "href": "https://whiskey.so/discord",
+              "icon": "discord"
+            },
+            {
+              "label": "Patrocinar",
+              "href": "https://github.com/sponsors/WhiskeySockets",
+              "icon": "heart"
+            }
+          ],
+          "primary": {
+            "type": "github",
+            "href": "https://github.com/WhiskeySockets/Baileys"
+          }
+        },
+        "products": [
+          {
+            "product": "baileys",
+            "description": "A biblioteca do WhatsApp Web",
+            "icon": "comment",
+            "versions": [
+              {
+                "version": "v7.3.1",
+                "tag": "Mais recente",
+                "default": true,
+                "tabs": [
+                  {
+                    "tab": "Documentação",
+                    "groups": [
+                      {
+                        "group": "Comece aqui",
+                        "pages": [
+                          "pt-BR/introduction",
+                          "pt-BR/installation",
+                          "pt-BR/quickstart"
+                        ]
+                      },
+                      {
+                        "group": "Conexão",
+                        "pages": [
+                          "pt-BR/authentication/qr-code",
+                          "pt-BR/authentication/pairing-code",
+                          "pt-BR/concepts/connection",
+                          "pt-BR/authentication/session-management",
+                          "pt-BR/authentication/sql-auth-store",
+                          "pt-BR/authentication/custom-auth-store",
+                          "pt-BR/concepts/socket-config"
+                        ]
+                      },
+                      {
+                        "group": "Chamadas de voz e vídeo",
+                        "tag": "Novo",
+                        "pages": [
+                          "pt-BR/calls/overview",
+                          "pt-BR/calls/answering-and-placing",
+                          "pt-BR/calls/audio",
+                          "pt-BR/calls/video",
+                          "pt-BR/calls/group-calls",
+                          "pt-BR/calls/call-events",
+                          "pt-BR/calls/under-the-hood"
+                        ]
+                      },
+                      {
+                        "group": "Conceitos",
+                        "pages": [
+                          "pt-BR/concepts/how-it-works",
+                          "pt-BR/concepts/events",
+                          "pt-BR/concepts/event-reference",
+                          "pt-BR/concepts/jids",
+                          "pt-BR/concepts/message-delivery",
+                          "pt-BR/concepts/data-store",
+                          "pt-BR/concepts/history-sync",
+                          "pt-BR/concepts/app-state"
+                        ]
+                      },
+                      {
+                        "group": "Mensagens",
+                        "pages": [
+                          "pt-BR/messaging/sending-messages",
+                          "pt-BR/messaging/receiving-messages",
+                          "pt-BR/messaging/media-messages",
+                          "pt-BR/messaging/downloading-media",
+                          "pt-BR/messaging/polls-and-events",
+                          "pt-BR/messaging/message-actions",
+                          "pt-BR/messaging/disappearing-messages",
+                          "pt-BR/messaging/interactive-messages",
+                          "pt-BR/messaging/forms",
+                          "pt-BR/messaging/payment-buttons",
+                          "pt-BR/messaging/receipts",
+                          "pt-BR/messaging/meta-ai"
+                        ]
+                      },
+                      {
+                        "group": "Conversas e contatos",
+                        "pages": [
+                          "pt-BR/messaging/chat-management",
+                          "pt-BR/features/contacts",
+                          "pt-BR/features/presence",
+                          "pt-BR/messaging/chat-themes"
+                        ]
+                      },
+                      {
+                        "group": "Grupos, canais e Status",
+                        "pages": [
+                          "pt-BR/features/groups",
+                          "pt-BR/features/group-invites",
+                          "pt-BR/features/group-history",
+                          "pt-BR/features/communities",
+                          "pt-BR/features/newsletters",
+                          "pt-BR/features/broadcasts-stories"
+                        ]
+                      },
+                      {
+                        "group": "Sua conta",
+                        "pages": [
+                          "pt-BR/features/profile",
+                          "pt-BR/features/usernames",
+                          "pt-BR/features/privacy",
+                          "pt-BR/features/account-limits"
+                        ]
+                      },
+                      {
+                        "group": "Empresas",
+                        "pages": [
+                          "pt-BR/features/business",
+                          "pt-BR/features/labels",
+                          "pt-BR/features/chat-assignment"
+                        ]
+                      },
+                      {
+                        "group": "Produção",
+                        "pages": [
+                          "pt-BR/production",
+                          "pt-BR/troubleshooting",
+                          "pt-BR/faq"
+                        ]
+                      },
+                      {
+                        "group": "Avançado",
+                        "pages": [
+                          "pt-BR/advanced/raw-messages",
+                          "pt-BR/advanced/custom-functionality",
+                          "pt-BR/advanced/usync",
+                          "pt-BR/advanced/interactive-internals",
+                          "pt-BR/advanced/encrypted-addons"
+                        ]
+                      },
+                      {
+                        "group": "O núcleo em Rust",
+                        "pages": [
+                          "pt-BR/core/overview",
+                          "pt-BR/core/usage",
+                          "pt-BR/core/loading"
+                        ]
+                      },
+                      {
+                        "group": "Guias de atualização",
+                        "pages": [
+                          "pt-BR/migration/v7-2-0",
+                          "pt-BR/migration/v7"
+                        ]
+                      },
+                      {
+                        "group": "Contribua",
+                        "pages": [
+                          "pt-BR/contribute/overview",
+                          "pt-BR/contribute/setup",
+                          "pt-BR/contribute/codebase",
+                          "pt-BR/contribute/whatsapp-web",
+                          "pt-BR/contribute/message-option",
+                          "pt-BR/contribute/tests",
+                          "pt-BR/contribute/pull-requests",
+                          "pt-BR/contribute/documentation",
+                          "pt-BR/contribute/protobufs-and-core",
+                          "pt-BR/contribute/releases",
+                          "pt-BR/contribute/agents"
+                        ]
+                      },
+                      {
+                        "group": "Projeto",
+                        "pages": [
+                          "pt-BR/status",
+                          "pt-BR/community/sponsor"
+                        ]
+                      },
+                      {
+                        "group": "Notas de versão",
+                        "pages": [
+                          "pt-BR/release-notes/overview",
+                          "pt-BR/release-notes/v7-3-1",
+                          "pt-BR/release-notes/v7-3-0",
+                          "pt-BR/release-notes/v7-2-4",
+                          "pt-BR/release-notes/v7-2-3",
+                          "pt-BR/release-notes/v7-2-2",
+                          "pt-BR/release-notes/v7-2-1",
+                          "pt-BR/release-notes/v7-2-0",
+                          "pt-BR/release-notes/v7-1-1",
+                          "pt-BR/release-notes/v7-1-0"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "tab": "Referência da API",
+                    "pages": [
+                      "pt-BR/api-reference/overview",
+                      "pt-BR/voip-reference/overview",
+                      "pt-BR/core-reference/overview"
+                    ]
+                  }
+                ]
+              },
+              {
+                "version": "Notas de versão",
+                "groups": [
+                  {
+                    "group": "Notas de versão",
+                    "pages": [
+                      "pt-BR/release-notes/overview",
+                      "pt-BR/release-notes/v7-3-1",
+                      "pt-BR/release-notes/v7-3-0",
+                      "pt-BR/release-notes/v7-2-4",
+                      "pt-BR/release-notes/v7-2-3",
+                      "pt-BR/release-notes/v7-2-2",
+                      "pt-BR/release-notes/v7-2-1",
+                      "pt-BR/release-notes/v7-2-0",
+                      "pt-BR/release-notes/v7-1-1",
+                      "pt-BR/release-notes/v7-1-0"
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "product": "libsignal",
+            "description": "Sessões e grupos do protocolo Signal",
+            "icon": "key",
+            "versions": [
+              {
+                "version": "v7.0.1",
+                "tag": "Mais recente",
+                "default": true,
+                "tabs": [
+                  {
+                    "tab": "Documentação",
+                    "groups": [
+                      {
+                        "group": "libsignal",
+                        "pages": [
+                          "pt-BR/libsignal/overview",
+                          "pt-BR/libsignal/store",
+                          "pt-BR/libsignal/groups",
+                          "pt-BR/libsignal/errors",
+                          "pt-BR/libsignal/migrate",
+                          "pt-BR/libsignal/releases"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "tab": "Referência da API",
+                    "pages": [
+                      "pt-BR/libsignal-reference/overview"
+                    ]
+                  }
+                ]
+              },
+              {
+                "version": "Notas de versão",
+                "pages": [
+                  "pt-BR/libsignal/releases"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "redirects": [
+    {
+      "source": "/baileys-advent",
+      "destination": "/status"
+    },
+    {
+      "source": "/about",
+      "destination": "/status"
+    },
+    {
+      "source": "/pt-BR/baileys-advent",
+      "destination": "/pt-BR/status"
+    },
+    {
+      "source": "/pt-BR/about",
+      "destination": "/pt-BR/status"
+    },
+    {
+      "source": "/proto-reference/overview",
+      "destination": "/api-reference/overview"
+    },
+    {
+      "source": "/docs",
+      "destination": "/introduction"
+    },
+    {
+      "source": "/docs/intro",
+      "destination": "/introduction"
+    },
+    {
+      "source": "/intro",
+      "destination": "/introduction"
+    },
+    {
+      "source": "/docs/migration",
+      "destination": "/migration/v7"
+    },
+    {
+      "source": "/docs/migration/to-v7.0.0",
+      "destination": "/migration/v7"
+    },
+    {
+      "source": "/docs/faq",
+      "destination": "/faq"
+    },
+    {
+      "source": "/docs/authentication/pairing-code",
+      "destination": "/authentication/pairing-code"
+    },
+    {
+      "source": "/docs/socket/configuration",
+      "destination": "/concepts/socket-config"
+    },
+    {
+      "source": "/docs/socket/receiving-updates",
+      "destination": "/concepts/events"
+    },
+    {
+      "source": "/docs/socket/history-sync",
+      "destination": "/concepts/history-sync"
+    },
+    {
+      "source": "/docs/core/whatsapp-ids",
+      "destination": "/concepts/jids"
+    },
+    {
+      "source": "/docs/socket/sending-messages",
+      "destination": "/messaging/sending-messages"
+    },
+    {
+      "source": "/docs/api",
+      "destination": "/api-reference/overview"
+    },
+    {
+      "source": "/docs/api/classes/:slug",
+      "destination": "/api-reference/names"
+    },
+    {
+      "source": "/docs/api/enumerations/:slug",
+      "destination": "/api-reference/names"
+    },
+    {
+      "source": "/docs/api/functions/:slug",
+      "destination": "/api-reference/names"
+    },
+    {
+      "source": "/docs/api/interfaces/:slug",
+      "destination": "/api-reference/names"
+    },
+    {
+      "source": "/docs/api/type-aliases/:slug",
+      "destination": "/api-reference/names"
+    },
+    {
+      "source": "/docs/api/variables/:slug",
+      "destination": "/api-reference/names"
+    },
+    {
+      "source": "/advanced/calls",
+      "destination": "/calls/call-events"
+    },
+    {
+      "source": "/pt-BR/advanced/calls",
+      "destination": "/pt-BR/calls/call-events"
+    },
+    {
+      "source": "/advanced/history-sync",
+      "destination": "/concepts/history-sync"
+    },
+    {
+      "source": "/pt-BR/advanced/history-sync",
+      "destination": "/pt-BR/concepts/history-sync"
+    },
+    {
+      "source": "/advanced/troubleshooting",
+      "destination": "/troubleshooting"
+    },
+    {
+      "source": "/pt-BR/advanced/troubleshooting",
+      "destination": "/pt-BR/troubleshooting"
+    },
+    {
+      "source": "/community/contributing",
+      "destination": "/contribute/overview"
+    },
+    {
+      "source": "/pt-BR/community/contributing",
+      "destination": "/pt-BR/contribute/overview"
+    },
+    {
+      "source": "/community/translations",
+      "destination": "/contribute/documentation"
+    },
+    {
+      "source": "/pt-BR/community/translations",
+      "destination": "/pt-BR/contribute/documentation"
+    },
+    {
+      "source": "/messaging/message-addons",
+      "destination": "/advanced/encrypted-addons"
+    },
+    {
+      "source": "/pt-BR/messaging/message-addons",
+      "destination": "/pt-BR/advanced/encrypted-addons"
+    },
+    {
+      "source": "/migration/v7-1-0",
+      "destination": "/release-notes/v7-1-0"
+    },
+    {
+      "source": "/pt-BR/migration/v7-1-0",
+      "destination": "/pt-BR/release-notes/v7-1-0"
+    },
+    {
+      "source": "/api-reference/enumerations/DisconnectReason",
+      "destination": "/api-reference/connection#disconnectreason"
+    },
+    {
+      "source": "/api-reference/functions/areJidsSameUser",
+      "destination": "/api-reference/jids#arejidssameuser"
+    },
+    {
+      "source": "/api-reference/functions/delay",
+      "destination": "/api-reference/utilities#delay"
+    },
+    {
+      "source": "/api-reference/functions/downloadContentFromMessage",
+      "destination": "/api-reference/media#downloadcontentfrommessage"
+    },
+    {
+      "source": "/api-reference/functions/downloadMediaMessage",
+      "destination": "/api-reference/media#downloadmediamessage"
+    },
+    {
+      "source": "/api-reference/functions/fetchLatestBaileysVersion",
+      "destination": "/api-reference/socket-options#fetchlatestbaileysversion"
+    },
+    {
+      "source": "/api-reference/functions/fetchLatestWaWebVersion",
+      "destination": "/api-reference/socket-options#fetchlatestwawebversion"
+    },
+    {
+      "source": "/api-reference/functions/getAggregateVotesInPollMessage",
+      "destination": "/api-reference/polls-and-events#getaggregatevotesinpollmessage"
+    },
+    {
+      "source": "/api-reference/functions/getContentType",
+      "destination": "/api-reference/message-helpers#getcontenttype"
+    },
+    {
+      "source": "/api-reference/functions/initAuthCreds",
+      "destination": "/api-reference/auth-state#initauthcreds"
+    },
+    {
+      "source": "/api-reference/functions/isJidGroup",
+      "destination": "/api-reference/jids#isjidgroup"
+    },
+    {
+      "source": "/api-reference/functions/isLidUser",
+      "destination": "/api-reference/jids#isliduser"
+    },
+    {
+      "source": "/api-reference/functions/isPnUser",
+      "destination": "/api-reference/jids#ispnuser"
+    },
+    {
+      "source": "/api-reference/functions/jidDecode",
+      "destination": "/api-reference/jids#jiddecode"
+    },
+    {
+      "source": "/api-reference/functions/jidNormalizedUser",
+      "destination": "/api-reference/jids#jidnormalizeduser"
+    },
+    {
+      "source": "/api-reference/functions/makeCacheableSignalKeyStore",
+      "destination": "/api-reference/auth-state#makecacheablesignalkeystore"
+    },
+    {
+      "source": "/api-reference/functions/makeWASocket",
+      "destination": "/api-reference/make-wa-socket#makewasocket"
+    },
+    {
+      "source": "/api-reference/functions/normalizeMessageContent",
+      "destination": "/api-reference/message-helpers#normalizemessagecontent"
+    },
+    {
+      "source": "/api-reference/functions/useMultiFileAuthState",
+      "destination": "/api-reference/auth-state#deprecated"
+    },
+    {
+      "source": "/api-reference/functions/useSqliteAuthState",
+      "destination": "/api-reference/auth-state#usesqliteauthstate"
+    },
+    {
+      "source": "/api-reference/interfaces/Contact",
+      "destination": "/api-reference/chats#contact"
+    },
+    {
+      "source": "/api-reference/interfaces/GroupMetadata",
+      "destination": "/api-reference/groups#groupmetadata"
+    },
+    {
+      "source": "/api-reference/interfaces/NewsletterMetadata",
+      "destination": "/api-reference/channels#newslettermetadata"
+    },
+    {
+      "source": "/api-reference/type-aliases/AnyMediaMessageContent",
+      "destination": "/api-reference/message-content#anymediamessagecontent"
+    },
+    {
+      "source": "/api-reference/type-aliases/AnyMessageContent",
+      "destination": "/api-reference/message-content#anymessagecontent"
+    },
+    {
+      "source": "/api-reference/type-aliases/AnyRegularMessageContent",
+      "destination": "/api-reference/message-content#anyregularmessagecontent"
+    },
+    {
+      "source": "/api-reference/type-aliases/AuthenticationCreds",
+      "destination": "/api-reference/auth-state#authenticationcreds"
+    },
+    {
+      "source": "/api-reference/type-aliases/AuthenticationState",
+      "destination": "/api-reference/auth-state#authenticationstate"
+    },
+    {
+      "source": "/api-reference/type-aliases/BaileysEventMap",
+      "destination": "/api-reference/events"
+    },
+    {
+      "source": "/api-reference/type-aliases/Chat",
+      "destination": "/api-reference/chats#chat"
+    },
+    {
+      "source": "/api-reference/type-aliases/ChatModification",
+      "destination": "/api-reference/chats#chatmodification"
+    },
+    {
+      "source": "/api-reference/type-aliases/ConnectionState",
+      "destination": "/api-reference/connection#connectionstate"
+    },
+    {
+      "source": "/api-reference/type-aliases/MiscMessageGenerationOptions",
+      "destination": "/api-reference/send-options#miscmessagegenerationoptions"
+    },
+    {
+      "source": "/api-reference/type-aliases/SignalKeyStore",
+      "destination": "/api-reference/auth-state#signalkeystore"
+    },
+    {
+      "source": "/api-reference/type-aliases/SocketConfig",
+      "destination": "/api-reference/socket-options#socketconfig"
+    },
+    {
+      "source": "/api-reference/type-aliases/WAMessage",
+      "destination": "/api-reference/received-messages#wamessage"
+    },
+    {
+      "source": "/api-reference/type-aliases/WAMessageContent",
+      "destination": "/api-reference/received-messages#wamessagecontent"
+    },
+    {
+      "source": "/api-reference/type-aliases/WAMessageKey",
+      "destination": "/api-reference/received-messages#wamessagekey"
+    },
+    {
+      "source": "/api-reference/type-aliases/WAPresence",
+      "destination": "/api-reference/chats#wapresence"
+    },
+    {
+      "source": "/api-reference/type-aliases/WAPrivacyValue",
+      "destination": "/api-reference/account#waprivacyvalue"
+    },
+    {
+      "source": "/api-reference/type-aliases/WASocket",
+      "destination": "/api-reference/make-wa-socket#wasocket"
+    },
+    {
+      "source": "/api-reference/variables/Browsers",
+      "destination": "/api-reference/socket-options#browsers"
+    },
+    {
+      "source": "/api-reference/variables/BufferJSON",
+      "destination": "/api-reference/auth-state#bufferjson"
+    },
+    {
+      "source": "/api-reference/variables/DEFAULT_CONNECTION_CONFIG",
+      "destination": "/api-reference/make-wa-socket#default_connection_config"
+    },
+    {
+      "source": "/api-reference/variables/WAMessageStatus",
+      "destination": "/api-reference/received-messages#constants"
+    },
+    {
+      "source": "/api-reference/variables/WAMessageStubType",
+      "destination": "/api-reference/received-messages#constants"
+    },
+    {
+      "source": "/voip-reference/classes/Call",
+      "destination": "/voip-reference/call#call"
+    },
+    {
+      "source": "/voip-reference/classes/CallManager",
+      "destination": "/voip-reference/call-manager#callmanager"
+    },
+    {
+      "source": "/voip-reference/classes/CallReceiver",
+      "destination": "/voip-reference/receiving#callreceiver"
+    },
+    {
+      "source": "/voip-reference/classes/IncomingCall",
+      "destination": "/voip-reference/call-manager#incomingcall"
+    },
+    {
+      "source": "/voip-reference/classes/VideoReceiver",
+      "destination": "/voip-reference/receiving#videoreceiver"
+    },
+    {
+      "source": "/voip-reference/enumerations/CallStatus",
+      "destination": "/voip-reference/call#callstatus"
+    },
+    {
+      "source": "/voip-reference/functions/createAudioPlayer",
+      "destination": "/voip-reference/audio#createaudioplayer"
+    },
+    {
+      "source": "/voip-reference/functions/createAudioResource",
+      "destination": "/voip-reference/audio#createaudioresource"
+    },
+    {
+      "source": "/voip-reference/functions/createCallManager",
+      "destination": "/voip-reference/call-manager#createcallmanager"
+    },
+    {
+      "source": "/voip-reference/functions/createVideoPlayer",
+      "destination": "/voip-reference/video#createvideoplayer"
+    },
+    {
+      "source": "/voip-reference/functions/createVideoResource",
+      "destination": "/voip-reference/video#createvideoresource"
+    },
+    {
+      "source": "/voip-reference/functions/entersState",
+      "destination": "/voip-reference/call#entersstate"
+    },
+    {
+      "source": "/api-reference/classes/:slug*",
+      "destination": "/api-reference/names"
+    },
+    {
+      "source": "/api-reference/enumerations/:slug*",
+      "destination": "/api-reference/names"
+    },
+    {
+      "source": "/api-reference/functions/:slug*",
+      "destination": "/api-reference/names"
+    },
+    {
+      "source": "/api-reference/interfaces/:slug*",
+      "destination": "/api-reference/names"
+    },
+    {
+      "source": "/api-reference/type-aliases/:slug*",
+      "destination": "/api-reference/names"
+    },
+    {
+      "source": "/api-reference/variables/:slug*",
+      "destination": "/api-reference/names"
+    },
+    {
+      "source": "/voip-reference/classes/:slug*",
+      "destination": "/api-reference/names"
+    },
+    {
+      "source": "/voip-reference/enumerations/:slug*",
+      "destination": "/api-reference/names"
+    },
+    {
+      "source": "/voip-reference/functions/:slug*",
+      "destination": "/api-reference/names"
+    },
+    {
+      "source": "/voip-reference/interfaces/:slug*",
+      "destination": "/api-reference/names"
+    },
+    {
+      "source": "/voip-reference/type-aliases/:slug*",
+      "destination": "/api-reference/names"
+    },
+    {
+      "source": "/voip-reference/variables/:slug*",
+      "destination": "/api-reference/names"
+    }
+  ],
+  "seo": {
+    "organization": {
+      "id": "https://github.com/whiskeysockets",
+      "name": "WhiskeySockets",
+      "legalName": "WhiskeySockets",
+      "url": "https://baileys.wiki/",
+      "logo": "https://raw.githubusercontent.com/WhiskeySockets/Baileys/refs/heads/master/Media/logo.png"
+    },
+    "indexing": "all"
+  }
+}

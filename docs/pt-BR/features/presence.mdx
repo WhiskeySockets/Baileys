@@ -1,0 +1,73 @@
+---
+title: "Presença"
+description: "Veja quem está online ou digitando e mostre isso você mesmo."
+---
+
+## Ver quem está online ou digitando
+
+O WhatsApp só envia a presença das conversas que você pede. Chame `presenceSubscribe` e escute `presence.update`:
+
+```typescript
+// Subscribe to presence for a contact or group
+await sock.presenceSubscribe(jid)
+
+// Listen for incoming presence updates
+sock.ev.on('presence.update', ({ id, presences }) => {
+    // id is the JID of the chat (contact or group)
+    for (const [participant, data] of Object.entries(presences)) {
+        console.log(
+            `${participant} in ${id}:`,
+            data.lastKnownPresence,   // WAPresence value
+            'last seen:', data.lastSeen
+        )
+    }
+})
+```
+
+`id` é a conversa. `presences` traz só as pessoas que mudaram, por JID. Em um grupo, some cada atualização ao que você já sabe, em vez de substituir tudo. Cada entrada tem estes campos:
+
+| Campo | Significado |
+|---|---|
+| `lastKnownPresence` | Um dos valores abaixo |
+| `lastSeen` | Quando a pessoa esteve online pela última vez, como timestamp Unix, se você puder ver |
+| `groupOnlineCount` | Quantos membros do grupo estão online, se o WhatsApp informar |
+
+Quando alguém para de digitar, você recebe `available`, não `paused`.
+
+## Mostrar que você está digitando
+
+`composing`, `recording` e `paused` valem para uma conversa, então precisam do JID dela. `available` e `unavailable` valem para a conta inteira:
+
+```typescript
+await sock.sendPresenceUpdate('available') // the whole account
+await sock.sendPresenceUpdate('composing', jid) // one chat
+```
+
+| Valor | Significado |
+|---|---|
+| `available` | Online |
+| `unavailable` | Offline |
+| `composing` | Digitando uma mensagem |
+| `recording` | Gravando uma mensagem de voz |
+| `paused` | Parou de digitar sem enviar |
+
+<Warning>
+"Digitando…" some depois de cerca de 10 segundos. Para mantê-lo, envie `composing` de novo.
+</Warning>
+
+## Manter as notificações no celular
+
+Enquanto o Baileys está `available`, o WhatsApp o trata como um app de desktop aberto e não envia notificações ao seu celular. Conecte-se como offline para continuar recebendo:
+
+```typescript
+const sock = makeWASocket({
+    auth: state,
+    markOnlineOnConnect: false
+})
+```
+
+Ou fique offline depois:
+
+```typescript
+await sock.sendPresenceUpdate('unavailable')
+```

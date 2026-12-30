@@ -1,0 +1,75 @@
+---
+title: "Introdução"
+description: "O que é o Baileys, o que dá para criar com ele e onde encontrar cada tarefa."
+---
+
+O Baileys é uma biblioteca TypeScript de código aberto que permite ao seu código usar uma conta do WhatsApp. Ele se conecta como um dispositivo vinculado, do mesmo jeito que o WhatsApp Web, e fala o próprio protocolo do WhatsApp por um WebSocket. Você não precisa de navegador, Selenium nem Chromium.
+
+Você vincula uma conta uma vez, com um QR code ou um código de pareamento. Depois disso, novas mensagens, mudanças em grupos e chamadas chegam ao seu código como eventos, e o seu código chama métodos para enviar mensagens, gerenciar grupos ou fazer chamadas. [Como o Baileys funciona](/pt-BR/concepts/how-it-works) explica cada parte.
+
+O Baileys é uma biblioteca, não um serviço hospedado. Ele roda no seu próprio processo e fala direto com o WhatsApp, e é você quem guarda a sessão e as mensagens. Ele funciona com uma conta comum do WhatsApp ou do WhatsApp Business. Não é um cliente da Cloud API da Meta.
+
+<CardGroup cols={3}>
+  <Card title="Crie com o Baileys" icon="bolt" href="/pt-BR/quickstart">
+    Vincule uma conta e responda à primeira mensagem em poucos minutos.
+  </Card>
+  <Card title="Trabalhe no Baileys" icon="code-pull-request" href="/pt-BR/contribute/overview">
+    Prepare o repositório, encontre-se no código e entregue uma mudança.
+  </Card>
+  <Card title="Melhore a documentação" icon="pen" href="/pt-BR/contribute/documentation">
+    Corrija uma página, adicione uma imagem ou traduza a documentação para o seu idioma.
+  </Card>
+</CardGroup>
+
+<Card title="Dê esta documentação ao seu agente de IA" icon="plug">
+  Adicione o nosso servidor MCP ao Claude, ao Cursor ou a qualquer outro agente, e ele poderá pesquisar e ler todas as páginas daqui. O índice das páginas está em [llms.txt](https://baileys.wiki/llms.txt).
+
+  ```text MCP server
+  https://baileys.wiki/mcp
+  ```
+</Card>
+
+## O que você pode criar
+
+Bots de atendimento, notificações, gestão de grupos, automação de conversas e qualquer outra integração que envie ou receba mensagens do WhatsApp:
+
+- **Mensagens**: texto, fotos, vídeos, áudio, documentos, figurinhas, enquetes, reações, localizações, contatos, botões e formulários
+- **Mídia**: uploads e downloads em stream, sem carregar arquivos inteiros na memória
+- **Grupos, comunidades e canais**: crie, gerencie membros e altere configurações
+- **Sua conta**: perfil, nome de usuário, configurações de privacidade e Status
+- **Chamadas**: de voz e vídeo, individuais ou em grupo, com o [`baileys-voip`](/pt-BR/calls/overview)
+- **Business**: catálogo, etiquetas, respostas rápidas e atribuição de conversas
+- **Eventos**: mensagens, confirmações, conversas, contatos, grupos e mais, como eventos tipados
+
+Você vincula a conta uma vez. Depois disso, a sessão salva reconecta sozinha. Todos os tipos públicos são exportados, então o seu editor completa e confere cada opção.
+
+## O que você precisa
+
+- **Node.js 20 ou posterior**, ou **Bun 1.4.4 ou posterior**
+- Uma conta do WhatsApp em um celular, para vincular o Baileys como dispositivo
+
+TypeScript é opcional. O pacote inclui as declarações de tipos.
+
+## Encontre a sua tarefa
+
+| Você quer | Leia |
+|---|---|
+| Vincular uma conta | [QR code](/pt-BR/authentication/qr-code) ou [Código de pareamento](/pt-BR/authentication/pairing-code) |
+| Continuar vinculado depois de reiniciar | [Sessões](/pt-BR/authentication/session-management) |
+| Entender sessões, chaves, IDs e eventos | [Como o Baileys funciona](/pt-BR/concepts/how-it-works) |
+| Enviar uma mensagem | [Enviar mensagens](/pt-BR/messaging/sending-messages) |
+| Ler o que as pessoas enviam | [Receber mensagens](/pt-BR/messaging/receiving-messages) |
+| Enviar botões, listas ou formulários | [Mensagens interativas](/pt-BR/messaging/interactive-messages) e [Formulários](/pt-BR/messaging/forms) |
+| Atender ou fazer uma chamada | [Visão geral das chamadas](/pt-BR/calls/overview) |
+| Gerenciar um grupo | [Grupos](/pt-BR/features/groups) |
+| Rodar um bot para usuários reais | [Baileys em produção](/pt-BR/production) |
+| Consultar um método, opção ou evento | [Referência da API](/pt-BR/api-reference/overview) |
+| Resolver um problema | [Solução de problemas](/pt-BR/troubleshooting) |
+| Corrigir ou traduzir esta documentação | [Escreva documentação](/pt-BR/contribute/documentation) |
+| Ver o que mudou | [Versões](/pt-BR/release-notes/overview) |
+
+## Aviso legal
+
+<Warning>
+  O Baileys não é afiliado, endossado nem oficialmente ligado ao WhatsApp ou à Meta. "WhatsApp" e as marcas relacionadas são marcas registradas dos respectivos donos. O uso desta biblioteca é por sua conta. Os mantenedores não apoiam spam, mensagens em massa, stalkerware nem qualquer uso que viole os Termos de Serviço do WhatsApp.
+</Warning>

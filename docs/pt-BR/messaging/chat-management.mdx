@@ -1,0 +1,243 @@
+---
+title: "Gerenciar conversas"
+description: "Arquive, silencie, fixe, limpe e apague conversas, favorite mensagens e defina as suas favoritas."
+---
+
+`sock.chatModify(change, jid)` muda como uma conversa aparece na sua conta: arquivada, silenciada, fixada, lida ou apagada. A mudança é sincronizada com o seu celular e os seus outros dispositivos. As outras pessoas da conversa não percebem.
+
+<Warning>
+Se você enviar uma mudança malformada, o WhatsApp pode desconectar você de todos os dispositivos. Passe o `lastMessages` certo onde ele for necessário.
+</Warning>
+
+## A última mensagem da conversa
+
+Arquivar, marcar como lida, limpar e apagar precisam de `lastMessages`. Ele diz aos seus outros dispositivos até qual mensagem a mudança vale. Passe a mensagem mais recente da conversa, vinda do seu [store](/pt-BR/concepts/data-store):
+
+```typescript
+import type { WAMessage } from 'baileys'
+
+const lastMessagesOf = (msg: WAMessage) => [{ key: msg.key, messageTimestamp: msg.messageTimestamp }]
+
+await sock.chatModify({ archive: true, lastMessages: lastMessagesOf(newestMessage) }, jid)
+```
+
+O Baileys lança um erro 400 quando a mensagem não tem `key.id`, `key.remoteJid` ou `messageTimestamp`, ou quando a mensagem de outra pessoa em um grupo não tem `key.participant`.
+
+## Arquivar uma conversa
+
+Use `archive: false` para desarquivar.
+
+<div className="wa-pictures">
+  <Frame caption="Conversas arquivadas">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/screen-archived-chats/android-light.webp" alt="A lista de conversas arquivadas com uma conversa" width="360" height="296" />
+        <img className="hidden dark:block" src="/images/messages/screen-archived-chats/android-dark.webp" alt="A lista de conversas arquivadas com uma conversa" width="360" height="296" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-archived-chats/web-light.webp" alt="A lista de conversas arquivadas com uma conversa" width="361" height="400" />
+        <img className="hidden dark:block" src="/images/messages/screen-archived-chats/web-dark.webp" alt="A lista de conversas arquivadas com uma conversa" width="361" height="400" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+const lastMsgInChat = await getLastMessageInChat(jid) // implement this on your end
+await sock.chatModify({ archive: true, lastMessages: [lastMsgInChat] }, jid)
+```
+
+Arquivar uma conversa fixada também a desafixa, como no WhatsApp.
+
+## Silenciar uma conversa
+
+`mute` é o horário em que o silenciamento termina, em milissegundos Unix. Use `-1` para silenciar sem prazo e `null` para dessilenciar.
+
+```typescript
+// mute for 8 hours
+await sock.chatModify({ mute: Date.now() + 8 * 60 * 60 * 1000 }, jid)
+// mute until you unmute it
+await sock.chatModify({ mute: -1 }, jid)
+// unmute
+await sock.chatModify({ mute: null }, jid)
+```
+
+## Fixar uma conversa
+
+<div className="wa-pictures">
+  <Frame caption="Lista de conversas">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/screen-chat-list/android-light.webp" alt="A lista de conversas com uma conversa fixada no topo, conversas não lidas e uma conversa silenciada" width="360" height="422" />
+        <img className="hidden dark:block" src="/images/messages/screen-chat-list/android-dark.webp" alt="A lista de conversas com uma conversa fixada no topo, conversas não lidas e uma conversa silenciada" width="360" height="422" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-chat-list/web-light.webp" alt="A lista de conversas com uma conversa fixada no topo, conversas não lidas e uma conversa silenciada" width="361" height="540" />
+        <img className="hidden dark:block" src="/images/messages/screen-chat-list/web-dark.webp" alt="A lista de conversas com uma conversa fixada no topo, conversas não lidas e uma conversa silenciada" width="361" height="540" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+await sock.chatModify({
+        pin: true // or `false` to unpin
+    },
+    jid
+)
+```
+
+Fixar uma conversa arquivada também a desarquiva. Ao fixar, `lastMessages` é opcional. Ele diz aos seus outros dispositivos até qual mensagem o desarquivamento vale:
+
+```typescript
+await sock.chatModify({ pin: true, lastMessages: [lastMsgInChat] }, jid)
+```
+
+Se outro dispositivo arquivar ou fixar a mesma conversa nesse momento, a chamada pode falhar com o status 409 e não mudar nada. Confira a conversa antes de tentar de novo.
+
+## Marcar como lida ou não lida
+
+Isto muda a marca de não lida da conversa nos seus dispositivos. Para enviar os tiques azuis, [marque mensagens como lidas](/pt-BR/messaging/receipts#marcar-mensagens-como-lidas).
+
+```typescript
+const lastMsgInChat = await getLastMessageInChat(jid) // implement this on your end
+// mark it unread
+await sock.chatModify({ markRead: false, lastMessages: [lastMsgInChat] }, jid)
+```
+
+## Conversas favoritas
+
+`setFavorites` substitui a lista de conversas favoritas, em ordem. Ela aceita até 100 pessoas e grupos. Monte a nova lista a partir do último evento `favorites.update`, porque o que você deixar de fora é removido.
+
+```typescript
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+
+// before makeWASocket(), so you don't miss a change while the file loads
+const file = 'favorites.json'
+let favorites: string[] | undefined = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : undefined
+
+const sock = makeWASocket({ auth: state })
+
+sock.ev.on('favorites.update', ({ ids }) => {
+  favorites = ids
+  try {
+    writeFileSync(file, JSON.stringify(ids))
+  } catch (err) {
+    console.error('favorites not saved', err)
+  }
+})
+
+// once connected
+if (favorites) await sock.setFavorites([...favorites, jid])
+await sock.setFavorites([]) // remove all of them
+```
+
+Se outro dispositivo mudar a lista no mesmo momento, a chamada lança um `Boom` com status 409. Nesse momento o seu listener já tem a nova lista, então monte a sua outra vez e tente de novo.
+
+O Baileys não envia `favorites.update` de novo depois de um reinício, então salve-o. Com um banco de dados, grave as mudanças na ordem em que chegam. Se você nunca recebeu um, ou se o seu app pode ter caído antes de salvar o último, mude os favoritos no celular uma vez: cada mudança envia a lista completa. Os favoritos precisam de um celular cuja versão do WhatsApp tenha suporte a eles.
+
+## Limpar uma conversa
+
+Limpar uma conversa remove as mensagens mantendo a conversa na sua lista. Passe `keepStarred: true` para manter as mensagens favoritadas (padrão `false`).
+
+```typescript
+const lastMsgInChat = await getLastMessageInChat(jid) // implement this on your end
+await sock.chatModify(
+    {
+        clear: true,
+        keepStarred: true,
+        lastMessages: [
+            {
+                key: lastMsgInChat.key,
+                messageTimestamp: lastMsgInChat.messageTimestamp
+            }
+        ]
+    },
+    jid
+)
+```
+
+Quando você limpa uma conversa em outro dispositivo, o Baileys emite [`chats.clear`](/pt-BR/concepts/event-reference#conversas). Veja [Aplicar a limpeza de uma conversa](/pt-BR/concepts/data-store#aplicar-a-limpeza-de-uma-conversa) para atualizar o seu store.
+
+## Apagar uma conversa
+
+Isto remove a conversa da sua lista:
+
+```typescript
+const lastMsgInChat = await getLastMessageInChat(jid) // implement this on your end
+await sock.chatModify({
+        delete: true,
+        lastMessages: [
+            {
+                key: lastMsgInChat.key,
+                messageTimestamp: lastMsgInChat.messageTimestamp
+            }
+        ]
+    },
+    jid
+)
+```
+
+## Apagar uma mensagem só para você
+
+Remove a mensagem dos seus próprios dispositivos. As outras pessoas da conversa continuam vendo. Passe a key completa: para a mensagem de outra pessoa em um grupo, ela precisa ter `participant`. `deleteMedia` também remove o arquivo baixado dos seus dispositivos.
+
+```typescript
+await sock.chatModify(
+    {
+        deleteForMe: {
+            deleteMedia: true,
+            key: message.key,
+            timestamp: Number(message.messageTimestamp)
+        }
+    },
+    jid
+)
+```
+
+## Favoritar uma mensagem
+
+Use `star: true` para favoritar e `star: false` para desfavoritar. Você pode incluir várias mensagens na mesma chamada. Para a mensagem de outra pessoa em um grupo, passe também o `participant` da chave da mensagem.
+
+<div className="wa-pictures">
+  <Frame caption="Mensagens favoritas">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/screen-starred-messages/android-light.webp" alt="A lista de mensagens favoritas" width="360" height="302" />
+        <img className="hidden dark:block" src="/images/messages/screen-starred-messages/android-dark.webp" alt="A lista de mensagens favoritas" width="360" height="302" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-starred-messages/web-light.webp" alt="A lista de mensagens favoritas" width="361" height="520" />
+        <img className="hidden dark:block" src="/images/messages/screen-starred-messages/web-dark.webp" alt="A lista de mensagens favoritas" width="361" height="520" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+await sock.chatModify({
+        star: {
+            messages: [
+                {
+                    id: 'messageID',
+                    fromMe: true // or `false`
+                }
+            ],
+            star: true // - true: Star Message; false: Unstar Message
+        }
+    },
+    jid
+)
+```
+
+`sock.star` faz o mesmo em uma linha:
+
+```typescript
+await sock.star(jid, [{ id: message.key.id!, fromMe: !!message.key.fromMe, participant: message.key.participant }], true)
+```
+
+## Relacionado
+
+- [Estado do app](/pt-BR/concepts/app-state): como essas mudanças são sincronizadas entre dispositivos
+- [Mensagens temporárias](/pt-BR/messaging/disappearing-messages)
+- [Etiquetas](/pt-BR/features/labels) para contas comerciais

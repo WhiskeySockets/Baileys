@@ -1,0 +1,145 @@
+---
+title: "Answer and place calls"
+description: "Use the call manager to answer, decline, place and hang up 1:1 calls."
+---
+
+Everything starts with a call manager. `createCallManager(sock)` takes a Baileys socket, loads the calling engine and starts reading the socket's call stanzas.
+
+```typescript
+import { createCallManager } from 'baileys-voip'
+
+const calls = createCallManager(sock)
+calls.on('error', error => console.error('call handling failed', error))
+```
+
+Without an `error` listener, the manager logs failures through the socket's logger.
+
+## Answer an incoming call
+
+The manager emits `incoming` with an `IncomingCall` for each call that rings on this device, 1:1 or group. Answer it with `accept()` or decline it with `reject()`.
+
+```typescript
+import { CallStatus, entersState } from 'baileys-voip'
+
+calls.on('incoming', async offer => {
+	console.log(`${offer.isVideo ? 'video' : 'voice'} call from ${offer.callerPn ?? offer.caller}`)
+
+	if (offer.isGroup) {
+		await offer.reject()
+		return
+	}
+
+	const call = await offer.accept()
+	await entersState(call, CallStatus.Active, 30_000)
+})
+```
+
+`accept()` resolves with a `Call` in `Connecting`, which moves to `Active` once media flows. Pass `{ video: true }` to answer a video call with video. It fails for a voice call. `reject()` declines the call on every one of your devices.
+
+An `IncomingCall` tells you what is ringing:
+
+| Property | Meaning |
+| --- | --- |
+| `id` | The call id |
+| `from` | The caller's device jid. For a group invitation, the inviting device |
+| `caller` | The caller's user jid (LID or PN). For a group call, who started it |
+| `callerPn` | The caller's phone number jid, when WhatsApp shared it |
+| `name` | The caller's push name, when present |
+| `isVideo` | True for a video call |
+| `isGroup` | True for a group call or an invitation into one |
+| `groupJid` | The WhatsApp group the call belongs to, if any |
+| `participants` | Who is in the group call already, from the roster the offer carried |
+
+`calls.ringing` is a map of the calls ringing right now, by call id. Calls offered while this device was offline do not emit `incoming`; they show up as `missed` with the reason `offline`.
+
+## Place a call
+
+`calls.place(jid)` calls a user by PN or LID jid. It resolves once the offer is out, with the call in `Offering`.
+
+```typescript
+const call = await calls.place('5511999999999@s.whatsapp.net')
+call.on('stateChange', (from, to) => console.log(`${from.status} -> ${to.status}`))
+
+await entersState(call, CallStatus.Active, 45_000)
+```
+
+Pass `{ video: true }` to place a video call and `fps` to set the frame rate of the video you send (15 by default). The same `{ video, fps }` options work on `offer.accept()`, `calls.placeGroupCall()` and `calls.joinCallLink()`.
+
+## Call status
+
+`call.status` is one of the `CallStatus` values, and `call.state` holds it together with the end reason.
+
+| Status | Meaning |
+| --- | --- |
+| `Offering` | Outgoing: the offer is out, no device is ringing yet |
+| `Ringing` | Outgoing: the peer's devices are ringing |
+| `Waiting` | Call link: in the waiting room until an admin admits you |
+| `Connecting` | Answered; the media relay is being set up |
+| `Active` | Media flows |
+| `Ended` | The call is over. `call.state.endReason` says why |
+
+Every change emits `stateChange(oldState, newState)`, and an event named after the new status with the same arguments, so `call.on(CallStatus.Ended, ...)` works.
+
+### Wait for a status
+
+`entersState(target, status, timeoutOrSignal)` resolves with the call once it reaches `status`. It rejects after the timeout in milliseconds, or when the `AbortSignal` you pass aborts. It works the same way for audio and video players.
+
+```typescript
+try {
+	await entersState(call, CallStatus.Active, 30_000)
+} catch {
+	await call.hangup()
+}
+```
+
+## Hang up
+
+`call.hangup()` ends a 1:1 call or leaves a group call. It is safe to call more than once. `call.destroy()` is an alias.
+
+`calls.destroy()` hangs up every call and stops listening to the socket.
+
+## Why a call ended
+
+Once a call is `Ended`, `call.state.endReason` tells you who ended it:
+
+| `endReason` | Meaning |
+| --- | --- |
+| `{ by: 'local' }` | You hung up |
+| `{ by: 'peer', reason }` | The other side ended or declined it. `reason` is WhatsApp's terminate reason, `declined` for a rejected call, or `group_call_ended` |
+| `{ by: 'media', reason, detail }` | The media link failed |
+| `{ by: 'connection' }` | The Baileys socket closed |
+
+```typescript
+call.once(CallStatus.Ended, (_, { endReason }) => console.log('ended', endReason))
+```
+
+A call also emits `error` when the media relay cannot be allocated or set up. Without an `error` listener the call still ends, with a `media` reason.
+
+## Missed calls and calls answered elsewhere
+
+The manager reports calls that stopped ringing here without being answered.
+
+```typescript
+calls.on('missed', (callId, reason, { from, timestamp }) => {
+	console.log(`missed ${callId} from ${from} (${reason})`)
+})
+
+calls.on('endedElsewhere', (callId, outcome) => {
+	console.log(`${callId} was ${outcome} on another device`)
+})
+```
+
+- `missed` fires when the caller gave up (`remote`) or the call was offered while this device was offline (`offline`). The reason can also be the peer's terminate reason or `unknown`. `timestamp` is in seconds since the epoch, when WhatsApp sent one.
+- `endedElsewhere` fires when another of your devices answered (`accepted`) or declined (`rejected`) the call.
+
+## Mute and stats
+
+`call.setMuted(true)` mutes your side and tells the other side, like the mute button in the app. `call.muted` reads it back.
+
+`call.stats()` returns counters for the call: RTP packets received, audio frames decoded, delivered and concealed, Opus frames decoded (`foreignFramesDecoded`), SRTP failures, dropped frames and the video counters.
+
+## Look up calls
+
+- `calls.active` is a map of calls set up or in progress, by call id.
+- `calls.get(callId)` returns one of them.
+- `call.direction` is `outgoing` or `incoming`, `call.peer` the other side and `call.creator` who started the call.

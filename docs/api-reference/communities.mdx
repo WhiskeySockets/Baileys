@@ -1,0 +1,1097 @@
+---
+title: "Community methods"
+sidebarTitle: "Communities"
+description: "Create communities, link groups to them and manage their members."
+---
+
+Guides: [Communities](/features/communities)
+
+## Methods
+
+<div className="ref-index">
+
+| Method | What it does |
+| --- | --- |
+| [`communityCreate()`](#communitycreate) | Creates a community, with its announcements group and a general chat. |
+| [`communityMetadata()`](#communitymetadata) | Fetches a community's info and members. |
+| [`communityFetchAllParticipating()`](#communityfetchallparticipating) | Fetches every community you are in. |
+| [`communityCreateGroup()`](#communitycreategroup) | Creates a group inside a community. |
+| [`communityLinkGroup()`](#communitylinkgroup) | Adds an existing group to a community. |
+| [`communityUnlinkGroup()`](#communityunlinkgroup) | Takes a group out of a community. |
+| [`communitySubgroups()`](#communitysubgroups) | Lists visible subgroups, starting with the announcements group. |
+| [`communityLeave()`](#communityleave) | Leaves a community and its groups. |
+| [`communityAllowMemberGroupCreation()`](#communityallowmembergroupcreation) | Sets whether members can add groups directly or need admin approval. |
+| [`communitySuggestions()`](#communitysuggestions) | Lists pending suggestions, including who made each one. |
+| [`communitySuggestGroup()`](#communitysuggestgroup) | Proposes a new subgroup for admin approval. |
+| [`communityReviewSuggestions()`](#communityreviewsuggestions) | Approves or rejects suggestions as an admin, or cancels your own. |
+| [`communityTransferOwnership()`](#communitytransferownership) | Gives ownership to another admin. |
+| [`communityGroupInfo()`](#communitygroupinfo) | Previews a subgroup without joining it. |
+| [`communityJoinGroup()`](#communityjoingroup) | Joins a subgroup or asks its admins for approval. |
+| [`communitySubgroupCounts()`](#communitysubgroupcounts) | Counts members without fetching their identities. |
+| [`communityUpdateSubject()`](#communityupdatesubject) | Renames a community. |
+| [`communityUpdateDescription()`](#communityupdatedescription) | Changes a community's description. |
+| [`communityFetchLinkedGroups()`](#communityfetchlinkedgroups) | Lists the groups in a community. |
+| [`communityParticipantsUpdate()`](#communityparticipantsupdate) | Adds, removes, promotes or demotes members. |
+| [`communityRequestParticipantsList()`](#communityrequestparticipantslist) | Lists the people waiting for an admin to let them in. |
+| [`communityRequestParticipantsUpdate()`](#communityrequestparticipantsupdate) | Accepts or refuses people waiting to join. |
+| [`communityInviteCode()`](#communityinvitecode) | Gets the code of the community's invite link. |
+| [`communityRevokeInvite()`](#communityrevokeinvite) | Replaces the community's invite link. |
+| [`communityAcceptInvite()`](#communityacceptinvite) | Joins a community with an invite link. |
+| [`communityGetInviteInfo()`](#communitygetinviteinfo) | Looks up a community from its invite link, without joining. |
+| [`communityAcceptInviteV4()`](#communityacceptinvitev4) | Joins a community with an invite message someone sent you. |
+| [`communityRevokeInviteV4()`](#communityrevokeinvitev4) | Cancels an invite message you sent to someone. |
+| [`communityToggleEphemeral()`](#communitytoggleephemeral) | Sets how long messages stay in the community. |
+| [`communitySettingUpdate()`](#communitysettingupdate) | Sets who can send messages or edit the community info. |
+| [`communityMemberAddMode()`](#communitymemberaddmode) | Sets who can add members. |
+| [`communityJoinApprovalMode()`](#communityjoinapprovalmode) | Sets whether an admin must accept new members. |
+
+</div>
+
+### communityCreate
+
+Creates a community, with its announcements group and a general chat.
+
+```ts
+sock.communityCreate(subject: string, body: string): Promise<GroupMetadata | null>
+```
+
+<ResponseField name="subject" type="string" required>
+  The community's name
+</ResponseField>
+
+<ResponseField name="body" type="string" required>
+  Its description
+</ResponseField>
+
+**Returns** the new community, or `null` if it was created but its info couldn't be fetched
+
+```ts Example
+const community = await sock.communityCreate('Neighbourhood', 'Everything about our street')
+```
+
+<div className="ref-links">[Create a community](/features/communities#create-a-community) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/communities.ts#L252)</div>
+
+### communityMetadata
+
+Fetches a community's info and members.
+
+```ts
+sock.communityMetadata(jid: string): Promise<GroupMetadata>
+```
+
+<ResponseField name="jid" type="string" required>
+  The community
+</ResponseField>
+
+**Returns** the community's name, settings and members
+
+```ts Example
+const metadata = await sock.communityMetadata(communityJid)
+console.log(metadata.subject, metadata.isCommunity, metadata.participants.length)
+```
+
+<div className="ref-links">[Query community metadata](/features/communities#query-community-metadata) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/communities.ts#L236)</div>
+
+### communityFetchAllParticipating
+
+Fetches every community you are in. Also emits them in `groups.update`.
+
+```ts
+sock.communityFetchAllParticipating(): Promise<{ [jid: string]: GroupMetadata }>
+```
+
+**Returns** the communities, by JID
+
+```ts Example
+const communities = await sock.communityFetchAllParticipating()
+```
+
+<div className="ref-links">[Query community metadata](/features/communities#query-community-metadata) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/communities.ts#L243)</div>
+
+### communityCreateGroup
+
+Creates a group inside a community.
+
+```ts
+sock.communityCreateGroup(
+  subject: string,
+  participants: string[],
+  parentCommunityJid: string
+): Promise<GroupMetadata | null>
+```
+
+<ResponseField name="subject" type="string" required>
+  The group's name
+</ResponseField>
+
+<ResponseField name="participants" type="string[]" required>
+  The people to add
+</ResponseField>
+
+<ResponseField name="parentCommunityJid" type="string" required>
+  The community
+</ResponseField>
+
+**Returns** the new group, or `null` if it was created but its info couldn't be fetched
+
+```ts Example
+const group = await sock.communityCreateGroup('Parking', ['1234@s.whatsapp.net'], community.id)
+```
+
+<div className="ref-links">[Create a group inside a community](/features/communities#create-a-group-inside-a-community) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/communities.ts#L262)</div>
+
+### communityLinkGroup
+
+Adds an existing group to a community.
+
+```ts
+sock.communityLinkGroup(groupJid: string, parentCommunityJid: string): Promise<void>
+```
+
+<ResponseField name="groupJid" type="string" required>
+  The group
+</ResponseField>
+
+<ResponseField name="parentCommunityJid" type="string" required>
+  The community
+</ResponseField>
+
+```ts Example
+await sock.communityLinkGroup(groupJid, communityJid)
+await sock.communityUnlinkGroup(groupJid, communityJid)
+```
+
+<div className="ref-links">[Link and unlink existing groups](/features/communities#link-and-unlink-existing-groups) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/communities.ts#L297)</div>
+
+### communityUnlinkGroup
+
+Takes a group out of a community. The group itself stays.
+
+```ts
+sock.communityUnlinkGroup(
+  groupJid: string,
+  parentCommunityJid: string
+): Promise<void>
+```
+
+<ResponseField name="groupJid" type="string" required>
+  The group
+</ResponseField>
+
+<ResponseField name="parentCommunityJid" type="string" required>
+  The community
+</ResponseField>
+
+```ts Example
+await sock.communityLinkGroup(groupJid, communityJid)
+await sock.communityUnlinkGroup(groupJid, communityJid)
+```
+
+<div className="ref-links">[Link and unlink existing groups](/features/communities#link-and-unlink-existing-groups) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/communities.ts#L305)</div>
+
+### communitySubgroups
+
+Lists visible subgroups, starting with the announcements group.
+
+```ts
+sock.communitySubgroups(parent: string, hint?: string): Promise<CommunitySubgroup[]>
+```
+
+<ResponseField name="parent" type="string" required>
+  The community JID
+</ResponseField>
+
+<ResponseField name="hint" type="string">
+  A subgroup you already belong to
+</ResponseField>
+
+**Returns** the directory, including groups you can ask to join
+
+```ts Example
+const groups = await sock.communitySubgroups(communityJid)
+```
+
+<div className="ref-links">[See every group in a community](/features/communities#see-every-group-in-a-community) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/communities.ts#L219)</div>
+
+### communityLeave
+
+Leaves a community and its groups.
+
+```ts
+sock.communityLeave(id: string): Promise<void>
+```
+
+<ResponseField name="id" type="string" required>
+  The community
+</ResponseField>
+
+```ts Example
+await sock.communityLeave(communityJid)
+```
+
+<div className="ref-links">[Leave a community](/features/communities#leave-a-community) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/communities.ts#L273)</div>
+
+### communityAllowMemberGroupCreation
+
+Sets whether members can add groups directly or need admin approval.
+
+```ts
+sock.communityAllowMemberGroupCreation(
+  parent: string,
+  allowed: boolean
+): Promise<void>
+```
+
+<ResponseField name="parent" type="string" required>
+  The community JID
+</ResponseField>
+
+<ResponseField name="allowed" type="boolean" required>
+  True for direct creation or false to require proposals
+</ResponseField>
+
+```ts Example
+await sock.communityAllowMemberGroupCreation(communityJid, false)
+```
+
+<div className="ref-links">[Suggest groups](/features/communities#suggest-groups) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/communities.ts#L146)</div>
+
+### communitySuggestions
+
+Lists pending suggestions, including who made each one.
+
+```ts
+sock.communitySuggestions(
+  parent: string,
+  hint: string
+): Promise<CommunitySubgroupSuggestion[]>
+```
+
+<ResponseField name="parent" type="string" required>
+  The community JID
+</ResponseField>
+
+<ResponseField name="hint" type="string" required>
+  A subgroup you already belong to
+</ResponseField>
+
+**Returns** the suggestions visible to you
+
+```ts Example
+const pending = await sock.communitySuggestions(communityJid, groupJid)
+```
+
+<div className="ref-links">[Suggest groups](/features/communities#suggest-groups) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/communities.ts#L155)</div>
+
+### communitySuggestGroup
+
+Proposes a new subgroup for admin approval.
+
+```ts
+sock.communitySuggestGroup(
+  parent: string,
+  proposal: CommunityGroupProposal
+): Promise<CommunitySubgroupSuggestion>
+```
+
+<ResponseField name="parent" type="string" required>
+  The community JID
+</ResponseField>
+
+<ResponseField name="proposal" type="CommunityGroupProposal" required>
+  The name and settings to propose
+</ResponseField>
+
+**Returns** the pending suggestion
+
+```ts Example
+const suggestion = await sock.communitySuggestGroup(communityJid, {
+  subject: 'Book club',
+  description: 'We meet on Thursdays'
+})
+```
+
+<div className="ref-links">[Suggest groups](/features/communities#suggest-groups) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/communities.ts#L164)</div>
+
+### communityReviewSuggestions
+
+Approves or rejects suggestions as an admin, or cancels your own.
+
+```ts
+sock.communityReviewSuggestions(
+  parent: string,
+  suggestions: CommunitySuggestionTarget[],
+  action: 'approve' | 'reject' | 'cancel'
+): Promise<CommunitySuggestionResult[]>
+```
+
+<ResponseField name="parent" type="string" required>
+  The community JID
+</ResponseField>
+
+<ResponseField name="suggestions" type="CommunitySuggestionTarget[]" required>
+  The group and proposer for each suggestion
+</ResponseField>
+
+<ResponseField name="action" type="'approve' | 'reject' | 'cancel'" required>
+  What to do with the suggestions
+</ResponseField>
+
+**Returns** each result, including individual errors
+
+```ts Example
+const results = await sock.communityReviewSuggestions(communityJid, pending, 'approve')
+```
+
+<div className="ref-links">[Suggest groups](/features/communities#suggest-groups) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/communities.ts#L174)</div>
+
+### communityTransferOwnership
+
+Gives ownership to another admin. Ask the current owner for confirmation first.
+
+```ts
+sock.communityTransferOwnership(parent: string, newOwner: string): Promise<void>
+```
+
+<ResponseField name="parent" type="string" required>
+  The community JID
+</ResponseField>
+
+<ResponseField name="newOwner" type="string" required>
+  The admin's LID or phone number JID
+</ResponseField>
+
+```ts Example
+await sock.communityTransferOwnership(communityJid, '1234@s.whatsapp.net')
+
+sock.ev.on('community.owner.update', ({ id, oldOwner, newOwner, timestamp }) => {
+  console.log(id, 'now belongs to', newOwner)
+})
+```
+
+<div className="ref-links">[Transfer ownership](/features/communities#transfer-ownership) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/communities.ts#L186)</div>
+
+### communityGroupInfo
+
+Previews a subgroup without joining it.
+
+```ts
+sock.communityGroupInfo(
+  parent: string,
+  child: string,
+  hint?: string
+): Promise<CommunityGroupInfo>
+```
+
+<ResponseField name="parent" type="string" required>
+  The community JID
+</ResponseField>
+
+<ResponseField name="child" type="string" required>
+  The subgroup JID
+</ResponseField>
+
+<ResponseField name="hint" type="string">
+  A subgroup you already belong to
+</ResponseField>
+
+**Returns** subgroup details and the state of your request to join
+
+```ts Example
+const info = await sock.communityGroupInfo(communityJid, groupJid)
+console.log(info.subject, info.desc, info.joinApprovalMode)
+
+const { outcome } = await sock.communityJoinGroup(communityJid, groupJid)
+if (outcome === 'pending') console.log('an admin has to approve you first')
+```
+
+<div className="ref-links">[Preview and join a group](/features/communities#preview-and-join-a-group) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/communities.ts#L196)</div>
+
+### communityJoinGroup
+
+Joins a subgroup or asks its admins for approval.
+
+```ts
+sock.communityJoinGroup(
+  parent: string,
+  child: string,
+  kind?: 'sub_group' | 'default_sub_group'
+): Promise<CommunityJoinResult>
+```
+
+<ResponseField name="parent" type="string" required>
+  The community JID
+</ResponseField>
+
+<ResponseField name="child" type="string" required>
+  The subgroup JID
+</ResponseField>
+
+<ResponseField name="kind" type="'sub_group' | 'default_sub_group'">
+  Use `default_sub_group` for announcements and `sub_group` for other groups
+</ResponseField>
+
+**Returns** whether you joined or are waiting for approval
+
+```ts Example
+const info = await sock.communityGroupInfo(communityJid, groupJid)
+console.log(info.subject, info.desc, info.joinApprovalMode)
+
+const { outcome } = await sock.communityJoinGroup(communityJid, groupJid)
+if (outcome === 'pending') console.log('an admin has to approve you first')
+```
+
+<div className="ref-links">[Preview and join a group](/features/communities#preview-and-join-a-group) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/communities.ts#L206)</div>
+
+### communitySubgroupCounts
+
+Counts members without fetching their identities.
+
+```ts
+sock.communitySubgroupCounts(
+  parent: string,
+  hint?: string
+): Promise<CommunitySubgroupCount[]>
+```
+
+<ResponseField name="parent" type="string" required>
+  The community JID
+</ResponseField>
+
+<ResponseField name="hint" type="string">
+  A subgroup you already belong to
+</ResponseField>
+
+**Returns** the counts supplied by WhatsApp
+
+```ts Example
+const counts = await sock.communitySubgroupCounts(communityJid)
+```
+
+<div className="ref-links">[See every group in a community](/features/communities#see-every-group-in-a-community) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/communities.ts#L228)</div>
+
+### communityUpdateSubject
+
+Renames a community.
+
+```ts
+sock.communityUpdateSubject(jid: string, subject: string): Promise<void>
+```
+
+<ResponseField name="jid" type="string" required>
+  The community
+</ResponseField>
+
+<ResponseField name="subject" type="string" required>
+  The new name
+</ResponseField>
+
+```ts Example
+await sock.communityUpdateSubject(communityJid, 'New name')
+await sock.communityUpdateDescription(communityJid, 'New description')
+// pass no description to remove it
+await sock.communityUpdateDescription(communityJid)
+```
+
+<div className="ref-links">[Subject and description](/features/communities#subject-and-description) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/communities.ts#L281)</div>
+
+### communityUpdateDescription
+
+Changes a community's description.
+
+```ts
+sock.communityUpdateDescription(jid: string, description?: string): Promise<void>
+```
+
+<ResponseField name="jid" type="string" required>
+  The community
+</ResponseField>
+
+<ResponseField name="description" type="string">
+  The new description; leave it out to remove the current one
+</ResponseField>
+
+```ts Example
+await sock.communityUpdateSubject(communityJid, 'New name')
+await sock.communityUpdateDescription(communityJid, 'New description')
+// pass no description to remove it
+await sock.communityUpdateDescription(communityJid)
+```
+
+<div className="ref-links">[Subject and description](/features/communities#subject-and-description) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/communities.ts#L289)</div>
+
+### communityFetchLinkedGroups
+
+Lists the groups in a community.
+
+```ts
+sock.communityFetchLinkedGroups(jid: string): Promise<CommunityLinkedGroups>
+```
+
+<ResponseField name="jid" type="string" required>
+  The community, or any group in it
+</ResponseField>
+
+**Returns** the community and its groups
+
+```ts Example
+const { communityJid, isCommunity, linkedGroups } = await sock.communityFetchLinkedGroups(jid)
+for (const group of linkedGroups) {
+  console.log(group.id, group.subject, group.size)
+}
+```
+
+<div className="ref-links">[List linked groups](/features/communities#list-linked-groups) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/communities.ts#L313)</div>
+
+### communityParticipantsUpdate
+
+Adds, removes, promotes or demotes members. Removing someone also takes them out of the
+community's groups.
+
+```ts
+sock.communityParticipantsUpdate(
+  jid: string,
+  participants: string[],
+  action: ParticipantAction
+): Promise<ParticipantUpdateResult[]>
+```
+
+<ResponseField name="jid" type="string" required>
+  The community
+</ResponseField>
+
+<ResponseField name="participants" type="string[]" required>
+  The people to change
+</ResponseField>
+
+<ResponseField name="action" type="ParticipantAction" required>
+  What to do with them
+</ResponseField>
+
+**Returns** one result per person; check each `status`
+
+```ts Example
+const results = await sock.communityParticipantsUpdate(communityJid, ['1234@s.whatsapp.net'], 'remove')
+```
+
+<div className="ref-links">[Manage members](/features/communities#manage-members) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/communities.ts#L324)</div>
+
+### communityRequestParticipantsList
+
+Lists the people waiting for an admin to let them in.
+
+```ts
+sock.communityRequestParticipantsList(jid: string): Promise<JoinRequest[]>
+```
+
+<ResponseField name="jid" type="string" required>
+  The community
+</ResponseField>
+
+**Returns** the pending requests
+
+```ts Example
+const requests = await sock.communityRequestParticipantsList(communityJid)
+await sock.communityRequestParticipantsUpdate(communityJid, ['1234@s.whatsapp.net'], 'approve') // or 'reject'
+```
+
+<div className="ref-links">[Manage members](/features/communities#manage-members) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/communities.ts#L336)</div>
+
+### communityRequestParticipantsUpdate
+
+Accepts or refuses people waiting to join.
+
+```ts
+sock.communityRequestParticipantsUpdate(
+  jid: string,
+  participants: string[],
+  action: 'approve' | 'reject'
+): Promise<JoinRequestResult[]>
+```
+
+<ResponseField name="jid" type="string" required>
+  The community
+</ResponseField>
+
+<ResponseField name="participants" type="string[]" required>
+  The people to answer
+</ResponseField>
+
+<ResponseField name="action" type="'approve' | 'reject'" required>
+  `'approve'` or `'reject'`
+</ResponseField>
+
+**Returns** one result per person
+
+```ts Example
+const requests = await sock.communityRequestParticipantsList(communityJid)
+await sock.communityRequestParticipantsUpdate(communityJid, ['1234@s.whatsapp.net'], 'approve') // or 'reject'
+```
+
+<div className="ref-links">[Manage members](/features/communities#manage-members) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/communities.ts#L346)</div>
+
+### communityInviteCode
+
+Gets the code of the community's invite link. The link is `https://chat.whatsapp.com/` plus the code.
+
+```ts
+sock.communityInviteCode(jid: string): Promise<string | undefined>
+```
+
+<ResponseField name="jid" type="string" required>
+  The community
+</ResponseField>
+
+**Returns** the code
+
+```ts Example
+const code = await sock.communityInviteCode(communityJid)
+```
+
+<div className="ref-links">[Invites](/features/communities#invites) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/communities.ts#L358)</div>
+
+### communityRevokeInvite
+
+Replaces the community's invite link. The old link stops working.
+
+```ts
+sock.communityRevokeInvite(jid: string): Promise<string | undefined>
+```
+
+<ResponseField name="jid" type="string" required>
+  The community
+</ResponseField>
+
+**Returns** the new code
+
+```ts Example
+const newCode = await sock.communityRevokeInvite(communityJid)
+```
+
+<div className="ref-links">[Invites](/features/communities#invites) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/communities.ts#L366)</div>
+
+### communityAcceptInvite
+
+Joins a community with an invite link.
+
+```ts
+sock.communityAcceptInvite(code: string): Promise<string | undefined>
+```
+
+<ResponseField name="code" type="string" required>
+  The code at the end of the link, not the whole link
+</ResponseField>
+
+**Returns** the community's JID. If it approves new members, you aren't in it until an admin accepts
+
+```ts Example
+const joinedJid = await sock.communityAcceptInvite(code)
+```
+
+<div className="ref-links">[Invites](/features/communities#invites) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/communities.ts#L374)</div>
+
+### communityGetInviteInfo
+
+Looks up a community from its invite link, without joining.
+
+```ts
+sock.communityGetInviteInfo(code: string): Promise<GroupMetadata>
+```
+
+<ResponseField name="code" type="string" required>
+  The code at the end of the link
+</ResponseField>
+
+**Returns** the community's info
+
+```ts Example
+const info = await sock.communityGetInviteInfo(code)
+```
+
+<div className="ref-links">[Invites](/features/communities#invites) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/communities.ts#L382)</div>
+
+### communityAcceptInviteV4
+
+Joins a community with an invite message someone sent you. Updates that message so it shows as used.
+
+```ts
+sock.communityAcceptInviteV4(
+  key: string | WAMessageKey,
+  inviteMessage: proto.Message.IGroupInviteMessage
+): Promise<string | undefined>
+```
+
+<ResponseField name="key" type="string | WAMessageKey" required>
+  The key of the invite message, or the JID of the person who sent it
+</ResponseField>
+
+<ResponseField name="inviteMessage" type="proto.Message.IGroupInviteMessage" required>
+  The `groupInviteMessage` in it
+</ResponseField>
+
+**Returns** the community's JID
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/communities.ts#L391)</div>
+
+### communityRevokeInviteV4
+
+Cancels an invite message you sent to someone.
+
+```ts
+sock.communityRevokeInviteV4(
+  communityJid: string,
+  invitedJid: string
+): Promise<boolean>
+```
+
+<ResponseField name="communityJid" type="string" required>
+  The community
+</ResponseField>
+
+<ResponseField name="invitedJid" type="string" required>
+  The person you invited
+</ResponseField>
+
+**Returns** whether WhatsApp accepted the request
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/communities.ts#L403)</div>
+
+### communityToggleEphemeral
+
+Sets how long messages stay in the community.
+
+```ts
+sock.communityToggleEphemeral(
+  jid: string,
+  ephemeralExpiration: number
+): Promise<void>
+```
+
+<ResponseField name="jid" type="string" required>
+  The community
+</ResponseField>
+
+<ResponseField name="ephemeralExpiration" type="number" required>
+  In seconds; `0` turns it off
+</ResponseField>
+
+```ts Example
+await sock.communityToggleEphemeral(communityJid, 7 * 24 * 60 * 60)
+```
+
+<div className="ref-links">[Settings](/features/communities#settings) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/communities.ts#L411)</div>
+
+### communitySettingUpdate
+
+Sets who can send messages or edit the community info.
+
+```ts
+sock.communitySettingUpdate(jid: string, setting: GroupSetting): Promise<void>
+```
+
+<ResponseField name="jid" type="string" required>
+  The community
+</ResponseField>
+
+<ResponseField name="setting" type="GroupSetting" required>
+  The setting to turn on; see [`GroupSetting`](/api-reference/groups#groupsetting)
+</ResponseField>
+
+```ts Example
+await sock.communitySettingUpdate(communityJid, 'announcement')
+```
+
+<div className="ref-links">[Settings](/features/communities#settings) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/communities.ts#L419)</div>
+
+### communityMemberAddMode
+
+Sets who can add members.
+
+```ts
+sock.communityMemberAddMode(
+  jid: string,
+  mode: 'admin_add' | 'all_member_add'
+): Promise<void>
+```
+
+<ResponseField name="jid" type="string" required>
+  The community
+</ResponseField>
+
+<ResponseField name="mode" type="'admin_add' | 'all_member_add'" required>
+  `'admin_add'` for admins only, `'all_member_add'` for everyone
+</ResponseField>
+
+```ts Example
+await sock.communityMemberAddMode(communityJid, 'admin_add')
+```
+
+<div className="ref-links">[Settings](/features/communities#settings) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/communities.ts#L427)</div>
+
+### communityJoinApprovalMode
+
+Sets whether an admin must accept new members.
+
+```ts
+sock.communityJoinApprovalMode(jid: string, mode: 'on' | 'off'): Promise<void>
+```
+
+<ResponseField name="jid" type="string" required>
+  The community
+</ResponseField>
+
+<ResponseField name="mode" type="'on' | 'off'" required>
+  `'on'` to require it
+</ResponseField>
+
+```ts Example
+await sock.communityJoinApprovalMode(communityJid, 'on')
+```
+
+<div className="ref-links">[Settings](/features/communities#settings) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/communities.ts#L435)</div>
+
+## Types
+
+### CommunitySubgroup
+
+A group visible in the community directory.
+
+<ResponseField name="id" type="string" required>
+  The group's JID.
+</ResponseField>
+
+<ResponseField name="parentGroupId" type="string" required>
+  The community's JID.
+</ResponseField>
+
+<ResponseField name="subject" type="string" required>
+  The group's name.
+</ResponseField>
+
+<ResponseField name="subjectTime" type="number" required>
+  When the name was set, in Unix seconds.
+</ResponseField>
+
+<ResponseField name="defaultSubgroup" type="boolean" required>
+  Whether this is the announcements group.
+</ResponseField>
+
+<ResponseField name="generalSubgroup" type="boolean" required>
+  Whether this is the general chat.
+</ResponseField>
+
+<ResponseField name="hiddenSubgroup" type="boolean" required>
+  Whether the group is hidden.
+</ResponseField>
+
+<ResponseField name="membershipApprovalMode" type="boolean" required>
+  Whether admins must approve requests to join.
+</ResponseField>
+
+<ResponseField name="membershipApprovalRequest" type="boolean" required>
+  Whether a request to join is pending.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/communities.ts#L7)</div>
+
+### CommunitySubgroupCount
+
+The current size of one subgroup.
+
+<ResponseField name="id" type="string" required>
+  The subgroup's JID.
+</ResponseField>
+
+<ResponseField name="participantCount" type="number" required>
+  How many people are in it.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/communities.ts#L29)</div>
+
+### CommunityGroupInfo
+
+Subgroup details you can inspect before joining.
+
+```ts
+type CommunityGroupInfo = GroupMetadata & {
+  adminRequestRequired: boolean
+  hiddenSubgroup: boolean
+  membershipApprovalRequest: boolean
+}
+```
+
+<ResponseField name="adminRequestRequired" type="boolean" required>
+  Whether an admin request is required.
+</ResponseField>
+
+<ResponseField name="hiddenSubgroup" type="boolean" required>
+  Whether the group is hidden.
+</ResponseField>
+
+<ResponseField name="membershipApprovalRequest" type="boolean" required>
+  Whether a request to join is pending.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/communities.ts#L37)</div>
+
+### CommunityJoinResult
+
+The server's response to a subgroup join.
+
+<ResponseField name="jid" type="string" required>
+  The subgroup you asked to join.
+</ResponseField>
+
+<ResponseField name="outcome" type="'joined' | 'pending'" required>
+  A pending request does not grant membership.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/communities.ts#L47)</div>
+
+### CommunityGroupProposal
+
+A proposal for a new group in a community.
+
+<ResponseField name="subject" type="string" required>
+  The proposed name.
+</ResponseField>
+
+<ResponseField name="description" type="string">
+  The proposed description.
+</ResponseField>
+
+<ResponseField name="restrict" type="boolean">
+  Allow only admins to edit group info.
+</ResponseField>
+
+<ResponseField name="announce" type="boolean">
+  Allow only admins to send messages.
+</ResponseField>
+
+<ResponseField name="joinApprovalMode" type="boolean">
+  Require approval to join. Defaults to true.
+</ResponseField>
+
+<ResponseField name="memberAddMode" type="'admin_add' | 'all_member_add'">
+  Who can add members. Defaults to everyone.
+</ResponseField>
+
+<ResponseField name="memberShareGroupHistoryMode" type="'admin_share' | 'all_member_share'">
+  Who can share recent history. Defaults to admins.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/communities.ts#L55)</div>
+
+### CommunitySubgroupSuggestion
+
+A pending suggestion and the member who proposed it.
+
+<ResponseField name="id" type="string" required>
+  The suggested group's JID.
+</ResponseField>
+
+<ResponseField name="parentGroupId" type="string" required>
+  The community's JID.
+</ResponseField>
+
+<ResponseField name="subject" type="string" required>
+  The proposed name.
+</ResponseField>
+
+<ResponseField name="desc" type="string">
+  The description, if accepted by WhatsApp.
+</ResponseField>
+
+<ResponseField name="owner" type="string" required>
+  The proposer's JID.
+</ResponseField>
+
+<ResponseField name="creation" type="number" required>
+  When the suggestion was made, in Unix seconds.
+</ResponseField>
+
+<ResponseField name="isExistingGroup" type="boolean" required>
+  Whether the group already exists.
+</ResponseField>
+
+<ResponseField name="participantCount" type="number">
+  Current membership, if supplied.
+</ResponseField>
+
+<ResponseField name="hiddenSubgroup" type="boolean">
+  Whether the group is hidden, if supplied.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/communities.ts#L73)</div>
+
+### CommunitySuggestionTarget
+
+Identifies a proposal for review. Pass the suggestion itself or just these fields.
+
+<ResponseField name="id" type="string" required>
+  The suggested group's JID.
+</ResponseField>
+
+<ResponseField name="owner" type="string">
+  The proposer's JID. Required to approve or reject.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/communities.ts#L95)</div>
+
+### CommunitySuggestionResult
+
+The outcome for one suggestion.
+
+```ts
+type CommunitySuggestionResult = CommunitySuggestionTarget & { status: string }
+```
+
+<ResponseField name="status" type="string" required>
+  `200` on success, WhatsApp's error code, or `unknown` when its reply left this suggestion out.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/communities.ts#L103)</div>
+
+### LinkedGroup
+
+A group in a community.
+
+<ResponseField name="id" type="string | undefined" required>
+  The group's JID.
+</ResponseField>
+
+<ResponseField name="subject" type="string" required>
+  The group's name.
+</ResponseField>
+
+<ResponseField name="creation" type="number | undefined" required>
+  When it was created, in Unix seconds.
+</ResponseField>
+
+<ResponseField name="owner" type="string | undefined" required>
+  Who created it.
+</ResponseField>
+
+<ResponseField name="size" type="number | undefined" required>
+  How many members it has.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/communities.ts#L109)</div>
+
+### CommunityLinkedGroups
+
+A community and the groups in it.
+
+<ResponseField name="communityJid" type="string" required>
+  The community's JID.
+</ResponseField>
+
+<ResponseField name="isCommunity" type="boolean" required>
+  Whether the JID you asked about was the community itself, not one of its groups.
+</ResponseField>
+
+<ResponseField name="linkedGroups" type="LinkedGroup[]" required>
+  The groups in the community.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/communities.ts#L123)</div>

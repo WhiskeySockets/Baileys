@@ -1,0 +1,12 @@
+{
+	"extends": "../baileys/tsconfig.json",
+	"compilerOptions": {
+		"rootDir": ".",
+		"paths": {
+			"baileys": ["../baileys/lib/index"]
+		},
+		"typeRoots": ["../baileys/node_modules/@types"],
+		"types": ["node"]
+	},
+	"include": ["test/baileys-host.test.ts"]
+}

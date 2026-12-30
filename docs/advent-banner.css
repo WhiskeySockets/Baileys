@@ -1,0 +1,11 @@
+/* Polymorfa symbol before the Advent banner text, added by advent-banner.js. */
+.advent-symbol {
+  display: inline-block;
+  width: 1.3em;
+  height: 1em;
+  margin-right: 0.4em;
+  vertical-align: -0.12em;
+  background-color: currentColor;
+  -webkit-mask: url('/images/polymorfa/symbol.svg') center / contain no-repeat;
+  mask: url('/images/polymorfa/symbol.svg') center / contain no-repeat;
+}

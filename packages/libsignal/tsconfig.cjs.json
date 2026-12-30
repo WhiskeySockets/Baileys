@@ -1,0 +1,9 @@
+{
+	"extends": "./tsconfig.build.json",
+	"compilerOptions": {
+		"module": "commonjs",
+		"moduleResolution": "node10",
+		"verbatimModuleSyntax": false,
+		"outDir": "./dist/cjs"
+	}
+}

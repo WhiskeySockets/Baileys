@@ -1,0 +1,902 @@
+---
+title: "Botões e listas"
+description: "Envie botões de resposta, links, ofertas, carrosséis e listas, e leia o que as pessoas tocaram."
+---
+
+Botões deixam as pessoas responderem com um toque, abrirem um link, ligarem para você ou copiarem um código. Listas e carrosséis mostram várias opções em uma mensagem. Esta página mostra como enviar cada tipo e ler a resposta.
+
+<Warning>
+O WhatsApp criou estas mensagens para contas comerciais, e cada aplicativo tem as suas regras. Os tipos desta página aparecem no Android, no iPhone, no WhatsApp Web, no Windows e no Mac, com algumas lacunas. Veja [Onde cada tipo aparece](#onde-cada-tipo-aparece).
+</Warning>
+
+## Botões de resposta
+
+A pessoa toca em um, e você recebe o `id` dele:
+
+<div className="wa-pictures">
+  <Frame caption="Botões de resposta">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/reply-buttons/android-light.webp" alt="Uma pergunta com rodapé e dois botões de resposta" width="360" height="169" />
+        <img className="hidden dark:block" src="/images/messages/reply-buttons/android-dark.webp" alt="Uma pergunta com rodapé e dois botões de resposta" width="360" height="169" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/reply-buttons/web-light.webp" alt="Uma pergunta com rodapé e dois botões de resposta" width="440" height="187" />
+        <img className="hidden dark:block" src="/images/messages/reply-buttons/web-dark.webp" alt="Uma pergunta com rodapé e dois botões de resposta" width="440" height="187" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+await sock.sendMessage(jid, {
+	replyButtons: {
+		header: { title: 'Confirm' },
+		body: 'Continue with the order?',
+		footer: 'Shop',
+		buttons: [
+			{ id: 'yes', text: 'Yes' },
+			{ id: 'no', text: 'No' }
+		]
+	}
+})
+```
+
+<Accordion title="Variações">
+<div className="wa-pictures">
+  <Frame caption="Um botão">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/reply-buttons-1/android-light.webp" alt="Uma pergunta com um botão de resposta" width="360" height="139" />
+        <img className="hidden dark:block" src="/images/messages/reply-buttons-1/android-dark.webp" alt="Uma pergunta com um botão de resposta" width="360" height="139" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/reply-buttons-1/web-light.webp" alt="Uma pergunta com um botão de resposta" width="440" height="138" />
+        <img className="hidden dark:block" src="/images/messages/reply-buttons-1/web-dark.webp" alt="Uma pergunta com um botão de resposta" width="440" height="138" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Três botões">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/reply-buttons-3/android-light.webp" alt="Uma pergunta com três botões de resposta" width="360" height="237" />
+        <img className="hidden dark:block" src="/images/messages/reply-buttons-3/android-dark.webp" alt="Uma pergunta com três botões de resposta" width="360" height="237" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/reply-buttons-3/web-light.webp" alt="Uma pergunta com três botões de resposta" width="440" height="236" />
+        <img className="hidden dark:block" src="/images/messages/reply-buttons-3/web-dark.webp" alt="Uma pergunta com três botões de resposta" width="440" height="236" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Com imagem">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/reply-buttons-image/android-light.webp" alt="Uma foto acima de uma pergunta com botões de resposta" width="360" height="383" />
+        <img className="hidden dark:block" src="/images/messages/reply-buttons-image/android-dark.webp" alt="Uma foto acima de uma pergunta com botões de resposta" width="360" height="383" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/reply-buttons-image/web-light.webp" alt="Uma foto acima de uma pergunta com botões de resposta" width="440" height="438" />
+        <img className="hidden dark:block" src="/images/messages/reply-buttons-image/web-dark.webp" alt="Uma foto acima de uma pergunta com botões de resposta" width="440" height="438" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+</Accordion>
+
+O cabeçalho também pode ser uma imagem, um vídeo, um documento ou uma localização. A resposta tem `type: 'template'`, veja [Ler a resposta](#ler-a-resposta).
+
+## Botões de native flow
+
+`replyButtons` é um atalho. `interactive` com `nativeFlow` é a forma completa, e a que o WhatsApp usa nas mensagens comerciais atuais:
+
+<div className="wa-pictures">
+  <Frame caption="Respostas rápidas">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/quick-replies/android-light.webp" alt="Uma pergunta com dois botões de resposta" width="360" height="195" />
+        <img className="hidden dark:block" src="/images/messages/quick-replies/android-dark.webp" alt="Uma pergunta com dois botões de resposta" width="360" height="195" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/quick-replies/web-light.webp" alt="Uma pergunta com dois botões de resposta" width="440" height="192" />
+        <img className="hidden dark:block" src="/images/messages/quick-replies/web-dark.webp" alt="Uma pergunta com dois botões de resposta" width="440" height="192" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		header: { title: 'Sizes' },
+		body: 'Pick a size',
+		footer: 'Shop',
+		nativeFlow: {
+			buttons: [
+				{ type: 'quick_reply', id: 'size_s', text: 'Small' },
+				{ type: 'quick_reply', id: 'size_l', text: 'Large' }
+			]
+		}
+	}
+})
+```
+
+<Accordion title="Variações">
+<div className="wa-pictures">
+  <Frame caption="Uma resposta rápida">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/quick-replies-1/android-light.webp" alt="Uma pergunta com uma resposta rápida" width="360" height="116" />
+        <img className="hidden dark:block" src="/images/messages/quick-replies-1/android-dark.webp" alt="Uma pergunta com uma resposta rápida" width="360" height="116" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/quick-replies-1/web-light.webp" alt="Uma pergunta com uma resposta rápida" width="440" height="115" />
+        <img className="hidden dark:block" src="/images/messages/quick-replies-1/web-dark.webp" alt="Uma pergunta com uma resposta rápida" width="440" height="115" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Três respostas rápidas">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/quick-replies-3/android-light.webp" alt="Uma pergunta com três respostas rápidas" width="360" height="244" />
+        <img className="hidden dark:block" src="/images/messages/quick-replies-3/android-dark.webp" alt="Uma pergunta com três respostas rápidas" width="360" height="244" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/quick-replies-3/web-light.webp" alt="Uma pergunta com três respostas rápidas" width="440" height="242" />
+        <img className="hidden dark:block" src="/images/messages/quick-replies-3/web-dark.webp" alt="Uma pergunta com três respostas rápidas" width="440" height="242" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Dez respostas rápidas">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/quick-replies-10/android-light.webp" alt="Uma pergunta com dez respostas rápidas" width="360" height="557" />
+        <img className="hidden dark:block" src="/images/messages/quick-replies-10/android-dark.webp" alt="Uma pergunta com dez respostas rápidas" width="360" height="557" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/quick-replies-10/web-light.webp" alt="Uma pergunta com dez respostas rápidas" width="440" height="557" />
+        <img className="hidden dark:block" src="/images/messages/quick-replies-10/web-dark.webp" alt="Uma pergunta com dez respostas rápidas" width="440" height="557" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Título">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/buttons-title/android-light.webp" alt="Um título acima do texto e dos botões" width="360" height="146" />
+        <img className="hidden dark:block" src="/images/messages/buttons-title/android-dark.webp" alt="Um título acima do texto e dos botões" width="360" height="146" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/buttons-title/web-light.webp" alt="Um título acima do texto e dos botões" width="440" height="144" />
+        <img className="hidden dark:block" src="/images/messages/buttons-title/web-dark.webp" alt="Um título acima do texto e dos botões" width="440" height="144" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Rodapé">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/buttons-footer/android-light.webp" alt="Um rodapé em letras pequenas entre o texto e os botões" width="360" height="139" />
+        <img className="hidden dark:block" src="/images/messages/buttons-footer/android-dark.webp" alt="Um rodapé em letras pequenas entre o texto e os botões" width="360" height="139" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/buttons-footer/web-light.webp" alt="Um rodapé em letras pequenas entre o texto e os botões" width="440" height="138" />
+        <img className="hidden dark:block" src="/images/messages/buttons-footer/web-dark.webp" alt="Um rodapé em letras pequenas entre o texto e os botões" width="440" height="138" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Título e rodapé">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/buttons-title-footer/android-light.webp" alt="Um título acima do texto e um rodapé abaixo" width="360" height="169" />
+        <img className="hidden dark:block" src="/images/messages/buttons-title-footer/android-dark.webp" alt="Um título acima do texto e um rodapé abaixo" width="360" height="169" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/buttons-title-footer/web-light.webp" alt="Um título acima do texto e um rodapé abaixo" width="440" height="166" />
+        <img className="hidden dark:block" src="/images/messages/buttons-title-footer/web-dark.webp" alt="Um título acima do texto e um rodapé abaixo" width="440" height="166" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+</Accordion>
+
+Outros botões abrem um link ou iniciam uma ligação. Eles não enviam uma resposta para você:
+
+<div className="wa-pictures">
+  <Frame caption="Botão de link">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/cta-url/android-light.webp" alt="Uma mensagem com um botão que abre um link" width="360" height="109" />
+        <img className="hidden dark:block" src="/images/messages/cta-url/android-dark.webp" alt="Uma mensagem com um botão que abre um link" width="360" height="109" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/cta-url/web-light.webp" alt="Uma mensagem com um botão que abre um link" width="440" height="115" />
+        <img className="hidden dark:block" src="/images/messages/cta-url/web-dark.webp" alt="Uma mensagem com um botão que abre um link" width="440" height="115" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Botão de ligação">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/cta-call/android-light.webp" alt="Uma mensagem com um botão que inicia uma ligação" width="360" height="109" />
+        <img className="hidden dark:block" src="/images/messages/cta-call/android-dark.webp" alt="Uma mensagem com um botão que inicia uma ligação" width="360" height="109" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/cta-call/web-light.webp" alt="Uma mensagem com um botão que inicia uma ligação" width="440" height="115" />
+        <img className="hidden dark:block" src="/images/messages/cta-call/web-dark.webp" alt="Uma mensagem com um botão que inicia uma ligação" width="440" height="115" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'Your order has shipped',
+		nativeFlow: {
+			buttons: [
+				{ type: 'cta_url', text: 'Track', url: 'https://example.com/track/123' },
+				{ type: 'cta_call', text: 'Call us', phoneNumber: '+15550100' }
+			]
+		}
+	}
+})
+```
+
+<Accordion title="Variações">
+<div className="wa-pictures">
+  <Frame caption="Dois links">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/cta-two-links/android-light.webp" alt="Uma mensagem com dois botões de link" width="360" height="165" />
+        <img className="hidden dark:block" src="/images/messages/cta-two-links/android-dark.webp" alt="Uma mensagem com dois botões de link" width="360" height="165" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/cta-two-links/web-light.webp" alt="Uma mensagem com dois botões de link" width="440" height="165" />
+        <img className="hidden dark:block" src="/images/messages/cta-two-links/web-dark.webp" alt="Uma mensagem com dois botões de link" width="440" height="165" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Três links">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/cta-three-links/android-light.webp" alt="Uma mensagem com três botões de link" width="360" height="214" />
+        <img className="hidden dark:block" src="/images/messages/cta-three-links/android-dark.webp" alt="Uma mensagem com três botões de link" width="360" height="214" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/cta-three-links/web-light.webp" alt="Uma mensagem com três botões de link" width="440" height="214" />
+        <img className="hidden dark:block" src="/images/messages/cta-three-links/web-dark.webp" alt="Uma mensagem com três botões de link" width="440" height="214" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Link, ligação e cópia">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/cta-link-call-copy/android-light.webp" alt="Uma mensagem com um botão de link, um de ligação e um de cópia" width="360" height="249" />
+        <img className="hidden dark:block" src="/images/messages/cta-link-call-copy/android-dark.webp" alt="Uma mensagem com um botão de link, um de ligação e um de cópia" width="360" height="249" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/cta-link-call-copy/web-light.webp" alt="Uma mensagem com um botão de link, um de ligação e um de cópia" width="440" height="233" />
+        <img className="hidden dark:block" src="/images/messages/cta-link-call-copy/web-dark.webp" alt="Uma mensagem com um botão de link, um de ligação e um de cópia" width="440" height="233" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Resposta rápida e link">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/mixed-buttons/android-light.webp" alt="Uma mensagem com uma resposta rápida e um botão de link" width="360" height="158" />
+        <img className="hidden dark:block" src="/images/messages/mixed-buttons/android-dark.webp" alt="Uma mensagem com uma resposta rápida e um botão de link" width="360" height="158" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+</Accordion>
+
+Use só respostas rápidas, até 10, ou só botões de link, ligação e cópia, até 3. O WhatsApp Web recusa uma mensagem que os mistura ou tem mais, e o Baileys registra um aviso no log. Celulares e o WhatsApp para Mac ainda a mostram.
+
+### Abrir uma página dentro do WhatsApp
+
+Defina `webview: true` em um botão de link para abrir a página dentro do WhatsApp em vez do navegador. Ao fechar a página, a pessoa volta para a conversa:
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'Your table for two is ready to book',
+		nativeFlow: {
+			buttons: [{ type: 'cta_url', text: 'Book a table', url: 'https://example.com/book', webview: true }]
+		}
+	}
+})
+```
+
+O WhatsApp decide se segue esse pedido, então confira se a página também funciona em um navegador comum. O WhatsApp Web sempre a abre no navegador.
+
+### Botões de copiar código
+
+`cta_copy` copia um código com um toque:
+
+<div className="wa-pictures">
+  <Frame caption="Botão de copiar código">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/copy-code-auto/android-light.webp" alt="Um cartão com o nome da loja e um código de desconto" width="360" height="139" />
+        <img className="hidden dark:block" src="/images/messages/copy-code-auto/android-dark.webp" alt="Um cartão com o nome da loja e um código de desconto" width="360" height="139" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/copy-code-auto/web-light.webp" alt="Um código de desconto com um botão que o copia" width="440" height="143" />
+        <img className="hidden dark:block" src="/images/messages/copy-code-auto/web-dark.webp" alt="Um código de desconto com um botão que o copia" width="440" height="143" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		header: { title: 'Discount' },
+		body: 'Your code: SAVE10',
+		footer: 'Shop',
+		nativeFlow: {
+			buttons: [{ type: 'cta_copy', text: 'Copy code', code: 'SAVE10' }]
+		}
+	}
+})
+```
+
+<Accordion title="Variações">
+<div className="wa-pictures">
+  <Frame caption="Com imagem">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/copy-code-auto-image/android-light.webp" alt="Uma foto acima de um código de desconto que se pode copiar" width="360" height="311" />
+        <img className="hidden dark:block" src="/images/messages/copy-code-auto-image/android-dark.webp" alt="Uma foto acima de um código de desconto que se pode copiar" width="360" height="311" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/copy-code-auto-image/web-light.webp" alt="Uma foto acima de um código de desconto que se pode copiar" width="440" height="366" />
+        <img className="hidden dark:block" src="/images/messages/copy-code-auto-image/web-dark.webp" alt="Uma foto acima de um código de desconto que se pode copiar" width="440" height="366" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Formato 'offer'">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/copy-code-offer/android-light.webp" alt="Um cartão com um código de desconto" width="360" height="139" />
+        <img className="hidden dark:block" src="/images/messages/copy-code-offer/android-dark.webp" alt="Um cartão com um código de desconto" width="360" height="139" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Formato 'interactive'">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/copy-code-interactive/web-light.webp" alt="Uma mensagem enviada no formato interactive" width="440" height="143" />
+        <img className="hidden dark:block" src="/images/messages/copy-code-interactive/web-dark.webp" alt="Uma mensagem enviada no formato interactive" width="440" height="143" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+</Accordion>
+
+Coloque o código também no texto, como aqui, para que as pessoas possam ler e copiar em qualquer aplicativo. Para dar um título e uma data de término ao código, envie uma [oferta](#botões-de-oferta).
+
+Celulares e o WhatsApp Web precisam de formas diferentes deste botão. Em conversas individuais, o Baileys envia a cada dispositivo a forma que ele consegue mostrar. Em grupos, todos recebem a mesma mensagem. Para escolher a forma você mesmo, veja [Formatos de copiar código](/pt-BR/advanced/interactive-internals#formatos-de-copiar-código).
+
+### Botões de oferta
+
+No celular, uma oferta é um cartão com o nome, um código ou um link e, se você definir, a data em que termina. Um toque no cartão copia o código ou abre o link. Defina-a com `limitedTimeOffer`, ao lado de `buttons`. Você pode combiná-la com botões de link, como "Shop now" aqui:
+
+<div className="wa-pictures">
+  <Frame caption="Botão de oferta">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/limited-time-offer/android-light.webp" alt="Um cartão de oferta com o nome, a data em que termina e o código, acima de um botão de link" width="360" height="192" />
+        <img className="hidden dark:block" src="/images/messages/limited-time-offer/android-dark.webp" alt="Um cartão de oferta com o nome, a data em que termina e o código, acima de um botão de link" width="360" height="192" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/limited-time-offer/web-light.webp" alt="Uma oferta com um botão de link e um botão que copia o código" width="440" height="164" />
+        <img className="hidden dark:block" src="/images/messages/limited-time-offer/web-dark.webp" alt="Uma oferta com um botão de link e um botão que copia o código" width="440" height="164" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Oferta com link">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/limited-time-offer-link/android-light.webp" alt="Uma oferta que mostra um link em vez de um código" width="360" height="169" />
+        <img className="hidden dark:block" src="/images/messages/limited-time-offer-link/android-dark.webp" alt="Uma oferta que mostra um link em vez de um código" width="360" height="169" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'Use code SAVE20 before midnight',
+		nativeFlow: {
+			buttons: [{ type: 'cta_url', text: 'Shop now', url: 'https://example.com' }],
+			limitedTimeOffer: {
+				text: '20% off today',
+				copyCode: 'SAVE20',
+				expirationTime: new Date('2027-01-15T23:59:59Z')
+			}
+		}
+	}
+})
+```
+
+<Accordion title="Variações">
+<div className="wa-pictures">
+  <Frame caption="Só um código">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/lto-code-only/android-light.webp" alt="Uma oferta com um código e nenhum outro botão" width="360" height="139" />
+        <img className="hidden dark:block" src="/images/messages/lto-code-only/android-dark.webp" alt="Uma oferta com um código e nenhum outro botão" width="360" height="139" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/lto-code-only/web-light.webp" alt="Uma oferta com um código e nenhum outro botão" width="440" height="115" />
+        <img className="hidden dark:block" src="/images/messages/lto-code-only/web-dark.webp" alt="Uma oferta com um código e nenhum outro botão" width="440" height="115" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Só um link">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/lto-link-only/android-light.webp" alt="Uma oferta com um link e nenhum outro botão" width="360" height="120" />
+        <img className="hidden dark:block" src="/images/messages/lto-link-only/android-dark.webp" alt="Uma oferta com um link e nenhum outro botão" width="360" height="120" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/lto-link-only/web-light.webp" alt="Uma oferta com um link e nenhum outro botão" width="440" height="116" />
+        <img className="hidden dark:block" src="/images/messages/lto-link-only/web-dark.webp" alt="Uma oferta com um link e nenhum outro botão" width="440" height="116" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Termina amanhã">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/lto-exp-tomorrow/android-light.webp" alt="Uma oferta que termina amanhã" width="360" height="192" />
+        <img className="hidden dark:block" src="/images/messages/lto-exp-tomorrow/android-dark.webp" alt="Uma oferta que termina amanhã" width="360" height="192" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/lto-exp-tomorrow/web-light.webp" alt="Uma oferta que termina amanhã" width="440" height="165" />
+        <img className="hidden dark:block" src="/images/messages/lto-exp-tomorrow/web-dark.webp" alt="Uma oferta que termina amanhã" width="440" height="165" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Oferta encerrada">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/lto-exp-past/android-light.webp" alt="Uma oferta cuja data já passou" width="360" height="133" />
+        <img className="hidden dark:block" src="/images/messages/lto-exp-past/android-dark.webp" alt="Uma oferta cuja data já passou" width="360" height="133" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/lto-exp-past/web-light.webp" alt="Uma oferta cuja data já passou" width="440" height="165" />
+        <img className="hidden dark:block" src="/images/messages/lto-exp-past/web-dark.webp" alt="Uma oferta cuja data já passou" width="440" height="165" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Com respostas rápidas">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/lto-quick-replies/android-light.webp" alt="Uma oferta com respostas rápidas abaixo" width="360" height="237" />
+        <img className="hidden dark:block" src="/images/messages/lto-quick-replies/android-dark.webp" alt="Uma oferta com respostas rápidas abaixo" width="360" height="237" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/lto-quick-replies/web-light.webp" alt="Uma oferta com respostas rápidas abaixo" width="440" height="184" />
+        <img className="hidden dark:block" src="/images/messages/lto-quick-replies/web-dark.webp" alt="Uma oferta com respostas rápidas abaixo" width="440" height="184" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+</Accordion>
+
+- `text` é o nome da oferta.
+- `copyCode` é o código a copiar. Você pode passar `url` no lugar dele, para abrir uma página. Se você definir os dois, vale o `copyCode`.
+- `expirationTime` é opcional e aceita uma `Date` ou milissegundos Unix.
+
+O WhatsApp Web não mostra ofertas. Em conversas individuais, o Baileys envia a ele um botão comum: de copiar para um código, ou de link para um link. Se a mensagem tiver respostas rápidas ou já tiver três botões, o Baileys coloca o código ou o link no texto.
+
+### Mídia no cabeçalho
+
+O cabeçalho pode levar uma imagem, um vídeo ou um documento. O Baileys faz o upload como qualquer outra mídia.
+
+<div className="wa-pictures">
+  <Frame caption="Imagem acima dos botões">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/header-image/android-light.webp" alt="Uma foto acima do texto e de um botão de link" width="360" height="303" />
+        <img className="hidden dark:block" src="/images/messages/header-image/android-dark.webp" alt="Uma foto acima do texto e de um botão de link" width="360" height="303" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/header-image/web-light.webp" alt="Uma foto acima do texto e de um botão de link" width="440" height="366" />
+        <img className="hidden dark:block" src="/images/messages/header-image/web-dark.webp" alt="Uma foto acima do texto e de um botão de link" width="440" height="366" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Vídeo acima dos botões">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/header-video/web-light.webp" alt="Um vídeo acima do texto e de um botão de link" width="440" height="304" />
+        <img className="hidden dark:block" src="/images/messages/header-video/web-dark.webp" alt="Um vídeo acima do texto e de um botão de link" width="440" height="304" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Documento acima dos botões">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/header-document/android-light.webp" alt="Um PDF acima do texto e de um botão de link" width="360" height="148" />
+        <img className="hidden dark:block" src="/images/messages/header-document/android-dark.webp" alt="Um PDF acima do texto e de um botão de link" width="360" height="148" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/header-document/web-light.webp" alt="Um PDF acima do texto e de um botão de link" width="440" height="184" />
+        <img className="hidden dark:block" src="/images/messages/header-document/web-dark.webp" alt="Um PDF acima do texto e de um botão de link" width="440" height="184" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		header: { image: { url: './product.jpg' } },
+		body: 'New arrival',
+		nativeFlow: {
+			buttons: [{ type: 'cta_url', text: 'Buy', url: 'https://example.com/p/1' }]
+		}
+	}
+})
+```
+
+Para um cabeçalho com documento, passe `mimetype` e, se quiser, `fileName` junto com `document`. Cabeçalhos de localização são ignorados pelo WhatsApp Web (os botões ainda aparecem sem o mapa).
+
+## Carrosséis
+
+Um carrossel é uma fileira horizontal de cartões. Cada cartão precisa de um cabeçalho com imagem ou vídeo e de botões próprios (incluindo `quick_reply`, `cta_url` ou `cta_copy`).
+
+<div className="wa-pictures">
+  <Frame caption="Carrossel">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/carousel/android-light.webp" alt="Uma fileira de cartões, cada um com uma foto e um botão" width="360" height="311" />
+        <img className="hidden dark:block" src="/images/messages/carousel/android-dark.webp" alt="Uma fileira de cartões, cada um com uma foto e um botão" width="360" height="311" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/carousel/web-light.webp" alt="Uma fileira de cartões, cada um com uma foto e um botão" width="440" height="300" />
+        <img className="hidden dark:block" src="/images/messages/carousel/web-dark.webp" alt="Uma fileira de cartões, cada um com uma foto e um botão" width="440" height="300" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'Our picks this week',
+		carousel: {
+			cards: [
+				{
+					header: { image: { url: './a.jpg' } },
+					body: 'Blue mug',
+					buttons: [{ type: 'quick_reply', id: 'mug_blue', text: 'I want this' }]
+				},
+				{
+					header: { image: { url: './b.jpg' } },
+					body: 'Red mug',
+					buttons: [{ type: 'cta_url', text: 'Details', url: 'https://example.com/red' }]
+				}
+			]
+		}
+	}
+})
+```
+
+<Accordion title="Variações">
+<div className="wa-pictures">
+  <Frame caption="Links">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/carousel-link/android-light.webp" alt="Cartões com uma foto e um botão de link" width="360" height="321" />
+        <img className="hidden dark:block" src="/images/messages/carousel-link/android-dark.webp" alt="Cartões com uma foto e um botão de link" width="360" height="321" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/carousel-link/web-light.webp" alt="Cartões com uma foto e um botão de link" width="458" height="299" />
+        <img className="hidden dark:block" src="/images/messages/carousel-link/web-dark.webp" alt="Cartões com uma foto e um botão de link" width="458" height="299" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Respostas rápidas">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/carousel-quick-reply/android-light.webp" alt="Cartões com uma foto e uma resposta rápida" width="360" height="321" />
+        <img className="hidden dark:block" src="/images/messages/carousel-quick-reply/android-dark.webp" alt="Cartões com uma foto e uma resposta rápida" width="360" height="321" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/carousel-quick-reply/web-light.webp" alt="Cartões com uma foto e uma resposta rápida" width="458" height="300" />
+        <img className="hidden dark:block" src="/images/messages/carousel-quick-reply/web-dark.webp" alt="Cartões com uma foto e uma resposta rápida" width="458" height="300" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Copiar um código">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/carousel-copy/android-light.webp" alt="Cartões com uma foto e um botão que copia um código" width="360" height="329" />
+        <img className="hidden dark:block" src="/images/messages/carousel-copy/android-dark.webp" alt="Cartões com uma foto e um botão que copia um código" width="360" height="329" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/carousel-copy/web-light.webp" alt="Cartões com uma foto e um botão que copia um código" width="458" height="299" />
+        <img className="hidden dark:block" src="/images/messages/carousel-copy/web-dark.webp" alt="Cartões com uma foto e um botão que copia um código" width="458" height="299" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Ligar">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/carousel-call/android-light.webp" alt="Cartões com uma foto e um botão de ligação" width="360" height="321" />
+        <img className="hidden dark:block" src="/images/messages/carousel-call/android-dark.webp" alt="Cartões com uma foto e um botão de ligação" width="360" height="321" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/carousel-call/web-light.webp" alt="Cartões com uma foto e um botão de ligação" width="458" height="299" />
+        <img className="hidden dark:block" src="/images/messages/carousel-call/web-dark.webp" alt="Cartões com uma foto e um botão de ligação" width="458" height="299" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Dois botões por cartão">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/carousel-two-buttons/android-light.webp" alt="Cartões com uma foto e dois botões" width="360" height="378" />
+        <img className="hidden dark:block" src="/images/messages/carousel-two-buttons/android-dark.webp" alt="Cartões com uma foto e dois botões" width="360" height="378" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/carousel-two-buttons/web-light.webp" alt="Cartões com uma foto e dois botões" width="458" height="349" />
+        <img className="hidden dark:block" src="/images/messages/carousel-two-buttons/web-dark.webp" alt="Cartões com uma foto e dois botões" width="458" height="349" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+</Accordion>
+
+Carrosséis aparecem no Android, no iPhone e no WhatsApp Web, inclusive com botões `cta_copy` nos cartões. O WhatsApp para Mac mostra um aviso de indisponibilidade ("Esta mensagem não pode ser exibida aqui") porque sua flag de carrossel está desativada.
+
+## Listas
+
+Uma lista comporta mais opções do que botões. A pessoa a abre pelo botão e escolhe uma linha:
+
+<div className="wa-pictures">
+  <Frame caption="Lista">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/list/android-light.webp" alt="Uma pergunta com um botão que abre a lista" width="360" height="146" />
+        <img className="hidden dark:block" src="/images/messages/list/android-dark.webp" alt="Uma pergunta com um botão que abre a lista" width="360" height="146" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/list/web-light.webp" alt="Uma pergunta com um botão que abre a lista" width="440" height="127" />
+        <img className="hidden dark:block" src="/images/messages/list/web-dark.webp" alt="Uma pergunta com um botão que abre a lista" width="440" height="127" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Lista aberta">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/list/android-light-open.webp" alt="A lista aberta com três linhas para escolher" width="360" height="405" />
+        <img className="hidden dark:block" src="/images/messages/list/android-dark-open.webp" alt="A lista aberta com três linhas para escolher" width="360" height="405" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/list/web-light-open.webp" alt="A lista aberta com três linhas para escolher" width="440" height="341" />
+        <img className="hidden dark:block" src="/images/messages/list/web-dark-open.webp" alt="A lista aberta com três linhas para escolher" width="440" height="341" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+await sock.sendMessage(jid, {
+	list: {
+		title: 'Menu',
+		body: 'Choose a drink',
+		footer: 'Cafe',
+		buttonText: 'Open menu',
+		sections: [
+			{
+				title: 'Hot',
+				rows: [
+					{ id: 'tea', title: 'Tea', description: 'Black tea' },
+					{ id: 'coffee', title: 'Coffee' }
+				]
+			}
+		]
+	}
+})
+```
+
+<Accordion title="Variações">
+<div className="wa-pictures">
+  <Frame caption="Várias seções">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/list-multi-section/android-light-open.webp" alt="A lista aberta com as linhas em várias seções" width="360" height="533" />
+        <img className="hidden dark:block" src="/images/messages/list-multi-section/android-dark-open.webp" alt="A lista aberta com as linhas em várias seções" width="360" height="533" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/list-multi-section/web-light-open.webp" alt="A lista aberta com as linhas em várias seções" width="436" height="857" />
+        <img className="hidden dark:block" src="/images/messages/list-multi-section/web-dark-open.webp" alt="A lista aberta com as linhas em várias seções" width="436" height="857" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Linhas com descrição">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/list-descriptions/android-light-open.webp" alt="A lista aberta com uma descrição abaixo de cada linha" width="360" height="407" />
+        <img className="hidden dark:block" src="/images/messages/list-descriptions/android-dark-open.webp" alt="A lista aberta com uma descrição abaixo de cada linha" width="360" height="407" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/list-descriptions/web-light-open.webp" alt="A lista aberta com uma descrição abaixo de cada linha" width="436" height="857" />
+        <img className="hidden dark:block" src="/images/messages/list-descriptions/web-dark-open.webp" alt="A lista aberta com uma descrição abaixo de cada linha" width="436" height="857" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+</Accordion>
+
+Use `list` para menus, não um botão `single_select`. Listas aparecem em todos os aplicativos.
+
+## Formulários
+
+Um formulário faz até três etapas de perguntas na própria conversa, com opções, opções em linha e campos de texto. A pessoa envia todas as respostas numa mensagem só. Veja [Formulários](/pt-BR/messaging/forms) para conhecer cada tipo de etapa, ler as respostas e ver um exemplo completo.
+
+<div className="wa-pictures">
+  <Frame caption="Formulário">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/form/android-light.webp" alt="Uma pergunta com um botão para dar uma opinião" width="360" height="97" />
+        <img className="hidden dark:block" src="/images/messages/form/android-dark.webp" alt="Uma pergunta com um botão para dar uma opinião" width="360" height="97" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/form/web-light.webp" alt="Uma pergunta com um botão para dar uma opinião" width="440" height="112" />
+        <img className="hidden dark:block" src="/images/messages/form/web-dark.webp" alt="Uma pergunta com um botão para dar uma opinião" width="440" height="112" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Formulário aberto">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/form/android-light-open.webp" alt="A primeira de três etapas, uma pergunta com três respostas para escolher" width="360" height="349" />
+        <img className="hidden dark:block" src="/images/messages/form/android-dark-open.webp" alt="A primeira de três etapas, uma pergunta com três respostas para escolher" width="360" height="349" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/form/web-light-open.webp" alt="A primeira de três etapas, uma pergunta com três respostas para escolher" width="454" height="264" />
+        <img className="hidden dark:block" src="/images/messages/form/web-dark-open.webp" alt="A primeira de três etapas, uma pergunta com três respostas para escolher" width="454" height="264" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+## Ler a resposta
+
+As respostas chegam em `messages.upsert` como qualquer outra mensagem. `getInteractiveResponse` converte todos os tipos de resposta para um formato só.
+
+<div className="wa-pictures">
+  <Frame caption="Resposta às respostas rápidas">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/quick-reply-response/android-light.webp" alt="Uma pergunta com dois botões de resposta e a resposta que a cita" width="360" height="297" />
+        <img className="hidden dark:block" src="/images/messages/quick-reply-response/android-dark.webp" alt="Uma pergunta com dois botões de resposta e a resposta que a cita" width="360" height="297" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/quick-reply-response/web-light.webp" alt="Uma pergunta com dois botões de resposta e a resposta que a cita" width="440" height="305" />
+        <img className="hidden dark:block" src="/images/messages/quick-reply-response/web-dark.webp" alt="Uma pergunta com dois botões de resposta e a resposta que a cita" width="440" height="305" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Resposta a uma lista">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/list-response/web-light.webp" alt="Uma pergunta com um botão de lista e a linha escolhida, que a cita" width="440" height="259" />
+        <img className="hidden dark:block" src="/images/messages/list-response/web-dark.webp" alt="Uma pergunta com um botão de lista e a linha escolhida, que a cita" width="440" height="259" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+import { getInteractiveResponse } from 'baileys'
+
+sock.ev.on('messages.upsert', ({ messages }) => {
+	for (const msg of messages) {
+		const response = getInteractiveResponse(msg)
+		if (!response) continue
+
+		// the message that was answered
+		console.log(response.quotedId)
+
+		switch (response.type) {
+			case 'template': // quick reply on interactive messages, carousels and templates
+				console.log(response.id, response.text, response.carouselCardIndex)
+				break
+			case 'buttons': // reply button on a buttonsMessage
+			case 'list': // list row
+				console.log(response.id)
+				break
+			case 'native_flow': // interactiveResponseMessage
+				console.log(response.name, response.params)
+				break
+		}
+	}
+})
+```
+
+| O que o usuário tocou | Mensagem de resposta | `type` |
+|---|---|---|
+| Resposta rápida de native flow, carrossel ou template | `templateButtonReplyMessage` | `template` |
+| Botão de resposta numa `buttonsMessage` de outro cliente | `buttonsResponseMessage` | `buttons` |
+| Linha de lista | `listResponseMessage` | `list` |
+| Flow, formulário ou `single_select` no celular | `interactiveResponseMessage` | `native_flow` |
+
+Nas respostas `native_flow`, `params` traz o `paramsJson` já interpretado e `id` traz `params.id` quando ele é uma string. Respostas de um [formulário](/pt-BR/messaging/forms) também têm `answers`.
+
+## Enviar uma resposta
+
+Você também pode responder mensagens interativas pelo Baileys.
+
+```typescript
+import { proto } from 'baileys'
+
+// quick reply on an interactive message or template
+await sock.sendMessage(jid, {
+	buttonReply: { id: 'size_l', displayText: 'Large', index: 1 },
+	type: 'template'
+}, { quoted: msg })
+
+// reply button
+await sock.sendMessage(jid, {
+	buttonReply: { id: 'yes', displayText: 'Yes', index: 0 },
+	type: 'plain'
+})
+
+// list row
+await sock.sendMessage(jid, {
+	listReply: {
+		title: 'Tea',
+		listType: proto.Message.ListResponseMessage.ListType.SINGLE_SELECT,
+		singleSelectReply: { selectedRowId: 'tea' }
+	}
+})
+
+// native flow
+await sock.sendMessage(jid, {
+	nativeFlowResponse: { name: 'galaxy_message', params: { flow_token: 'abc' }, body: 'Sent' }
+})
+```
+
+## Onde cada tipo aparece
+
+O WhatsApp Desktop para Windows roda o WhatsApp Web e tem o mesmo comportamento. O WhatsApp para Mac compartilha a base de código do iOS, com flags próprias de dispositivo conectado (como carrosséis desativados).
+
+| Tipo | WhatsApp Web / Windows | Android comum | Android Business | iPhone | WhatsApp para Mac |
+|---|---|---|---|---|---|
+| Respostas rápidas (`quick_reply`, `replyButtons`) | Aparece | Aparece | Aparece | Aparece | Aparece |
+| `cta_url` | Aparece | Aparece | Aparece | Aparece | Aparece |
+| `cta_call` | Aparece (o clique abre uma janela em vez de ligar) | Aparece | Aparece | Aparece | Aparece |
+| `cta_copy` (padrão `'auto'`, só texto, 1:1) | Aparece e copia | Aparece e copia (botão de oferta) | Aparece e copia (botão de oferta) | Aparece e copia (botão de oferta) | Oculto (use um botão `cta_copy` com `copyButtonFormat: 'offer'` para Mac) |
+| `cta_copy` (padrão `'auto'`, com mídia no cabeçalho, 1:1) | Aparece e copia | Aparece e copia | Aparece e copia | Aparece e copia | Oculto (use um botão `cta_copy` com `copyButtonFormat: 'wrapped'` para Mac) |
+| `cta_copy` (`copyButtonFormat: 'offer'`, só texto) | Não exibe cartão | Aparece e copia | Aparece e copia | Aparece e copia | Aparece e copia |
+| `cta_copy` (`copyButtonFormat: 'wrapped'`) | Não aparece | Aparece e copia com mídia no cabeçalho; oculto se só texto | Aparece e copia | Aparece e copia | Aparece e copia |
+| Carrossel (cartões com imagem ou vídeo, inclusive `cta_copy`) | Aparece | Aparece | Aparece | Aparece | Aviso ("não pode ser exibida aqui") |
+| Lista (`list`) | Aparece | Aparece | Aparece | Aparece | Aparece |
+| Mistura de respostas rápidas e botões CTA | Não aparece | Aparece | Aparece | Aparece | Aparece |
+| Flows `cta_catalog`, `catalog_message`, pedido, pagamento, reserva, cadastro, formulário e `galaxy_message` | Aparece quando os parâmetros batem e o flow está ativado | Depende dos parâmetros e flags do flow | Depende dos parâmetros e flags do flow | Depende dos parâmetros e flags do flow | Depende dos parâmetros e flags do flow |
+| `template` | Não aparece | Não aparece | Não aparece | Não aparece | Não aparece |
+| `single_select` | Pede para abrir o celular | Aparece | Não verificado | Oculto | Não verificado |
+| `send_location` | Pede para abrir o celular | Oculto | Não verificado | Oculto | Não verificado |
+| `buttonsMessage` cru | Recusado (400) | Recusado (400) | Recusado (400) | Recusado (400) | Recusado (400) |
+| Respostas (todos os tipos) | Aparece | Aparece | Aparece | Aparece | Aparece |
+
+## Tipos que não aparecem em todos os aplicativos
+
+O Baileys ainda envia estes tipos, mas alguns ou todos os aplicativos não os mostram quando vêm de um dispositivo conectado:
+
+- **`template` (`templateMessage`)**: o WhatsApp só mostra templates que o servidor marca com um nó `<hsm>`, adicionado para remetentes da API oficial do WhatsApp Business. Prefira `interactive` ou `replyButtons`.
+- **Botões `single_select` e `send_location`**: o WhatsApp Web pede para abrir o celular, e o iPhone os oculta. Prefira `list` para menus e peça a localização em uma mensagem de texto.
+
+Conteúdo `buttonsMessage` cru é recusado com erro 400, como na 7.2.4, e as funções obsoletas `buildButtonsMessage` e `buildReplyButtons` sempre lançam erro. Use `replyButtons` ou `interactive`.
+
+O recebimento e a leitura de respostas de todos esses tipos continuam funcionando em `getInteractiveResponse`.
+
+## Relacionado
+
+- [Formulários](/pt-BR/messaging/forms) e [botões de pagamento](/pt-BR/messaging/payment-buttons)
+- [Mensagens interativas por dentro](/pt-BR/advanced/interactive-internals): outros native flows, os nomes deles e o que vai na conexão

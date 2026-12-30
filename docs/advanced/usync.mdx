@@ -1,0 +1,85 @@
+---
+title: "Look up users (USync)"
+description: "Ask WhatsApp several things about many users in one request: LIDs, devices, About texts and more."
+---
+
+USync is WhatsApp's directory protocol. It answers questions about users: is this number on WhatsApp, what is its LID, which devices does it have. Baileys lets you send your own queries with `sock.executeUSyncQuery`.
+
+## Use a helper first
+
+Most questions already have a method, which also saves what it learns:
+
+| You want | Use |
+|---|---|
+| Whether a number is on WhatsApp | [`sock.onWhatsApp`](/features/contacts#check-if-a-number-is-on-whatsapp) |
+| The LID of a phone number | [`sock.signalRepository.lidMapping.getLIDsForPNs`](/concepts/jids#convert-between-lid-and-phone-number) |
+| The About text of a user | [`sock.fetchStatus`](/features/contacts#about-text) |
+| The disappearing messages default of a user | [`sock.fetchDisappearingDuration`](/messaging/disappearing-messages#look-up-someones-default) |
+| A user by username | [Usernames](/features/usernames) |
+
+Build a query yourself when you want several of these in one request, or the device list.
+
+## Build a query
+
+A query has users to look up and protocols, the things you want to know about each of them:
+
+```typescript
+import { USyncQuery, USyncUser, type ParsedDeviceInfo } from 'baileys'
+
+const query = new USyncQuery()
+  .withContactProtocol()
+  .withLIDProtocol()
+  .withDeviceProtocol()
+  .withUser(new USyncUser().withPhone('+15551234567'))
+  .withUser(new USyncUser().withPhone('+447911123456'))
+
+const result = await sock.executeUSyncQuery(query)
+
+for (const user of result?.list ?? []) {
+  const devices = (user.devices as ParsedDeviceInfo | undefined)?.deviceList ?? []
+  console.log(user.id, { onWhatsApp: user.contact, lid: user.lid, devices: devices.length })
+}
+```
+
+### Protocols
+
+| Method | Field in the result | Value |
+|---|---|---|
+| `withContactProtocol()` | `contact` | `true` when the user is on WhatsApp |
+| `withLIDProtocol()` | `lid` | The LID |
+| `withDeviceProtocol()` | `devices` | `ParsedDeviceInfo`, with `deviceList` and `keyIndex` |
+| `withStatusProtocol()` | `status` | `StatusData`, the About text and when it was set |
+| `withDisappearingModeProtocol()` | `disappearing_mode` | `DisappearingModeData`, with `duration` in seconds and `setAt` |
+| `withUsernameProtocol()` | `username` | The username |
+| `withBotProfileProtocol()` | `bot` | The name, description, prompts and commands of a bot. See [Look up AI bots](/messaging/meta-ai#look-up-ai-bots). |
+
+A field is missing when WhatsApp has no answer for that user. `withContactProtocol('lid')` asks for LIDs instead of phone numbers as the `id` of each user. The phone number is then in `pn`, when WhatsApp sends it.
+
+### Users
+
+Create each user with `new USyncUser()` and say how to find them:
+
+- `withPhone('+15551234567')`: by phone number, with the `+`. Use it together with `withContactProtocol`.
+- `withId(jid)`: by a JID you already know, a phone number JID or a LID.
+- `withUsername(username)`: by username. It only works in a query with `withContactProtocol()`, which carries the username. Add `withUsernameKey(key)` when the user has set a key.
+
+### Errors
+
+A query without protocols throws. When WhatsApp refuses one protocol and answers the others, the query succeeds, that field is missing for every user, and `errors` says why:
+
+```typescript
+for (const [protocol, error] of Object.entries(result?.errors ?? {})) {
+  console.warn(protocol, error.code, error.text, 'try again in', error.backoff, 'seconds')
+}
+```
+
+`backoff` is only there when WhatsApp asks you to wait. `refresh` holds the number of seconds after which WhatsApp wants you to ask for a protocol again.
+
+## MEX queries
+
+MEX is WhatsApp's GraphQL layer, used for channels, usernames and account limits, among others. Baileys has no public method for your own MEX queries. If you need one, start from `executeWMexQuery` in [`Socket/mex.ts`](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Socket/mex.ts) and send it with `sock.query`. See [Extend Baileys](/advanced/custom-functionality).
+
+## Limits
+
+- WhatsApp limits how often you can query. Put many users into one query instead of sending one query per user, keep the answers, and respect `backoff`.
+- WhatsApp doesn't document USync and can change it at any time. The classes are in [`src/WAUSync`](https://github.com/WhiskeySockets/Baileys/tree/master/packages/baileys/src/WAUSync).

@@ -1,0 +1,126 @@
+---
+title: "Eventos"
+description: "Escute o que acontece na conta, trate erros e conheça a ordem ao iniciar."
+---
+
+O Baileys conta o que acontece por meio de `sock.ev`: mensagens, mudanças na conexão, grupos, contatos e mais. Cada evento tem um payload tipado, então o seu editor sabe o que você recebe. A [referência de eventos](/pt-BR/concepts/event-reference) lista todos.
+
+## Escutar um evento
+
+`sock.ev.on` adiciona um listener e `sock.ev.off` o remove:
+
+```typescript
+import type { BaileysEventMap } from 'baileys'
+
+const handler = ({ messages, type }: BaileysEventMap['messages.upsert']) => {
+  console.log(`Received ${messages.length} message(s) of type "${type}"`)
+}
+
+sock.ev.on('messages.upsert', handler)
+sock.ev.off('messages.upsert', handler) // needs the same function
+```
+
+Adicione os listeners antes de conectar, e só uma vez por socket. Registrar o mesmo duas vezes o executa duas vezes.
+
+## Tratar vários eventos juntos
+
+Quando muita coisa chega de uma vez, por exemplo depois de uma reconexão, o Baileys junta os eventos por um instante e os libera juntos. Com `sock.ev.process`, o seu handler recebe poucas chamadas, cada uma com muitas mensagens e atualizações de conversas, em vez de uma para cada evento. Você também pode tratá-los na ordem de que precisa:
+
+```typescript
+sock.ev.process(async (events) => {
+  const update = events['connection.update']
+  if (update?.connection === 'close') {
+    const statusCode = (update.lastDisconnect?.error as Boom)?.output?.statusCode
+    console.log('connection closed:', statusCode)
+  }
+
+  if (events['creds.update']) {
+    await saveCreds()
+  }
+
+  if (events['messages.upsert']) {
+    const { messages, type } = events['messages.upsert']
+    if (type === 'notify') {
+      for (const msg of messages) {
+        console.log('new message from', msg.key.remoteJid)
+      }
+    }
+  }
+})
+```
+
+`ev.process` retorna uma função que remove o handler:
+
+```typescript
+const stop = sock.ev.process(events => {
+  // ...
+})
+
+stop()
+```
+
+## Tratar erros nos listeners
+
+O Baileys não espera pelos seus listeners nem captura os erros deles. Quando um listener `async` lança um erro, o Node.js acusa uma rejeição não tratada e encerra o processo. Capture os erros dentro do listener, por mensagem, para que uma mensagem com problema não interrompa as outras:
+
+```typescript
+sock.ev.on('messages.upsert', async ({ messages, type }) => {
+  if (type !== 'notify') return
+
+  for (const msg of messages) {
+    try {
+      await handleMessage(msg)
+    } catch (error) {
+      console.error('could not handle', msg.key.id, error)
+    }
+  }
+})
+```
+
+Isso vale tanto para `ev.on` quanto para `ev.process`.
+
+### Erros do socket
+
+Os métodos do socket rejeitam com um erro `Boom`. O código de status mostra se faz sentido tentar de novo:
+
+```typescript
+import { DisconnectReason } from 'baileys'
+import { Boom } from '@hapi/boom'
+
+try {
+  await sock.sendMessage(jid, { text: 'hi' })
+} catch (error) {
+  const statusCode = error instanceof Boom ? error.output.statusCode : undefined
+  if (statusCode === DisconnectReason.connectionClosed || statusCode === DisconnectReason.timedOut) {
+    // the connection dropped or WhatsApp did not answer: try again once connected
+  } else {
+    throw error
+  }
+}
+```
+
+## Ordem na primeira conexão
+
+<Steps>
+  <Step title="connection.update: connecting">
+    O socket abre a conexão. `connection` é `'connecting'`.
+  </Step>
+  <Step title="connection.update: QR code ou open">
+    Se a conta ainda não está vinculada, `qr` traz o código para escanear. Quando você está logado, `connection` passa a `'open'`.
+  </Step>
+  <Step title="messaging-history.set, várias vezes">
+    O celular envia conversas e mensagens passadas em blocos. Salve-as aqui. A quantidade depende das [suas opções](/pt-BR/concepts/history-sync#receber-o-histórico-completo).
+  </Step>
+  <Step title="connection.update: receivedPendingNotifications">
+    `receivedPendingNotifications` passa a `true` quando o WhatsApp já entregou tudo o que chegou enquanto você estava offline. Na primeira conexão isso pode vir antes do histórico.
+  </Step>
+  <Step title="Eventos ao vivo">
+    Daqui em diante, `messages.upsert`, `chats.update` e todos os outros eventos disparam conforme as coisas acontecem.
+  </Step>
+</Steps>
+
+## Relacionado
+
+- [Referência de eventos](/pt-BR/concepts/event-reference): todos os eventos e os payloads
+- [Receber mensagens](/pt-BR/messaging/receiving-messages): o evento de que você mais precisa
+- [Guardar conversas e mensagens](/pt-BR/concepts/data-store): salve o que os eventos trazem

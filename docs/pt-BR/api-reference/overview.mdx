@@ -1,0 +1,70 @@
+---
+title: "Referência da API"
+sidebarTitle: "Visão geral"
+description: "Todos os métodos, opções, eventos e tipos do Baileys, agrupados pelo que você quer fazer."
+---
+
+<Note>
+As páginas da referência são geradas a partir do código e estão em inglês.
+</Note>
+
+<CardGroup cols={2}>
+  <Card title="Opções do socket" icon="sliders" href="/api-reference/socket-options">
+    Todas as opções de `makeWASocket()`, com o valor padrão.
+  </Card>
+  <Card title="Eventos" icon="bolt" href="/api-reference/events">
+    Todos os eventos de `sock.ev` e o que eles trazem.
+  </Card>
+  <Card title="Conteúdo das mensagens" icon="message" href="/api-reference/message-content">
+    Tudo o que `sendMessage()` pode enviar.
+  </Card>
+  <Card title="Opções de envio" icon="reply" href="/api-reference/send-options">
+    Cite, programe e escolha quem vê um status.
+  </Card>
+</CardGroup>
+
+## Métodos do socket
+
+| Você quer | Página |
+| --- | --- |
+| Enviar, ler, editar ou apagar mensagens | [Messages](/api-reference/messages) |
+| Arquivar, silenciar ou fixar conversas, buscar pessoas, mostrar que está digitando | [Chats](/api-reference/chats) |
+| Criar e gerenciar grupos | [Groups](/api-reference/groups) |
+| Gerenciar comunidades | [Communities](/api-reference/communities) |
+| Seguir e administrar canais | [Channels](/api-reference/channels) |
+| Mudar seu perfil, nome de usuário ou privacidade | [Account](/api-reference/account) |
+| Usar o catálogo, etiquetas e respostas rápidas | [Business](/api-reference/business) |
+| Recusar chamadas e criar links de chamada | [Calls](/api-reference/calls) |
+| Entrar, sair e verificar os limites da conta | [Connection](/api-reference/connection) |
+
+## Os outros pacotes
+
+| Você quer | Página |
+| --- | --- |
+| Fazer e atender chamadas de voz e vídeo | [`baileys-voip`](/pt-BR/voip-reference/overview) |
+| Codificar nós ou criptografar sem um socket | [`baileys-core`](/pt-BR/core-reference/overview) |
+
+## Funções que você importa
+
+| Você quer | Página |
+| --- | --- |
+| Criar um socket | [`makeWASocket()`](/api-reference/make-wa-socket) |
+| Guardar o login | [Auth state](/api-reference/auth-state) |
+| Ler o que há em uma mensagem | [Message helpers](/api-reference/message-helpers) |
+| Baixar uma foto, um áudio ou um pacote de figurinhas | [Media](/api-reference/media) |
+| Comparar e montar JIDs | [JIDs](/api-reference/jids) |
+| Contar votos e respostas de eventos | [Polls and events](/api-reference/polls-and-events) |
+
+## Como encontrar um nome
+
+Pressione <kbd>⌘K</kbd> ou <kbd>Ctrl K</kbd> e digite-o, ou abra [All names](/api-reference/names). Os nomes nos exemplos de código e nas assinaturas deste site também são links.
+
+## Partes internas
+
+O Baileys também exporta as funções com que é construída. Elas estão no grupo **Internals**, no fim da barra lateral. Elas podem mudar em qualquer release, e a maioria dos apps nunca precisa delas.
+
+Os tipos protobuf vêm do pacote `protococktail`. Você pode consultá-los sem conta no [navegador de protocolo do Sentinel](https://sentinel.polymorfa.com/protocol/explorer?kind=proto-message), uma ferramenta da [Polymorfa](https://polymorfa.com).
+
+## Se algo estiver errado aqui
+
+Estas páginas vêm dos comentários no código TypeScript. Para corrigir uma descrição, edite o comentário. [Trabalhar na documentação](/pt-BR/contribute/documentation) explica como.

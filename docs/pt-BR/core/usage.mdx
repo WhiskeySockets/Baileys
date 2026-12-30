@@ -1,0 +1,94 @@
+---
+title: "Usar o núcleo"
+description: "Codifique nós, crie chaves, criptografe para um dispositivo e leia os logs."
+---
+
+## Nós
+
+O WhatsApp Web envia nós: uma tag, atributos e um conteúdo que é texto, bytes ou mais nós. `encodeNode()` e `decodeNode()` os transformam em bytes e de volta.
+
+```typescript
+import { decodeNode, encodeNode } from 'baileys-core'
+
+const bytes = encodeNode({
+	tag: 'iq',
+	attrs: { id: '1', type: 'get', to: 's.whatsapp.net' },
+	content: [{ tag: 'ping', attrs: {} }]
+})
+
+const node = decodeNode(bytes)
+node.tag // 'iq'
+node.attrs.type // 'get'
+```
+
+Um nó decodificado lê suas partes da memória do WebAssembly quando você as pede. Chame `toJSON()` para receber objetos comuns, que você pode guardar, comparar ou imprimir.
+
+## Chaves
+
+As chaves públicas saem com 33 bytes: o byte de tipo `0x05` e depois a chave. As funções que recebem uma chave pública aceitam 32 ou 33 bytes. As chaves privadas têm 32.
+
+```typescript
+import { calculateAgreement, calculateSignature, generateKeyPair, hkdf, verifySignature } from 'baileys-core'
+
+const alice = generateKeyPair()
+const bob = generateKeyPair()
+
+// Os dois lados chegam ao mesmo segredo.
+const secret = calculateAgreement(bob.pubKey, alice.privKey)
+const encryptionKey = hkdf(secret, 32, { info: 'my app' })
+
+const text = new TextEncoder().encode('hello')
+const signature = calculateSignature(alice.privKey, text)
+verifySignature(alice.pubKey, text, signature) // true
+```
+
+## Sessões Signal
+
+O núcleo nunca mexe no seu armazenamento. Você passa um snapshot do que a operação pode ler, e ela devolve o resultado com as mudanças (`changes`) para guardar. Se a operação falhar, nada mudou.
+
+```typescript
+import type { SignalSnapshot, SnapshotBundle } from 'baileys-core'
+import { encryptWithSnapshot, processBundleWithSnapshot, ProtocolAddress } from 'baileys-core'
+
+async function firstMessage(me: Pick<SignalSnapshot, 'identity' | 'registrationId'>, bundle: SnapshotBundle) {
+	const bob = new ProtocolAddress('15551234567', 0)
+
+	// Inicie uma sessão com as chaves que o dispositivo publicou.
+	const { changes } = await processBundleWithSnapshot(me, bob, bundle)
+
+	const text = new TextEncoder().encode('hello')
+	const message = await encryptWithSnapshot({ ...me, session: changes.session, peerIdentity: changes.identity }, bob, text)
+
+	// Guarde message.changes antes de enviar message.ciphertext.
+	return message
+}
+```
+
+Três regras mantêm uma sessão saudável:
+
+- Guarde as mudanças antes de usar o resultado. Criptografar duas vezes a partir do mesmo snapshot usa a mesma chave de mensagem duas vezes.
+- Execute uma operação por vez para cada dispositivo.
+- Um campo ausente em `changes` não mudou. Quando `sessionCleared` for true, apague a sessão guardada.
+
+O [`libsignal`](/pt-BR/libsignal/overview) segue essas regras por você.
+
+## Memória
+
+Objetos como `NoiseSession`, `ProtocolAddress` e nós decodificados ocupam memória do WebAssembly. Ela é liberada quando o JavaScript coleta o objeto. Se você cria muitos deles, chame `free()` ao terminar. Não use um objeto depois disso.
+
+## Logs
+
+O núcleo não escreve logs até você passar um logger. Um logger do [pino](https://github.com/pinojs/pino) funciona como está.
+
+```typescript
+import { setLogger } from 'baileys-core'
+import pino from 'pino'
+
+setLogger(pino({ level: 'debug' }))
+```
+
+Há um único logger para todo o processo. `updateLogger()` o substitui.
+
+## Recursos opcionais
+
+As funções de áudio, imagem e figurinhas ficam fora do pacote no npm. `getEnabledFeatures()` diz o que uma build tem, e [Protobufs e o núcleo](/pt-BR/contribute/protobufs-and-core) explica como compilar a sua.

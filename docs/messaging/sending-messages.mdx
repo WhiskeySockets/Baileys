@@ -1,0 +1,504 @@
+---
+title: "Send messages"
+description: "Send text, replies, mentions, locations and contacts, schedule a message, and control link previews."
+---
+
+You send everything with one method. `jid` is the chat, `content` says what to send, and `options` holds settings for this one message:
+
+```typescript
+await sock.sendMessage(jid, content, options)
+```
+
+This page covers text and other simple messages. Each of the bigger topics has its own page:
+
+| You want to send | See |
+|---|---|
+| Photos, videos, audio, documents, stickers | [Send media](/messaging/media-messages) |
+| Polls and events | [Polls and events](/messaging/polls-and-events) |
+| Buttons, lists, carousels | [Buttons and lists](/messaging/interactive-messages) |
+| Questions with answers | [Forms](/messaging/forms) |
+| A Pix key, a boleto, an order | [Payment buttons](/messaging/payment-buttons) |
+| An edit, a deletion, a reaction, a pin | [Edit, delete, react and pin](/messaging/message-actions) |
+| A Status or a channel post | [Status](/features/broadcasts-stories), [Channels](/features/newsletters) |
+| A protobuf message of your own | [Send raw messages](/advanced/raw-messages) |
+
+If you don't know the `jid` of a phone number yet, look it up with [`onWhatsApp`](/features/contacts#check-if-a-number-is-on-whatsapp). [JIDs and LIDs](/concepts/jids) explains the format.
+
+## Text
+
+Put the message in `text`. WhatsApp's own formatting works, such as `*bold*` and `_italic_`.
+
+<div className="wa-pictures">
+  <Frame caption="Text">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/text/android-light.webp" alt="A text message with bold and italic words" width="360" height="67" />
+        <img className="hidden dark:block" src="/images/messages/text/android-dark.webp" alt="A text message with bold and italic words" width="360" height="67" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/text/web-light.webp" alt="A text message with bold and italic words" width="440" height="77" />
+        <img className="hidden dark:block" src="/images/messages/text/web-dark.webp" alt="A text message with bold and italic words" width="440" height="77" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Formatted text">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/text-formatted/android-light.webp" alt="A message with bold, italic, crossed-out and code text and a bulleted list" width="360" height="141" />
+        <img className="hidden dark:block" src="/images/messages/text-formatted/android-dark.webp" alt="A message with bold, italic, crossed-out and code text and a bulleted list" width="360" height="141" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/text-formatted/web-light.webp" alt="A message with bold, italic, crossed-out and code text and a bulleted list" width="440" height="146" />
+        <img className="hidden dark:block" src="/images/messages/text-formatted/web-dark.webp" alt="A message with bold, italic, crossed-out and code text and a bulleted list" width="440" height="146" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+await sock.sendMessage(jid, { text: 'hello world' })
+```
+
+## Reply to a message
+
+Pass the message you answer as `quoted`. This works with every kind of message:
+
+<div className="wa-pictures">
+  <Frame caption="Reply">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/reply/android-light.webp" alt="A message that quotes the one it answers" width="360" height="157" />
+        <img className="hidden dark:block" src="/images/messages/reply/android-dark.webp" alt="A message that quotes the one it answers" width="360" height="157" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/reply/web-light.webp" alt="A message that quotes the one it answers" width="440" height="159" />
+        <img className="hidden dark:block" src="/images/messages/reply/web-dark.webp" alt="A message that quotes the one it answers" width="440" height="159" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+await sock.sendMessage(jid, { text: 'hello world' }, { quoted: message })
+```
+
+`quoted` needs both the `key` and the content in `message`. Without content, Baileys sends your message without the quote and logs a warning. This often happens with helper objects such as `m.quoted` from bot frameworks, which keep the content under another name.
+
+The quote carries what WhatsApp Web puts in one. For example, a quoted poll holds only its question, and a quoted message does not carry its own quote.
+
+A channel post can only quote a post from the same channel, so Baileys leaves out a quote from another chat.
+
+To quote the message that someone replied to, build it from the reply's `contextInfo`:
+
+```typescript
+import { getContentType, normalizeMessageContent } from 'baileys'
+
+const content = normalizeMessageContent(m.message)
+const type = getContentType(content)
+const context = type ? (content as any)[type]?.contextInfo : undefined
+
+if (context?.quotedMessage) {
+    const repliedTo = {
+        key: { remoteJid: context.remoteJid || m.key.remoteJid, id: context.stanzaId, participant: context.participant },
+        message: context.quotedMessage
+    }
+    await sock.sendMessage(m.key.remoteJid!, { text: 'hello world' }, { quoted: repliedTo })
+}
+```
+
+## Mention people
+
+Write `@` and the number in the text, and list the full JIDs in `mentions`:
+
+<div className="wa-pictures">
+  <Frame caption="Mention">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/mention/web-light.webp" alt="A group message in which the name of a person is highlighted" width="440" height="78" />
+        <img className="hidden dark:block" src="/images/messages/mention/web-dark.webp" alt="A group message in which the name of a person is highlighted" width="440" height="78" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        text: '@12345678901',
+        mentions: ['12345678901@s.whatsapp.net']
+    }
+)
+```
+
+The people in `mentions` are the ones who get mentioned. Without the `@number` in the text, WhatsApp doesn't highlight the mention.
+
+Baileys sends `mentions` exactly as you pass them and doesn't convert between phone numbers and LIDs. You can use the participant IDs from `groupMetadata`, whichever form they have.
+
+### Mention everyone in a group
+
+`mentionAll: true` mentions every member without a list of JIDs. Add `@all` to the text so that people can see the mention:
+
+<div className="wa-pictures">
+  <Frame caption="Mention of everyone">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/mention-all/android-light.webp" alt="A group message in which @all is highlighted" width="360" height="86" />
+        <img className="hidden dark:block" src="/images/messages/mention-all/android-dark.webp" alt="A group message in which @all is highlighted" width="360" height="86" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/mention-all/web-light.webp" alt="A group message in which @all is highlighted" width="440" height="97" />
+        <img className="hidden dark:block" src="/images/messages/mention-all/web-dark.webp" alt="A group message in which @all is highlighted" width="440" height="97" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+await sock.sendMessage(
+    groupJid,
+    {
+        text: '@all meeting starts in 5 minutes',
+        mentionAll: true
+    }
+)
+```
+
+On the message you receive, this is `contextInfo.nonJidMentions`. No JIDs are added to `mentionedJid`.
+
+### Mention a group
+
+List the group in `groupMentions` and write `@` and its JID in the text. People see the name you give in `groupSubject`, and can open the group. Use it for other groups of the same community.
+
+```typescript
+await sock.sendMessage(jid, {
+    text: 'Questions go to @120363000000000001@g.us',
+    groupMentions: [{ groupJid: '120363000000000001@g.us', groupSubject: 'Support' }]
+})
+```
+
+`groupMentions` also works with captions and edits.
+
+## Forward a message
+
+Pass a stored `WAMessage` as `forward`. Messages from other people get the "Forwarded" label.
+
+<div className="wa-pictures">
+  <Frame caption="Forwarded message">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/forwarded/android-light.webp" alt="A message, and below it the same message marked as forwarded" width="360" height="137" />
+        <img className="hidden dark:block" src="/images/messages/forwarded/android-dark.webp" alt="A message, and below it the same message marked as forwarded" width="360" height="137" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/forwarded/web-light.webp" alt="A message, and below it the same message marked as forwarded" width="440" height="111" />
+        <img className="hidden dark:block" src="/images/messages/forwarded/web-dark.webp" alt="A message, and below it the same message marked as forwarded" width="440" height="111" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+const msg = getMessageFromStore() // implement this on your end
+await sock.sendMessage(jid, { forward: msg }) // WA forward the message!
+```
+
+Forwarding your own message does not add the label, but a message that already has it keeps it. Set `force: true` to add the label:
+
+```typescript
+await sock.sendMessage(jid, { forward: msg, force: true })
+```
+
+The WhatsApp apps don't let people forward every message, for example view once media, live locations and polls. Baileys sends whatever you pass. `getForwardInfo` tells what the apps would do:
+
+```typescript
+import { getForwardInfo } from 'baileys'
+
+const info = getForwardInfo(msg)
+if (info.canForward) {
+    await sock.sendMessage(jid, { forward: msg })
+} else {
+    console.log('WhatsApp does not forward this message:', info.reason)
+}
+```
+
+`isFrequentlyForwarded` is `true` for a message that was forwarded many times. `nextScore` is the forwarding score your copy gets.
+
+## Location
+
+Pass the latitude and the longitude to send a pin on the map:
+
+<div className="wa-pictures">
+  <Frame caption="Location">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/location-place/android-light.webp" alt="A map with a pin, the name of the place and its address" width="360" height="224" />
+        <img className="hidden dark:block" src="/images/messages/location-place/android-dark.webp" alt="A map with a pin, the name of the place and its address" width="360" height="224" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/location-place/web-light.webp" alt="A map with a pin, the name of the place and its address" width="440" height="245" />
+        <img className="hidden dark:block" src="/images/messages/location-place/web-dark.webp" alt="A map with a pin, the name of the place and its address" width="440" height="245" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        location: {
+            degreesLatitude: 24.121231,
+            degreesLongitude: 55.1121221
+        }
+    }
+)
+```
+
+To ask someone for their location, send `requestLocation`. Not every WhatsApp app shows it: WhatsApp Web can't, and some phones say that the message isn't supported. Ask in a normal text message too.
+
+```typescript
+await sock.sendMessage(jid, { requestLocation: true })
+```
+
+## Contact cards
+
+Write the contact as a vCard and pass it with a `displayName`. `waid` is the number on WhatsApp, which lets people open the chat:
+
+<div className="wa-pictures">
+  <Frame caption="Contact">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/contact/android-light.webp" alt="A contact card with a Message button" width="360" height="124" />
+        <img className="hidden dark:block" src="/images/messages/contact/android-dark.webp" alt="A contact card with a Message button" width="360" height="124" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/contact/web-light.webp" alt="A contact card with a Message button" width="440" height="142" />
+        <img className="hidden dark:block" src="/images/messages/contact/web-dark.webp" alt="A contact card with a Message button" width="440" height="142" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Several contacts">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/contacts/android-light.webp" alt="A card for two contacts with a View all button" width="360" height="119" />
+        <img className="hidden dark:block" src="/images/messages/contacts/android-dark.webp" alt="A card for two contacts with a View all button" width="360" height="119" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/contacts/web-light.webp" alt="A card for two contacts with a View all button" width="440" height="142" />
+        <img className="hidden dark:block" src="/images/messages/contacts/web-dark.webp" alt="A card for two contacts with a View all button" width="440" height="142" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+const vcard = 'BEGIN:VCARD\n' // metadata of the contact card
+            + 'VERSION:3.0\n'
+            + 'FN:Jeff Singh\n' // full name
+            + 'ORG:Ashoka Uni;\n' // the organization of the contact
+            + 'TEL;type=CELL;type=VOICE;waid=911234567890:+91 12345 67890\n' // WhatsApp ID + phone number
+            + 'END:VCARD'
+
+await sock.sendMessage(
+    jid,
+    {
+        contacts: {
+            contacts: [{ displayName: 'Jeff', vcard }]
+        }
+    }
+)
+```
+
+To send several contacts in one message, add them to the array. The outer `displayName` is the title of the message:
+
+```typescript
+await sock.sendMessage(jid, {
+    contacts: {
+        displayName: '2 contacts',
+        contacts: [
+            { displayName: 'Jeff', vcard: jeffVcard },
+            { displayName: 'Ana', vcard: anaVcard }
+        ]
+    }
+})
+```
+
+## Ask for a phone number
+
+In a chat where you only know the other person's [LID](/concepts/jids), you can ask for their phone number or share yours. WhatsApp offers the request to business accounts.
+
+<div className="wa-pictures">
+  <Frame caption="Request">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/request-phone-number/web-light.webp" alt="A request to share your phone number, with a button to do it" width="440" height="135" />
+        <img className="hidden dark:block" src="/images/messages/request-phone-number/web-dark.webp" alt="A request to share your phone number, with a button to do it" width="440" height="135" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Shared number">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/share-phone-number/web-light.webp" alt="The notice that someone shared their phone number" width="440" height="53" />
+        <img className="hidden dark:block" src="/images/messages/share-phone-number/web-dark.webp" alt="The notice that someone shared their phone number" width="440" height="53" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+// ask for their number
+await sock.sendMessage(lidJid, { requestPhoneNumber: true })
+
+// share yours
+await sock.sendMessage(lidJid, { sharePhoneNumber: true })
+```
+
+## Schedule a message
+
+Pass `scheduledTimestamp` to have WhatsApp post the message later. It takes a `Date` or a time in unix seconds, and it must be in the future.
+
+```typescript
+const sent = await sock.sendMessage(
+    jid,
+    { text: 'Happy birthday!' },
+    { scheduledTimestamp: new Date('2027-01-01T09:00:00Z') }
+)
+
+// changed your mind
+await sock.unscheduleMessage(jid, sent!.key)
+```
+
+You can schedule text, or one image or video that isn't view once, in individual chats and groups. Anything else is rejected before it is sent, with a 400 error. If the chat already has as many scheduled messages as WhatsApp allows, the server refuses the message and `sendMessage` throws an error with status code 419.
+
+Until then, recipients have only an encrypted copy. Your own copy is kept in [`scheduledMessageCache`](/concepts/socket-config#scheduledmessagecache), and when WhatsApp posts it, Baileys emits it in `messages.upsert`. `unscheduleMessage` only works for messages sent from this socket while that cache still has them. See [scheduled messages](/messaging/receiving-messages#scheduled-messages-from-others) for the receiving side.
+
+## Link previews
+
+To show a preview for links in your messages, install `link-preview-js`:
+
+```bash
+yarn add link-preview-js
+```
+
+Baileys then finds the first link in `text`, reads the page and adds the preview:
+
+<div className="wa-pictures">
+  <Frame caption="Link preview">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/link-preview/android-light.webp" alt="A link with a small picture, a title and a description" width="360" height="170" />
+        <img className="hidden dark:block" src="/images/messages/link-preview/android-dark.webp" alt="A link with a small picture, a title and a description" width="360" height="170" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/link-preview/web-light.webp" alt="A link with a small picture, a title and a description" width="440" height="168" />
+        <img className="hidden dark:block" src="/images/messages/link-preview/web-dark.webp" alt="A link with a small picture, a title and a description" width="440" height="168" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Large link preview">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/link-preview-large/android-light.webp" alt="A link with a large picture, a title and a description" width="360" height="341" />
+        <img className="hidden dark:block" src="/images/messages/link-preview-large/android-dark.webp" alt="A link with a large picture, a title and a description" width="360" height="341" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/link-preview-large/web-light.webp" alt="A link with a large picture, a title and a description" width="440" height="398" />
+        <img className="hidden dark:block" src="/images/messages/link-preview-large/web-dark.webp" alt="A link with a large picture, a title and a description" width="440" height="398" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        text: 'Hi, this was sent using https://github.com/whiskeysockets/baileys'
+    }
+)
+```
+
+Set `linkPreview` to `null` to send one message without a preview:
+
+<div className="wa-pictures">
+  <Frame caption="No preview">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/link/android-light.webp" alt="A message with only the link" width="360" height="48" />
+        <img className="hidden dark:block" src="/images/messages/link/android-dark.webp" alt="A message with only the link" width="360" height="48" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/link/web-light.webp" alt="A message with only the link" width="440" height="55" />
+        <img className="hidden dark:block" src="/images/messages/link/web-dark.webp" alt="A message with only the link" width="440" height="55" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+await sock.sendMessage(jid, {
+    text: 'https://example.com',
+    linkPreview: null
+})
+```
+
+Or write the preview yourself. This needs no extra package. `matched-text` must be the link as it appears in `text`:
+
+```typescript
+await sock.sendMessage(jid, {
+    text: 'Read this: https://example.com/post',
+    linkPreview: {
+        'canonical-url': 'https://example.com/post',
+        'matched-text': 'https://example.com/post',
+        title: 'My post',
+        description: 'What we learned this year',
+        jpegThumbnail: thumbnailBuffer
+    }
+})
+```
+
+`getUrlInfo(url)` returns the same object for a link, so you can fetch it once and reuse it. It only opens public addresses and rejects local and private ones. For a large image in the preview, pass `generateHighQualityLinkPreview: true` to `makeWASocket`.
+
+## Send options
+
+The third argument holds the options for this message only:
+
+| Option | What it does |
+|---|---|
+| `quoted` | The message to reply to. |
+| `ephemeralExpiration` | Makes the message disappear after this many seconds. See [Disappearing messages](/messaging/disappearing-messages). |
+| `ephemeralSettingTimestamp`, `disappearingMode` | When the chat's timer was set, and by whom. See [Copy the chat's timer](/messaging/disappearing-messages#copy-the-chats-timer). |
+| `scheduledTimestamp` | Has WhatsApp post the message later. See [Schedule a message](#schedule-a-message). |
+| `messageId` | Uses your own message ID, so you can save it before you send. Create it with `generateMessageIDV2`. |
+| `timestamp` | The `Date` to put on the returned message. The default is now. |
+| `useCachedGroupMetadata` | Set it to `false` to fetch the group's members from WhatsApp instead of using your [`cachedGroupMetadata`](/concepts/message-delivery#cachedgroupmetadata). |
+| `mediaUploadTimeoutMs` | See [Upload timeout](/messaging/media-messages#upload-timeout). |
+| `groupStatus`, `statusJidList`, `statusMentions`, `statusAudience`, `backgroundColor`, `font` | Options for Status. See [Status](/features/broadcasts-stories). |
+
+```typescript
+import { generateMessageIDV2 } from 'baileys'
+
+const sent = await sock.sendMessage(
+    jid,
+    { text: 'Your order has shipped' },
+    { messageId: generateMessageIDV2(sock.user?.id) }
+)
+
+console.log(sent?.key.id)
+```
+
+To set `contextInfo` fields yourself, put `contextInfo` in the content, next to `text` or the media. Baileys merges it with the fields it writes for `mentions` and `quoted`.
+
+## Good to know
+
+- `sendMessage` returns the `WAMessage` it sent. Save it like any other message. You need its `key` to edit, delete, pin or quote it, and [`getMessage`](/concepts/message-delivery#getmessage) needs its content when a device asks for it again. The only call that returns `undefined` is changing the disappearing messages timer of a group.
+- It resolves when the message is on its way, not when it arrived. To know more, see [Receipts](/messaging/receipts).
+- The full types are [`AnyMessageContent`](/api-reference/message-content) and [`MiscMessageGenerationOptions`](/api-reference/send-options).
+
+## Related
+
+- [Receive messages](/messaging/receiving-messages)
+- [Delivery and retries](/concepts/message-delivery): what happens after you send
+- [Account limits](/features/account-limits): how many new chats you may start

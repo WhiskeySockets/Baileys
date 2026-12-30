@@ -1,0 +1,313 @@
+---
+title: "Grupos"
+description: "Crie grupos, gerencie membros e configurações, leia informações do grupo e acompanhe mudanças."
+---
+
+Um grupo tem um JID que termina em `@g.us`. Você envia mensagens para ele como para uma pessoa. Para mudar o grupo ou os membros, você geralmente precisa ser administrador. Caso contrário, a chamada lança um erro.
+
+Links de convite e pedidos de entrada têm [a sua própria página](/pt-BR/features/group-invites).
+
+## Criar um grupo
+
+Passe o nome e as pessoas a adicionar. Você recebe os metadados do grupo novo, com o JID em `id`:
+
+```typescript
+// title & participants
+const group = await sock.groupCreate('My Fab Group', ['1234@s.whatsapp.net', '4564@s.whatsapp.net'])
+console.log('created group with id: ' + group.id)
+await sock.sendMessage(group.id, { text: 'hello there' }) // say hello to everyone on the group
+```
+
+Você pode passar as configurações no terceiro argumento:
+
+```typescript
+await sock.groupCreate('Announcements', participants, {
+    description: 'News from the team',
+    announce: true, // only admins can send messages
+    restrict: true, // only admins can change the settings
+    joinApprovalMode: true,
+    memberAddMode: 'admin_add', // or 'all_member_add'
+    memberLinkMode: 'admin_link', // or 'all_member_link'
+    ephemeralDuration: 7 * 24 * 60 * 60
+})
+```
+
+Se não foi possível adicionar alguém, a entrada dessa pessoa em `participants` tem um código em `error`.
+
+## Adicionar, remover, promover ou rebaixar
+
+<div className="wa-pictures">
+  <Frame caption="Lista de membros">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-group-members/web-light.webp" alt="A lista de membros com dois admins, cada um com uma etiqueta de membro" width="478" height="402" />
+        <img className="hidden dark:block" src="/images/messages/screen-group-members/web-dark.webp" alt="A lista de membros com dois admins, cada um com uma etiqueta de membro" width="478" height="402" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+// id & people to add to the group (will throw error if it fails)
+await sock.groupParticipantsUpdate(
+    jid,
+    ['abcd@s.whatsapp.net', 'efgh@s.whatsapp.net'],
+    'add' // replace this parameter with 'remove' or 'demote' or 'promote'
+)
+```
+
+Você recebe um resultado por pessoa:
+
+- `status` é `'200'` quando deu certo, ou o código de erro do WhatsApp.
+- `jid` é a pessoa. Em grupos que usam LIDs, é o LID dela, e `phoneNumber` é o número, se o WhatsApp o enviar.
+- `addOutcome` diz mais quando você adiciona alguém. Com `invite_required`, as configurações de privacidade da pessoa não deixam você adicioná-la diretamente: [envie um convite](/pt-BR/features/group-invites#convidar-quem-você-não-consegue-adicionar). Com `pending`, um administrador precisa aprovar.
+- `content` é a resposta bruta do WhatsApp.
+
+## Ler as informações do grupo
+
+```typescript
+const metadata = await sock.groupMetadata(jid)
+console.log(metadata.id + ', title: ' + metadata.subject + ', description: ' + metadata.desc)
+```
+
+`GroupMetadata` inclui:
+
+| Campo | Tipo | Descrição |
+| --- | --- | --- |
+| `id` | `string` | JID do grupo |
+| `subject` | `string` | Nome |
+| `desc` | `string \| undefined` | Descrição |
+| `owner` | `string \| undefined` | JID do criador |
+| `participants` | `GroupParticipant[]` | Lista completa. `admin` é `'admin'`, `'superadmin'` ou `null` |
+| `ephemeralDuration` | `number \| undefined` | Timer ativo de mensagens efêmeras (segundos) |
+| `announce` | `boolean \| undefined` | `true` quando só admins enviam |
+| `restrict` | `boolean \| undefined` | `true` quando só admins mudam configurações |
+| `memberAddMode` | `boolean \| undefined` | `true` quando todos podem adicionar membros |
+| `joinApprovalMode` | `boolean \| undefined` | `true` quando entradas precisam de aprovação |
+| `suspended` | `boolean \| undefined` | `true` quando o WhatsApp suspendeu o grupo |
+
+### Listar todos os seus grupos
+
+Retorna um mapa de JIDs de grupo para `GroupMetadata` e também dispara `groups.update` com eles. O WhatsApp omite os participantes de grupos muito grandes na primeira resposta, então o Baileys consulta esses grupos de novo. Se isso falhar, ele registra um aviso no log e deixa esses grupos fora do mapa.
+
+```typescript
+const response = await sock.groupFetchAllParticipating()
+console.log(response)
+```
+
+### Consultar vários grupos de uma vez
+
+`groupMetadataBatch` lê até 10.000 grupos em um só pedido. `errors` traz os grupos que o WhatsApp recusou, `missing` os que ele deixou de fora, e `truncated` os muito grandes que vieram sem os membros. Para esses, use `groupMetadata`.
+
+```typescript
+const { groups, errors, truncated, missing } = await sock.groupMetadataBatch([jidA, jidB])
+console.log(groups[jidA]?.subject)
+```
+
+`groups.dirty` lista grupos que mudaram sem que o WhatsApp pudesse dizer como. Consulte-os de novo se você mantém um cache:
+
+```typescript
+sock.ev.on('groups.dirty', async jids => {
+    for (const jid of jids) groupCache.del(jid) // so a group that can't be read is not left outdated
+    try {
+        const { groups } = await sock.groupMetadataBatch(jids)
+        for (const group of Object.values(groups)) groupCache.set(group.id, group)
+    } catch (err) {
+        console.error('could not read the groups', err) // the next message to a group reads it again
+    }
+})
+```
+
+## Atualizar nome e descrição
+
+<div className="wa-pictures">
+  <Frame caption="Dados do grupo">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-group-info/web-light.webp" alt="Os dados do grupo com o nome e a descrição" width="478" height="820" />
+        <img className="hidden dark:block" src="/images/messages/screen-group-info/web-dark.webp" alt="Os dados do grupo com o nome e a descrição" width="478" height="820" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+await sock.groupUpdateSubject(jid, 'New Subject!')
+
+await sock.groupUpdateDescription(jid, 'New Description!')
+```
+
+Omita a descrição para removê-la.
+
+## Mudar a foto do grupo
+
+Os métodos da sua própria foto também aceitam o JID de um grupo. `updateProfilePicture` precisa do pacote opcional `sharp` ou `jimp`:
+
+```typescript
+await sock.updateProfilePicture(groupJid, { url: './group.jpg' })
+
+await sock.removeProfilePicture(groupJid)
+```
+
+## Mudar configurações do grupo
+
+Escolha quem pode escrever e quem pode mudar o nome, a foto e as configurações do grupo:
+
+<div className="wa-pictures">
+  <Frame caption="Permissões do grupo">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-group-permissions/web-light.webp" alt="As permissões do grupo, com opções para editar as configurações, enviar mensagens, adicionar membros e aprovar novos membros" width="478" height="580" />
+        <img className="hidden dark:block" src="/images/messages/screen-group-permissions/web-dark.webp" alt="As permissões do grupo, com opções para editar as configurações, enviar mensagens, adicionar membros e aprovar novos membros" width="478" height="580" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+// only allow admins to send messages
+await sock.groupSettingUpdate(jid, 'announcement')
+// allow everyone to send messages
+await sock.groupSettingUpdate(jid, 'not_announcement')
+// allow everyone to modify the group's settings -- like display picture etc.
+await sock.groupSettingUpdate(jid, 'unlocked')
+// only allow admins to modify the group's settings
+await sock.groupSettingUpdate(jid, 'locked')
+```
+
+### Mudar quem pode adicionar membros
+
+```typescript
+await sock.groupMemberAddMode(
+    jid,
+    'all_member_add' // or 'admin_add'
+)
+```
+
+### Mudar quem pode compartilhar o link de convite
+
+`groupMemberLinkMode` define se todos os membros ou só os administradores podem compartilhar o link de convite. `groupRestrictForwarded` impede que os membros enviem mensagens encaminhadas muitas vezes.
+
+```typescript
+await sock.groupMemberLinkMode(jid, 'admin_link') // or 'all_member_link'
+await sock.groupRestrictForwarded(jid, true) // or false
+```
+
+Os metadados do grupo trazem os valores atuais em `memberLinkMode` e `noFrequentlyForwarded`.
+
+### Permitir denúncias aos admins do grupo
+
+Controle se os membros podem denunciar mensagens aos admins do grupo. Os metadados do grupo expõem a configuração atual como `allowAdminReports`, e alterações emitem `groups.update` com o novo valor.
+
+```typescript
+await sock.groupAllowAdminReports(jid, true) // or false
+```
+
+Denuncie uma mensagem aos admins e busque as mensagens denunciadas como admin:
+
+```typescript
+await sock.groupReportMessageToAdmins(jid, messageId)
+
+const reports = await sock.groupFetchAdminReports(jid)
+// [{ messageId, reporters: [{ jid, timestamp }] }]
+```
+
+`group.admin-report` dispara quando um membro denuncia uma mensagem. Os JIDs de quem denunciou podem ser LIDs ou JIDs de número de telefone.
+
+### Temporizador e tema
+
+- Para fazer as mensagens desaparecerem, veja [Mensagens temporárias](/pt-BR/messaging/disappearing-messages#em-um-grupo).
+- Para definir as cores e o papel de parede que todos no grupo veem, veja [Temas de conversa](/pt-BR/messaging/chat-themes).
+
+## Quando os membros mudam
+
+`group-participants.update` diz quem entrou, saiu ou mudou de função, e `groups.update` o que mudou no grupo:
+
+```typescript
+sock.ev.on('groups.upsert', (groups) => {
+  // array of GroupMetadata: you were added to these groups
+})
+
+sock.ev.on('groups.update', (updates) => {
+  // partial GroupMetadata: subject, description, or settings changed
+})
+
+sock.ev.on('group-participants.update', ({ id, author, participants, action }) => {
+  // action is 'add' | 'remove' | 'promote' | 'demote' | 'modify'
+  console.log(`Group ${id}: ${action} by ${author}`)
+  for (const p of participants) {
+    console.log(` - ${p.id}`)
+  }
+})
+```
+
+`author` e os participantes costumam ser LIDs. `authorPn` e `authorUsername` vêm preenchidos quando o WhatsApp os envia.
+
+`modify` dispara quando um membro do grupo troca de número de telefone. Cada item em `participants` traz o `id` do membro, mais `phoneNumber` quando o `id` é um LID, ou `lid` quando o `id` é um JID de número de telefone, se o WhatsApp os enviar.
+
+`groups.delete` dispara quando o WhatsApp exclui um grupo. Quando o WhatsApp suspende um grupo ou retira a suspensão, `groups.update` traz `suspended`, e nenhuma mensagem é adicionada à conversa, como no WhatsApp Web:
+
+```typescript
+sock.ev.on('groups.update', updates => {
+    for (const { id, suspended } of updates) {
+        if (suspended !== undefined) console.log(id, suspended ? 'suspended' : 'no longer suspended')
+    }
+})
+```
+
+## Etiquetas de membro
+
+Uma etiqueta de membro é um rótulo curto que cada membro define para si mesmo em um grupo. Defina a sua própria etiqueta com `updateMemberLabel`. O Baileys mantém os primeiros 30 caracteres. Passe uma string vazia para remover a sua etiqueta.
+
+<div className="wa-pictures">
+  <Frame caption="Etiqueta de membro">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/member-label/web-light.webp" alt="Uma mensagem de grupo com uma etiqueta abaixo do nome de quem enviou" width="440" height="94" />
+        <img className="hidden dark:block" src="/images/messages/member-label/web-dark.webp" alt="Uma mensagem de grupo com uma etiqueta abaixo do nome de quem enviou" width="440" height="94" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+await sock.updateMemberLabel(jid, 'Moderator')
+```
+
+Se você é admin, também pode mostrar o selo "Admin" ao lado do seu nome nas suas mensagens:
+
+```typescript
+await sock.updateMemberLabel(jid, 'Moderator', { showAdminBadge: true })
+```
+
+Cada chamada define a etiqueta e o selo, então passe os dois sempre: deixar `showAdminBadge` de fora desativa o selo. Para mostrar só o selo, passe uma string vazia como etiqueta. O WhatsApp Web ignora a configuração do selo, e a lista de membros sempre mostra quem é admin.
+
+Quando um membro define ou remove a própria etiqueta, o Baileys emite `group.member-tag.update`. `label` é uma string vazia quando o membro removeu a etiqueta.
+
+As etiquetas também chegam do histórico de conversas quando você vincula um dispositivo. O Baileys descarta uma etiqueta mais antiga que outra que já viu, mas lembra só das últimas 10.000 e as esquece quando o processo reinicia. Se você armazena etiquetas, guarde `labelTimestamp` (segundos Unix) e ignore as mais antigas. Quando alguém sai do grupo, a etiqueta deixa de existir, e nenhum evento avisa.
+
+```typescript
+sock.ev.on('group.member-tag.update', ({ groupId, participant, label }) => {
+    if (label) {
+        console.log(`${participant} in ${groupId} is now tagged "${label}"`)
+    } else {
+        console.log(`${participant} in ${groupId} removed their tag`)
+    }
+})
+```
+
+`participantAlt` é o outro JID do membro (número de telefone ou LID), quando o WhatsApp o inclui. `showAdminBadge` é `true` quando o membro ativou o selo.
+
+## Sair do grupo
+
+```typescript
+// will throw error if it fails
+await sock.groupLeave(jid)
+```
+
+## Relacionado
+
+- [Convites de grupo](/pt-BR/features/group-invites): links, mensagens de convite e pedidos de entrada
+- [Histórico de mensagens do grupo](/pt-BR/features/group-history): compartilhe mensagens antigas com membros novos
+- [Mencionar todos em um grupo](/pt-BR/messaging/sending-messages#mencionar-todos-em-um-grupo)
+- [`cachedGroupMetadata`](/pt-BR/concepts/message-delivery#cachedgroupmetadata): defina se você envia para grupos com frequência
