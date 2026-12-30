@@ -1057,7 +1057,7 @@ if (postgres.length) {
 			const alice = await openAccount(other, '111')
 			let closing: Promise<void> | undefined
 			onStatement = async sql => {
-				if (sql.startsWith('UPDATE baileys_sql_accounts SET owner')) closing ??= store.close()
+				if (/^UPDATE baileys_sql_accounts SET .*owner = /.test(sql)) closing ??= store.close()
 			}
 
 			await expect(store.account('111')).rejects.toThrow('closed')

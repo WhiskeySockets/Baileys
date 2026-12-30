@@ -2591,6 +2591,11 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			awaitingSyncTimeout = undefined
 		}
 
+		if (historySyncPausedTimeout) {
+			clearTimeout(historySyncPausedTimeout)
+			historySyncPausedTimeout = undefined
+		}
+
 		syncState = SyncState.Connecting
 		forgetPrivacySettings()
 	})
@@ -2598,6 +2603,11 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	registerSocketEndHandler(() => {
 		// Not when only the connection ends: a reconnect keeps the same socket, which goes on with its chunks.
 		historyDownloads?.abort()
+		messageSecretStore.close()
+		if (historySyncPausedTimeout) {
+			clearTimeout(historySyncPausedTimeout)
+			historySyncPausedTimeout = undefined
+		}
 
 		if (!config.placeholderResendCache && placeholderResendCache.close) {
 			placeholderResendCache.close()

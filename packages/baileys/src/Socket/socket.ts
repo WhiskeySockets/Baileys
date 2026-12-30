@@ -18,6 +18,7 @@ import { makeLibSignalRepository } from '../Signal/libsignal'
 import { storesMemberPairs } from '../Signal/lid-mapping'
 import {
 	type AuthenticationCreds,
+	type ConnectionState,
 	type CoreEventSink,
 	type DisconnectInitiator,
 	type LIDMapping,
@@ -30,13 +31,13 @@ import {
 	type ReconnectPolicy,
 	type SocketConfig,
 	type SocketEndHandler,
-	type SocketStatus
+	type SocketStatus,
+	type WASocketConnection
 } from '../Types'
 import { DisconnectReason, XWAPaths } from '../Types'
 import {
 	addTransactionCapability,
 	aesEncryptCTR,
-	bindWaitForConnectionUpdate,
 	buildPairingQRData,
 	bytesToCrockford,
 	configureSuccessfulPairing,
@@ -236,10 +237,10 @@ export const makeSocket = (config: SocketConfig) => {
 		return { publicKey: keyPair.public, handler }
 	}
 
-	let { publicKey: ephemeralPublicKey, handler: noise } = makeConnectionNoise()
-
 	const ws = new WebSocketClient(url, config)
 	const { emit: ownEmit } = ws
+
+	let { publicKey: ephemeralPublicKey, handler: noise } = makeConnectionNoise()
 
 	/** the noise of the connection while its handshake is running */
 	let handshakeNoise: typeof noise | undefined
@@ -1210,7 +1211,16 @@ export const makeSocket = (config: SocketConfig) => {
 					if (retryCount >= 3 || upload.timedOut) throw uploadError
 					const backoffDelay = 1000 * Math.pow(2, retryCount)
 					logger.info(`Retrying pre-key upload in ${backoffDelay}ms`)
-					await new Promise(resolve => setTimeout(resolve, backoffDelay))
+					await new Promise<void>(resolve => {
+						const finish = () => {
+							clearTimeout(timer)
+							pendingWaiterAborts.delete(finish)
+							resolve()
+						}
+
+						const timer = setTimeout(finish, backoffDelay)
+						pendingWaiterAborts.set(finish, true)
+					})
 					// a repair of an earlier signed key would send an old bundle
 					if (upload.timedOut || (isRepair && !isSentKeyCurrent())) throw uploadError
 				}
@@ -1458,7 +1468,11 @@ export const makeSocket = (config: SocketConfig) => {
 					didStartBuffer = true
 				}
 
-				ev.emit('connection.update', { connection: 'connecting', receivedPendingNotifications: false, qr: undefined })
+				try {
+					ev.emit('connection.update', { connection: 'connecting', receivedPendingNotifications: false, qr: undefined })
+				} catch (error) {
+					logger.error({ error: describeError(error) }, 'a listener failed on connecting update')
+				}
 			})
 		}
 
@@ -1687,8 +1701,13 @@ export const makeSocket = (config: SocketConfig) => {
 		if (pending) await pending
 		status = 'destroyed'
 		settleConnect(reason)
+		ws.removeAllListeners('close')
+		ws.removeAllListeners('open')
+		ws.removeAllListeners('message')
 		signalRepository.close?.()
 		await runHandlers(socketEndHandlers, reason, logger)
+		socketEndHandlers.length = 0
+		connectionEndHandlers.length = 0
 		await releaseNoiseSession(noise)
 		ev.removeAllListeners('connection.update')
 		ev.destroy()
@@ -1747,6 +1766,8 @@ export const makeSocket = (config: SocketConfig) => {
 		const pending = receiverFor(creds, ev)?.finish()
 		if (pending) await pending
 		await runHandlers(socketEndHandlers, error, logger)
+		socketEndHandlers.length = 0
+		connectionEndHandlers.length = 0
 
 		releaseBufferedEvents()
 		const writable = ws.isOpen
@@ -2126,7 +2147,11 @@ export const makeSocket = (config: SocketConfig) => {
 		// the adv secret is read per render: companion_reg_refresh rotates it while a QR is shown
 		const renderQR = (ref: string) => {
 			const qr = buildPairingQRData(ref, noiseKeyB64, identityKeyB64, creds.advSecretKey, browser)
-			ev.emit('connection.update', { qr })
+			try {
+				ev.emit('connection.update', { qr })
+			} catch (error) {
+				logger.error({ error: describeError(error) }, 'a listener failed on QR update')
+			}
 		}
 
 		refreshPairingQR = () => {
@@ -2233,14 +2258,28 @@ export const makeSocket = (config: SocketConfig) => {
 
 		openedAt = performance.now()
 		if (node.attrs.lid !== authState.creds.me?.lid) {
-			ev.emit('creds.update', { me: { ...authState.creds.me!, lid: node.attrs.lid } })
+			try {
+				ev.emit('creds.update', { me: { ...authState.creds.me!, lid: node.attrs.lid } })
+			} catch (error) {
+				logger.error({ error: describeError(error) }, 'a listener failed on creds update during login')
+			}
 		}
+
+		// a listener can end the connection
+		if (currentConnection() !== generation) return
 
 		status = 'open'
 		reconnectAttempt = 0
 		// An application listener can throw before the remaining login work runs.
 		void sendUnifiedSession()
-		ev.emit('connection.update', { connection: 'open' })
+		try {
+			ev.emit('connection.update', { connection: 'open' })
+		} catch (error) {
+			logger.error({ error: describeError(error) }, 'a listener failed on open update')
+		}
+
+		if (currentConnection() !== generation) return
+
 		settleConnect()
 
 		// Validate our key-bundle against the server. The connection is open already, so nothing waits for it.
@@ -2261,9 +2300,9 @@ export const makeSocket = (config: SocketConfig) => {
 					// or falls back to stored session ids / primary device 0 plus our own device.
 					await signalRepository.migrateSession(myPN, myLID)
 
-					logger.info({ myPN, myLID }, 'Own LID session created successfully')
+					logger.info('Own LID session created successfully')
 				} catch (error) {
-					logger.error({ error: describeError(error), lid: myLID }, 'Failed to create own LID session')
+					logger.error({ error: describeError(error) }, 'Failed to create own LID session')
 				}
 			})
 		}
@@ -2531,6 +2570,34 @@ export const makeSocket = (config: SocketConfig) => {
 		return Object.fromEntries(Object.entries(cap).filter(([, value]) => value !== null)) as NewChatThreadCapInfo
 	}
 
+	const waitForConnectionUpdate: WASocketConnection['waitForConnectionUpdate'] = (check, timeoutMs) => {
+		let onAbort: (reason?: Error) => void
+		let onUpdate: (update: Partial<ConnectionState>) => void
+		const waiting = promiseTimeout<void>(timeoutMs, (resolve, reject) => {
+			onAbort = reason =>
+				reject(reason ?? new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed }))
+			if (destroying) return onAbort()
+
+			onUpdate = async update => {
+				if (update.connection === 'close') return onAbort(update.lastDisconnect?.error)
+				try {
+					if (await check(update)) resolve()
+				} catch (err) {
+					reject(err)
+				}
+			}
+
+			pendingWaiterAborts.set(onAbort, true)
+			ev.on('connection.update', onUpdate)
+		}).finally(() => {
+			pendingWaiterAborts.delete(onAbort)
+			if (onUpdate) ev.off('connection.update', onUpdate)
+		})
+		// A caller can abandon a wait during teardown. Keep the rejection for callers that await it.
+		waiting.catch(() => {})
+		return waiting
+	}
+
 	return {
 		type: 'md' as 'md',
 		ws,
@@ -2570,7 +2637,7 @@ export const makeSocket = (config: SocketConfig) => {
 		sendUnifiedSession,
 		wamBuffer: publicWAMBuffer,
 		/** Waits for the connection to WA to reach a state */
-		waitForConnectionUpdate: bindWaitForConnectionUpdate(ev),
+		waitForConnectionUpdate,
 		sendWAMBuffer,
 		executeUSyncQuery,
 		onWhatsApp,
