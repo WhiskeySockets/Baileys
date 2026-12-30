@@ -157,6 +157,9 @@ const DIRTY_BITS = new Map<BaileysEvent, number>(Object.entries(BUFFERABLE_EVENT
 /** Buffers that a `conditional` callback got. It can change any part of them. */
 const shownData = new WeakSet<BufferedEventData>()
 
+/** Held history whose sync chunks all came without `isLatest`, as the answers to a request for history do */
+const historyWithoutIsLatest = new WeakSet<BufferedEventData['historySets']>()
+
 type BaileysBufferableEventEmitter = BaileysEventEmitter & {
 	/** Calls your handler with all events that happened together, in one object. */
 	process(handler: (events: BaileysEventData) => void | Promise<void>): () => void
@@ -865,6 +868,8 @@ function append<E extends BufferableEvent>(
 			// a set without a syncType (an imported group history bundle) must not reset the sync state
 			const isSyncChunk = eventData.syncType !== undefined && eventData.syncType !== null
 			if (isSyncChunk) {
+				if (eventData.isLatest !== undefined) historyWithoutIsLatest.delete(data.historySets)
+				else if ((data.historySets.syncType ?? null) === null) historyWithoutIsLatest.add(data.historySets)
 				data.historySets.syncType = eventData.syncType
 			}
 
@@ -1304,7 +1309,7 @@ function consolidateEvents(
 			pastParticipants: data.historySets.pastParticipants,
 			syncType: data.historySets.syncType,
 			progress: data.historySets.progress,
-			isLatest: data.historySets.isLatest,
+			isLatest: historyWithoutIsLatest.has(data.historySets) ? undefined : data.historySets.isLatest,
 			chunkOrder: data.historySets.chunkOrder,
 			peerDataRequestSessionId: data.historySets.peerDataRequestSessionId
 		}
