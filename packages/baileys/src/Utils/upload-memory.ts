@@ -3,8 +3,7 @@ import { canFreeBytes } from './media-stream'
 
 type UploadFromMemory = (
 	encryptedFile: Buffer,
-	options: Parameters<WAMediaUploadFunction>[1],
-	onMemoryFreed?: () => void
+	options: Parameters<WAMediaUploadFunction>[1]
 ) => ReturnType<WAMediaUploadFunction>
 
 /** Larger files go through a temporary file. Many of them at once would need more memory without it. */

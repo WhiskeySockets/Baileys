@@ -745,7 +745,7 @@ export const prepareWAMessageMedia = async (
 				timeoutMs: options.mediaUploadTimeoutMs
 			}
 			const { mediaUrl, directPath } = await (encrypted.encrypted
-				? uploadFromMemory!(encrypted.encrypted, uploadOptions, returnMemory)
+				? uploadFromMemory!(encrypted.encrypted, uploadOptions)
 				: options.upload(encFilePath, uploadOptions))
 			logger?.debug({ mediaType: uploadMediaType }, 'uploaded media')
 			const { streamingSidecar, firstFrameSidecar, firstFrameLength, scansSidecar, scanLengths } = encrypted

@@ -233,11 +233,10 @@ describe('uploads', () => {
 		expect(requests).toBe(2)
 	})
 
-	it('spills a stalled in-memory upload to disk, retries on the next host, and cleans up the spill file', async () => {
+	it('sends a file from memory again when the first server answers late with an error', async () => {
 		let requests = 0
 		await listenWithoutTls((req, res) => {
 			if (++requests === 1) {
-				// hold the first attempt past MEMORY_UPLOAD_SPILL_MS so it spills and frees memory, then fail it
 				setTimeout(() => {
 					res.statusCode = 500
 					res.end('{}')
@@ -255,7 +254,7 @@ describe('uploads', () => {
 		expect(countFreePlaces()).toBe(allPlaces)
 	})
 
-	it('completes a slow upload that spills mid-transfer without corrupting in-flight chunks', async () => {
+	it('sends a file from memory to a server that reads slowly', async () => {
 		const handler = (req: http.IncomingMessage, res: http.ServerResponse) => {
 			const chunks: Buffer[] = []
 			req.pause()

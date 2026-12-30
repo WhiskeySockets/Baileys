@@ -1439,19 +1439,13 @@ export type UploadParams = {
 	agent?: Agent
 }
 
-type NodeHttpUploadParams = UploadParams & {
-	spillMemory?: () => Promise<string>
-	onMemoryFreed?: () => void
-}
-
 // A node socket timeout fires after this long without network activity, so it ends an upload
 // to a host that went silent but not a large upload that is still moving. Without it a stalled
 // host kept sendMessage pending forever and the next host was never tried.
 const DEFAULT_UPLOAD_IDLE_TIMEOUT_MS = 60_000
 
-// If an in-memory upload has not completed after this long, spill its ciphertext to disk and
-// detach the buffer so stalled uploads retain no more memory than disk-backed uploads.
-const MEMORY_UPLOAD_SPILL_MS = 500
+/** How much of a file in memory is given to the socket at once, as much as a file stream reads */
+const MEMORY_PART_SIZE = 64 * 1024
 
 /** Where a redirect leads. Throws if the address is broken or goes from https to http, which browsers refuse too. */
 const getUploadRedirect = (location: string, from: string) => {
@@ -1471,16 +1465,7 @@ const getUploadRedirect = (location: string, from: string) => {
  * @returns WhatsApp's answer
  */
 export const uploadWithNodeHttp = async (
-	{
-		url,
-		filePath,
-		memory,
-		spillMemory,
-		onMemoryFreed,
-		headers,
-		timeoutMs = DEFAULT_UPLOAD_IDLE_TIMEOUT_MS,
-		agent
-	}: NodeHttpUploadParams,
+	{ url, filePath, memory, headers, timeoutMs = DEFAULT_UPLOAD_IDLE_TIMEOUT_MS, agent }: UploadParams,
 	redirectCount = 0
 ): Promise<MediaUploadResult | undefined> => {
 	if (redirectCount > 5) {
@@ -1494,17 +1479,6 @@ export const uploadWithNodeHttp = async (
 	const fileSize = memory ? memory.length : (await fs.stat(filePath)).size
 
 	return new Promise((resolve, reject) => {
-		let hasReadAll = () => true
-		let spilledPath: string | undefined
-		let spillTimer: ReturnType<typeof setTimeout> | undefined
-		let finishedRequest = false
-		const cancelSpillTimer = () => {
-			if (spillTimer) {
-				clearTimeout(spillTimer)
-				spillTimer = undefined
-			}
-		}
-
 		const req = httpModule.request(
 			{
 				hostname: parsedUrl.hostname,
@@ -1519,8 +1493,6 @@ export const uploadWithNodeHttp = async (
 				timeout: timeoutMs
 			},
 			res => {
-				finishedRequest = true
-				cancelSpillTimer()
 				// an answer that breaks off has no end
 				res.on('error', reject)
 				// a host can answer before it has the whole file, and then nobody needs the rest. After the last
@@ -1551,7 +1523,8 @@ export const uploadWithNodeHttp = async (
 						uploadWithNodeHttp(
 							{
 								url: newUrl,
-								...(spilledPath ? { filePath: spilledPath } : { filePath, memory, spillMemory, onMemoryFreed }),
+								filePath,
+								memory,
 								headers: toHeaderRecord(headersForRedirect(headers, url, newUrl)),
 								timeoutMs,
 								agent
@@ -1575,97 +1548,24 @@ export const uploadWithNodeHttp = async (
 			}
 		)
 
-		req.on('error', err => {
-			finishedRequest = true
-			cancelSpillTimer()
-			reject(err)
-		})
+		req.on('error', reject)
 		req.on('timeout', () => {
-			finishedRequest = true
-			cancelSpillTimer()
 			req.destroy()
 			reject(new Error('Upload timeout'))
 		})
-		req.on('close', () => {
-			finishedRequest = true
-			cancelSpillTimer()
-		})
 
-		if (memory) {
-			const PART_SIZE = 64 * 1024
-			let offset = 0
-			let sentAll = false
-			let freed = false
-			let spillStream: ReturnType<typeof createReadStream> | undefined
-
-			const releaseMemory = () => {
-				if (!freed) {
-					freed = true
-					freeBytes(memory)
-					onMemoryFreed?.()
-				}
+		let bytesTaken = 0
+		const takeParts = function* (file: Buffer) {
+			while (bytesTaken < file.length) {
+				const start = bytesTaken
+				bytesTaken = Math.min(start + MEMORY_PART_SIZE, file.length)
+				yield file.subarray(start, bytesTaken)
 			}
-
-			hasReadAll = () =>
-				spillStream ? offset + spillStream.bytesRead >= fileSize && !spillStream.readableLength : sentAll
-
-			req.on('close', () => {
-				if (spillStream && !spillStream.readableEnded) {
-					spillStream.destroy()
-				}
-			})
-
-			const writeNext = () => {
-				if (req.destroyed || sentAll) return
-				if (spilledPath) {
-					releaseMemory()
-					spillStream = createReadStream(spilledPath, { start: offset })
-					spillStream.pipe(req)
-					spillStream.on('error', err => {
-						req.destroy()
-						reject(err)
-					})
-					return
-				}
-
-				while (!req.destroyed && offset < memory.length) {
-					const end = Math.min(offset + PART_SIZE, memory.length)
-					// Copy each chunk into its own Buffer so detaching `memory` on spill
-					// never affects a chunk still queued in Node's TLS/socket write buffer.
-					const chunk = Buffer.allocUnsafeSlow(end - offset)
-					memory.copy(chunk, 0, offset, end)
-					offset = end
-					if (!req.write(chunk)) {
-						req.once('drain', writeNext)
-						return
-					}
-				}
-
-				sentAll = true
-				req.end()
-			}
-
-			if (spillMemory) {
-				spillTimer = setTimeout(() => {
-					spillTimer = undefined
-					if (finishedRequest || req.destroyed) return
-					void spillMemory()
-						.then(path => {
-							spilledPath = path
-							if (finishedRequest || req.destroyed) return
-							releaseMemory()
-						})
-						.catch(() => {})
-				}, MEMORY_UPLOAD_SPILL_MS)
-				spillTimer.unref?.()
-			}
-
-			writeNext()
-			return
 		}
 
-		const stream = createReadStream(filePath)
-		hasReadAll = () => stream.bytesRead >= fileSize && !stream.readableLength
+		const stream = memory ? Readable.from(takeParts(memory), { objectMode: false }) : createReadStream(filePath)
+		const hasReadAll = () =>
+			('bytesRead' in stream ? stream.bytesRead : bytesTaken) >= fileSize && !stream.readableLength
 		// pipe() leaves the source open when the request closes early (timeout, error), so a
 		// stalled upload would keep its file descriptor and buffered data
 		req.on('close', () => {
@@ -1674,7 +1574,7 @@ export const uploadWithNodeHttp = async (
 			}
 		})
 		stream.pipe(req)
-		stream.on('error', err => {
+		stream.on('error', (err: Error) => {
 			req.destroy()
 			reject(err)
 		})
@@ -1760,7 +1660,7 @@ const uploadWithFetch = async ({
  * An undici dispatcher passed as `fetchAgent` sends the upload itself, since node:https cannot use one
  * and Bun's fetch ignores it. Other runtimes use fetch unless there is a Node agent to honor.
  */
-const uploadMedia = async (params: NodeHttpUploadParams, logger?: ILogger): Promise<MediaUploadResult | undefined> => {
+const uploadMedia = async (params: UploadParams, logger?: ILogger): Promise<MediaUploadResult | undefined> => {
 	if (isFetchDispatcher(params.agent)) {
 		logger?.debug('Using the undici dispatcher for upload')
 		return uploadWithDispatcher(params)
@@ -1816,8 +1716,7 @@ export const getWAUploadToServer = (
 ): WAMediaUploadFunction => {
 	const send = async (
 		file: string | Buffer,
-		{ mediaType, fileEncSha256B64, timeoutMs, newsletter }: Parameters<WAMediaUploadFunction>[1],
-		onMemoryFreed?: () => void
+		{ mediaType, fileEncSha256B64, timeoutMs, newsletter }: Parameters<WAMediaUploadFunction>[1]
 	): ReturnType<WAMediaUploadFunction> => {
 		const agent = fetchAgent ?? options?.agent
 		assertUsableAgent(agent)
@@ -1835,99 +1734,56 @@ export const getWAUploadToServer = (
 
 		const headers = uploadHeaders(options?.headers)
 
-		let spilledPath: string | undefined
-		let createdSpillPath: string | undefined
-		let spillPromise: Promise<string> | undefined
-		const spillMemory =
-			typeof file === 'string'
-				? undefined
-				: () => {
-						if (spilledPath) return Promise.resolve(spilledPath)
-						if (!spillPromise) {
-							const target = join(getTmpFilesDirectory(), mediaType + generateMessageIDV2() + '-enc-spill')
-							createdSpillPath = target
-							spillPromise = fs.writeFile(target, file, { mode: 0o600 }).then(() => {
-								spilledPath = target
-								return target
-							})
-						}
+		for (const { hostname } of hosts) {
+			logger.debug(`uploading to "${hostname}"`)
 
-						return spillPromise
+			const auth = encodeURIComponent(uploadInfo.auth)
+			const serverThumb = newsletter && NEWSLETTER_SERVER_THUMB_MEDIA_TYPES.has(mediaType) ? '&server_thumb_gen=1' : ''
+			const url = `https://${hostname}${mediaPath}/${fileEncSha256B64}?auth=${auth}&token=${fileEncSha256B64}${serverThumb}${mediaId}`
+
+			let result: MediaUploadResult | undefined
+			try {
+				result = await uploadMedia(
+					{
+						url,
+						...(typeof file === 'string' ? { filePath: file } : { filePath: '', memory: file }),
+						headers,
+						timeoutMs,
+						agent
+					},
+					logger
+				)
+
+				// WAWebMmsClientMmsUpload: /pps/biz-cover-photo returns { fbid, meta_hmac, ts } without url or direct_path
+				const isCoverPhotoReceipt =
+					mediaType === 'biz-cover-photo' &&
+					result?.fbid !== undefined &&
+					!!result?.meta_hmac &&
+					result?.ts !== undefined
+
+				if (result && (result.url || result.direct_path || isCoverPhotoReceipt)) {
+					urls = {
+						mediaUrl: result.url!,
+						directPath: result.direct_path!,
+						meta_hmac: result.meta_hmac,
+						fbid: result.fbid,
+						ts: result.ts,
+						...(typeof result.handle === 'string' && result.handle ? { handle: result.handle } : {}),
+						...(result.thumbnail_info?.thumbnail_direct_path
+							? {
+									thumbnailDirectPath: result.thumbnail_info.thumbnail_direct_path,
+									thumbnailSha256: result.thumbnail_info.thumbnail_sha256
+								}
+							: {})
 					}
-
-		try {
-			for (const { hostname } of hosts) {
-				if (spillPromise && !spilledPath) {
-					await spillPromise.catch(() => {})
+					break
+				} else {
+					uploadInfo = await refreshMediaConn(true)
+					throw new Error(`upload failed, reason: ${JSON.stringify(result)}`)
 				}
-
-				logger.debug(`uploading to "${hostname}"`)
-
-				const auth = encodeURIComponent(uploadInfo.auth)
-				const serverThumb =
-					newsletter && NEWSLETTER_SERVER_THUMB_MEDIA_TYPES.has(mediaType) ? '&server_thumb_gen=1' : ''
-				const url = `https://${hostname}${mediaPath}/${fileEncSha256B64}?auth=${auth}&token=${fileEncSha256B64}${serverThumb}${mediaId}`
-
-				let result: MediaUploadResult | undefined
-				try {
-					result = await uploadMedia(
-						{
-							url,
-							...(typeof file === 'string'
-								? { filePath: file }
-								: spilledPath
-									? { filePath: spilledPath }
-									: { filePath: '', memory: file, spillMemory, onMemoryFreed }),
-							headers,
-							timeoutMs,
-							agent
-						},
-						logger
-					)
-
-					// WAWebMmsClientMmsUpload: /pps/biz-cover-photo returns { fbid, meta_hmac, ts } without url or direct_path
-					const isCoverPhotoReceipt =
-						mediaType === 'biz-cover-photo' &&
-						result?.fbid !== undefined &&
-						!!result?.meta_hmac &&
-						result?.ts !== undefined
-
-					if (result && (result.url || result.direct_path || isCoverPhotoReceipt)) {
-						urls = {
-							mediaUrl: result.url!,
-							directPath: result.direct_path!,
-							meta_hmac: result.meta_hmac,
-							fbid: result.fbid,
-							ts: result.ts,
-							...(typeof result.handle === 'string' && result.handle ? { handle: result.handle } : {}),
-							...(result.thumbnail_info?.thumbnail_direct_path
-								? {
-										thumbnailDirectPath: result.thumbnail_info.thumbnail_direct_path,
-										thumbnailSha256: result.thumbnail_info.thumbnail_sha256
-									}
-								: {})
-						}
-						break
-					} else {
-						uploadInfo = await refreshMediaConn(true)
-						throw new Error(`upload failed, reason: ${JSON.stringify(result)}`)
-					}
-				} catch (error: any) {
-					const isLast = hostname === hosts[uploadInfo.hosts.length - 1]?.hostname
-					logger.warn({ trace: error?.stack }, `Error in uploading to ${hostname} ${isLast ? '' : ', retrying...'}`)
-				}
-			}
-		} finally {
-			if (spillPromise) {
-				await spillPromise.catch(() => {})
-			}
-
-			if (createdSpillPath) {
-				await fs.unlink(createdSpillPath).catch(err => {
-					if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
-						logger.warn({ err }, 'failed deleting spilled upload file')
-					}
-				})
+			} catch (error: any) {
+				const isLast = hostname === hosts[uploadInfo.hosts.length - 1]?.hostname
+				logger.warn({ trace: error?.stack }, `Error in uploading to ${hostname} ${isLast ? '' : ', retrying...'}`)
 			}
 		}
 
