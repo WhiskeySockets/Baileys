@@ -894,6 +894,47 @@ mod legacy_sender_key_tests {
     }
 
     #[test]
+    fn escaped_fields_and_damaged_rows_keep_the_js_result() {
+        use wasm_bindgen::JsCast;
+        let adapter = JsStorageAdapter::new(js_sys::Object::new().unchecked_into());
+        for row in rows() {
+            let original = JsStorageAdapter::migrate_sender_states(&row).unwrap();
+            for escaped in [
+                row.replace("senderKeyId", r"sender\u004beyId"),
+                row.replace("iteration", r"iter\u0061tion"),
+                row.replace("Buffer", r"Bu\u0066fer"),
+            ] {
+                assert!(legacy_sender_key::parse(&escaped).is_none());
+                assert_eq!(
+                    adapter
+                        .migrate_legacy_sender_key(escaped.as_bytes())
+                        .unwrap(),
+                    original
+                );
+            }
+            let read = |s: &str| {
+                let actual = adapter.migrate_legacy_sender_key(s.as_bytes());
+                let expected = JsStorageAdapter::migrate_sender_states(s);
+                assert_eq!(
+                    actual.map_err(|e| e.to_string()),
+                    expected.map_err(|e| e.to_string())
+                );
+            };
+            for end in 1..row.len() {
+                read(&row[..end]);
+            }
+            for v in ["01", "-0", "1e2", "4294967296", "null", "[]", "1.5"] {
+                read(&row.replace(":42,", &format!(":{v},")));
+            }
+            for v in [r"\ud800", r"\udfff", r"\ud800\udfff", "Other"] {
+                read(&row.replace("Buffer", v));
+            }
+            read(&format!("{row} null"));
+            read(&row.replace("[{", r#"[{"senderKeyId":0,"#));
+        }
+    }
+
+    #[test]
     fn reads_its_own_rows_like_the_js_reader() {
         let [own, received] = rows();
         for row in [

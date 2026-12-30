@@ -104,8 +104,9 @@ afterEach(() => {
 
 // The core picks a path by this global, which only Bun has.
 const runtime = globalThis as { Bun?: object };
+const runningOnBun = "Bun" in runtime;
 afterEach(() => {
-  delete runtime.Bun;
+  if (!runningOnBun) delete runtime.Bun;
 });
 
 const notBytes = [
@@ -127,17 +128,17 @@ const expectNativeCurve = (spy: unknown) =>
 /** Opens it in WASM, so a wrong result that both sides share doesn't pass. */
 const openInWasm = async ({ open }: Awaited<ReturnType<typeof seal>>) => {
   jest.restoreAllMocks();
-  delete runtime.Bun;
+  if (runningOnBun) jest.spyOn(nodeCrypto, "createPrivateKey").mockImplementation(refuse);
+  else delete runtime.Bun;
   refuseNodeCrypto();
   return Buffer.from((await open()).plaintext);
 };
 
 describe("Signal CBC provider", () => {
-  it.each([
-    ["Node", 400],
-    ["Bun", 128],
-  ])("encrypts a text with the runtime from the size where it is faster on %s", async (name, first) => {
-    if (name === "Bun") runtime.Bun = {};
+  const thresholds: [string, number][] = [["Bun", 128]];
+  if (!runningOnBun) thresholds.push(["Node", 400]);
+  it.each(thresholds)("encrypts a text with the runtime from the size where it is faster on %s", async (name, first) => {
+    if (!runningOnBun && name === "Bun") runtime.Bun = {};
     const cipher = jest.spyOn(nodeCrypto, "createCipheriv");
     const decipher = jest.spyOn(nodeCrypto, "createDecipheriv");
     const hmac = jest.spyOn(nodeCrypto, "createHmac");
@@ -178,7 +179,7 @@ describe("Signal CBC provider", () => {
 describe("Signal key agreement", () => {
   // Bun opens a first message with the runtime's X25519.
   beforeEach(() => {
-    runtime.Bun = {};
+    if (!runningOnBun) runtime.Bun = {};
   });
 
   it.each([...notBytes, ["too few bytes", Buffer.alloc(31)] as const])(
@@ -221,7 +222,7 @@ describe("Signal key agreement", () => {
     expect(await openInWasm(sealed)).toEqual(input);
   });
 
-  it("stays in WASM on Node", async () => {
+  (runningOnBun ? it.skip : it)("stays in WASM on Node", async () => {
     delete runtime.Bun;
     const agree = jest.spyOn(nodeCrypto, "diffieHellman");
     const input = Buffer.from("first message");
