@@ -1,6 +1,5 @@
 import { Boom } from '@hapi/boom'
 import {
-	expandAppStateKeys,
 	generateContentMac,
 	generateIndexMac,
 	generatePatchMac as generateCorePatchMac,
@@ -56,6 +55,7 @@ import {
 	isPnUser,
 	jidNormalizedUser
 } from '../WABinary'
+import { expandAppStateMutationKeys, ltHashSubtractThenAdd } from './app-state-native'
 import { chatJid, emitAssignmentUpdate, parseAssignment } from './chat-assignment'
 import { aesDecrypt, aesEncrypt, hmacSign } from './crypto'
 import { toNumber } from './generics'
@@ -67,7 +67,6 @@ import {
 	type SyncActionValueWithGroupHistoryToggle
 } from './group-history-toggle'
 import type { ILogger } from './logger'
-import { LT_HASH_ANTI_TAMPERING } from './lt-hash'
 import { downloadContentFromMessage } from './messages-media'
 import { normalizeStatusAudienceSetting } from './status-audience'
 import { emitSyncActionResults, processContactAction } from './sync-action-utils'
@@ -78,20 +77,7 @@ type FetchAppStateSyncKey = (keyId: string) => Promise<proto.Message.IAppStateSy
 /** The changes in a collection, by the index of each one as JSON. */
 export type ChatMutationMap = { [index: string]: ChatMutation }
 
-const mutationKeys = (keydata: Uint8Array) => {
-	const keys = expandAppStateKeys(keydata)
-	try {
-		return {
-			indexKey: keys.indexKey,
-			valueEncryptionKey: keys.valueEncryptionKey,
-			valueMacKey: keys.valueMacKey,
-			snapshotMacKey: keys.snapshotMacKey,
-			patchMacKey: keys.patchMacKey
-		}
-	} finally {
-		keys.free()
-	}
-}
+const useNativeAppStateMac = Boolean(process.versions.bun)
 
 const generateMac = (
 	operation: proto.SyncdMutation.SyncdOperation,
@@ -161,7 +147,7 @@ export const makeLtHashGenerator = ({ indexValueMap, hash }: Pick<LTHashState, '
 			}
 		},
 		finish: () => {
-			const result = LT_HASH_ANTI_TAMPERING.subtractThenAdd(hash, subBuffs, addBuffs)
+			const result = ltHashSubtractThenAdd(hash, subBuffs, addBuffs)
 
 			return {
 				hash: Buffer.from(result),
@@ -267,7 +253,7 @@ export const encodeSyncdPatch = async (
 
 	state = { ...state, indexValueMap: { ...state.indexValueMap } }
 
-	const keyValue = mutationKeys(key.keyData!)
+	const keyValue = expandAppStateMutationKeys(key.keyData!)
 	const generator = makeLtHashGenerator(state)
 	const valueMacs: Uint8Array[] = []
 	const mutations: proto.ISyncdMutation[] = []
@@ -282,13 +268,18 @@ export const encodeSyncdPatch = async (
 		})
 
 		const encValue = aesEncrypt(encoded, keyValue.valueEncryptionKey)
-		const valueMac = generateContentMac(
-			operation === proto.SyncdMutation.SyncdOperation.SET ? 1 : 2,
-			encValue,
-			encKeyId,
-			keyValue.valueMacKey
-		)
-		const indexMac = generateIndexMac(indexBuffer, keyValue.indexKey)
+		const valueMac =
+			useNativeAppStateMac && encKeyId.length < 255
+				? new Uint8Array(generateMac(operation, encValue, encKeyId, keyValue.valueMacKey))
+				: generateContentMac(
+						operation === proto.SyncdMutation.SyncdOperation.SET ? 1 : 2,
+						encValue,
+						encKeyId,
+						keyValue.valueMacKey
+					)
+		const indexMac = useNativeAppStateMac
+			? new Uint8Array(hmacSign(indexBuffer, keyValue.indexKey))
+			: generateIndexMac(indexBuffer, keyValue.indexKey)
 
 		// update LT hash
 		generator.mix({ indexMac, valueMac, operation })
@@ -312,10 +303,21 @@ export const encodeSyncdPatch = async (
 	state.version += 1
 
 	const version = BigInt(state.version)
-	const snapshotMac = generateCoreSnapshotMac(state.hash, version, type, keyValue.snapshotMacKey)
+	const useNativePatchMac =
+		useNativeAppStateMac &&
+		state.hash instanceof Uint8Array &&
+		state.hash.length === 128 &&
+		Number.isInteger(state.version) &&
+		state.version >= 0 &&
+		state.version <= 0xffffffff
+	const snapshotMac = useNativePatchMac
+		? new Uint8Array(generateSnapshotMac(state.hash, state.version, type, keyValue.snapshotMacKey))
+		: generateCoreSnapshotMac(state.hash, version, type, keyValue.snapshotMacKey)
 
 	const patch: proto.ISyncdPatch = {
-		patchMac: generateCorePatchMac(snapshotMac, valueMacs, version, type, keyValue.patchMacKey),
+		patchMac: useNativePatchMac
+			? new Uint8Array(generatePatchMac(snapshotMac, valueMacs, state.version, type, keyValue.patchMacKey))
+			: generateCorePatchMac(snapshotMac, valueMacs, version, type, keyValue.patchMacKey),
 		snapshotMac: snapshotMac,
 		keyId: { id: encKeyId },
 		mutations
@@ -342,7 +344,7 @@ export const decodeSyncdMutations = async (
 	validateMacs: boolean
 ) => {
 	const ltGenerator = makeLtHashGenerator(initialState)
-	const derivedKeyCache = new Map<string, ReturnType<typeof mutationKeys>>()
+	const derivedKeyCache = new Map<string, ReturnType<typeof expandAppStateMutationKeys>>()
 
 	// indexKey used to HMAC sign record.index.blob
 	// valueEncryptionKey used to AES-256-CBC encrypt record.value.blob[0:-32]
@@ -354,7 +356,7 @@ export const decodeSyncdMutations = async (
 		const record =
 			'record' in msgMutation && !!msgMutation.record ? msgMutation.record : (msgMutation as proto.ISyncdRecord)
 
-		let key: ReturnType<typeof mutationKeys>
+		let key: ReturnType<typeof expandAppStateMutationKeys>
 		try {
 			key = await getKey(record.keyId!.id!)
 		} catch (err) {
@@ -435,7 +437,7 @@ export const decodeSyncdMutations = async (
 			})
 		}
 
-		const keys = mutationKeys(keyEnc.keyData!)
+		const keys = expandAppStateMutationKeys(keyEnc.keyData!)
 		derivedKeyCache.set(base64Key, keys)
 		return keys
 	}
@@ -468,7 +470,7 @@ export const decodeSyncdPatch = async (
 			throw new Boom(`failed to find key "${base64Key}" to decode patch`, { data: { isMissingKey: true, msg } })
 		}
 
-		const mainKey = mutationKeys(mainKeyObj.keyData!)
+		const mainKey = expandAppStateMutationKeys(mainKeyObj.keyData!)
 		const mutationmacs = msg.mutations!.map(mutation => mutation.record!.value!.blob!.slice(-32))
 
 		const patchMac = generatePatchMac(
@@ -632,7 +634,7 @@ export const decodeSyncdSnapshot = async (
 			throw new Boom(`failed to find key "${base64Key}" to decode mutation`, { data: { isMissingKey: true } })
 		}
 
-		const result = mutationKeys(keyEnc.keyData!)
+		const result = expandAppStateMutationKeys(keyEnc.keyData!)
 		const computedSnapshotMac = generateSnapshotMac(newState.hash, newState.version, name, result.snapshotMacKey)
 		if (Buffer.compare(snapshot.mac!, computedSnapshotMac) !== 0) {
 			// LTHash verification may fail when decodeSyncdMutations skipped undecryptable
@@ -731,7 +733,7 @@ export const decodePatches = async (
 				throw new Boom(`failed to find key "${base64Key}" to decode mutation`, { data: { isMissingKey: true } })
 			}
 
-			const result = mutationKeys(keyEnc.keyData!)
+			const result = expandAppStateMutationKeys(keyEnc.keyData!)
 			const computedSnapshotMac = generateSnapshotMac(newState.hash, newState.version, name, result.snapshotMacKey)
 			if (Buffer.compare(snapshotMac!, computedSnapshotMac) !== 0) {
 				logger?.warn(

@@ -183,7 +183,21 @@ type BaileysBufferableEventEmitter = BaileysEventEmitter & {
  * @param logger - gets debug messages
  * @returns the event emitter
  */
-export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter => {
+// one parameter only, so that apps can go on passing it to `map()`
+export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter => makeEventBufferWith(logger)
+
+/**
+ * An event buffer that decides how listeners run.
+ *
+ * @param logger - gets debug messages
+ * @param runListeners - calls the function it gets, which runs the listeners of an event
+ * @returns the event emitter
+ * @internal
+ */
+export const makeEventBufferWith = (
+	logger: ILogger,
+	runListeners?: (run: () => boolean) => boolean
+): BaileysBufferableEventEmitter => {
 	const ev = new EventEmitter()
 	const historyCache = new Set<string>()
 
@@ -223,6 +237,8 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	// whether `buffer()` was called from outside, so only a flush from outside or the time limit ends the buffer
 	let isHeld = false
 	let lastSent = 0
+	/** who waits for the events that are held right now */
+	let sentWaiters: (() => void)[] | undefined
 	const MAX_HISTORY_CACHE_SIZE = 10000 // Limit the history cache size to prevent memory bloat
 	const BUFFER_TIMEOUT_MS = 30000 // 30 seconds
 	const FLUSH_INTERVAL_MS = 100 // how often buffered functions send their events at most
@@ -280,7 +296,11 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		let isHeard = false
 		let mine: unknown[] | undefined
 		try {
-			for (const batch of batches) isHeard = ev.emit('event', batch)
+			if (runListeners) {
+				for (const batch of batches) isHeard = runListeners(() => ev.emit('event', batch))
+			} else {
+				for (const batch of batches) isHeard = ev.emit('event', batch)
+			}
 		} finally {
 			mine = getErrors()
 			inSend = outerInSend
@@ -294,6 +314,8 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 
 		return isHeard
 	}
+
+	const isHolding = () => dirtyMask !== 0 || singleEvents.length > 0 || separateUpdates.length > 0
 
 	const flushAndLog = () => flushEvents({ flush }, logger)
 
@@ -353,7 +375,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		}
 
 		// Fast path: nothing was buffered during this window
-		if (dirtyMask === 0 && singleEvents.length === 0 && separateUpdates.length === 0) {
+		if (!isHolding()) {
 			logger.trace({ conditionalChatUpdatesLeft }, 'released buffered events')
 			return true
 		}
@@ -395,7 +417,13 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 
 		if (consolidatedData) pendingSingleEvents.unshift(consolidatedData)
 		if (reads.length) pendingSingleEvents.unshift({ 'chats.update': reads })
-		send(pendingSingleEvents)
+		const waiters = sentWaiters
+		sentWaiters = undefined
+		try {
+			send(pendingSingleEvents)
+		} finally {
+			waiters?.forEach(onSent => onSent())
+		}
 
 		logger.trace({ conditionalChatUpdatesLeft }, 'released buffered events')
 
@@ -627,15 +655,20 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			bufferCount = 0
 			bufferGeneration++
 			isHeld = false
+			sentWaiters = undefined
 			// Remove all listeners
 			ev.removeAllListeners()
 			logger.debug('Event buffer destroyed')
 		}
 	}
 
-	registerDueEvents(emitter, () => {
-		if (flushPendingTimeout && bufferCount === 0) flushAndLog()
-	})
+	registerDueEvents(
+		emitter,
+		() => {
+			if (flushPendingTimeout && bufferCount === 0) flushAndLog()
+		},
+		() => (isHolding() ? new Promise(resolve => (sentWaiters ??= []).push(resolve)) : undefined)
+	)
 	return emitter
 }
 

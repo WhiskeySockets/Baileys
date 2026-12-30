@@ -18,6 +18,7 @@ import { makeLibSignalRepository } from '../Signal/libsignal'
 import { storesMemberPairs } from '../Signal/lid-mapping'
 import {
 	type AuthenticationCreds,
+	type ConnectionState,
 	type CoreEventSink,
 	type DisconnectInitiator,
 	type LIDMapping,
@@ -30,13 +31,13 @@ import {
 	type ReconnectPolicy,
 	type SocketConfig,
 	type SocketEndHandler,
-	type SocketStatus
+	type SocketStatus,
+	type WASocketConnection
 } from '../Types'
 import { DisconnectReason, XWAPaths } from '../Types'
 import {
 	addTransactionCapability,
 	aesEncryptCTR,
-	bindWaitForConnectionUpdate,
 	buildPairingQRData,
 	bytesToCrockford,
 	configureSuccessfulPairing,
@@ -59,15 +60,17 @@ import {
 	unixTimestampSeconds,
 	xmppSignedPreKey
 } from '../Utils'
-import { afterTransaction, captureContext, sealedTransaction } from '../Utils/async-context'
+import { afterTransaction, captureContext, outsideTransactions, sealedTransaction } from '../Utils/async-context'
 import { describeError } from '../Utils/describe-error'
+import { makeEventBufferWith } from '../Utils/event-buffer'
 import { flushEvents } from '../Utils/flush-events'
 import { receiverFor, waitForDelivery } from '../Utils/inbound-decryption'
 import { LiveMap } from '../Utils/live-map'
 import type { ILogger } from '../Utils/logger'
 import { parseLoginFailure } from '../Utils/login-failure'
 import { makeMutex } from '../Utils/make-mutex'
-import { watchSessions } from '../Utils/member-pairs'
+import { onRollback, watchSessions } from '../Utils/member-pairs'
+import { drainNoiseFrames, releaseNoiseSession } from '../Utils/noise-session-cleanup'
 import {
 	getPreKeyUploadWait,
 	makePreKeyDigestCheck,
@@ -107,6 +110,10 @@ const LOGIN_MEDIA_CONN_TIMEOUT_MS = 10_000
 
 /** How long each step of a login may take. WAWebPassiveModeManager goes on after this time too, even if a task still runs. */
 const LOGIN_STEP_TIMEOUT_MS = 60_000
+
+// Pairing restarts the connection, often on a new socket. Only that exact device identity proves
+// this is the first login.
+const newlyPairedDevices = new WeakSet<proto.IADVSignedDeviceIdentity>()
 
 const abortPendingWaiters = (waiters: LiveMap<(err?: Error) => void, true>, error?: Error) => {
 	for (const abort of [...waiters.keys()]) abort(error)
@@ -227,13 +234,13 @@ export const makeSocket = (config: SocketConfig) => {
 			routingInfo: authState?.creds?.routingInfo,
 			certificateRoot: config.noiseCertificateRoot
 		})
-		return { keyPair, handler }
+		return { publicKey: keyPair.public, handler }
 	}
-
-	let { keyPair: ephemeralKeyPair, handler: noise } = makeConnectionNoise()
 
 	const ws = new WebSocketClient(url, config)
 	const { emit: ownEmit } = ws
+
+	let { publicKey: ephemeralPublicKey, handler: noise } = makeConnectionNoise()
 
 	/** the noise of the connection while its handshake is running */
 	let handshakeNoise: typeof noise | undefined
@@ -617,7 +624,7 @@ export const makeSocket = (config: SocketConfig) => {
 				moved = true
 				await lidMapping.storeLIDPNMappings([{ lid, pn }]).catch(err => {
 					// the store after the loop tries this pair again
-					logger.warn({ err: describeError(err), lid, pn }, 'failed to store the LID mapping of a migrated session')
+					logger.warn({ err: describeError(err) }, 'failed to store the LID mapping of a migrated session')
 				})
 			}
 
@@ -669,13 +676,16 @@ export const makeSocket = (config: SocketConfig) => {
 		// being saved, the move waits for it. A move that fails is tried again with the next list that has the number.
 		const pns = new Set(pairs.map(({ pn }) => pn))
 		for (const pn of pns) if (changed.has(jidDecode(pn)?.user ?? '')) unmoved.add(pn)
-		const moves = [...pns]
-			.filter(pn => unmoved.has(pn))
-			.map(async pn => {
-				const lid = await signalRepository.lidMapping.getLIDForPN(pn, { useUSync: false })
-				if (lid) await signalRepository.migrateSession(pn, lid)
-				unmoved.delete(pn)
-			})
+		const finishMove = async (pn: string): Promise<void> => {
+			const lid = await signalRepository.lidMapping.getLIDForPN(pn, { useUSync: false })
+			if (lid) await signalRepository.migrateSession(pn, lid)
+			// A device read can outlive the transaction. Then look again at what the store has now.
+			if (sealedTransaction(keys)) return afterTransaction(keys, finishMove)(pn)
+			unmoved.delete(pn)
+			onRollback(keys, () => unmoved.add(pn))
+		}
+
+		const moves = [...pns].filter(pn => unmoved.has(pn)).map(finishMove)
 		// All at once, so one that fails doesn't keep the others from moving. The list waits for all of them, as a
 		// transaction around it would lose what is moved after its end.
 		for (const move of await Promise.allSettled(moves)) if (move.status === 'rejected') throw move.reason
@@ -794,7 +804,7 @@ export const makeSocket = (config: SocketConfig) => {
 					const storedPn =
 						learnedPn ||
 						(await signalRepository.lidMapping.getPNForLID(lid).catch(err => {
-							logger.warn({ err, lid }, 'failed to read the phone number of a LID, returning the LID')
+							logger.warn({ err: describeError(err) }, 'failed to read the phone number of a LID, returning the LID')
 							return null
 						}))
 					if (storedPn) {
@@ -861,11 +871,18 @@ export const makeSocket = (config: SocketConfig) => {
 		return []
 	}
 
-	const ev = makeEventBuffer(logger)
+	// This store refuses messages inside its transactions. An event can come from one, and the listener of an app goes on
+	// after it is over. With other stores, what a listener changes at once has always been a part of the transaction.
+	const ev = authState.keys.lidLayout
+		? makeEventBufferWith(logger, run => outsideTransactions(keys, run))
+		: makeEventBuffer(logger)
 
 	const { creds } = authState
+	// Some stores can tell when another socket or process has opened the account. One may say so at once, while this socket
+	// is still being made.
+	const ownKeys = authState.keys.claim?.(error => queueMicrotask(() => void end(error))) ?? authState.keys
 	// add transaction capability
-	const keys = addTransactionCapability(authState.keys, logger, transactionOpts)
+	const keys = addTransactionCapability(ownKeys, logger, transactionOpts)
 	const learnLIDMappings = afterTransaction(keys, savePairs)
 	// tells the pairs the store reports as saved from the ones others emit, which still have to be saved
 	const savedLidMappings = new WeakSet<LIDMapping>()
@@ -882,7 +899,7 @@ export const makeSocket = (config: SocketConfig) => {
 		try {
 			await signalRepository.lidMapping.storeLIDPNMappings([{ lid, pn }], { emit: false })
 		} catch (err) {
-			logger.warn({ err: describeError(err), lid, pn }, 'Failed to store LID-PN mapping')
+			logger.warn({ err: describeError(err) }, 'Failed to store LID-PN mapping')
 		}
 	}
 
@@ -983,11 +1000,11 @@ export const makeSocket = (config: SocketConfig) => {
 		const ownNoise = noise
 		handshakeNoise = ownNoise
 		let helloMsg: proto.IHandshakeMessage = {
-			clientHello: { ephemeral: ephemeralKeyPair.public }
+			clientHello: { ephemeral: ephemeralPublicKey }
 		}
 		helloMsg = proto.HandshakeMessage.fromObject(helloMsg)
 
-		logger.info({ browser, helloMsg }, 'connected to WA')
+		logger.info({ browser }, 'connected to WA')
 
 		const init = proto.HandshakeMessage.encode(helloMsg).finish()
 
@@ -1002,10 +1019,10 @@ export const makeSocket = (config: SocketConfig) => {
 		let node: proto.IClientPayload
 		if (!creds.me || pendingPairing) {
 			node = generateRegistrationNode(creds, config)
-			logger.info({ node }, 'not logged in, attempting registration...')
+			logger.info('not logged in, attempting registration...')
 		} else {
 			node = generateLoginNode(creds.me.id, config)
-			logger.info({ node }, 'logging in...')
+			logger.info('logging in...')
 		}
 
 		const payloadEnc = noise.encrypt(proto.ClientPayload.encode(node).finish())
@@ -1187,7 +1204,16 @@ export const makeSocket = (config: SocketConfig) => {
 					if (retryCount >= 3 || upload.timedOut) throw uploadError
 					const backoffDelay = 1000 * Math.pow(2, retryCount)
 					logger.info(`Retrying pre-key upload in ${backoffDelay}ms`)
-					await new Promise(resolve => setTimeout(resolve, backoffDelay))
+					await new Promise<void>(resolve => {
+						const finish = () => {
+							clearTimeout(timer)
+							pendingWaiterAborts.delete(finish)
+							resolve()
+						}
+
+						const timer = setTimeout(finish, backoffDelay)
+						pendingWaiterAborts.set(finish, true)
+					})
 					// a repair of an earlier signed key would send an old bundle
 					if (upload.timedOut || (isRepair && !isSentKeyCurrent())) throw uploadError
 				}
@@ -1253,7 +1279,14 @@ export const makeSocket = (config: SocketConfig) => {
 		// even if there are enough keys now: a request of the server is ignored during the pause
 		if (getPreKeyUploadWait(creds)) checkPreKeysLater()
 		try {
-			const preKeyCount = await getAvailablePreKeysOnServer()
+			// WAWebRegisterPassiveTasks uploads directly when the new device has no keys on the server.
+			const firstUpload =
+				creds.account &&
+				newlyPairedDevices.delete(creds.account) &&
+				creds.nextPreKeyId === 1 &&
+				creds.firstUnuploadedPreKeyId === 1 &&
+				creds.pendingPreKeyUpload === undefined
+			const preKeyCount = firstUpload ? 0 : await getAvailablePreKeysOnServer()
 			// A low count already requires a full upload. Only consult the latest local key
 			// when its absence could change that decision.
 			const lowServerCount = preKeyCount <= MIN_PREKEY_COUNT
@@ -1406,7 +1439,7 @@ export const makeSocket = (config: SocketConfig) => {
 
 		if (status !== 'idle') {
 			// every connection after the first needs its own handshake keys
-			;({ keyPair: ephemeralKeyPair, handler: noise } = makeConnectionNoise())
+			;({ publicKey: ephemeralPublicKey, handler: noise } = makeConnectionNoise())
 		}
 
 		closed = false
@@ -1428,7 +1461,11 @@ export const makeSocket = (config: SocketConfig) => {
 					didStartBuffer = true
 				}
 
-				ev.emit('connection.update', { connection: 'connecting', receivedPendingNotifications: false, qr: undefined })
+				try {
+					ev.emit('connection.update', { connection: 'connecting', receivedPendingNotifications: false, qr: undefined })
+				} catch (error) {
+					logger.error({ error: describeError(error) }, 'a listener failed on connecting update')
+				}
 			})
 		}
 
@@ -1455,6 +1492,7 @@ export const makeSocket = (config: SocketConfig) => {
 			return false
 		}
 
+		const closingNoise = noise
 		closed = true
 		cancelDeliveryWait?.()
 		cancelDeliveryWait = undefined
@@ -1477,13 +1515,18 @@ export const makeSocket = (config: SocketConfig) => {
 				await ws.close()
 			} catch {}
 
+			await drainNoiseFrames(closingNoise)
 			await runHandlers(connectionEndHandlers, error, logger)
 			const pending = destroying && receiverFor(creds, ev)?.finish()
 			if (pending) await pending
 
 			releaseBufferedEvents()
+			// If ws.close() failed, a close listener can still send. Destruction also has socket end handlers.
+			const writable = ws.isOpen
+			if (!destroying && !writable) await releaseNoiseSession(closingNoise)
 			status = 'closed'
 			reportClose(ev, logger, error, initiatedBy)
+			if (!destroying && writable) await releaseNoiseSession(closingNoise)
 		} finally {
 			closingPromise = undefined
 			finishClosing()
@@ -1651,8 +1694,14 @@ export const makeSocket = (config: SocketConfig) => {
 		if (pending) await pending
 		status = 'destroyed'
 		settleConnect(reason)
+		ws.removeAllListeners('close')
+		ws.removeAllListeners('open')
+		ws.removeAllListeners('message')
 		signalRepository.close?.()
 		await runHandlers(socketEndHandlers, reason, logger)
+		socketEndHandlers.length = 0
+		connectionEndHandlers.length = 0
+		await releaseNoiseSession(noise)
 		ev.removeAllListeners('connection.update')
 		ev.destroy()
 	}
@@ -1703,18 +1752,24 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 
 		if (hadConnection) {
+			await drainNoiseFrames(noise)
 			await runHandlers(connectionEndHandlers, error, logger)
 		}
 
 		const pending = receiverFor(creds, ev)?.finish()
 		if (pending) await pending
 		await runHandlers(socketEndHandlers, error, logger)
+		socketEndHandlers.length = 0
+		connectionEndHandlers.length = 0
 
 		releaseBufferedEvents()
+		const writable = ws.isOpen
+		if (!writable) await releaseNoiseSession(noise)
 		status = 'destroyed'
 		settleConnect(error ?? new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed }))
 
 		if (hadConnection) reportClose(ev, logger, error)
+		if (writable) await releaseNoiseSession(noise)
 
 		ev.removeAllListeners('connection.update')
 		ev.destroy()
@@ -2085,7 +2140,11 @@ export const makeSocket = (config: SocketConfig) => {
 		// the adv secret is read per render: companion_reg_refresh rotates it while a QR is shown
 		const renderQR = (ref: string) => {
 			const qr = buildPairingQRData(ref, noiseKeyB64, identityKeyB64, creds.advSecretKey, browser)
-			ev.emit('connection.update', { qr })
+			try {
+				ev.emit('connection.update', { qr })
+			} catch (error) {
+				logger.error({ error: describeError(error) }, 'a listener failed on QR update')
+			}
 		}
 
 		refreshPairingQR = () => {
@@ -2145,10 +2204,11 @@ export const makeSocket = (config: SocketConfig) => {
 			const { reply, creds: updatedCreds } = configureSuccessfulPairing(stanza, creds)
 
 			logger.info(
-				{ me: updatedCreds.me, platform: updatedCreds.platform },
+				{ platform: updatedCreds.platform },
 				'pairing configured successfully, expect to restart the connection...'
 			)
 
+			if (updatedCreds.account) newlyPairedDevices.add(updatedCreds.account)
 			ev.emit('creds.update', updatedCreds)
 			ev.emit('connection.update', { isNewLogin: true, qr: undefined })
 
@@ -2190,13 +2250,30 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 
 		openedAt = performance.now()
-		ev.emit('creds.update', { me: { ...authState.creds.me!, lid: node.attrs.lid } })
+		if (node.attrs.lid !== authState.creds.me?.lid) {
+			try {
+				ev.emit('creds.update', { me: { ...authState.creds.me!, lid: node.attrs.lid } })
+			} catch (error) {
+				logger.error({ error: describeError(error) }, 'a listener failed on creds update during login')
+			}
+		}
+
+		// a listener can end the connection
+		if (currentConnection() !== generation) return
 
 		status = 'open'
 		reconnectAttempt = 0
-		ev.emit('connection.update', { connection: 'open' })
-		settleConnect()
+		// An application listener can throw before the remaining login work runs.
 		void sendUnifiedSession()
+		try {
+			ev.emit('connection.update', { connection: 'open' })
+		} catch (error) {
+			logger.error({ error: describeError(error) }, 'a listener failed on open update')
+		}
+
+		if (currentConnection() !== generation) return
+
+		settleConnect()
 
 		// Validate our key-bundle against the server. The connection is open already, so nothing waits for it.
 		digestKeyBundle().catch(e => {
@@ -2216,9 +2293,9 @@ export const makeSocket = (config: SocketConfig) => {
 					// or falls back to stored session ids / primary device 0 plus our own device.
 					await signalRepository.migrateSession(myPN, myLID)
 
-					logger.info({ myPN, myLID }, 'Own LID session created successfully')
+					logger.info('Own LID session created successfully')
 				} catch (error) {
-					logger.error({ error: describeError(error), lid: myLID }, 'Failed to create own LID session')
+					logger.error({ error: describeError(error) }, 'Failed to create own LID session')
 				}
 			})
 		}
@@ -2226,9 +2303,11 @@ export const makeSocket = (config: SocketConfig) => {
 
 	ws.on('CB:stream:error', (node: BinaryNode) => {
 		const [reasonNode] = getAllBinaryNodeChildren(node)
-		logger.error({ reasonNode, fullErrorNode: node }, 'stream errored out')
-
 		const { reason, statusCode } = getErrorCodeFromStreamError(node)
+		logger.error(
+			{ reason, code: node.attrs.code ?? reasonNode?.attrs.code, type: reasonNode?.attrs.type, statusCode },
+			'stream errored out'
+		)
 
 		void onConnectionEnd(new Boom(`Stream Errored (${reason})`, { statusCode, data: reasonNode || node }), 'server')
 	})
@@ -2359,7 +2438,7 @@ export const makeSocket = (config: SocketConfig) => {
 		// only when a new name has been received: most updates carry no `me`, and a nameless
 		// presence is encoded as a bare <presence/>, which the server treats as "available"
 		if (name && creds.me?.name !== name) {
-			logger.debug({ name }, 'updated pushName')
+			logger.debug('updated pushName')
 			sendNode({
 				tag: 'presence',
 				attrs: { name }
@@ -2486,6 +2565,34 @@ export const makeSocket = (config: SocketConfig) => {
 		return Object.fromEntries(Object.entries(cap).filter(([, value]) => value !== null)) as NewChatThreadCapInfo
 	}
 
+	const waitForConnectionUpdate: WASocketConnection['waitForConnectionUpdate'] = (check, timeoutMs) => {
+		let onAbort: (reason?: Error) => void
+		let onUpdate: (update: Partial<ConnectionState>) => void
+		const waiting = promiseTimeout<void>(timeoutMs, (resolve, reject) => {
+			onAbort = reason =>
+				reject(reason ?? new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed }))
+			if (destroying) return onAbort()
+
+			onUpdate = async update => {
+				if (update.connection === 'close') return onAbort(update.lastDisconnect?.error)
+				try {
+					if (await check(update)) resolve()
+				} catch (err) {
+					reject(err)
+				}
+			}
+
+			pendingWaiterAborts.set(onAbort, true)
+			ev.on('connection.update', onUpdate)
+		}).finally(() => {
+			pendingWaiterAborts.delete(onAbort)
+			if (onUpdate) ev.off('connection.update', onUpdate)
+		})
+		// A caller can abandon a wait during teardown. Keep the rejection for callers that await it.
+		waiting.catch(() => {})
+		return waiting
+	}
+
 	return {
 		type: 'md' as 'md',
 		ws,
@@ -2525,7 +2632,7 @@ export const makeSocket = (config: SocketConfig) => {
 		sendUnifiedSession,
 		wamBuffer: publicWAMBuffer,
 		/** Waits for the connection to WA to reach a state */
-		waitForConnectionUpdate: bindWaitForConnectionUpdate(ev),
+		waitForConnectionUpdate,
 		sendWAMBuffer,
 		executeUSyncQuery,
 		onWhatsApp,

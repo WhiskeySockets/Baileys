@@ -55,7 +55,7 @@ sock.ev.on('messages.upsert', ({ messages }) => {
 
 To decrypt an addon, Baileys needs the parent's `messageSecret`. It looks in two places, in this order:
 
-1. **Its own store.** Since 7.2.0 Baileys keeps the secret of every message it sends, receives or gets through history sync in your auth key store, under the `message-secret` key type. With a persistent key store this survives restarts. See [Message secrets](/concepts/message-delivery#message-secrets) for what is stored and when it is deleted.
+1. **Its own store.** Since 7.2.0 Baileys keeps the secret of every message it sends, receives or gets through history sync in your auth key store, under the `message-secret` key type. With a persistent key store this survives restarts. See [Message secrets](/concepts/message-delivery#message-secrets) for what is stored and when it is deleted. With `persistAllMessageSecrets: false` it only adds those of polls, events and bot prompts.
 2. **Your `getMessage`.** When the store has nothing for the parent, Baileys calls [`getMessage`](/concepts/message-delivery#getmessage) with the parent's key, and reads `messageContextInfo.messageSecret` from the message you return.
 
 Both lookups also try the parent key with the other address form, LID or phone number. See [LID and PN](/concepts/jids).

@@ -100,11 +100,15 @@ export async function buildMergedTcTokenIndexWrite(
 export async function commitTcTokenWithIndex(
 	keys: SignalKeyStoreWithRecordTransaction,
 	addedJids: Iterable<string>,
-	extraWrites?: { [jid: string]: SignalDataTypeMap['tctoken'] | null }
+	extraWrites?: { [jid: string]: SignalDataTypeMap['tctoken'] | null },
+	signal?: AbortSignal
 ): Promise<void> {
 	const recordIds = [TC_TOKEN_INDEX_KEY, ...Object.keys(extraWrites ?? {})]
 	await keys.transactWith({ records: recordIds.map(id => ({ type: 'tctoken', id })) }, async () => {
+		if (signal?.aborted) return
 		const persisted = await readTcTokenIndex(keys)
+		// The socket may have logged out while the store was reading the old index.
+		if (signal?.aborted) return
 		const merged = new Set(persisted)
 		for (const jid of addedJids) {
 			if (jid && jid !== TC_TOKEN_INDEX_KEY) merged.add(jid)
@@ -225,6 +229,7 @@ type StoreTcTokensParams = {
 	fallbackJid: string
 	keys: SignalKeyStoreWithTransaction
 	getLIDForPN: (pn: string) => Promise<string | null>
+	signal?: AbortSignal
 	onNewJidStored?: (jid: string) => void
 }
 
@@ -233,6 +238,7 @@ export async function storeTcTokensFromIqResult({
 	fallbackJid,
 	keys,
 	getLIDForPN,
+	signal,
 	onNewJidStored
 }: StoreTcTokensParams) {
 	const tokensNode = getBinaryNodeChild(result, 'tokens')
@@ -249,6 +255,7 @@ export async function storeTcTokensFromIqResult({
 		if (!isRegularUser(rawJid)) continue
 		const storageJid = await resolveTcTokenJid(rawJid, getLIDForPN)
 		const existingTcData = await keys.get('tctoken', [storageJid])
+		if (signal?.aborted) return
 		const existingEntry = existingTcData[storageJid]
 
 		const existingTs = existingEntry?.timestamp ? Number(existingEntry.timestamp) : 0

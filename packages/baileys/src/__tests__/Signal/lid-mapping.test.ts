@@ -368,5 +368,455 @@ describe('LIDMappingStore', () => {
 
 			expect(received).toEqual([{ lid: '900@hosted.lid', pn: '111@hosted' }])
 		})
+
+		it('counts LID-only lookups as use, evicts both directions together, and expires failed-save markers after 3 days', async () => {
+			jest.useFakeTimers({ doNotFake: ['setImmediate'] })
+			let storeReads = 0
+			let failNextWrite = false
+			const data: Record<string, string> = {}
+			const keys = {
+				get: async (_type: string, ids: string[]) => {
+					storeReads++
+					const out: Record<string, string> = {}
+					for (const id of ids) {
+						if (data[id] !== undefined) out[id] = data[id]!
+					}
+
+					return out
+				},
+				set: async (set: { 'lid-mapping'?: Record<string, string | null> }) => {
+					if (failNextWrite) {
+						failNextWrite = false
+						for (const [id, value] of Object.entries(set['lid-mapping'] || {})) {
+							if (id.endsWith('_reverse') && value !== null) data[id] = value
+						}
+
+						throw new Error('simulated write failure')
+					}
+
+					for (const [id, value] of Object.entries(set['lid-mapping'] || {})) {
+						if (value === null) delete data[id]
+						else data[id] = value
+					}
+				},
+				transaction: async (work: () => Promise<void>) => {
+					await work()
+				}
+			}
+			const store = makeStore(keys as unknown as SignalKeyStoreWithTransaction, logger)
+			const internal = store as unknown as {
+				mappingCache: {
+					max: number
+					size: number
+					byPn?: Map<string, unknown>
+					byLid?: Map<string, unknown>
+				}
+				failedSaves?: { size: number }
+			}
+			// Use a small cap to test LRU behavior deterministically
+			internal.mappingCache.max = 3
+
+			// 1. Trigger a failed save for PN 999 -> LID 88888888
+			failNextWrite = true
+			await expect(store.storeLIDPNMappings([{ pn: '999@s.whatsapp.net', lid: '88888888@lid' }])).rejects.toThrow(
+				'simulated write failure'
+			)
+			expect(internal.failedSaves?.size).toBe(1)
+
+			// 2. Store 3 pairs; look up pair 0 ONLY by LID so it becomes MRU
+			await store.storeLIDPNMappings([
+				{ pn: '100@s.whatsapp.net', lid: '200@lid' },
+				{ pn: '101@s.whatsapp.net', lid: '201@lid' },
+				{ pn: '102@s.whatsapp.net', lid: '202@lid' }
+			])
+			const readsBeforeLidHit = storeReads
+			expect(await store.getPNForLID('200@lid')).toBe('100:0@s.whatsapp.net')
+			expect(storeReads).toBe(readsBeforeLidHit)
+
+			// 3. Insert pair 3: pair 1 (not pair 0!) must be evicted, in BOTH directions
+			await store.storeLIDPNMappings([{ pn: '103@s.whatsapp.net', lid: '203@lid' }])
+			expect(internal.mappingCache.size).toBe(3)
+			expect(internal.mappingCache.byPn?.has('100')).toBe(true)
+			expect(internal.mappingCache.byLid?.has('200')).toBe(true)
+			expect(internal.mappingCache.byPn?.has('101')).toBe(false)
+			expect(internal.mappingCache.byLid?.has('201')).toBe(false)
+
+			// 4. Failed-save marker was NOT evicted by LRU inserts, so retry cleans up stale reverse row
+			expect(internal.failedSaves?.size).toBe(1)
+			await store.storeLIDPNMappings([{ pn: '999@s.whatsapp.net', lid: '77777777@lid' }])
+			expect(data['88888888_reverse']).toBeUndefined()
+			expect(data['77777777_reverse']).toBe('999')
+
+			// 5. Failed-save markers expire after 3 days just like master
+			failNextWrite = true
+			await expect(store.storeLIDPNMappings([{ pn: '555@s.whatsapp.net', lid: '66666666@lid' }])).rejects.toThrow(
+				'simulated write failure'
+			)
+			expect(internal.failedSaves?.size).toBe(1)
+			jest.advanceTimersByTime(3 * 24 * 60 * 60 * 1000 + 60_000)
+			expect(internal.failedSaves?.size).toBe(0)
+
+			store.close()
+			expect(internal.mappingCache.size).toBe(0)
+		})
+
+		it('finishes a chunked expiry sweep of cached pairs even under heavy concurrent reads', async () => {
+			const data: Record<string, string> = {}
+			const keys = {
+				get: async () => ({}),
+				set: async (set: { 'lid-mapping'?: Record<string, string | null> }) => {
+					for (const [id, value] of Object.entries(set['lid-mapping'] || {})) {
+						if (value === null) delete data[id]
+						else data[id] = value
+					}
+				},
+				transaction: async (work: () => Promise<void>) => {
+					await work()
+				}
+			}
+			const store = makeStore(keys as unknown as SignalKeyStoreWithTransaction, logger)
+			const batch: LIDMapping[] = []
+			for (let i = 0; i < 3_000; i++) {
+				batch.push({ pn: `${10000000000 + i}@s.whatsapp.net`, lid: `${20000000000000 + i}@lid` })
+			}
+
+			await store.storeLIDPNMappings(batch)
+
+			const cache = (
+				store as unknown as {
+					mappingCache: {
+						expire(now: number, budget: { remaining: number }): Generator<void> | void
+						getLid(pn: string): string | undefined
+						getPn(lid: string): string | undefined
+						size: number
+					}
+				}
+			).mappingCache
+			const budget = { remaining: 500 }
+			const sweep = cache.expire(performance.now(), budget)
+			expect(sweep).toBeDefined()
+			let steps = 0
+			while (steps < 100 && !sweep!.next().done) {
+				steps++
+				budget.remaining = 500
+				for (let i = 0; i < 3_000; i += 7) {
+					cache.getLid(`${10000000000 + i}`)
+					cache.getPn(`${20000000000000 + i}`)
+				}
+			}
+
+			expect(steps).toBeLessThan(20)
+			expect(cache.size).toBe(3_000)
+			store.close()
+		})
+
+		it('keeps the LRU cap intact when pairs have an empty user portion', async () => {
+			const { store } = makeStatefulStore()
+			const internal = store as unknown as {
+				mappingCache: {
+					max: number
+					size: number
+					byPn?: Map<string, unknown>
+					byLid?: Map<string, unknown>
+				}
+			}
+			internal.mappingCache.max = 50
+
+			for (let i = 0; i < 500; i++) {
+				await store.storeLIDPNMappings([
+					{ pn: `${i}@s.whatsapp.net`, lid: `${i}@lid` },
+					{ pn: '@s.whatsapp.net', lid: `e${i}@lid` }
+				])
+			}
+
+			expect(internal.mappingCache.size).toBeLessThanOrEqual(50)
+			expect(internal.mappingCache.byPn?.size ?? 0).toBeLessThanOrEqual(50)
+			expect(internal.mappingCache.byLid?.size ?? 0).toBeLessThanOrEqual(50)
+			store.close()
+		})
+
+		it('removes displaced LID reverse rows on retry after a failed remap and cache eviction', async () => {
+			const { keys, data, store } = makeStatefulStore()
+			const internal = store as unknown as { mappingCache: { max: number } }
+			internal.mappingCache.max = 20
+
+			await store.storeLIDPNMappings([{ pn: '100@s.whatsapp.net', lid: '201@lid' }])
+
+			// Partial failure: forward row '100' is updated to '202', but '201_reverse' stays in the store
+			const origSet = keys.set.bind(keys)
+			jest.spyOn(keys, 'set').mockImplementationOnce(async set => {
+				const lidMap = set['lid-mapping']
+				if (lidMap && '100' in lidMap) {
+					data['100'] = lidMap['100']!
+				}
+
+				throw new Error('disk full')
+			})
+			await expect(store.storeLIDPNMappings([{ pn: '100@s.whatsapp.net', lid: '202@lid' }])).rejects.toThrow(
+				'disk full'
+			)
+
+			// Evict 100 from the LRU cache before retrying
+			for (let i = 0; i < 40; i++) {
+				await store.storeLIDPNMappings([{ pn: `${1000 + i}@s.whatsapp.net`, lid: `${2000 + i}@lid` }])
+			}
+
+			jest.spyOn(keys, 'set').mockImplementation(origSet)
+			await store.storeLIDPNMappings([{ pn: '100@s.whatsapp.net', lid: '202@lid' }])
+			expect(data['201_reverse']).toBeUndefined()
+			expect(await store.getPNForLID('201@lid')).toBeNull()
+			expect(await store.getPNForLID('202@lid')).toBe('100:0@s.whatsapp.net')
+
+			// Failed transaction path: displaced reverse row must also be cleaned after eviction + retry
+			await store.storeLIDPNMappings([{ pn: '300@s.whatsapp.net', lid: '401@lid' }])
+			jest.spyOn(keys, 'transaction').mockImplementationOnce(async () => {
+				data['300'] = '402'
+				throw new Error('tx failed')
+			})
+			await expect(store.storeLIDPNMappings([{ pn: '300@s.whatsapp.net', lid: '402@lid' }])).rejects.toThrow(
+				'tx failed'
+			)
+			for (let i = 0; i < 40; i++) {
+				await store.storeLIDPNMappings([{ pn: `${3000 + i}@s.whatsapp.net`, lid: `${4000 + i}@lid` }])
+			}
+
+			await store.storeLIDPNMappings([{ pn: '300@s.whatsapp.net', lid: '402@lid' }])
+			expect(data['401_reverse']).toBeUndefined()
+			expect(await store.getPNForLID('401@lid')).toBeNull()
+			expect(await store.getPNForLID('402@lid')).toBe('300:0@s.whatsapp.net')
+			store.close()
+		})
+
+		it('does not return a stale mapping from an in-flight lookup after a save and cache eviction', async () => {
+			const data: Record<string, string> = {}
+			let gate: (() => void) | undefined
+			let pauseOnce = false
+			const keys = {
+				get: async (_type: string, ids: string[]) => {
+					const out: Record<string, string> = {}
+					for (const id of ids) {
+						if (data[id] !== undefined) out[id] = data[id]!
+					}
+
+					if (pauseOnce && ids.includes('100')) {
+						pauseOnce = false
+						await new Promise<void>(resolve => {
+							gate = resolve
+						})
+					}
+
+					return out
+				},
+				set: async (set: { 'lid-mapping'?: Record<string, string | null> }) => {
+					for (const [id, value] of Object.entries(set['lid-mapping'] || {})) {
+						if (value === null) delete data[id]
+						else data[id] = value
+					}
+				},
+				transaction: async (work: () => Promise<void>) => {
+					await work()
+				},
+				isInTransaction: () => false
+			}
+			const store = makeStore(keys as unknown as SignalKeyStoreWithTransaction, logger)
+			const internal = store as unknown as { mappingCache: { max: number; flushAll(): void } }
+			internal.mappingCache.max = 20
+
+			await store.storeLIDPNMappings([{ pn: '100@s.whatsapp.net', lid: '201@lid' }])
+			internal.mappingCache.flushAll()
+
+			pauseOnce = true
+			const inflight = store.getLIDForPN('100@s.whatsapp.net', { useUSync: false })
+			// Save a newer mapping and evict it from cache while the lookup is still waiting on keys.get
+			await store.storeLIDPNMappings([{ pn: '100@s.whatsapp.net', lid: '202@lid' }])
+			for (let i = 0; i < 40; i++) {
+				await store.storeLIDPNMappings([{ pn: `${5000 + i}@s.whatsapp.net`, lid: `${6000 + i}@lid` }])
+			}
+
+			gate!()
+			expect(await inflight).toBe('202@lid')
+			store.close()
+		})
+
+		it('serves LID-only lookups for 7 days without extra store reads', async () => {
+			let now = 1_000
+			jest.spyOn(performance, 'now').mockImplementation(() => now)
+			const data: Record<string, string> = {}
+			let reads = 0
+			const keys = {
+				get: async (_type: string, ids: string[]) => {
+					reads++
+					const out: Record<string, string> = {}
+					for (const id of ids) {
+						if (data[id] !== undefined) out[id] = data[id]!
+					}
+
+					return out
+				},
+				set: async (set: { 'lid-mapping'?: Record<string, string | null> }) => {
+					for (const [id, value] of Object.entries(set['lid-mapping'] || {})) {
+						if (value === null) delete data[id]
+						else data[id] = value
+					}
+				},
+				transaction: async (work: () => Promise<void>) => {
+					await work()
+				},
+				isInTransaction: () => false
+			}
+			const store = makeStore(keys as unknown as SignalKeyStoreWithTransaction, logger)
+			const internal = store as unknown as { mappingCache: { expire(t: number): void } }
+
+			await store.storeLIDPNMappings([{ pn: '100@s.whatsapp.net', lid: '200@lid' }])
+			const readsAfterSave = reads
+			for (let i = 0; i < 28; i++) {
+				now += 6 * 3600 * 1000
+				internal.mappingCache.expire(now)
+				expect(await store.getPNForLID('200@lid')).toBe('100:0@s.whatsapp.net')
+			}
+
+			expect(reads - readsAfterSave).toBe(0)
+			store.close()
+		})
+
+		it('records failed-transaction markers per contact instead of O(N^2)', async () => {
+			const data: Record<string, string> = {}
+			let fail = false
+			const keys = addTransactionCapability(
+				{
+					get: async (_type: string, ids: string[]) => {
+						const out: Record<string, string> = {}
+						for (const id of ids) {
+							if (data[id] !== undefined) out[id] = data[id]!
+						}
+
+						return out
+					},
+					set: async (set: { 'lid-mapping'?: Record<string, string | null> }) => {
+						if (fail) throw new Error('disk full')
+						for (const [id, value] of Object.entries(set['lid-mapping'] || {})) {
+							if (value === null) delete data[id]
+							else data[id] = value
+						}
+					}
+				} as unknown as SignalKeyStoreWithTransaction,
+				logger,
+				{ maxCommitRetries: 1, delayBetweenTriesMs: 1 }
+			)
+			const store = makeStore(keys, logger)
+			const n = 200
+			const makePairs = (prefix: string) =>
+				Array.from({ length: n }, (_, i) => ({ pn: `5${i}@s.whatsapp.net`, lid: `${prefix}${i}@lid` }))
+			await store.storeLIDPNMappings(makePairs('6'))
+			fail = true
+			await expect(keys.transaction(() => store.storeLIDPNMappings(makePairs('7')), 'tx')).rejects.toThrow('disk full')
+
+			const failedSaves = (
+				store as unknown as {
+					failedSaves?: { keys(): string[]; get(k: string): Set<string> | undefined }
+				}
+			).failedSaves
+			let totalLids = 0
+			for (const pn of failedSaves?.keys() ?? []) totalLids += failedSaves?.get(pn)?.size ?? 0
+			expect(totalLids).toBe(2 * n)
+			store.close()
+		})
+
+		it('does not mutate a frozen object returned by keys.get during an overlapping save', async () => {
+			const data: Record<string, string> = {}
+			let gate: (() => void) | undefined
+			let pauseOnce = false
+			const keys = {
+				get: async (_type: string, ids: string[]) => {
+					const out: Record<string, string> = {}
+					for (const id of ids) {
+						if (data[id] !== undefined) out[id] = data[id]!
+					}
+
+					const frozen = Object.freeze(out)
+					if (pauseOnce && ids.includes('100')) {
+						pauseOnce = false
+						await new Promise<void>(resolve => {
+							gate = resolve
+						})
+					}
+
+					return frozen
+				},
+				set: async (set: { 'lid-mapping'?: Record<string, string | null> }) => {
+					for (const [id, value] of Object.entries(set['lid-mapping'] || {})) {
+						if (value === null) delete data[id]
+						else data[id] = value
+					}
+				},
+				transaction: async (work: () => Promise<void>) => {
+					await work()
+				},
+				isInTransaction: () => false
+			}
+			const store = makeStore(keys as unknown as SignalKeyStoreWithTransaction, logger)
+			const internal = store as unknown as { mappingCache: { flushAll(): void } }
+			await store.storeLIDPNMappings([{ pn: '100@s.whatsapp.net', lid: '201@lid' }])
+			internal.mappingCache.flushAll()
+
+			pauseOnce = true
+			const inflight = store.getLIDForPN('100@s.whatsapp.net', { useUSync: false })
+			await store.storeLIDPNMappings([{ pn: '100@s.whatsapp.net', lid: '202@lid' }])
+			gate!()
+			expect(await inflight).toBe('202@lid')
+			store.close()
+		})
+
+		it('finds every contact in a batch lookup above the cache cap with a change in flight', async () => {
+			const data: Record<string, string> = {}
+			let gate: (() => void) | undefined
+			let pauseOnce = false
+			const keys = {
+				get: async (_type: string, ids: string[]) => {
+					const out: Record<string, string> = {}
+					for (const id of ids) {
+						if (data[id] !== undefined) out[id] = data[id]!
+					}
+
+					if (pauseOnce) {
+						pauseOnce = false
+						await new Promise<void>(resolve => {
+							gate = resolve
+						})
+					}
+
+					return out
+				},
+				set: async (set: { 'lid-mapping'?: Record<string, string | null> }) => {
+					for (const [id, value] of Object.entries(set['lid-mapping'] || {})) {
+						if (value === null) delete data[id]
+						else data[id] = value
+					}
+				},
+				transaction: async (work: () => Promise<void>) => {
+					await work()
+				},
+				isInTransaction: () => false
+			}
+			const store = makeStore(keys as unknown as SignalKeyStoreWithTransaction, logger)
+			const internal = store as unknown as { mappingCache: { max: number; flushAll(): void } }
+			internal.mappingCache.max = 50
+			const n = 60
+			const pairs = Array.from({ length: n }, (_, i) => ({ pn: `5${i}@s.whatsapp.net`, lid: `6${i}@lid` }))
+			await store.storeLIDPNMappings(pairs)
+			internal.mappingCache.flushAll()
+
+			pauseOnce = true
+			const all = store.getLIDsForPNs(
+				pairs.map(p => p.pn),
+				{ useUSync: false }
+			)
+			await store.storeLIDPNMappings([{ pn: '50@s.whatsapp.net', lid: '999999@lid' }])
+			gate!()
+			const got = await all
+			expect(got).toHaveLength(n)
+			expect(got?.find(p => p.pn === '50@s.whatsapp.net')?.lid).toBe('999999@lid')
+			store.close()
+		})
 	})
 })

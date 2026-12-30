@@ -1,4 +1,3 @@
-import NodeCache from '@cacheable/node-cache'
 import { Boom } from '@hapi/boom'
 import { randomUUID } from 'crypto'
 import { proto } from 'protococktail'
@@ -33,7 +32,8 @@ import type {
 	WAPrivacyMessagesValue,
 	WAPrivacyOnlineValue,
 	WAPrivacyValue,
-	WAReadReceiptsValue
+	WAReadReceiptsValue,
+	WASocketChats
 } from '../Types'
 import type { ResolvedUsername, UsernameAvailability, UsernameInfo, UsernameUpdate } from '../Types'
 import { ALL_WA_PATCH_NAMES, DisconnectReason, QueryIds } from '../Types'
@@ -81,6 +81,7 @@ import { decodeSyncActionData, encodeSyncActionData } from '../Utils/group-histo
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
 import { claimInboundMessage, makeHandledMessageCache } from '../Utils/message-claim'
 import { MessageSecretStore } from '../Utils/message-secret-store'
+import type { HistoryChunk } from '../Utils/pending-history'
 import {
 	applyPrivacyExceptionChanges,
 	buildPrivacyExceptionsQuery,
@@ -91,6 +92,7 @@ import {
 	refusalCode
 } from '../Utils/privacy-exceptions'
 import processMessage from '../Utils/process-message'
+import { makeSmallNodeCache } from '../Utils/small-node-cache'
 import { buildTcTokenFromJid, readTcToken } from '../Utils/tc-token-utils'
 import { normalizeUserJid } from '../Utils/user-jid'
 import {
@@ -135,6 +137,22 @@ export const buildProfilePictureQueryContent = (
 	return [picture]
 }
 
+const SERVER_PROP_KEYS = new Set([
+	'10518',
+	'privacy_token_sending_on_all_1_on_1_messages',
+	'9666',
+	'profile_scraping_privacy_token_in_photo_iq',
+	'14303',
+	'lid_trusted_token_issue_to_lid',
+	'3639',
+	'placeholder_message_resend_maximum_days_limit',
+	'4746',
+	'username_contact_display'
+])
+
+/** `history` is set if the app was asked about a history notification: its chunk, or `false` if the app doesn't want it */
+type InboundUpsert = [msg: WAMessage, type: MessageUpsertType, history?: HistoryChunk | false]
+
 export const makeChatsSocket = (config: SocketConfig) => {
 	const {
 		logger,
@@ -143,10 +161,13 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		appStateMacVerification,
 		shouldIgnoreJid,
 		shouldSyncHistoryMessage,
-		getMessage
+		getMessage,
+		persistAllMessageSecrets
 	} = config
 	const downloadOptions = config.fetchAgent ? { ...config.options, agent: config.fetchAgent } : (config.options ?? {})
 
+	// Each layer adds its methods to the one object that becomes the app's socket. The layers take what they call out of
+	// it right away, so a method that an app replaces on its socket never changes what Baileys itself calls.
 	const sock = makeSocket(config)
 	const {
 		ev,
@@ -161,7 +182,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		registerSocketEndHandler,
 		registerConnectionEndHandler,
 		getMediaHost,
-		learnLIDMappings
+		learnLIDMappings,
+		executeUSyncQuery
 	} = sock
 	const isBlockedNonAdminMessage = makeNonAdminMessageCheck(config, signalRepository.lidMapping, logger)
 
@@ -250,11 +272,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	let appStateConnection = 0
 
 	const placeholderResendCache =
-		config.placeholderResendCache ||
-		(new NodeCache<number>({
-			stdTTL: DEFAULT_CACHE_TTLS.MSG_RETRY, // 1 hour
-			useClones: false
-		}) as CacheStore)
+		config.placeholderResendCache || (makeSmallNodeCache<number>(DEFAULT_CACHE_TTLS.MSG_RETRY) as CacheStore) // 1 hour
 
 	/**
 	 * Idempotency cache. The receive path claims the
@@ -274,7 +292,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		authState.keys,
 		() => authState.creds.me?.id,
 		logger,
-		signalRepository.lidMapping
+		signalRepository.lidMapping,
+		persistAllMessageSecrets
 	)
 
 	/** helper function to fetch the given app state sync key */
@@ -535,7 +554,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		const input = await Promise.all(
 			jids.map(async jid => {
 				// tokens come from chats, whose LID is known already, so don't look up the others one by one
-				const token = await readTcToken(sock, jid, logger, { useUSync: false })
+				const token = await readTcToken({ authState, signalRepository }, jid, logger, { useUSync: false })
 				return { jid, ...(token ? { privacy_token: { tctoken: Buffer.from(token).toString('base64') } } : {}) }
 			})
 		)
@@ -601,7 +620,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}
 
 		try {
-			const result = await sock.executeUSyncQuery(usyncQuery)
+			const result = await executeUSyncQuery(usyncQuery)
 			for (const item of result?.list || []) {
 				const id = jidNormalizedUser(item.id)
 				if (!found.has(id) || (item.status as StatusData | undefined)?.status) {
@@ -633,7 +652,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			usyncQuery.withUser(new USyncUser().withId(jid))
 		}
 
-		const result = await sock.executeUSyncQuery(usyncQuery)
+		const result = await executeUSyncQuery(usyncQuery)
 		if (result) {
 			return result.list
 		}
@@ -917,7 +936,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			usyncQuery.withUser(new USyncUser().withId(jid))
 		}
 
-		const result = await sock.executeUSyncQuery(usyncQuery)
+		const result = await executeUSyncQuery(usyncQuery)
 		const usernames = (result?.list ?? []).map(({ id, username }) => ({
 			id,
 			// an empty <username> means the user has none (WAWebHandleUsernameSync)
@@ -1581,13 +1600,14 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		return child?.attrs?.token
 	}
 
-	const sendPresenceUpdate = async (type: WAPresence, toJid?: string) => {
+	const sendPresence = async (type: WAPresence, toJid?: string, onConnect = false) => {
 		const me = authState.creds.me!
 		const isAvailableType = type === 'available'
 		if (isAvailableType || type === 'unavailable') {
 			ev.emit('connection.update', { isOnline: isAvailableType })
 
-			if (isAvailableType) {
+			// The base socket already shares the session at open, including when automatic presence is off.
+			if (isAvailableType && !onConnect) {
 				void sendUnifiedSession()
 			}
 
@@ -1620,6 +1640,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			})
 		}
 	}
+
+	const sendPresenceUpdate: WASocketChats['sendPresenceUpdate'] = sendPresence
 
 	/**
 	 * @param toJid the jid to subscribe to
@@ -1672,7 +1694,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 			presence = { lastKnownPresence: type }
 		} else {
-			logger.error({ tag, attrs, content }, 'recv invalid presence node')
+			logger.error({ tag }, 'recv invalid presence node')
 		}
 
 		if (presence) {
@@ -1809,6 +1831,29 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 	const appPatch = (patchCreate: WAPatchCreate) => sendAppPatch(patchCreate)
 
+	const pickServerProps = (propsNode: BinaryNode): { [_: string]: string } => {
+		const picked: { [_: string]: string } = {}
+		const { content } = propsNode
+		if (!Array.isArray(content)) {
+			return picked
+		}
+
+		for (let i = 0; i < content.length; i++) {
+			const child = content[i]
+			if (child?.tag !== 'prop') {
+				continue
+			}
+
+			const { attrs } = child
+			const key = typeof attrs.name === 'string' ? attrs.name : attrs.config_code
+			if (key !== undefined && SERVER_PROP_KEYS.has(key)) {
+				picked[key] = attrs.value! || attrs.config_value!
+			}
+		}
+
+		return picked
+	}
+
 	/** fetch AB props */
 	const fetchProps = async () => {
 		const resultNode = await query({
@@ -1833,13 +1878,13 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 		let props: { [_: string]: string } = {}
 		if (propsNode) {
-			if (propsNode.attrs?.hash) {
+			if (propsNode.attrs?.hash && propsNode.attrs.hash !== authState.creds.lastPropHash) {
 				// on some clients, the hash is returning as undefined
-				authState.creds.lastPropHash = propsNode?.attrs?.hash
+				authState.creds.lastPropHash = propsNode.attrs.hash
 				ev.emit('creds.update', authState.creds)
 			}
 
-			props = reduceBinaryNodeToDictionary(propsNode, 'prop')
+			props = pickServerProps(propsNode)
 		}
 
 		// Extract protocol-relevant AB props (only the ones we need)
@@ -2219,9 +2264,11 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	const applyUpsert = async (
 		msg: WAMessage,
 		type: MessageUpsertType,
-		claim?: { key?: string; handedOver: boolean }
+		claim?: { key?: string; handedOver: boolean },
+		history?: HistoryChunk | false
 	) => {
-		ev.emit('messages.upsert', { messages: [msg], type })
+		const chunk = history || undefined
+		if (!chunk?.isResumed) ev.emit('messages.upsert', { messages: [msg], type })
 
 		if (!!msg.pushName) {
 			let jid = msg.key.fromMe ? authState.creds.me!.id : msg.key.participant || msg.key.remoteJid
@@ -2239,8 +2286,10 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 		const historyMsg = getHistoryMsg(msg.message!)
 		const shouldProcessHistoryMsg = historyMsg
-			? shouldSyncHistoryMessage(historyMsg) &&
-				PROCESSABLE_HISTORY_TYPES.includes(historyMsg.syncType! as proto.HistorySync.HistorySyncType)
+			? history === undefined
+				? shouldSyncHistoryMessage(historyMsg) &&
+					PROCESSABLE_HISTORY_TYPES.includes(historyMsg.syncType! as proto.HistorySync.HistorySyncType)
+				: !!history
 			: false
 
 		if (historyMsg && shouldProcessHistoryMsg) {
@@ -2353,6 +2402,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				processedMessageCache,
 				claimedKey: claim?.key,
 				messageSecretStore,
+				historyChunk: chunk,
 				ev,
 				creds: authState.creds,
 				keyStore: authState.keys,
@@ -2380,16 +2430,19 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	const upsertMessage = ev.createBufferedFunction((msg: WAMessage, type: MessageUpsertType) => applyUpsert(msg, type))
 
 	/** upserts a message from a received stanza, a redelivered copy reaches no consumer */
-	const upsertInboundMessage = ev.createBufferedFunction(async (msg: WAMessage, type: MessageUpsertType) => {
+	const upsertInboundMessage = ev.createBufferedFunction(async (...[msg, type, history]: InboundUpsert) => {
 		// a stub shares the id of the event it describes, so it is not claimed
 		const claim = msg.message
 			? await claimInboundMessage(msg, processedMessageCache, authState.creds.me?.id, logger)
 			: { duplicate: false }
-		if (claim.duplicate) return
+		if (claim.duplicate) {
+			if (history) history.onDuplicate()
+			return
+		}
 
 		const handover = { key: claim.key, handedOver: false }
 		try {
-			await applyUpsert(msg, type, handover)
+			await applyUpsert(msg, type, handover, history)
 		} catch (error) {
 			// processMessage releases a key it received, a key it never received is released here
 			if (handover.key !== undefined && !handover.handedOver) {
@@ -2400,6 +2453,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				}
 			}
 
+			if (history && !handover.handedOver) history.onFailed()
 			throw error
 		}
 	})
@@ -2430,7 +2484,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				// handled in groups.ts
 				break
 			default:
-				logger.info({ node }, 'received unknown sync')
+				logger.info({ type }, 'received unknown sync')
 				break
 		}
 	})
@@ -2445,11 +2499,12 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}
 
 		if (connection === 'open') {
+			messageSecretStore.reopen()
 			if (fireInitQueries) {
 				executeInitQueries().catch(error => onUnexpectedError(error, 'init queries'))
 			}
 
-			sendPresenceUpdate(markOnlineOnConnect ? 'available' : 'unavailable').catch(error =>
+			sendPresence(markOnlineOnConnect ? 'available' : 'unavailable', undefined, true).catch(error =>
 				onUnexpectedError(error, 'presence update requests')
 			)
 		}
@@ -2538,13 +2593,23 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			awaitingSyncTimeout = undefined
 		}
 
+		if (historySyncPausedTimeout) {
+			clearTimeout(historySyncPausedTimeout)
+			historySyncPausedTimeout = undefined
+		}
+
 		syncState = SyncState.Connecting
 		forgetPrivacySettings()
 	})
 
 	registerSocketEndHandler(() => {
-		// A reconnect keeps the same socket and the phone has already received our history receipt.
+		// Not when only the connection ends: a reconnect keeps the same socket, which goes on with its chunks.
 		historyDownloads?.abort()
+		messageSecretStore.close()
+		if (historySyncPausedTimeout) {
+			clearTimeout(historySyncPausedTimeout)
+			historySyncPausedTimeout = undefined
+		}
 
 		if (!config.placeholderResendCache && placeholderResendCache.close) {
 			placeholderResendCache.close()
@@ -2558,8 +2623,11 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}
 	})
 
-	return {
-		...sock,
+	// an app that uses this layer or one above it can read, copy and set `user`; only `makeWASocket` makes it live again
+	Object.defineProperty(sock, 'user', { value: sock.user, writable: true, enumerable: true, configurable: true })
+	const settable = sock as Omit<typeof sock, 'user'> & { user: typeof sock.user }
+
+	return Object.assign(settable, {
 		serverProps,
 		messageSecretStore,
 		createCallLink,
@@ -2633,5 +2701,5 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		upsertChatNote,
 		addOrEditQuickReply,
 		removeQuickReply
-	}
+	})
 }

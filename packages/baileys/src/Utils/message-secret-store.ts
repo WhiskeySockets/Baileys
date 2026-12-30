@@ -12,10 +12,13 @@ import {
 	isPnUser,
 	jidDecode,
 	jidEncode,
-	jidNormalizedUser
+	jidNormalizedUser,
+	META_AI_BOT_JID
 } from '../WABinary'
+import { isBotJid } from './bot-message'
 import { OnDemandLRU } from './bounded-lru'
 import { describeError } from './describe-error'
+import { getFutureProofMessage } from './future-proof-message'
 import { toNumber, unixTimestampSeconds } from './generics'
 import { LiveMap } from './live-map'
 import type { ILogger } from './logger'
@@ -65,7 +68,7 @@ const toPlainJid = (jid: string) => {
  * may rewrite: `:` `/` `\` (useMultiFileAuthState), Windows-reserved file name
  * characters, control characters and `%` itself.
  */
-const escapeIdPart = (part: string) =>
+export const escapeIdPart = (part: string) =>
 	part.replace(/[%_:/\\<>"|?*\u0000-\u001f]/g, c => `%${c.charCodeAt(0).toString(16).padStart(2, '0')}`)
 
 /**
@@ -113,6 +116,39 @@ export const getMessageSecretKeyId = (key: WAMessageKey, meId: string | undefine
 	return [chat, sender, key.id].map(escapeIdPart).join('_')
 }
 
+/** `@Meta AI`, or its number, in the text of a prompt that doesn't list the bot as mentioned */
+const META_AI_IN_TEXT = new RegExp(`@(?:Meta AI|${jidDecode(META_AI_BOT_JID)!.user})`, 'i')
+
+/** Whether a message usually gets addons: votes and answers for polls and events, and the reply of a bot to a prompt */
+const expectsAddons = (key: WAMessageKey, message: proto.IMessage | null | undefined) => {
+	if (isBotJid(key.remoteJid ?? undefined)) return true
+
+	// a prompt can be marked at any depth of the wrappers around it
+	let content = message
+	for (let i = 0; i < 5 && content; i++) {
+		if (content.botInvokeMessage || content.messageContextInfo?.botMetadata) return true
+		const inner = content.deviceSentMessage ?? getFutureProofMessage(content)
+		if (!inner) break
+		content = inner.message
+	}
+
+	const type = content && getContentType(content)
+	if (!content || !type) return false
+	if (type.startsWith('pollCreationMessage') || type === 'eventMessage') return true
+
+	const inner = content[type]
+	const { text, caption, contextInfo } = (typeof inner === 'object' && inner ? inner : {}) as {
+		text?: string | null
+		caption?: string | null
+		contextInfo?: proto.IContextInfo | null
+	}
+	return (
+		META_AI_IN_TEXT.test(content.conversation || text || caption || '') ||
+		isBotJid(contextInfo?.participant ?? undefined) ||
+		!!contextInfo?.mentionedJid?.some(isBotJid)
+	)
+}
+
 /**
  * Keeps the `messageSecret` of messages Baileys sends, receives and syncs in the
  * auth key store under the `message-secret` type, so addons to those messages
@@ -144,6 +180,8 @@ export class MessageSecretStore {
 	private retryTimer: ReturnType<typeof setTimeout> | undefined
 	private retryDelayMs = RETRY_MIN_MS
 	private closed = false
+	/** the records that each caller of `whenSaved` still waits for */
+	private saveWaiters?: { ids: Set<string>; resolve: () => void }[]
 	/** runs key store writes in the context the store was created in, so a write never joins a caller's transaction */
 	private readonly runDetached = AsyncLocalStorage.snapshot()
 	/** key store writes and deletes run one at a time, so a delete is never overtaken by an older write */
@@ -157,7 +195,9 @@ export class MessageSecretStore {
 		private readonly getMeId: () => string | undefined,
 		private readonly logger?: ILogger,
 		/** resolves LID/PN alternates, so deletes also reach records stored under the other form */
-		private readonly lidMapping?: Pick<LIDMappingStore, 'getLIDForPN' | 'getPNForLID'>
+		private readonly lidMapping?: Pick<LIDMappingStore, 'getLIDForPN' | 'getPNForLID'>,
+		/** keep the secret of every message, or only of polls, events and prompts for a bot */
+		private readonly keepsAll = true
 	) {}
 
 	/** Store the secret of one message, if it carries one. Never throws. */
@@ -171,6 +211,7 @@ export class MessageSecretStore {
 			if (!key.remoteJid || isJidNewsletter(key.remoteJid)) return
 			const secret = getMessageSecret(message)
 			if (secret?.length !== 32) return
+			if (!this.keepsAll && !expectsAddons(key, message)) return
 			const id = getMessageSecretKeyId(key, this.getMeId())
 			if (!id) return
 
@@ -272,6 +313,22 @@ export class MessageSecretStore {
 		})
 	}
 
+	/** Waits until the secrets queued so far are in the key store or deleted, however long the store fails. */
+	whenSaved(): Promise<void> | undefined {
+		if (!this.pending.size && !this.inFlight.size) return
+		const ids = new Set([...this.inFlight.keys(), ...this.pending.keys()])
+		return new Promise(resolve => (this.saveWaiters ??= []).push({ ids, resolve }))
+	}
+
+	private settle(settled: string[]) {
+		this.saveWaiters = this.saveWaiters?.filter(({ ids, resolve }) => {
+			// a newer record of the same message is still to be written
+			for (const id of settled) if (!this.pending.has(id)) ids.delete(id)
+			if (!ids.size) resolve()
+			return ids.size
+		})
+	}
+
 	private async flushPending() {
 		const failed = new Map<string, MessageSecretRecord>()
 		try {
@@ -328,11 +385,21 @@ export class MessageSecretStore {
 			}
 
 			await this.keys.set({ 'message-secret': records })
+			// a waiter that comes during the next write must not wait for these
+			for (let i = start; i < end; i++) this.inFlight.delete(entries[i]![0])
+			this.settle(Object.keys(records))
 			return true
 		} catch (err) {
 			this.logger?.warn({ err: describeError(err), count: end - start }, 'failed to store message secrets')
 			return false
 		}
+	}
+
+	/** A reusable socket can retry failed writes again once it reconnects. */
+	reopen() {
+		if (!this.closed) return
+		this.closed = false
+		if (this.pending.size || this.failedDeletes.size) this.scheduleFlush()
 	}
 
 	/** Stop retrying failed writes, e.g. when the socket ends. Queued writes still go out with a flush. */
@@ -531,6 +598,8 @@ export class MessageSecretStore {
 			this.inFlight.delete(id)
 			for (const read of this.reads) if (read.id === id) read.isDeleted = true
 		}
+
+		this.settle(ids)
 	}
 
 	/** Delete records now. Ids whose delete failed or was not attempted are kept for a retry */
