@@ -208,7 +208,7 @@ function cacheKeys(store: SignalKeyStore, logger?: ILogger, _cache?: CacheStore,
 		writing.set(key, others + 1)
 	}
 
-	const endWrite = async (key: string) => {
+	const endWrite = (key: string) => {
 		const others = writing.get(key)! - 1
 		if (others) {
 			writing.set(key, others)
@@ -216,12 +216,53 @@ function cacheKeys(store: SignalKeyStore, logger?: ILogger, _cache?: CacheStore,
 		}
 
 		writing.delete(key)
-		if (outdated.size && outdated.has(key)) await remove(key)
+		if (outdated.size && outdated.has(key)) void remove(key)
 	}
 
 	/** What is being written now can be older than what the store has */
 	const distrustWrites = () => {
 		for (const key of writing.keys()) outdated.set(key, undefined)
+	}
+
+	/**
+	 * Gives the built-in cache what the store has saved. It answers at once, so many keys need no pause between them.
+	 * `null` deletes: a cached `null` would hide what other processes write to the store later.
+	 */
+	const updateBuiltIn = (data: SignalDataSet) => {
+		let updated = 0
+		for (const type in data) {
+			if (hasLidLayout && isSharedKeyType(type)) continue
+			const records: { [id: string]: unknown } = data[type as keyof SignalDataTypeMap]!
+			for (const id in records) {
+				const key = getUniqueId(type, id)
+				if (isOutdated(key)) continue
+				const value = records[id]
+				if (value === null || value === undefined) builtIn.del(key)
+				else builtIn.set(key, value)
+				updated++
+			}
+		}
+
+		return updated
+	}
+
+	/** Does the same for a cache that was passed in, and waits for each key. */
+	const updateCache = async (data: SignalDataSet) => {
+		let updated = 0
+		for (const type in data) {
+			if (hasLidLayout && isSharedKeyType(type)) continue
+			const records: { [id: string]: unknown } = data[type as keyof SignalDataTypeMap]!
+			for (const id in records) {
+				const key = getUniqueId(type, id)
+				if (isOutdated(key)) continue
+				const value = records[id]
+				if (value === null || value === undefined) await cache.del(key)
+				else await cache.set(key, value)
+				updated++
+			}
+		}
+
+		return updated
 	}
 
 	const cached: SignalKeyStore = {
@@ -348,30 +389,7 @@ function cacheKeys(store: SignalKeyStore, logger?: ILogger, _cache?: CacheStore,
 						if (pendingReads.size) keys.forEach(key => pendingReads.delete(key))
 					}
 
-					let updated = 0
-					for (const type in data) {
-						if (hasLidLayout && isSharedKeyType(type)) continue
-						for (const id in data[type as keyof SignalDataTypeMap]) {
-							const value = data[type as keyof SignalDataTypeMap]![id]
-							const key = getUniqueId(type, id)
-							if (isOutdated(key)) continue
-
-							// `null` is the delete sentinel — evict rather than
-							// caching `null`. Otherwise the read path (post-
-							// tombstone filter) would treat the slot as a cache
-							// hit and short-circuit the store lookup, masking
-							// any later writes from sibling adapters until TTL.
-							const isDeleted = value === null || value === undefined
-							const isBuiltIn = !_cache && type === 'lid-mapping'
-							if (isBuiltIn && isDeleted) builtIn.del(key)
-							else if (isBuiltIn) builtIn.set(key, value)
-							else if (isDeleted) await cache.del(key)
-							else await cache.set(key, value)
-
-							updated += 1
-						}
-					}
-
+					const updated = _cache ? await updateCache(data) : updateBuiltIn(data)
 					logger?.trace({ keys: updated }, 'updated cache after durable write')
 				} catch (error) {
 					// Nobody knows what was saved: a connection can be lost after the save. So the
