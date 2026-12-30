@@ -1,9 +1,11 @@
+import { Boom } from '@hapi/boom'
 import { jest } from '@jest/globals'
 import P from 'pino'
 import { proto } from '../../../WAProto/index.js'
 import type { AnyMessageContent, MessageContentGenerationOptions, WAMessage } from '../../Types'
 import {
 	buildButtonsMessage,
+	buildNativeFlowButton,
 	buildReplyButtons,
 	buildTemplateMessage,
 	getBizNodeForMessage,
@@ -982,5 +984,258 @@ describe('getInteractiveResponse', () => {
 		).toMatchObject({ type: 'native_flow', name: 'x', params: undefined, id: undefined })
 		expect(getInteractiveResponse({ conversation: 'hi' })).toBeUndefined()
 		expect(getInteractiveResponse(undefined)).toBeUndefined()
+	})
+
+	it('flattens galaxy_message v2 screens and v1 response while keeping existing fields', () => {
+		const v2ResponseMessage = JSON.stringify({
+			version: 2,
+			screens: [
+				{
+					id: 'SCREEN_1',
+					components: [
+						{ name: 'full_name', type: 'TextInput', label: 'Name', value: 'Ana', sensitive: false },
+						{ name: 'cpf', type: 'TextInput', label: { text: 'CPF' }, value: '123', isSensitive: true },
+						{ name: '', type: 'TextInput', label: 'skip empty name', value: 'x' },
+						{ name: 'bad_sensitive', type: 'TextInput', label: 'skip', value: 'x', sensitive: 'yes' }
+					]
+				},
+				{
+					id: 'SCREEN_2',
+					components: [{ name: 'full_name', type: 'TextInput', value: 'Ana Silva' }]
+				}
+			]
+		})
+		const v2Params = {
+			flow_token: 'tok-1',
+			wa_flow_response_params: {
+				flow_id: '12345',
+				flow_name: 'signup',
+				title: 'Sign up',
+				response_message: v2ResponseMessage
+			}
+		}
+		const v2ParamsJson = JSON.stringify(v2Params)
+		const v2 = getInteractiveResponse({
+			interactiveResponseMessage: {
+				body: { text: 'Sent' },
+				nativeFlowResponseMessage: { name: 'galaxy_message', paramsJson: v2ParamsJson, version: 3 },
+				contextInfo
+			}
+		})
+		expect(v2).toEqual({
+			type: 'native_flow',
+			name: 'galaxy_message',
+			version: 3,
+			paramsJson: v2ParamsJson,
+			params: v2Params,
+			id: undefined,
+			text: 'Sent',
+			quotedId: 'ORIG',
+			quotedParticipant: '9@s.whatsapp.net',
+			flowResponse: {
+				flowId: '12345',
+				flowName: 'signup',
+				title: 'Sign up',
+				fields: [
+					{
+						screenId: 'SCREEN_1',
+						type: 'TextInput',
+						name: 'full_name',
+						label: 'Name',
+						value: 'Ana',
+						isSensitive: false
+					},
+					{
+						screenId: 'SCREEN_1',
+						type: 'TextInput',
+						name: 'cpf',
+						label: { text: 'CPF' },
+						value: '123',
+						isSensitive: true
+					},
+					{
+						screenId: 'SCREEN_2',
+						type: 'TextInput',
+						name: 'full_name',
+						label: '',
+						value: 'Ana Silva',
+						isSensitive: false
+					}
+				],
+				answers: { full_name: 'Ana Silva', cpf: '123' }
+			}
+		})
+
+		const v1ParamsJson = JSON.stringify({
+			wa_flow_response_params: {
+				flow_id: '67890',
+				response_message: JSON.stringify({
+					version: 1,
+					response: [
+						{
+							id: 'STEP_1',
+							components: [{ name: 'plan', type: 'RadioButtonsGroup', label: 'Plan', value: 'pro' }]
+						}
+					]
+				})
+			}
+		})
+		const v1 = getInteractiveResponse({
+			interactiveResponseMessage: {
+				body: { text: 'Done' },
+				nativeFlowResponseMessage: { name: 'galaxy_message', paramsJson: v1ParamsJson, version: 1 }
+			}
+		})
+		expect(v1).toMatchObject({
+			type: 'native_flow',
+			name: 'galaxy_message',
+			text: 'Done',
+			flowResponse: {
+				flowId: '67890',
+				flowName: '',
+				title: '',
+				fields: [
+					{
+						screenId: 'STEP_1',
+						type: 'RadioButtonsGroup',
+						name: 'plan',
+						label: 'Plan',
+						value: 'pro',
+						isSensitive: false
+					}
+				],
+				answers: { plan: 'pro' }
+			}
+		})
+
+		// Non-wa_flow_response_params galaxy_message keeps existing shape with no flowResponse
+		const plain = getInteractiveResponse({
+			interactiveResponseMessage: {
+				body: { text: 'OK' },
+				nativeFlowResponseMessage: { name: 'galaxy_message', paramsJson: '{"flow_token":"t","choice":"a"}', version: 3 }
+			}
+		})
+		expect(plain).toMatchObject({
+			type: 'native_flow',
+			name: 'galaxy_message',
+			params: { flow_token: 't', choice: 'a' }
+		})
+		expect(plain?.type === 'native_flow' ? plain.flowResponse : 'wrong').toBeUndefined()
+	})
+})
+
+describe('typed catalog and WhatsApp Flows buttons', () => {
+	it('builds cta_catalog and catalog_message buttons and rejects LIDs', () => {
+		const catalogAll = buildNativeFlowButton({
+			type: 'cta_catalog',
+			businessPhoneNumber: '+5511999999999'
+		})
+		expect(catalogAll).toEqual({
+			name: 'cta_catalog',
+			buttonParamsJson: JSON.stringify({ business_phone_number: '5511999999999' })
+		})
+
+		const catalogProduct = buildNativeFlowButton({
+			type: 'cta_catalog',
+			businessPhoneNumber: '5511999999999',
+			productId: 'prod-42',
+			text: 'View item'
+		})
+		expect(catalogProduct).toEqual({
+			name: 'cta_catalog',
+			buttonParamsJson: JSON.stringify({
+				business_phone_number: '5511999999999',
+				catalog_product_id: 'prod-42',
+				display_text: 'View item'
+			})
+		})
+
+		const catalogMsg = buildNativeFlowButton({
+			type: 'catalog_message',
+			businessPhoneNumber: '+5511999999999',
+			thumbnailProductRetailerId: 'sku-9'
+		})
+		expect(catalogMsg).toEqual({
+			name: 'catalog_message',
+			buttonParamsJson: JSON.stringify({
+				business_phone_number: '5511999999999',
+				thumbnail_product_retailer_id: 'sku-9'
+			})
+		})
+
+		for (const bad of ['123456789@lid', '123456789:0@hosted.lid', '5511999999999@s.whatsapp.net', '', 'abc']) {
+			expect(() => buildNativeFlowButton({ type: 'cta_catalog', businessPhoneNumber: bad })).toThrow(Boom)
+			expect(() => buildNativeFlowButton({ type: 'catalog_message', businessPhoneNumber: bad })).toThrow(Boom)
+		}
+
+		try {
+			buildNativeFlowButton({ type: 'cta_catalog', businessPhoneNumber: '123456789@lid' })
+			throw new Error('expected throw')
+		} catch (err) {
+			expect(err).toBeInstanceOf(Boom)
+			expect((err as Boom).output.statusCode).toBe(400)
+			expect((err as Boom).message).toMatch(/LID/i)
+		}
+	})
+
+	it('builds galaxy_message buttons with defaults and optional fields, and keeps raw buttons working', () => {
+		const defaults = buildNativeFlowButton({
+			type: 'galaxy_message',
+			text: 'Open flow',
+			flowId: '987654321'
+		})
+		expect(defaults.name).toBe('galaxy_message')
+		const parsedDefaults = JSON.parse(defaults.buttonParamsJson!) as Record<string, unknown>
+		expect(parsedDefaults).toMatchObject({
+			flow_cta: 'Open flow',
+			flow_id: '987654321',
+			flow_message_version: '3',
+			flow_action: 'navigate'
+		})
+		expect(typeof parsedDefaults.flow_token).toBe('string')
+		expect((parsedDefaults.flow_token as string).length).toBeGreaterThan(0)
+
+		const full = buildNativeFlowButton({
+			type: 'galaxy_message',
+			text: 'Start',
+			flowId: '12345',
+			flowToken: 'tok-abc',
+			flowMessageVersion: '4',
+			flowAction: 'data_exchange',
+			flowActionPayload: { screen: 'WELCOME', data: { tier: 'pro' } },
+			mode: 'draft',
+			flowName: 'onboarding',
+			flowJson: { version: '6.0' },
+			formType: 'template'
+		})
+		expect(full).toEqual({
+			name: 'galaxy_message',
+			buttonParamsJson: JSON.stringify({
+				flow_cta: 'Start',
+				flow_id: '12345',
+				flow_token: 'tok-abc',
+				flow_message_version: '4',
+				flow_action: 'data_exchange',
+				flow_action_payload: { screen: 'WELCOME', data: { tier: 'pro' } },
+				mode: 'draft',
+				flow_name: 'onboarding',
+				flow_json: { version: '6.0' },
+				form_type: 'template'
+			})
+		})
+
+		// Invalid flowId rejected with Boom 400
+		expect(() => buildNativeFlowButton({ type: 'galaxy_message', text: 'Open', flowId: 'abc' })).toThrow(Boom)
+		expect(() => buildNativeFlowButton({ type: 'galaxy_message', text: '   ', flowId: '123' })).toThrow(Boom)
+
+		// Raw { name, params } button still works identically
+		const raw = buildNativeFlowButton({
+			name: 'galaxy_message',
+			params: { flow_cta: 'Raw', flow_id: '111' }
+		})
+		expect(raw).toEqual({
+			name: 'galaxy_message',
+			buttonParamsJson: JSON.stringify({ flow_cta: 'Raw', flow_id: '111' })
+		})
 	})
 })
