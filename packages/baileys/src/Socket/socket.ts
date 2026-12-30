@@ -67,7 +67,7 @@ import { LiveMap } from '../Utils/live-map'
 import type { ILogger } from '../Utils/logger'
 import { parseLoginFailure } from '../Utils/login-failure'
 import { makeMutex } from '../Utils/make-mutex'
-import { watchSessions } from '../Utils/member-pairs'
+import { onRollback, watchSessions } from '../Utils/member-pairs'
 import { drainNoiseFrames, releaseNoiseSession } from '../Utils/noise-session-cleanup'
 import {
 	getPreKeyUploadWait,
@@ -674,13 +674,16 @@ export const makeSocket = (config: SocketConfig) => {
 		// being saved, the move waits for it. A move that fails is tried again with the next list that has the number.
 		const pns = new Set(pairs.map(({ pn }) => pn))
 		for (const pn of pns) if (changed.has(jidDecode(pn)?.user ?? '')) unmoved.add(pn)
-		const moves = [...pns]
-			.filter(pn => unmoved.has(pn))
-			.map(async pn => {
-				const lid = await signalRepository.lidMapping.getLIDForPN(pn, { useUSync: false })
-				if (lid) await signalRepository.migrateSession(pn, lid)
-				unmoved.delete(pn)
-			})
+		const finishMove = async (pn: string): Promise<void> => {
+			const lid = await signalRepository.lidMapping.getLIDForPN(pn, { useUSync: false })
+			if (lid) await signalRepository.migrateSession(pn, lid)
+			// A device read can outlive the transaction. Then look again at what the store has now.
+			if (sealedTransaction(keys)) return afterTransaction(keys, finishMove)(pn)
+			unmoved.delete(pn)
+			onRollback(keys, () => unmoved.add(pn))
+		}
+
+		const moves = [...pns].filter(pn => unmoved.has(pn)).map(finishMove)
 		// All at once, so one that fails doesn't keep the others from moving. The list waits for all of them, as a
 		// transaction around it would lose what is moved after its end.
 		for (const move of await Promise.allSettled(moves)) if (move.status === 'rejected') throw move.reason
