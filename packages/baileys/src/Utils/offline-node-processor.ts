@@ -30,6 +30,7 @@ export function makeOfflineNodeProcessor(
 	// Insertion order includes the handler in progress, even after it leaves the offline queue.
 	const senders = new Map<string, Set<OfflineNode>>()
 	let isProcessing = false
+	let processedInBatch = 0
 
 	const isMessage = (type: MessageType) => type === 'message' || type === 'status'
 
@@ -90,12 +91,40 @@ export function makeOfflineNodeProcessor(
 		} catch (err) {
 			deps.onUnexpectedError(err as Error, `processing ${node.attrs.offline ? 'offline' : 'live'} ${type}`)
 		} finally {
-			if (key && pending) {
-				pending.delete(item)
-				if (!pending.size) senders.delete(key)
-				else pending.values().next().value?.resume?.()
+			// Yield before waking the next sender item so a live backlog cannot drain in one turn.
+			try {
+				if (++processedInBatch >= batchSize) {
+					processedInBatch = 0
+					await deps.yieldToEventLoop()
+				}
+			} finally {
+				if (key && pending) {
+					pending.delete(item)
+					if (!pending.size) senders.delete(key)
+					else pending.values().next().value?.resume?.()
+				}
 			}
 		}
+	}
+
+	const startQueue = () => {
+		if (isProcessing || !nodes.length) {
+			return
+		}
+
+		isProcessing = true
+
+		const promise = async () => {
+			try {
+				while (nodes.length && deps.isWsOpen()) {
+					await processItem(nodes.shift()!)
+				}
+			} finally {
+				isProcessing = false
+			}
+		}
+
+		promise().catch(error => deps.onUnexpectedError(error, 'processing offline nodes'))
 	}
 
 	const enqueue = (type: MessageType, node: BinaryNode) => {
@@ -108,40 +137,13 @@ export function makeOfflineNodeProcessor(
 			// A dependent live message waits only for its sender, never for unrelated offline handlers.
 			if (type === 'message' && !node.attrs.offline && pending.size > 1) {
 				void processItem(item).catch(error => deps.onUnexpectedError(error, 'processing live message'))
+				startQueue()
 				return
 			}
 		}
 
 		nodes.push(item)
-
-		if (isProcessing) {
-			return
-		}
-
-		isProcessing = true
-
-		const promise = async () => {
-			let processedInBatch = 0
-
-			try {
-				while (nodes.length && deps.isWsOpen()) {
-					await processItem(nodes.shift()!)
-
-					processedInBatch++
-
-					// Yield to event loop after processing a batch
-					// This prevents blocking the event loop for too long when there are many offline nodes
-					if (processedInBatch >= batchSize) {
-						processedInBatch = 0
-						await deps.yieldToEventLoop()
-					}
-				}
-			} finally {
-				isProcessing = false
-			}
-		}
-
-		promise().catch(error => deps.onUnexpectedError(error, 'processing offline nodes'))
+		startQueue()
 	}
 
 	return { enqueue, hasEarlier, clearMessages }

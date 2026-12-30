@@ -38,6 +38,56 @@ describe('makeOfflineNodeProcessor', () => {
 		})
 		const tick = () => new Promise<void>(resolve => setImmediate(resolve))
 
+		it('yields between batches of live messages released by the same sender', async () => {
+			const seen: string[] = []
+			const handler = async (node: BinaryNode) => {
+				seen.push(node.attrs.id!)
+			}
+
+			const processor = makeOfflineNodeProcessor(
+				new Map([['message', handler]]),
+				{ isWsOpen: () => isWsOpen, onUnexpectedError: mockOnUnexpectedError, yieldToEventLoop: tick },
+				2
+			)
+			processor.enqueue('message', group('key', true))
+			for (const id of ['a', 'b', 'c', 'd']) processor.enqueue('message', group(id))
+
+			await tick()
+			expect(seen).toEqual(['key', 'a'])
+			await tick()
+			expect(seen).toEqual(['key', 'a', 'b', 'c'])
+			await tick()
+			expect(seen).toEqual(['key', 'a', 'b', 'c', 'd'])
+		})
+
+		it('restarts stalled offline work when a dependent live message arrives', async () => {
+			const seen: string[] = []
+			const handler = async (node: BinaryNode) => {
+				seen.push(node.attrs.id!)
+			}
+
+			const processor = makeOfflineNodeProcessor(
+				new Map([['message', handler]]),
+				{
+					isWsOpen: () => isWsOpen,
+					onUnexpectedError: mockOnUnexpectedError,
+					yieldToEventLoop: async () => {
+						if (++yieldCalls === 1) throw new Error('yield failure')
+					}
+				},
+				1
+			)
+			processor.enqueue('message', group('first', true))
+			processor.enqueue('message', group('second', true))
+			await tick()
+			expect(seen).toEqual(['first'])
+			expect(mockOnUnexpectedError).toHaveBeenCalledTimes(1)
+
+			processor.enqueue('message', group('live'))
+			await tick()
+			expect(seen).toEqual(['first', 'second', 'live'])
+		})
+
 		it.each([true, false])('keeps unrelated offline work independent (queued first: %s)', async unrelatedFirst => {
 			const started: string[] = []
 			let release!: () => void
