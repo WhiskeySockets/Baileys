@@ -7,7 +7,6 @@ import {
 	DisconnectReason,
 	type RecordRef,
 	type SignalDataSet,
-	type SignalDataType,
 	type SignalDataTypeMap,
 	type SignalKeyStore,
 	type SignalKeyStoreWithRecordTransaction,
@@ -118,14 +117,13 @@ export function makeCacheableSignalKeyStore(
  * What can change in a store with the layout of whatsmeow without a save under the same name, so that a copy would get
  * outdated: records that have two names, and the LIDs, which other accounts save too.
  */
-const CHANGED_BY_OTHERS: readonly string[] = ['message-secret', 'tctoken', 'lid-mapping'] satisfies SignalDataType[]
+const isSharedKeyType = (type: string) => type === 'lid-mapping' || type === 'message-secret' || type === 'tctoken'
 
 /** @param prefix - comes before the names of all records in the cache */
 function cacheKeys(store: SignalKeyStore, logger?: ILogger, _cache?: CacheStore, prefix = ''): SignalKeyStore {
 	const builtIn = new SignalKeyCache(DEFAULT_CACHE_TTLS.SIGNAL_STORE)
 	const cache: CacheStore = _cache ?? builtIn
-
-	const isShared = (type: string) => !!store.lidLayout && CHANGED_BY_OTHERS.includes(type)
+	const hasLidLayout = !!store.lidLayout
 
 	// Reads from the built-in cache need no lock manager until the first write.
 	let cacheLocks: ReturnType<typeof makeLockManager> | undefined
@@ -141,7 +139,7 @@ function cacheKeys(store: SignalKeyStore, logger?: ILogger, _cache?: CacheStore,
 	const pairSaves: NonNullable<SignalDataSet['lid-mapping']>[] = []
 
 	function getUniqueId(type: string, id: string) {
-		return `${prefix}${type}.${id}`
+		return prefix ? `${prefix}${type}.${id}` : `${type}.${id}`
 	}
 
 	/**
@@ -228,7 +226,7 @@ function cacheKeys(store: SignalKeyStore, logger?: ILogger, _cache?: CacheStore,
 
 	const cached: SignalKeyStore = {
 		async get(type, ids) {
-			if (isShared(type)) return store.get(type, ids)
+			if (hasLidLayout && isSharedKeyType(type)) return store.get(type, ids)
 			const data: { [_: string]: SignalDataTypeMap[typeof type] } = {}
 			const idsToFetch: string[] = []
 
@@ -336,7 +334,7 @@ function cacheKeys(store: SignalKeyStore, logger?: ILogger, _cache?: CacheStore,
 			const save = async () => {
 				const keys: string[] = []
 				for (const type in data) {
-					if (isShared(type)) continue
+					if (hasLidLayout && isSharedKeyType(type)) continue
 					for (const id in data[type as keyof SignalDataTypeMap]) keys.push(getUniqueId(type, id))
 				}
 
@@ -352,7 +350,7 @@ function cacheKeys(store: SignalKeyStore, logger?: ILogger, _cache?: CacheStore,
 
 					let updated = 0
 					for (const type in data) {
-						if (isShared(type)) continue
+						if (hasLidLayout && isSharedKeyType(type)) continue
 						for (const id in data[type as keyof SignalDataTypeMap]) {
 							const value = data[type as keyof SignalDataTypeMap]![id]
 							const key = getUniqueId(type, id)
@@ -574,9 +572,7 @@ export const addTransactionCapability = (
 		return !!txStorage.getStore()
 	}
 
-	/** The store belongs to another socket or process now, so trying again can only fail. */
-	const isReplaced = (error: unknown) =>
-		!!state.claim && (error as Boom)?.output?.statusCode === DisconnectReason.connectionReplaced
+	const hasClaim = !!state.claim
 
 	/**
 	 * Commit transaction with retries
@@ -600,7 +596,8 @@ export const addTransactionCapability = (
 				logger.trace({ mutationCount }, 'committed transaction')
 				return saved
 			} catch (error) {
-				if (isReplaced(error)) throw error
+				// The store belongs to another socket or process now, so trying again can only fail.
+				if (hasClaim && (error as Boom)?.output?.statusCode === DisconnectReason.connectionReplaced) throw error
 				const retriesLeft = commitAttempts - attempt - 1
 				logger.warn(`failed to commit mutations, retries left=${retriesLeft}`)
 

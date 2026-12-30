@@ -116,7 +116,7 @@ export class LIDMappingStore {
 	/** for each read that is still in use: the saves that may have changed the store since it began */
 	private readonly reads = new Set<SavedPairs[]>()
 	/** for each read or save that still runs: the pairs that the key store said were saved since, maybe by another account */
-	private readonly reported = new Set<Member[]>()
+	private readonly reported?: Set<Member[]>
 	/** true once any save has failed and left a `failed:` marker in `mappingCache` */
 	private hasFailed = false
 
@@ -130,6 +130,7 @@ export class LIDMappingStore {
 		this.pnToLIDFunc = pnToLIDFunc
 		this.onMappingUpdate = onMappingUpdate
 		this.logger = logger
+		if (keys.lidLayout) this.reported = new Set()
 	}
 
 	/** Call it before reading, and `reads.delete` when what was read isn't needed any more. */
@@ -141,32 +142,32 @@ export class LIDMappingStore {
 
 	/** Call it before reading or saving, and `reported.delete` afterwards. Only a store with `lidLayout` reports pairs. */
 	private watchReports() {
-		if (!this.keys.lidLayout) return
 		const reports: Member[] = []
-		this.reported.add(reports)
+		this.reported!.add(reports)
 		return reports
 	}
 
 	/** Reads rows, and remembers the pairs in them that no save has changed in the meantime. */
 	private async readPairs(ids: string[], reverse: boolean) {
 		const savesSince = this.startRead()
-		const reports = this.watchReports()
+		const reports = this.reported ? this.watchReports() : undefined
 		try {
 			const stored = await this.keys.get('lid-mapping', ids)
 			const hasOverlap = savesSince.length > 0
+			const hasReports = !!reports && reports.length > 0
 			for (const id of ids) {
 				const value = stored[id]
 				if (!value || typeof value !== 'string') continue
 				const pnUser = reverse ? value : id
 				const lidUser = reverse ? id.slice(0, -'_reverse'.length) : value
 				if (hasOverlap && hasSavedUser(savesSince, pnUser, lidUser)) continue
-				if (isReplaced(reports, pnUser, lidUser)) continue
+				if (hasReports && isReplaced(reports, pnUser, lidUser)) continue
 				this.cachePair(pnUser, lidUser)
 			}
 
 			return stored
 		} finally {
-			if (reports) this.reported.delete(reports)
+			if (reports) this.reported!.delete(reports)
 			this.reads.delete(savesSince)
 		}
 	}
@@ -218,7 +219,7 @@ export class LIDMappingStore {
 	): Promise<void> {
 		if (pairs.length === 0) return
 		// The pairs would be used from here on, even if the transaction fails. Then nobody else would find the sessions.
-		if (this.keys.lidLayout && this.keys.isInTransaction()) {
+		if (this.reported && this.keys.isInTransaction()) {
 			throw new Error('With this auth store, LIDs cannot be saved inside a key store transaction')
 		}
 
@@ -282,7 +283,7 @@ export class LIDMappingStore {
 		const only = pending.length === 1 ? pending[0] : undefined
 		const saved: SavedPairs = { byPn, byLid }
 		const savesSince = this.startRead()
-		const reports = this.watchReports()
+		const reports = this.reported ? this.watchReports() : undefined
 
 		let writes: Pair[] = []
 		let known: Set<string> | undefined
@@ -361,7 +362,7 @@ export class LIDMappingStore {
 						const isSaved = savedLid === lidUser && savedPn === pnUser
 						if (!stale && isSaved && !failed) {
 							const isOutdated = savesSince.length > 0 && hasSavedUser(savesSince, pnUser, lidUser)
-							if (!inTransaction && !isOutdated && !isReplaced(reports, pnUser, lidUser)) {
+							if (!inTransaction && !isOutdated && !(reports?.length && isReplaced(reports, pnUser, lidUser))) {
 								this.mappingCache.set(`pn:${pnUser}`, lidUser)
 								this.mappingCache.set(`lid:${lidUser}`, pnUser)
 							}
@@ -400,11 +401,13 @@ export class LIDMappingStore {
 
 						// The lock and the reads may have waited past the end of the socket. That is no failed save, so the
 						// transaction ends normally.
-						try {
-							options?.checkConnection?.()
-						} catch (error) {
-							stopped = { error }
-							return
+						if (options?.checkConnection) {
+							try {
+								options.checkConnection()
+							} catch (error) {
+								stopped = { error }
+								return
+							}
 						}
 
 						// An assignment in this batch takes precedence over a deletion.
@@ -444,7 +447,7 @@ export class LIDMappingStore {
 		} finally {
 			this.saving.delete(saved)
 			this.reads.delete(savesSince)
-			if (reports) this.reported.delete(reports)
+			if (reports) this.reported!.delete(reports)
 		}
 
 		this.publish(writes, known, saved.hasSuperseded, options?.emit, reports)
@@ -561,10 +564,11 @@ export class LIDMappingStore {
 			}
 		}
 
+		const hasReports = !!reports && reports.length > 0
 		for (const { pnUser, lidUser } of writes) {
 			if (this.hasFailed) this.mappingCache.del(`failed:${pnUser}`)
 			// The pair of another account may have been saved after this one, so the next lookup asks the store.
-			if (isReplaced(reports, pnUser, lidUser)) this.uncachePair(pnUser, lidUser)
+			if (hasReports && isReplaced(reports, pnUser, lidUser)) this.uncachePair(pnUser, lidUser)
 			else this.cachePair(pnUser, lidUser)
 		}
 
@@ -886,7 +890,10 @@ export const forgetLidPair = (store: LIDMappingStore, pnUser: string, lidUser: s
  * @internal
  */
 export const keepOnlyLidPair = (store: LIDMappingStore, pnUser: string, lidUser: string): void => {
-	for (const reports of store['reported']) reports.push({ pnUser, lidUser })
+	if (store['reported']) {
+		for (const reports of store['reported']) reports.push({ pnUser, lidUser })
+	}
+
 	const cache = store['mappingCache']
 	const lid = cache.get(`pn:${pnUser}`)
 	const pn = cache.get(`lid:${lidUser}`)

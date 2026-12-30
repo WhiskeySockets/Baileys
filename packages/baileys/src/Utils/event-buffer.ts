@@ -184,8 +184,7 @@ type BaileysBufferableEventEmitter = BaileysEventEmitter & {
  * @returns the event emitter
  */
 // one parameter only, so that apps can go on passing it to `map()`
-export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter =>
-	makeEventBufferWith(logger, run => run())
+export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter => makeEventBufferWith(logger)
 
 /**
  * An event buffer that decides how listeners run.
@@ -197,7 +196,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
  */
 export const makeEventBufferWith = (
 	logger: ILogger,
-	runListeners: (run: () => boolean) => boolean
+	runListeners?: (run: () => boolean) => boolean
 ): BaileysBufferableEventEmitter => {
 	const ev = new EventEmitter()
 	const historyCache = new Set<string>()
@@ -295,7 +294,11 @@ export const makeEventBufferWith = (
 		let isHeard = false
 		let mine: unknown[] | undefined
 		try {
-			for (const batch of batches) isHeard = runListeners(() => ev.emit('event', batch))
+			if (runListeners) {
+				for (const batch of batches) isHeard = runListeners(() => ev.emit('event', batch))
+			} else {
+				for (const batch of batches) isHeard = ev.emit('event', batch)
+			}
 		} finally {
 			mine = getErrors()
 			inSend = outerInSend
