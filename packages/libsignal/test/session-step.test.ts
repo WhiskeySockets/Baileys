@@ -522,65 +522,74 @@ describe('the next message of an open session', () => {
 
 		for (const lowByte of [0, 1]) {
 			const payload = buildLowOrderWhisper(lowByte)
-			const runStep = () => step(bob, a, false, payload)
-			// Either falls back (undefined) or throws BadMac/InvalidMessage; never returns plaintext.
+			// Either falls back (undefined) or throws; never returns plaintext.
+			let stepped: ReturnType<typeof step> | undefined
 			try {
-				expect(runStep()).toBeUndefined()
+				stepped = step(bob, a, false, payload)
 			} catch (err) {
-				expect(err).toBeInstanceOf(Error)
+				expect(err).toMatchObject({ name: 'SignalError' })
 			}
 
+			expect(stepped).toBeUndefined()
 			await expect(decrypt(bob.store(), a, { type: 'msg', ciphertext: payload })).rejects.toThrow()
 		}
 	})
 
-	it('falls back to the core when createDecipheriv throws on current or skipped message keys', async () => {
-		if (!hasNodeCrypto()) return
-		const { alice, bob } = await pair()
-		const skippedMsg = await encrypt(alice.store(), b, text('skipped'))
-		const currentMsg = await encrypt(alice.store(), b, text('current'))
-		const brokenCrypto = {
-			...nodeCrypto,
-			createDecipheriv: () => {
+	it.each(['createDecipheriv', 'update', 'final'])(
+		'falls back to the core when %s fails while decrypting',
+		async part => {
+			if (!hasNodeCrypto()) return
+			const { alice, bob } = await pair()
+			const skippedMsg = await encrypt(alice.store(), b, text('skipped'))
+			const currentMsg = await encrypt(alice.store(), b, text('current'))
+			const fail = () => {
 				throw new Error('unsupported')
 			}
-		}
 
-		const runWithBrokenDecipher = (payload: Uint8Array) => {
-			const entry = entriesOf(rowOf(bob, a)).pop()!
-			const ratchet = entry.currentRatchet!
-			const chains = entry._chains!
-			const ours = ratchet.ephemeralKeyPair!.pubKey!
-			const theirs = ratchet.lastRemoteEphemeralKey!
-			const receiving = chains[theirs]!
-			return advanceSessionNodeCrypto(
-				false,
-				bob.identity.public,
-				bob.identities.get(addressToString(a))!,
-				[
-					ratchet.rootKey!,
-					ratchet.ephemeralKeyPair!.privKey!,
-					ours,
-					chains[ours]!.chainKey!.key!,
-					theirs,
-					receiving.chainKey!.key!
-				],
-				[ratchet.previousCounter!, chains[ours]!.chainKey!.counter! + 1, receiving.chainKey!.counter! + 1],
-				[],
-				payload,
-				receiving.messageKeys,
-				brokenCrypto
-			)
-		}
+			const brokenCrypto = {
+				...nodeCrypto,
+				createDecipheriv: ((...args: Parameters<typeof nodeCrypto.createDecipheriv>) =>
+					part === 'createDecipheriv'
+						? fail()
+						: Object.assign(nodeCrypto.createDecipheriv(...args), {
+								[part]: fail
+							})) as unknown as typeof nodeCrypto.createDecipheriv
+			}
 
-		// Current-chain receive returns undefined instead of a padding error when createDecipheriv fails.
-		expect(runWithBrokenDecipher(currentMsg.ciphertext)).toBeUndefined()
-		// Decrypting currentMsg populates skippedMsg's key in messageKeys.
-		expect(await decrypt(bob.store(), a, currentMsg)).toEqual(text('current'))
-		// Skipped-key receive also returns undefined when createDecipheriv fails.
-		expect(runWithBrokenDecipher(skippedMsg.ciphertext)).toBeUndefined()
-		expect(await decrypt(bob.store(), a, skippedMsg)).toEqual(text('skipped'))
-	})
+			const runWithBrokenDecipher = (payload: Uint8Array) => {
+				const entry = entriesOf(rowOf(bob, a)).pop()!
+				const ratchet = entry.currentRatchet!
+				const chains = entry._chains!
+				const ours = ratchet.ephemeralKeyPair!.pubKey!
+				const theirs = ratchet.lastRemoteEphemeralKey!
+				const receiving = chains[theirs]!
+				return advanceSessionNodeCrypto(
+					false,
+					bob.identity.public,
+					bob.identities.get(addressToString(a))!,
+					[
+						ratchet.rootKey!,
+						ratchet.ephemeralKeyPair!.privKey!,
+						ours,
+						chains[ours]!.chainKey!.key!,
+						theirs,
+						receiving.chainKey!.key!
+					],
+					[ratchet.previousCounter!, chains[ours]!.chainKey!.counter! + 1, receiving.chainKey!.counter! + 1],
+					[],
+					payload,
+					receiving.messageKeys,
+					brokenCrypto
+				)
+			}
+
+			expect(runWithBrokenDecipher(currentMsg.ciphertext)).toBeUndefined()
+			// Decrypting currentMsg populates skippedMsg's key in messageKeys.
+			expect(await decrypt(bob.store(), a, currentMsg)).toEqual(text('current'))
+			expect(runWithBrokenDecipher(skippedMsg.ciphertext)).toBeUndefined()
+			expect(await decrypt(bob.store(), a, skippedMsg)).toEqual(text('skipped'))
+		}
+	)
 
 	it('refuses invalid wire fields (field 0, wrong wire types) and messages over 16 MiB', async () => {
 		const validPub = generateIdentityKeyPair().public
@@ -597,9 +606,13 @@ describe('the next message of an open session', () => {
 		// Field 0 is refused.
 		expect(decodeSignalMessage(Buffer.concat([Buffer.of(0x33), Buffer.of(0x00, 0x01), baseBody, mac]))).toBeUndefined()
 		// Field 1 with wire type 0 (not 2) is refused.
-		expect(decodeSignalMessage(Buffer.concat([Buffer.of(0x33), Buffer.of((1 << 3) | 0, 0), baseBody, mac]))).toBeUndefined()
+		expect(
+			decodeSignalMessage(Buffer.concat([Buffer.of(0x33), Buffer.of((1 << 3) | 0, 0), baseBody, mac]))
+		).toBeUndefined()
 		// Field 4 with wire type 0 (not 2) is refused.
-		expect(decodeSignalMessage(Buffer.concat([Buffer.of(0x33), Buffer.of((4 << 3) | 0, 0), baseBody, mac]))).toBeUndefined()
+		expect(
+			decodeSignalMessage(Buffer.concat([Buffer.of(0x33), Buffer.of((4 << 3) | 0, 0), baseBody, mac]))
+		).toBeUndefined()
 		// Field 2 with wire type 2 (not 0) is refused.
 		expect(
 			decodeSignalMessage(Buffer.concat([Buffer.of(0x33), fieldBytes(2, Buffer.of(1)), baseBody, mac]))
@@ -614,7 +627,16 @@ describe('the next message of an open session', () => {
 		const huge = new Uint8Array(16 * 1024 * 1024 + 1)
 		expect(step(alice, b, true, huge)).toBeUndefined()
 		await expect(encrypt(alice.store(), b, huge)).rejects.toThrow(/protobuf size limit/)
-		expect(decodeSignalMessage(huge)).toBeUndefined()
+		const frame = (size: number) => {
+			const length = [(size & 0x7f) | 0x80, ((size >> 7) & 0x7f) | 0x80, ((size >> 14) & 0x7f) | 0x80, size >> 21]
+			const head = [Buffer.of(0x33), fieldBytes(1, validPub), Buffer.of(0x10, 0x00, 0x18, 0x00, 0x22, ...length)]
+			return Buffer.concat([...head, Buffer.alloc(size), mac])
+		}
+
+		const limit = 16 * 1024 * 1024
+		const overhead = frame(limit).length - limit - 1 - mac.length
+		expect(decodeSignalMessage(frame(limit - overhead))).toBeDefined()
+		expect(decodeSignalMessage(frame(limit - overhead + 1))).toBeUndefined()
 	})
 
 	short('matches the core on live row objects and falls back when a row is edited', async () => {

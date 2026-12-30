@@ -33,9 +33,7 @@ const WHISPER_RATCHET_INFO = Uint8Array.from([87, 104, 105, 115, 112, 101, 114, 
 const X25519_PKCS8_PREFIX = Uint8Array.from([
 	0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x04, 0x22, 0x04, 0x20
 ])
-const X25519_SPKI_PREFIX = Uint8Array.from([
-	0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x03, 0x21, 0x00
-])
+const X25519_SPKI_PREFIX = Uint8Array.from([0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x03, 0x21, 0x00])
 
 type Base64Uint8Array = Uint8ArrayConstructor & {
 	fromBase64?: (input: string, options?: { alphabet?: 'base64' | 'base64url' }) => Uint8Array
@@ -177,10 +175,7 @@ const calculateRatchet = (
 	}
 }
 
-const advanceChainKey = (
-	chainKey: Uint8Array,
-	crypto: CryptoOps
-): { nextChainKey: Uint8Array; seed: Uint8Array } => {
+const advanceChainKey = (chainKey: Uint8Array, crypto: CryptoOps): { nextChainKey: Uint8Array; seed: Uint8Array } => {
 	let rawSeed: Buffer | undefined
 	let rawNext: Buffer | undefined
 	try {
@@ -209,8 +204,7 @@ const normalizeIdentity33 = (key: Uint8Array): Uint8Array | undefined => {
 	return undefined
 }
 
-const varintSize = (v: number): number =>
-	v < 0x80 ? 1 : v < 0x4000 ? 2 : v < 0x200000 ? 3 : v < 0x10000000 ? 4 : 5
+const varintSize = (v: number): number => (v < 0x80 ? 1 : v < 0x4000 ? 2 : v < 0x200000 ? 3 : v < 0x10000000 ? 4 : 5)
 
 const writeVarint = (out: Uint8Array, off: number, value: number): number => {
 	let v = value >>> 0
@@ -331,7 +325,7 @@ export type ParsedWhisper = {
  */
 export const decodeSignalMessage = (payload: Uint8Array): ParsedWhisper | undefined => {
 	const len = payload.length
-	if (len < 1 + SIGNAL_MAC_SIZE || (payload[0]! >> 4) !== 3) return undefined
+	if (len < 1 + SIGNAL_MAC_SIZE || payload[0]! >> 4 !== 3) return undefined
 	const end = len - SIGNAL_MAC_SIZE
 	if (end - 1 > MAX_MESSAGE_SIZE) return undefined
 	let off = 1
@@ -432,14 +426,9 @@ const decryptWithSeed = (
 			return 'decryptWhisper failed: InvalidMessage(Whisper, invalid ciphertext padding)'
 		}
 
-		let decipher: nodeCrypto.Decipheriv
+		// The core tells bad padding from a cipher that fails.
 		try {
-			decipher = crypto.createDecipheriv('aes-256-cbc', okm.subarray(0, 32), okm.subarray(64, 80))
-		} catch {
-			return undefined
-		}
-
-		try {
+			const decipher = crypto.createDecipheriv('aes-256-cbc', okm.subarray(0, 32), okm.subarray(64, 80))
 			head = decipher.update(parsed.ciphertext)
 			tail = decipher.final()
 			const out = new Uint8Array(head.length + tail.length)
@@ -447,7 +436,7 @@ const decryptWithSeed = (
 			if (tail.length) out.set(tail, head.length)
 			return out
 		} catch {
-			return 'decryptWhisper failed: InvalidMessage(Whisper, invalid ciphertext padding)'
+			return undefined
 		}
 	} finally {
 		okm.fill(0)
