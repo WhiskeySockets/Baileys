@@ -1213,7 +1213,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 				const username = payload.username_info.username || null
 				learnUsernames([{ id: payload.lid_jid, username }], timestamp, true)
-				await applySyncedOwnUsername(username)
+				await applySyncedOwnUsername(username, timestamp)
 
 				break
 			}

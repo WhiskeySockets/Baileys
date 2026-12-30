@@ -817,7 +817,14 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	 * already in flight, so their older answer cannot overwrite it.
 	 * @internal
 	 */
-	const applySyncedOwnUsername = (username: string | null) => usernameMutex.mutex(() => updateMeUsername(username))
+	const applySyncedOwnUsername = (username: string | null, timestamp?: number | string) => {
+		const ts = parseServerTimestamp(timestamp)
+		return usernameMutex.mutex(() => {
+			const meLid = authState.creds.me?.lid ? usernameOwner(authState.creds.me.lid) : ''
+			if (meLid && isStaleUsername(meLid, ts)) return
+			updateMeUsername(username)
+		})
+	}
 
 	const fetchUsername = async (): Promise<UsernameInfo> => {
 		try {
@@ -933,6 +940,9 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	// server timestamps (seconds) of explicit username changes/removals by LID
 	const explicitUsernameChanges = new OnDemandLRU<string, number>(1_000)
 
+	const isStaleUsername = (id: string, ts: number | undefined) =>
+		!!ts && isLidUser(id) && ts < (explicitUsernameChanges.get(id) ?? 0)
+
 	const cacheUsername = (id: string, value: string, explicitAt?: number) => {
 		if (usernamesEnded) return
 		knownUsernames.set(id, value)
@@ -977,7 +987,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				continue
 			}
 
-			if (ts && isLidUser(id) && ts < (explicitUsernameChanges.get(id) ?? 0)) continue
+			if (isStaleUsername(id, ts)) continue
 
 			cacheUsername(id, value, explicitAt)
 			// a removed username is sent as an explicit `undefined`, which Object.assign and spreads apply

@@ -141,9 +141,9 @@ const CONTACT_PN = '15550000002@s.whatsapp.net'
 /** updates about a username, without the ones about push names */
 const usernames = (updates: Partial<Contact>[]) => updates.filter(update => 'username' in update)
 
-const mex = (opName: string, data: unknown, t = '1700000000'): BinaryNode => ({
+const mex = (opName: string, data: unknown, t: string | null = '1700000000'): BinaryNode => ({
 	tag: 'notification',
-	attrs: { id: 'mex-1', from: 's.whatsapp.net', type: 'mex', t },
+	attrs: { id: 'mex-1', from: 's.whatsapp.net', type: 'mex', ...(t !== null ? { t } : {}) },
 	content: [{ tag: 'update', attrs: { op_name: opName }, content: Buffer.from(JSON.stringify({ data })) }]
 })
 
@@ -190,6 +190,63 @@ describe('learning usernames from WhatsApp', () => {
 			})
 		)
 		expect(client.creds.map(c => c.me?.username)).toContain('me.now')
+	})
+
+	it.each<[string, string, string, string | undefined]>([
+		['change', 'current', 'older', 'current'],
+		['removal', '', 'older', undefined],
+		['stale removal after change', 'current', '', 'current']
+	])('ignores a stale AccountSyncUsernameNotification for credentials too (%s)', async (_, first, second, expected) => {
+		const meLid = '100000000000001@lid'
+		const accountSync = (username: string, t?: string) =>
+			mex(
+				'AccountSyncUsernameNotification',
+				{ xwa2_notify_wa_user: { lid_jid: meLid, username_info: { username } } },
+				t
+			)
+
+		if (!first) {
+			client.sock.authState.creds.me!.username = 'before'
+		}
+
+		await client.receive(accountSync(first, '1700000200'))
+		client.updates.length = 0
+		client.creds.length = 0
+
+		await client.receive(accountSync(second, '1700000150'))
+		expect(usernames(client.updates)).toEqual([])
+		expect(client.creds.filter(c => 'me' in c)).toEqual([])
+		expect(client.sock.getKnownUsername(meLid)).toBe(expected)
+	})
+
+	it('updates credentials for same-name or missing/invalid-t AccountSyncUsernameNotification (change and removal)', async () => {
+		const meLid = '100000000000001@lid'
+		const accountSync = (username: string, t: string | null = '1700000000') =>
+			mex(
+				'AccountSyncUsernameNotification',
+				{ xwa2_notify_wa_user: { lid_jid: meLid, username_info: { username } } },
+				t
+			)
+
+		// same-name change when creds differ
+		client.sock.learnUsernames([{ id: meLid, username: 'same.name' }])
+		client.creds.length = 0
+		await client.receive(accountSync('same.name', '1700000200'))
+		expect(client.creds.map(c => c.me?.username)).toContain('same.name')
+		expect(client.sock.getKnownUsername(meLid)).toBe('same.name')
+
+		// same-name removal when creds differ
+		client.sock.learnUsernames([{ id: meLid, username: null }])
+		client.creds.length = 0
+		await client.receive(accountSync('', '1700000210'))
+		expect(client.creds.some(c => c.me && c.me.username === undefined)).toBe(true)
+		expect(client.sock.getKnownUsername(meLid)).toBeUndefined()
+
+		// missing and invalid t behave as on master
+		await client.receive(accountSync('no.ts', null))
+		expect(client.sock.getKnownUsername(meLid)).toBe('no.ts')
+		await client.receive(accountSync('', 'bad'))
+		expect(client.sock.getKnownUsername(meLid)).toBeUndefined()
 	})
 
 	it('ignores an account sync for another LID', async () => {
