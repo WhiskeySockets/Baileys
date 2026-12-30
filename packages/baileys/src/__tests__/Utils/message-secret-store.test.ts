@@ -443,6 +443,28 @@ describe('MessageSecretStore', () => {
 		}
 	})
 
+	it('retries a retained write on reopen without another message', async () => {
+		const { store, data } = memoryKeys()
+		const { set } = store
+		const s = new MessageSecretStore(store, () => ME_ID, silent)
+		store.set = async () => {
+			throw new Error('offline')
+		}
+
+		s.remember(parentKey, pollMessage(secret))
+		await settle()
+		await settle()
+		s.close()
+		expect(data['message-secret']).toBeUndefined()
+		store.set = set
+		s.reopen()
+		await settle()
+		await settle()
+		expect(data['message-secret']).toBeDefined()
+		expect(s.whenSaved()).toBeUndefined()
+		s.close()
+	})
+
 	it('ends whenSaved() with the secrets queued before it, while a later one still waits', async () => {
 		const { store } = memoryKeys()
 		const { set } = store

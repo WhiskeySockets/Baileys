@@ -839,6 +839,8 @@ describe('a message that is being processed when the connection ends', () => {
 				await until(() => other.answersTo('HISTORY-2').length === 2)
 				await sleep(20)
 				expect(pending(first).map(({ key }) => key.id)).toEqual(['HISTORY-1'])
+				expect(first.latest).toEqual([true])
+				expect(other.latest).toEqual([false])
 				save()
 				await until(() => pending(first).length === 0)
 				expect(creds.processedHistoryMessages.map(({ key }) => key.id)).toEqual(['HISTORY-2', 'HISTORY-1'])
@@ -969,6 +971,64 @@ describe('a message that is being processed when the connection ends', () => {
 				download.mockRestore()
 				await test.teardown()
 				await first?.teardown()
+			}
+		})
+
+		it.each(['during', 'before'])('continues a chunk received %s a failed logout', async timing => {
+			const test = await start()
+			const { sock, ws, sizes, answersTo } = test
+			const save = holdSecrets(test)
+			const send = ws.send.bind(ws)
+			let fail!: () => void
+			try {
+				login(test)
+				if (timing === 'before') {
+					receive(test)
+					await until(() => sizes.length > 0)
+				}
+
+				ws.send = (_, callback) => {
+					ws.send = send
+					fail = () => callback?.(new Error('not writable'))
+					return true
+				}
+
+				const logout = sock.logout()
+				await until(() => !!fail)
+				if (timing === 'during') receive(test)
+				await until(() => answersTo('HISTORY').length === 1)
+				save()
+				await sleep(30)
+				expect(sizes).toEqual(timing === 'during' ? [] : [20])
+				expect(answersTo('HISTORY')).toEqual(['receipt'])
+				fail()
+				await expect(logout).rejects.toThrow()
+				await until(() => answersTo('HISTORY').length === 2)
+				expect(sizes).toEqual([20])
+				expect(pending(test)).toEqual([])
+				expect(test.updates).toHaveLength(2)
+			} finally {
+				save()
+				ws.send = send
+				await test.teardown()
+			}
+		})
+
+		it('clears unfinished chunks only once logout succeeds', async () => {
+			const test = await start()
+			const save = holdSecrets(test)
+			try {
+				login(test)
+				receive(test)
+				await until(() => test.sizes.length > 0)
+				expect(pending(test)).toHaveLength(1)
+				await test.sock.logout()
+				await until(() => test.seen.includes('close'))
+				expect(pending(test)).toEqual([])
+				expect(test.updates).toEqual([expect.anything(), { pendingHistoryMessages: [] }])
+			} finally {
+				save()
+				await test.teardown()
 			}
 		})
 

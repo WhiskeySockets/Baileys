@@ -33,8 +33,8 @@ export type HistoryChunk = {
 	isResumed: boolean
 	/** Whether the app got a chunk of the first sync that `processedHistoryMessages` doesn't have yet. */
 	hasReported: () => boolean
-	/** Throws once a logout has begun. */
-	assertActive: () => void
+	/** Waits for a logout in progress and throws if it succeeded. */
+	assertActive: () => Promise<void>
 	/** Called right after the event of the chunk was emitted. */
 	onReported: (isConversationSync: boolean) => void
 	/** Called instead of processing the chunk when it was received before. */
@@ -47,23 +47,37 @@ type PendingHistoryContext = {
 	creds: AuthenticationCreds
 	ev: BaileysEventEmitter
 	logger: ILogger
-	secrets: Pick<MessageSecretStore, 'flush' | 'whenSaved'>
+	secrets: Pick<MessageSecretStore, 'whenSaved'>
 	shouldSync: SocketConfig['shouldSyncHistoryMessage']
 	isOwnJid: (jid: string) => boolean
 	sendReceipt: (msg: MinimalMessage) => Promise<void>
 	upsert: (msg: WAMessage, type: MessageUpsertType, chunk: HistoryChunk) => Promise<void>
 }
 
+// A replacement socket can receive its first chunk while the previous one still saves its secrets.
+type HistorySession = { reported?: boolean; logout?: Promise<void> }
+const sessions = new WeakMap<AuthenticationCreds, HistorySession>()
+
+const sessionFor = (creds: AuthenticationCreds) => {
+	let session = sessions.get(creds)
+	if (!session) {
+		session = {}
+		sessions.set(creds, session)
+	}
+
+	return session
+}
+
 /** Keeps the notification of every history chunk in the credentials until the app has the chunk and the phone knows. */
 export class PendingHistory {
-	/** the chunks this socket works on, by message ID. A logout ends all that belong to it, until the next login */
-	private open: Set<string> | undefined = new Set()
+	private open = new Set<string>()
+	private session: HistorySession
 	private isLoggedIn = false
-	/** nothing that waited for this device is left, and `resume` has not run yet */
 	private isCaughtUp = false
-	private hasReported = false
 
-	constructor(private readonly context: PendingHistoryContext) {}
+	constructor(private readonly context: PendingHistoryContext) {
+		this.session = sessionFor(context.creds)
+	}
 
 	/** Asks the app about a new notification and keeps it. Gives `undefined` for any other message. */
 	receive({ key, message, messageTimestamp }: WAMessage): boolean | undefined {
@@ -79,7 +93,7 @@ export class PendingHistory {
 		}
 
 		const id = key.id!
-		if (!this.open || this.open.has(id)) return true
+		if (sessions.get(creds) !== this.session || this.open.has(id)) return true
 		const bytes = proto.Message.HistorySyncNotification.encode(notification).finish()
 		if (bytes.length > MAX_KEPT_NOTIFICATION_BYTES) return true
 		const starts = (creds.pendingHistoryMessages?.find(entry => entry.key.id === id)?.starts ?? 0) + 1
@@ -94,25 +108,25 @@ export class PendingHistory {
 
 	/** Processes a chunk. It is finished in the background, as nothing else depends on that. */
 	async process(msg: WAMessage, type: MessageUpsertType, isResumed = false) {
-		const { open } = this
-		if (!open) return
+		const { open, session } = this
+		if (!(await this.active(session))) return
 		const id = msg.key.id!
 		const isOpen = open.has(id)
 		let isReported = false
 		const chunk: HistoryChunk = {
 			isResumed,
-			hasReported: () => this.hasReported,
-			assertActive: () => {
-				if (open !== this.open) throw new Boom('Logged out', { statusCode: DisconnectReason.loggedOut })
+			hasReported: () => !!session.reported,
+			assertActive: async () => {
+				if (!(await this.active(session))) throw new Boom('Logged out', { statusCode: DisconnectReason.loggedOut })
 			},
 			onReported: isConversationSync => {
 				isReported = true
-				this.hasReported ||= isConversationSync
-				void this.finish(msg, open, isConversationSync)
+				session.reported ||= isConversationSync
+				void this.finish(msg, session, isConversationSync)
 			},
 			onDuplicate: () => {
 				// the first one finishes it, or did so already and the phone missed the receipt
-				if (!isOpen) void this.finish(msg, open, false)
+				if (!isOpen) void this.finish(msg, session, false)
 			},
 			onFailed: () => {
 				if (!isReported && !isOpen) open.delete(id)
@@ -126,12 +140,10 @@ export class PendingHistory {
 	private async resume() {
 		if (!this.isLoggedIn || !this.isCaughtUp) return
 		this.isCaughtUp = false
-		const { creds, isOwnJid, logger, secrets } = this.context
-		const { open } = this
-		// what the last connection could not save is not tried again by itself
-		if (open?.size) void secrets.flush()
+		const { creds, isOwnJid, logger } = this.context
+		const { open, session } = this
 		for (const entry of [...(creds.pendingHistoryMessages ?? [])]) {
-			if (!open || open !== this.open || !this.isLoggedIn) return
+			if (!(await this.active(session)) || !this.isLoggedIn) return
 			const id = entry.key.id!
 			// finished or started again meanwhile
 			if (open.has(id) || !creds.pendingHistoryMessages?.includes(entry)) continue
@@ -140,7 +152,7 @@ export class PendingHistory {
 				if (!isOwnJid(key.remoteJid!)) throw new Error('it belongs to another account')
 				// only the receipt for the phone is missing
 				if (creds.processedHistoryMessages?.some(other => other.key.id === id)) {
-					void this.finish(entry, open, false)
+					void this.finish(entry, session, false)
 					continue
 				}
 
@@ -161,7 +173,11 @@ export class PendingHistory {
 
 	onLogin() {
 		this.isLoggedIn = true
-		this.open ??= new Set()
+		if (sessions.get(this.context.creds) !== this.session) {
+			this.open = new Set()
+			this.session = sessionFor(this.context.creds)
+		}
+
 		void this.resume()
 	}
 
@@ -173,30 +189,48 @@ export class PendingHistory {
 
 	onConnectionEnd(isLogout: boolean) {
 		this.isLoggedIn = this.isCaughtUp = false
-		if (isLogout) this.stop()
+		if (isLogout) this.clear(this.session)
 	}
 
-	/** A logout begins: nothing more goes to the app or into the credentials. */
-	stop() {
-		this.open = undefined
-		this.hasReported = false
+	/** Keep the same work if the logout write fails. Only history waits for the result. */
+	logout(send: () => Promise<void>) {
+		const { session } = this
+		return (session.logout ??= send().then(
+			() => this.clear(session),
+			err => {
+				session.logout = undefined
+				throw err
+			}
+		))
+	}
+
+	private async active(session: HistorySession) {
+		if (session.logout) await session.logout.catch(() => {})
+		return sessions.get(this.context.creds) === session
+	}
+
+	private clear(session: HistorySession) {
+		const { creds } = this.context
+		if (sessions.get(creds) !== session) return
+		sessions.delete(creds)
+		if (creds.pendingHistoryMessages?.length) this.emit({ pendingHistoryMessages: [] })
 	}
 
 	/** Confirms a chunk once the app has its event and its secrets are saved. Never throws. */
-	private async finish(msg: MinimalMessage, open: Set<string>, isConversationSync: boolean) {
+	private async finish(msg: MinimalMessage, session: HistorySession, isConversationSync: boolean) {
 		const { creds, ev, logger, secrets, sendReceipt } = this.context
 		const { key, messageTimestamp } = msg
 		const id = key.id!
 		await Promise.all([whenEventSent(ev), secrets.whenSaved()])
-		if (open !== this.open) return
+		if (!(await this.active(session))) return
 		const isConfirmed =
 			this.isLoggedIn &&
 			(await sendReceipt(msg).then(
 				() => true,
 				error => logger.error({ error, msgId: id }, 'failed to send history sync receipt')
 			))
-		if (open !== this.open) return
-		open.delete(id)
+		if (!(await this.active(session))) return
+		this.open.delete(id)
 		const processed = isConversationSync && {
 			processedHistoryMessages: [...(creds.processedHistoryMessages || []), { key, messageTimestamp }]
 		}

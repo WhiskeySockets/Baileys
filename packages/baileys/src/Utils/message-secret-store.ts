@@ -358,7 +358,9 @@ export class MessageSecretStore {
 
 	/** A reusable socket can retry failed writes again once it reconnects. */
 	reopen() {
+		if (!this.closed) return
 		this.closed = false
+		if (this.pending.size || this.failedDeletes.size) this.scheduleFlush()
 	}
 
 	/** Stop retrying failed writes, e.g. when the socket ends. Queued writes still go out with a flush. */
