@@ -31,7 +31,7 @@ In a few minutes you have a bot on your own WhatsApp account that answers "ping"
 
     </CodeGroup>
 
-    The bot saves its session in SQLite, which Bun and Node.js 22.13 or later include. On an older Node.js, install [`better-sqlite3`](/installation#sqlite-sessions) too.
+    The bot saves its session in SQLite, which Bun and Node.js 22.13 or later include (on Node.js 23, from 23.4). On other versions, install [`better-sqlite3`](/installation#sqlite-sessions) too.
   </Step>
   <Step title="Write the bot">
     Save this as `bot.mts`:
