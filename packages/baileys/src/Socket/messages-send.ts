@@ -1132,6 +1132,13 @@ export const makeMessagesSocket = (
 		return didFetchNewSession
 	}
 
+	/** `assertSessions` allows a socket that has not connected yet, but what a send does with a session has to go out */
+	const assertOpenForSend = () => {
+		if (authState.keys.lidLayout && !ws.isOpen) {
+			throw new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
+		}
+	}
+
 	/**
 	 * Fetches the missing sessions before a fan-out without failing the send when WhatsApp refuses the keys of
 	 * some devices (a removed companion still in the device cache gets an <error> in its <user>). Like
@@ -1142,6 +1149,7 @@ export const makeMessagesSocket = (
 	 */
 	const assertSessionsForSend = async (jids: string[], joinedLids: JoinedLids = new Map(), ready?: Set<string>) => {
 		try {
+			assertOpenForSend()
 			await ensureSessions(jids, false, joinedLids, ready)
 			return undefined
 		} catch (err) {
@@ -2577,6 +2585,7 @@ export const makeMessagesSocket = (
 				)
 
 				// WAWebHandleRetryRequest ensures the requester's session before resending
+				assertOpenForSend()
 				await assertSessions([participant!.jid])
 
 				const { type, ciphertext: encryptedContent } = await signalRepository.encryptMessage({

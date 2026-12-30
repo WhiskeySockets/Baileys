@@ -218,6 +218,64 @@ it('a send does not use a session that was found after the socket had ended', as
 	expect(await result).toBe('Connection Closed')
 })
 
+it.each([
+	['a session to move', '222.0'],
+	['a session under the LID', '9222_1.0']
+])('a send that gets the devices after the socket has ended leaves %s as it is', async (_, id) => {
+	const { creds, records, store } = openInMemory(true)
+	await store.set({ session: { [id]: session }, 'lid-mapping': { '222': '9222', '9222_reverse': '222' } })
+	const before = Buffer.from(records.session![id] as Uint8Array)
+	const onDevices = jest.fn(async () => {
+		await sock.end(undefined)
+	})
+	const sock = makeWASocket({
+		auth: { creds, keys: store },
+		logger: silent,
+		markOnlineOnConnect: false,
+		userDevicesCache: {
+			get: async <T>(key: string) => {
+				if (!key.startsWith('222')) return [] as T
+				await onDevices()
+				return [{ user: '222', device: 0, server: 's.whatsapp.net' }] as T
+			},
+			set: async () => {},
+			del: async () => {},
+			flushAll: async () => {}
+		}
+	})
+	await expect(sock.relayMessage(PN, { conversation: 'x' }, { messageId: 'S3' })).rejects.toThrow('Connection Closed')
+	expect(onDevices).toHaveBeenCalled()
+	expect(Object.keys(records.session!)).toEqual([id])
+	expect(Buffer.from(records.session![id] as Uint8Array).equals(before)).toBe(true)
+})
+
+it.each([
+	['a session to move', '222.0'],
+	['a session under the LID', '9222_1.0']
+])('a message sent again after the socket has ended leaves %s as it is', async (_, id) => {
+	const { creds, records, store } = openInMemory(true)
+	await store.set({ session: { [id]: session }, 'lid-mapping': { '222': '9222', '9222_reverse': '222' } })
+	const before = Buffer.from(records.session![id] as Uint8Array)
+	const onPatch = jest.fn(async () => {
+		await sock.end(undefined)
+	})
+	const sock = makeWASocket({
+		auth: { creds, keys: store },
+		logger: silent,
+		markOnlineOnConnect: false,
+		patchMessageBeforeSending: async message => {
+			await onPatch()
+			return message
+		}
+	})
+	await expect(
+		sock.relayMessage(PN, { conversation: 'x' }, { messageId: 'S4', participant: { jid: PN, count: 1 } })
+	).rejects.toThrow('Connection Closed')
+	expect(onPatch).toHaveBeenCalled()
+	expect(Object.keys(records.session!)).toEqual([id])
+	expect(Buffer.from(records.session![id] as Uint8Array).equals(before)).toBe(true)
+})
+
 it('moves the session of a new pair once', async () => {
 	const { creds, records, store } = openInMemory(true)
 	await store.set({ session: { '222.0': session } })
