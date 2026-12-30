@@ -131,7 +131,6 @@ import { TtlCache } from '../Utils/ttl-cache'
 import {
 	areJidsSameUser,
 	type BinaryNode,
-	binaryNodeToString,
 	type FullJid,
 	getAllBinaryNodeChildren,
 	getBinaryNodeChild,
@@ -553,7 +552,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		const handled = (decision: unknown) =>
 			!!decision && typeof decision === 'object' && (decision as { ack?: unknown }).ack === 'handled'
 		const failed = (err: unknown) => {
-			logger.error({ err, node: binaryNodeToString(node) }, 'call stanza handler failed')
+			logger.error(
+				{ err: describeError(err), msgId: node.attrs.id, child: getAllBinaryNodeChildren(node)[0]?.tag },
+				'call stanza handler failed'
+			)
 			return false
 		}
 
@@ -909,7 +911,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		if (updateNode) {
 			const opName = updateNode.attrs?.op_name
 			if (!opName) {
-				logger.warn({ node: binaryNodeToString(node) }, 'mex notification missing op_name, fallback to legacy')
+				logger.warn(
+					{ msgId: node.attrs.id, tag: node.tag, type: node.attrs.type },
+					'mex notification missing op_name, fallback to legacy'
+				)
 				await handleLegacyMexNewsletterNotification(node)
 				return
 			}
@@ -918,7 +923,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			try {
 				mexResponse = JSON.parse(updateNode.content!.toString())
 			} catch (error) {
-				logger.error({ err: error, opName }, 'failed to parse mex notification JSON')
+				logger.error(
+					{ err: describeError(error).name, msgId: node.attrs.id, opName, size: updateNode.content?.length },
+					'failed to parse mex notification JSON'
+				)
 				return
 			}
 
@@ -1542,7 +1550,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		const updateNode = mexNode?.content ? null : getBinaryNodeChild(node, 'update') || getAllBinaryNodeChildren(node)[0]
 		const payloadNode = mexNode?.content ? mexNode : updateNode
 		if (!payloadNode?.content) {
-			logger.warn({ node: binaryNodeToString(node) }, 'invalid mex newsletter notification')
+			logger.warn({ msgId: node.attrs.id, tag: node.tag, type: node.attrs.type }, 'invalid mex newsletter notification')
 			return
 		}
 
@@ -1550,7 +1558,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		try {
 			const payloadContent = payloadNode.content
 			if (Array.isArray(payloadContent)) {
-				logger.warn({ payloadNode }, 'invalid mex newsletter notification payload format')
+				logger.warn(
+					{ msgId: node.attrs.id, tag: payloadNode.tag },
+					'invalid mex newsletter notification payload format'
+				)
 				return
 			}
 
@@ -1558,7 +1569,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				typeof payloadContent === 'string' ? Buffer.from(payloadContent, 'binary') : Buffer.from(payloadContent)
 			data = JSON.parse(contentBuf.toString())
 		} catch (error) {
-			logger.error({ err: error, node: binaryNodeToString(node) }, 'failed to parse mex newsletter notification')
+			// a JSON error quotes the text it could not read
+			const reason = describeError(error).message.replace(/".*"/s, '"…"')
+			logger.error(
+				{ err: reason, msgId: node.attrs.id, tag: payloadNode.tag, size: payloadNode.content.length },
+				'failed to parse mex newsletter notification'
+			)
 			return
 		}
 
@@ -1572,11 +1588,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 
 		if (!updates || !operation) {
-			logger.warn({ data }, 'invalid mex newsletter notification content')
+			logger.warn({ msgId: node.attrs.id, operation }, 'invalid mex newsletter notification content')
 			return
 		}
 
-		logger.info({ operation, updates }, 'got mex newsletter notification')
+		logger.info({ operation, count: updates.length }, 'got mex newsletter notification')
 
 		switch (operation) {
 			case 'NotificationNewsletterUpdate':
@@ -1627,7 +1643,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				break
 
 			default:
-				logger.info({ operation, data }, 'unhandled mex newsletter notification')
+				logger.info({ operation }, 'unhandled mex newsletter notification')
 				break
 		}
 	}
@@ -1725,7 +1741,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				}
 
 				default:
-					logger.warn({ node, child }, 'Unknown newsletter notification child')
+					logger.warn({ msgId: node.attrs.id, tag: child.tag }, 'Unknown newsletter notification child')
 					break
 			}
 		}
@@ -2014,7 +2030,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 
 		await sendNode(receipt)
-		logger.info({ msgAttrs: node.attrs, retryCount }, 'sent retry receipt')
+		logger.info({ msgId: node.attrs.id, type: node.attrs.type, retryCount }, 'sent retry receipt')
 		return true
 	}
 
@@ -2142,7 +2158,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			}
 
 			if (result.action === 'no_identity_node') {
-				logger.info({ node }, 'unknown encrypt notification')
+				logger.info(
+					{ msgId: node.attrs.id, child: getAllBinaryNodeChildren(node)[0]?.tag },
+					'unknown encrypt notification'
+				)
 			}
 		}
 	}
@@ -2508,8 +2527,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		const devices = getBinaryNodeChildren(child, 'device')
 
 		if (areJidsSameUser(from, authState.creds.me!.id) || areJidsSameUser(from, authState.creds.me!.lid)) {
-			const deviceJids = devices.map(d => d.attrs.jid)
-			logger.info({ deviceJids }, 'got my own devices')
+			logger.info({ tag, count: devices.length }, 'got my own devices')
 		}
 
 		if (!devices.length) {
@@ -2667,7 +2685,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				try {
 					await handleDevicesNotification(node)
 				} catch (error) {
-					logger.error({ error, node }, 'failed to handle devices notification')
+					logger.error(
+						{ error: describeError(error), msgId: node.attrs.id, child: getAllBinaryNodeChildren(node)[0]?.tag },
+						'failed to handle devices notification'
+					)
 				}
 
 				break
@@ -4167,7 +4188,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		} catch (error) {
 			if (inbound.isStopped) return
 
-			logger.error({ error: describeError(error), node: binaryNodeToString(node) }, 'error in handling message')
+			logger.error(
+				{ error: describeError(error), msgId: node.attrs.id, tag: node.tag, type: node.attrs.type },
+				'error in handling message'
+			)
 			if (!acked && ws.isOpen && connection === endedConnections) {
 				await sendMessageAck(node, NACK_REASONS.UnhandledError).catch(ackErr =>
 					logger.error({ ackErr }, 'failed to ack message after error')
@@ -4258,7 +4282,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				ev.emit('call', [call])
 			})
 		} catch (error) {
-			logger.error({ error, node: binaryNodeToString(node) }, 'error in handling call')
+			logger.error(
+				{ error: describeError(error), msgId: node.attrs.id, child: getAllBinaryNodeChildren(node)[0]?.tag },
+				'error in handling call'
+			)
 		} finally {
 			if (!handlerAck || !(await handlerAck)) {
 				await sendMessageAck(node).catch(ackErr => logger.error({ ackErr }, 'failed to ack call'))
@@ -4294,7 +4321,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				// WA Web marks the message failed (WAWebSendMsgRecordAction) and checks timelock
 				// state on startup/notifications rather than resending; retrying worsens restrictions.
 				logger.warn(
-					{ msgId: attrs.id, from: attrs.from },
+					{ msgId: attrs.id, error: attrs.error },
 					'error 463: account restricted or missing tctoken for contact'
 				)
 
@@ -4325,11 +4352,14 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				}
 			} else if (attrs.error === SERVER_ERROR_CODES.SmaxInvalid) {
 				logger.warn(
-					{ msgId: attrs.id, from: attrs.from },
+					{ msgId: attrs.id, error: attrs.error, server: jidDecode(attrs.from)?.server },
 					'smax-invalid (479): stanza rejected by server — likely stale device session or malformed addressing'
 				)
 			} else {
-				logger.warn({ attrs }, 'received error in ack')
+				logger.warn(
+					{ msgId: attrs.id, error: attrs.error, class: attrs.class, type: attrs.type },
+					'received error in ack'
+				)
 			}
 
 			// WhatsApp accepted the message before it was sent again, so the other devices have it

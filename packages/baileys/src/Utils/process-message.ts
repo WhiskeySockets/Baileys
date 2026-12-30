@@ -993,7 +993,7 @@ const processMessage = async (
 							ev.emit('creds.update', { myAppStateKeyId: newestAppStateSyncKeyId(creds.myAppStateKeyId, newKeys) })
 						}
 					} else {
-						logger?.info({ protocolMsg }, 'recv app state sync with 0 keys')
+						logger?.info('recv app state sync with 0 keys')
 					}
 
 					break

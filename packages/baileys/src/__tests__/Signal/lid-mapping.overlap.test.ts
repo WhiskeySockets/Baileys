@@ -64,14 +64,24 @@ const setup = () => {
 		keys.transactWith({ records: [{ type: 'session', id }] }, work)
 	/** cached directions without the other one */
 	const halfPairs = () => {
-		const { entries } = (lids as unknown as { mappingCache: { entries?: Map<string, { value: string }> } }).mappingCache
-		return [...(entries ?? [])]
-			.filter(([key, { value }]) => {
-				if (key.startsWith('failed:')) return false
-				const [type, user] = key.split(':')
-				return entries!.get(`${type === 'pn' ? 'lid' : 'pn'}:${value}`)?.value !== user
-			})
-			.map(([key, { value }]) => `${key}=${value}`)
+		const { byPn, byLid } = (
+			lids as unknown as {
+				mappingCache: {
+					byPn?: Map<string, { pn: string; lid: string; pnExp: number; lidExp: number }>
+					byLid?: Map<string, { pn: string; lid: string; pnExp: number; lidExp: number }>
+				}
+			}
+		).mappingCache
+		const halves: string[] = []
+		for (const [pnUser, node] of byPn ?? []) {
+			if (!node.lidExp || byLid?.get(node.lid)?.pn !== pnUser) halves.push(`pn:${pnUser}=${node.lid}`)
+		}
+
+		for (const [lidUser, node] of byLid ?? []) {
+			if (!node.pnExp || byPn?.get(node.pn)?.lid !== lidUser) halves.push(`lid:${lidUser}=${node.pn}`)
+		}
+
+		return halves
 	}
 
 	const clearCache = () => (lids as unknown as { mappingCache: { flushAll(): void } }).mappingCache.flushAll()

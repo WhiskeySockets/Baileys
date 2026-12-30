@@ -60,9 +60,12 @@ const storeMappingFromEnvelope = async (
 		try {
 			await repository.lidMapping.storeLIDPNMappings([{ lid: senderAlt, pn: sender }])
 			await repository.migrateSession(sender, senderAlt)
-			logger.debug({ sender, senderAlt }, 'Stored LID mapping from envelope')
+			logger.debug(
+				{ pnServer: jidDecode(sender)?.server, lidServer: jidDecode(senderAlt)?.server },
+				'Stored LID mapping from envelope'
+			)
 		} catch (error) {
-			logger.warn({ sender, senderAlt, error: describeError(error) }, 'Failed to store LID mapping')
+			logger.warn({ error: describeError(error) }, 'Failed to store LID mapping')
 		}
 	}
 }
