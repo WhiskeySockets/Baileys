@@ -10,6 +10,7 @@ import {
 } from 'baileys-core'
 import {
 	addressToString,
+	createAddress,
 	createSenderKeyDistribution,
 	decrypt,
 	deleteSession as deleteSignalSessions,
@@ -83,15 +84,18 @@ async function resolveSignalAddressId(
 	lidMapping: LIDMappingStore,
 	options?: { useUSync?: boolean }
 ): Promise<string> {
-	if (!id.includes('.')) return id
+	const dot = id.indexOf('.')
+	if (dot === -1) return id
 
-	const [deviceId, device] = id.split('.')
-	const [user, domainType_] = deviceId!.split('_')
-	const domainType = parseInt(domainType_ || '0')
+	const underscore = id.indexOf('_')
+	const hasDomain = underscore !== -1 && underscore < dot
+	const domainType = hasDomain ? parseInt(id.slice(underscore + 1, dot), 10) : 0
 
 	if (domainType === WAJIDDomains.LID || domainType === WAJIDDomains.HOSTED_LID) return id
 
-	const pnJid = `${user!}${device !== '0' ? `:${device}` : ''}@${domainType === WAJIDDomains.HOSTED ? 'hosted' : 's.whatsapp.net'}`
+	const user = hasDomain ? id.slice(0, underscore) : id.slice(0, dot)
+	const device = id.slice(dot + 1)
+	const pnJid = `${user}${device !== '0' ? `:${device}` : ''}@${domainType === WAJIDDomains.HOSTED ? 'hosted' : 's.whatsapp.net'}`
 	const lidForPN = await lidMapping.getLIDForPN(pnJid, options)
 	if (lidForPN) {
 		return addressId(lidForPN)
@@ -458,7 +462,13 @@ function makeStandardRepository(
 		}
 	}
 
-	/** the stores to decrypt with; a received message gets its own */
+	/** the default-scope store to decrypt with; a received message gets a single lightweight wrapper */
+	const defaultStoreFor = (msgOptions: object) => {
+		const inbound = inboundDecryptions.get(msgOptions)
+		return inbound ? scopedSignalStore(stopWhenDestroyed(sharedStore, inbound), 'default') : store
+	}
+
+	/** the stores to decrypt a status message with; a received message gets its own */
 	const storesFor = (msgOptions: object) => {
 		const inbound = inboundDecryptions.get(msgOptions)
 		return inbound ? makeScopedStores(stopWhenDestroyed(sharedStore, inbound)) : ordinaryStores
@@ -468,14 +478,20 @@ function makeStandardRepository(
 	 * The address the session rows live under: a PN address resolves to its
 	 * LID once a mapping exists, so PN and LID operations share one row and lock.
 	 */
-	const wireAddress = async (jid: string): Promise<SignalAddress> =>
-		parseAddress(await resolveLIDSignalAddress(addressId(jid)))
+	const wireAddress = (jid: string): SignalAddress | Promise<SignalAddress> => {
+		const { address, domainType } = jidToSignalProtocolAddressWithDomain(jid)
+		if (domainType === WAJIDDomains.LID || domainType === WAJIDDomains.HOSTED_LID) {
+			return createAddress(address.name, address.deviceId)
+		}
+
+		return resolveLIDSignalAddress(addressToString(address)).then(parseAddress)
+	}
 
 	const repository: SignalRepositoryWithLIDStore = {
 		supportsStatusSessions: true,
 		async decryptGroupMessage(message) {
 			const { group, authorJid, msg } = message
-			const { store: msgStore } = storesFor(message)
+			const msgStore = defaultStoreFor(message)
 			try {
 				return await groupDecrypt(msgStore, group, jidToSignalProtocolAddress(authorJid), msg, options)
 			} catch (error) {
@@ -495,17 +511,28 @@ function makeStandardRepository(
 		},
 
 		async decryptMessage(message) {
-			const { jid, sessionScope } = message
-			const stores = storesFor(message)
+			const { jid, type, ciphertext, sessionScope } = message
 			if (sessionScope !== undefined && sessionScope !== 'status') {
 				throw new Error('Unsupported session scope')
 			}
 
-			return decryptAt(await wireAddress(jid), message, stores, options, logger)
+			const addrOrP = wireAddress(jid)
+			const address = addrOrP instanceof Promise ? await addrOrP : addrOrP
+			if (sessionScope === 'status') {
+				return decryptAt(address, message, storesFor(message), options, logger)
+			}
+
+			try {
+				return await decrypt(defaultStoreFor(message), address, { type, ciphertext }, options)
+			} catch (error) {
+				throw normalizeDecryptError(error)
+			}
 		},
 
 		async encryptMessage({ jid, data }) {
-			const { type, ciphertext } = await encrypt(store, await wireAddress(jid), data, options)
+			const addrOrP = wireAddress(jid)
+			const address = addrOrP instanceof Promise ? await addrOrP : addrOrP
+			const { type, ciphertext } = await encrypt(store, address, data, options)
 			return { type, ciphertext }
 		},
 
@@ -773,7 +800,17 @@ function makeLidLayoutRepository(
 	})
 	const ordinaryStores = scopedStores(sharedStore)
 	const { store, statusStore } = ordinaryStores
-	/** the stores to decrypt with; a received message gets its own, and a check before its records move */
+	/** the default-scope store for a received message, skipping the unused status store */
+	const defaultStoreFor = (msgOptions: object) => {
+		const inbound = inboundDecryptions.get(msgOptions)
+		if (!inbound) return ordinaryStores
+		return {
+			store: scopedSignalStore(stopWhenDestroyed(sharedStore, inbound), 'default'),
+			checkConnection: () => stopIfLeft(inbound)
+		}
+	}
+
+	/** the stores to decrypt a status message with; a received message gets its own, and a check before its records move */
 	const storesFor = (msgOptions: object) => {
 		const inbound = inboundDecryptions.get(msgOptions)
 		return inbound ? scopedStores(stopWhenDestroyed(sharedStore, inbound), () => stopIfLeft(inbound)) : ordinaryStores
@@ -783,8 +820,14 @@ function makeLidLayoutRepository(
 	 * The address the session rows live under: a PN address resolves to its
 	 * LID once a mapping exists, so PN and LID operations share one row and lock.
 	 */
-	const wireAddress = async (jid: string, checkConnection?: () => void): Promise<SignalAddress> =>
-		parseAddress(await resolveLIDSignalAddress(addressId(jid), checkConnection))
+	const wireAddress = (jid: string, checkConnection?: () => void): SignalAddress | Promise<SignalAddress> => {
+		const { address, domainType } = jidToSignalProtocolAddressWithDomain(jid)
+		if (!layout.sessions.size && (domainType === WAJIDDomains.LID || domainType === WAJIDDomains.HOSTED_LID)) {
+			return createAddress(address.name, address.deviceId)
+		}
+
+		return resolveLIDSignalAddress(addressToString(address), checkConnection).then(parseAddress)
+	}
 
 	/**
 	 * Moves the session of a device that is still under the phone number, before anything looks for it under the LID.
@@ -831,13 +874,14 @@ function makeLidLayoutRepository(
 	const withSession = async <T>(
 		jid: string,
 		work: (address: SignalAddress) => Promise<T>,
-		{ store: sessionStore, checkConnection } = ordinaryStores
+		{ store: sessionStore, checkConnection }: { store: SignalStore; checkConnection?: () => void } = ordinaryStores
 	): Promise<T> => {
 		assertOwnTransaction()
 		for (let round = 0; round < MAX_ROUNDS; round++) {
-			const address = await wireAddress(jid, checkConnection)
+			const addrOrP = wireAddress(jid, checkConnection)
+			const address = addrOrP instanceof Promise ? await addrOrP : addrOrP
+			if (isLidAddress(address)) return work(address)
 			const id = addressToString(address)
-			if (lidUserOf(address)) return work(address)
 			const done = await sessionStore.transaction!(
 				[
 					{ type: 'session', id },
@@ -865,7 +909,7 @@ function makeLidLayoutRepository(
 		group: string,
 		jid: string,
 		work: (address: SignalAddress) => Promise<T>,
-		{ store: memberStore, checkConnection } = ordinaryStores
+		{ store: memberStore, checkConnection }: { store: SignalStore; checkConnection?: () => void } = ordinaryStores
 	): Promise<T> => {
 		assertOwnTransaction()
 		const isPn = isPnUser(jid) || isHostedPnUser(jid)
@@ -930,7 +974,7 @@ function makeLidLayoutRepository(
 		supportsStatusSessions: true,
 		async decryptGroupMessage(message) {
 			const { group, authorJid, msg } = message
-			const stores = storesFor(message)
+			const stores = defaultStoreFor(message)
 			try {
 				return await withMember(
 					group,
@@ -949,13 +993,28 @@ function makeLidLayoutRepository(
 			)
 		},
 		async decryptMessage(message) {
-			const { jid, sessionScope } = message
-			const stores = storesFor(message)
+			const { jid, type, ciphertext, sessionScope } = message
 			if (sessionScope !== undefined && sessionScope !== 'status') {
 				throw new Error('Unsupported session scope')
 			}
 
-			return withSession(jid, address => decryptAt(address, message, stores, options, logger), stores)
+			if (sessionScope === 'status') {
+				const stores = storesFor(message)
+				return withSession(jid, address => decryptAt(address, message, stores, options, logger), stores)
+			}
+
+			const stores = defaultStoreFor(message)
+			return withSession(
+				jid,
+				async address => {
+					try {
+						return await decrypt(stores.store, address, { type, ciphertext }, options)
+					} catch (error) {
+						throw normalizeDecryptError(error)
+					}
+				},
+				stores
+			)
 		},
 
 		async encryptMessage({ jid, data }) {
@@ -1140,7 +1199,11 @@ async function injectSessionAt(
 			}
 
 			// The key store does not cache misses. This read belongs to this setup alone, under the same locks.
-			await setUp({ ...store, loadSession: key => (key === id ? row : store.loadSession(key)) })
+			await setUp(
+				Object.assign(Object.create(store) as SignalStore, {
+					loadSession: (key: string) => (key === id ? row : store.loadSession(key))
+				})
+			)
 		}
 	)
 }
@@ -1297,7 +1360,9 @@ async function moveSessions(
 	return counts
 }
 
-const jidToSignalProtocolAddress = (jid: string): SignalAddress => {
+const jidToSignalProtocolAddressWithDomain = (
+	jid: string
+): { address: SignalAddress; domainType: number | undefined } => {
 	const decoded = jidDecode(jid)!
 	const { user, device, server, domainType } = decoded
 
@@ -1314,18 +1379,27 @@ const jidToSignalProtocolAddress = (jid: string): SignalAddress => {
 		throw new Error('Unexpected non-hosted device JID with device 99. This ID seems invalid. ID:' + jid)
 	}
 
-	return { name: signalUser, deviceId: finalDevice }
+	return { address: { name: signalUser, deviceId: finalDevice }, domainType }
 }
+
+const jidToSignalProtocolAddress = (jid: string): SignalAddress => jidToSignalProtocolAddressWithDomain(jid).address
 
 const addressId = (jid: string): string => addressToString(jidToSignalProtocolAddress(jid))
 
-const userOf = ({ name }: SignalAddress) => name.split('_', 1)[0]!
+const userOf = ({ name }: SignalAddress) => {
+	const sep = name.indexOf('_')
+	return sep === -1 ? name : name.slice(0, sep)
+}
+
+const isLidAddress = ({ name }: SignalAddress) => {
+	const sep = name.indexOf('_')
+	if (sep === -1) return false
+	const domainType = Number(name.slice(sep + 1))
+	return domainType === WAJIDDomains.LID || domainType === WAJIDDomains.HOSTED_LID
+}
 
 /** The LID in an address, or undefined if it has something else. */
-const lidUserOf = (address: SignalAddress) => {
-	const domainType = Number(address.name.split('_')[1])
-	return domainType === WAJIDDomains.LID || domainType === WAJIDDomains.HOSTED_LID ? userOf(address) : undefined
-}
+const lidUserOf = (address: SignalAddress) => (isLidAddress(address) ? userOf(address) : undefined)
 
 /**
  * Releases around 6.17.16 stored a sender key as the bare array of state
@@ -1389,13 +1463,21 @@ function signalStore(
 			const { [id]: key } = await keys.get('sender-key', [id])
 			return key ? normalizeStoredSenderKey(key) : null
 		},
-		transaction: (records, work) =>
-			keys.transactWith({ records: records.map(({ type, id }) => ({ type: STORE_TYPES[type], id })) }, work),
+		transaction: (records, work) => {
+			const mapped = new Array<RecordRef>(records.length)
+			for (let i = 0; i < records.length; i++) {
+				const record = records[i]!
+				mapped[i] = { type: STORE_TYPES[record.type], id: record.id }
+			}
+
+			return keys.transactWith({ records: mapped }, work)
+		},
 		commit: (writes: SignalWrites) => {
 			const update: SignalDataSet = {}
 			if (writes.sessions) {
 				update.session = writes.sessions as SignalDataSet['session']
-				for (const row of Object.values(writes.sessions)) {
+				for (const id in writes.sessions) {
+					const row = writes.sessions[id]
 					if (isLegacySessionRecord(row)) readableRows.add(row)
 				}
 			}
@@ -1439,16 +1521,15 @@ async function decryptArchivedStatus(
 		: row && findArchivedState(row, baseKey, identity)
 	if (!replaceEntry) throw missingPreKey
 
-	const archivedStore: SignalStore = {
-		...store,
-		async commit({ sessions, preKeys }) {
+	const archivedStore: SignalStore = Object.assign(Object.create(store) as SignalStore, {
+		async commit({ sessions, preKeys }: SignalWrites) {
 			const session = sessions?.[id]
 			// anything but this entry reopened means the core opened a session of its own: write nothing
 			const updated = preKeys || !session ? undefined : replaceEntry(session)
 			if (!updated) throw missingPreKey
 			await store.commit({ sessions: { [id]: updated } })
 		}
-	}
+	})
 	return decrypt(archivedStore, address, { type: 'pkmsg', ciphertext }, options)
 }
 
@@ -1544,6 +1625,89 @@ function preKeyMessageBaseKey(ciphertext: Uint8Array): Uint8Array | undefined {
 	}
 }
 
+class ScopedSignalStore implements SignalStore {
+	private readonly isStatus: boolean
+
+	constructor(
+		private readonly base: SignalStore,
+		scope: 'default' | 'status'
+	) {
+		this.isStatus = scope === 'status'
+	}
+
+	getLocalIdentity() {
+		return this.base.getLocalIdentity()
+	}
+
+	loadSession(id: string) {
+		return this.base.loadSession(this.isStatus ? statusSessionId(id) : id)
+	}
+
+	loadIdentity(id: string) {
+		return this.base.loadIdentity(id)
+	}
+
+	loadPreKey(id: number) {
+		return this.base.loadPreKey(id)
+	}
+
+	loadSignedPreKey(id: number) {
+		return this.base.loadSignedPreKey(id)
+	}
+
+	loadSenderKey(id: string) {
+		return this.base.loadSenderKey(id)
+	}
+
+	transaction<T>(records: Parameters<NonNullable<SignalStore['transaction']>>[0], work: () => Promise<T>) {
+		const expanded: { type: RecordType; id: string }[] = []
+		for (let i = 0; i < records.length; i++) {
+			const record = records[i]!
+			if (record.type === 'session') {
+				expanded.push({ type: 'session', id: record.id }, { type: 'session', id: statusSessionId(record.id) })
+			} else {
+				expanded.push(record)
+			}
+		}
+
+		return this.base.transaction!(expanded, work)
+	}
+
+	commit(writes: SignalWrites) {
+		// Fast path for steady-state default-scope messages: no identity change and no row-id remapping.
+		if (!this.isStatus && !writes.identities) {
+			return this.base.commit(writes)
+		}
+
+		return this.commitWithRemapOrIdentity(writes)
+	}
+
+	private async commitWithRemapOrIdentity(writes: SignalWrites) {
+		const sessions: NonNullable<SignalWrites['sessions']> = {}
+		let hasSessions = false
+		if (writes.sessions) {
+			for (const id in writes.sessions) {
+				sessions[this.isStatus ? statusSessionId(id) : id] = writes.sessions[id]!
+				hasSessions = true
+			}
+		}
+
+		if (writes.identities) {
+			for (const id in writes.identities) {
+				const identity = writes.identities[id]!
+				const previous = await this.base.loadIdentity(id)
+				const sibling = this.isStatus ? id : statusSessionId(id)
+				if (previous && !sameBytes(previous, identity) && !(sibling in sessions)) {
+					sessions[sibling] = null
+					hasSessions = true
+				}
+			}
+		}
+
+		return this.base.commit(hasSessions ? { ...writes, sessions } : writes)
+	}
+}
+
 /**
  * The chat and status ratchets with one peer share its identity key. `scope`
  * selects which session row an operation reads and writes; both rows are locked
@@ -1551,39 +1715,7 @@ function preKeyMessageBaseKey(ciphertext: Uint8Array): Uint8Array | undefined {
  * other ratchet in the same commit.
  */
 function scopedSignalStore(base: SignalStore, scope: 'default' | 'status'): SignalStore {
-	const rowId = scope === 'status' ? statusSessionId : (id: string) => id
-	const siblingId = scope === 'status' ? (id: string) => id : statusSessionId
-	return {
-		...base,
-		loadSession: id => base.loadSession(rowId(id)),
-		transaction: (records, work) =>
-			base.transaction!(
-				records.flatMap(record =>
-					record.type === 'session'
-						? [
-								{ type: 'session' as const, id: record.id },
-								{ type: 'session' as const, id: statusSessionId(record.id) }
-							]
-						: [record]
-				),
-				work
-			),
-		commit: async writes => {
-			const sessions: NonNullable<SignalWrites['sessions']> = {}
-			for (const [id, session] of Object.entries(writes.sessions ?? {})) {
-				sessions[rowId(id)] = session
-			}
-
-			for (const [id, identity] of Object.entries(writes.identities ?? {})) {
-				const previous = await base.loadIdentity(id)
-				if (previous && !sameBytes(previous, identity) && !(siblingId(id) in sessions)) {
-					sessions[siblingId(id)] = null
-				}
-			}
-
-			return base.commit(Object.keys(sessions).length ? { ...writes, sessions } : writes)
-		}
-	}
+	return new ScopedSignalStore(base, scope)
 }
 
 /** The stored session row for an address, looked up under its LID once one is known. */
