@@ -12,6 +12,8 @@ import {
 	jidDecode,
 	jidNormalizedUser
 } from '../WABinary'
+import { afterTransaction, sealedTransaction } from './async-context'
+import { describeError } from './describe-error'
 import { unixTimestampSeconds } from './generics'
 import type { ILogger } from './logger'
 
@@ -98,11 +100,15 @@ export async function buildMergedTcTokenIndexWrite(
 export async function commitTcTokenWithIndex(
 	keys: SignalKeyStoreWithRecordTransaction,
 	addedJids: Iterable<string>,
-	extraWrites?: { [jid: string]: SignalDataTypeMap['tctoken'] | null }
+	extraWrites?: { [jid: string]: SignalDataTypeMap['tctoken'] | null },
+	signal?: AbortSignal
 ): Promise<void> {
 	const recordIds = [TC_TOKEN_INDEX_KEY, ...Object.keys(extraWrites ?? {})]
 	await keys.transactWith({ records: recordIds.map(id => ({ type: 'tctoken', id })) }, async () => {
+		if (signal?.aborted) return
 		const persisted = await readTcTokenIndex(keys)
+		// The socket may have logged out while the store was reading the old index.
+		if (signal?.aborted) return
 		const merged = new Set(persisted)
 		for (const jid of addedJids) {
 			if (jid && jid !== TC_TOKEN_INDEX_KEY) merged.add(jid)
@@ -223,6 +229,7 @@ type StoreTcTokensParams = {
 	fallbackJid: string
 	keys: SignalKeyStoreWithTransaction
 	getLIDForPN: (pn: string) => Promise<string | null>
+	signal?: AbortSignal
 	onNewJidStored?: (jid: string) => void
 }
 
@@ -231,6 +238,7 @@ export async function storeTcTokensFromIqResult({
 	fallbackJid,
 	keys,
 	getLIDForPN,
+	signal,
 	onNewJidStored
 }: StoreTcTokensParams) {
 	const tokensNode = getBinaryNodeChild(result, 'tokens')
@@ -247,6 +255,7 @@ export async function storeTcTokensFromIqResult({
 		if (!isRegularUser(rawJid)) continue
 		const storageJid = await resolveTcTokenJid(rawJid, getLIDForPN)
 		const existingTcData = await keys.get('tctoken', [storageJid])
+		if (signal?.aborted) return
 		const existingEntry = existingTcData[storageJid]
 
 		const existingTs = existingEntry?.timestamp ? Number(existingEntry.timestamp) : 0
@@ -306,7 +315,7 @@ export async function readTcToken(
 		}
 	} catch (err) {
 		// A token-store failure must not prevent placing a call.
-		logger?.debug({ err, jid }, 'failed to read tctoken')
+		logger?.debug({ err: describeError(err), jid }, 'failed to read tctoken')
 	}
 }
 
@@ -318,6 +327,10 @@ export async function readTcToken(
  * @param logger - gets errors
  */
 export async function issueTcTokenIfNeeded(sock: TcTokenIssuanceSocket, jid: string, logger?: ILogger): Promise<void> {
+	return afterTransaction(sock.authState.keys, issueToken)(sock, jid, logger)
+}
+
+async function issueToken(sock: TcTokenIssuanceSocket, jid: string, logger?: ILogger): Promise<void> {
 	try {
 		const userJid = jidNormalizedUser(jid)
 		if (!isRegularUser(userJid)) return
@@ -349,6 +362,7 @@ export async function issueTcTokenIfNeeded(sock: TcTokenIssuanceSocket, jid: str
 			const result = await sock.issuePrivacyTokens([issueJid], issueTimestamp)
 			await storeTcTokensFromIqResult({ result, fallbackJid: storageJid, keys, getLIDForPN })
 
+			if (sealedTransaction(keys)) return
 			await keys.transactWith(
 				{
 					records: [
@@ -371,6 +385,6 @@ export async function issueTcTokenIfNeeded(sock: TcTokenIssuanceSocket, jid: str
 			inFlight.delete(storageJid)
 		}
 	} catch (err) {
-		logger?.debug({ err }, 'tctoken issuance failed')
+		logger?.debug({ err: describeError(err) }, 'tctoken issuance failed')
 	}
 }

@@ -6,12 +6,13 @@ name: Update WAProto
 #
 # Then Baileys is run against the new schema (packages/proto/scripts/gate.sh: type check, build,
 # tests):
-#   - gate passes  -> <major>.<revision>.0 (or a patch for the same revision).
-#   - gate fails   -> <major + 1>.<revision>.0.
+#   - type check passes -> <major>.<revision>.0 (or a patch for the same revision). A failing test
+#     is reported in the PR but does not change the major.
+#   - type check fails  -> <major + 1>.<revision>.0. WhatsApp removed or renamed something Baileys uses.
 # Either way the PR is opened (with PERSONAL_TOKEN, so CI runs on it) and nothing is published here.
 # A maintainer reviews and merges it; nothing merges on its own, because anyone who can push to the
 # branch could slip a change into an auto-merged PR. The merge tags protococktail@<version> on master
-# (tag-proto.yml), which publishes. If CI fails, bump the major (scripts/bump-major.mjs) and fix
+# (tag-proto.yml), which publishes. If CI fails, fix
 # Baileys in the same PR, by hand.
 # Baileys depends on protococktail with a caret range, so a version published from this branch would
 # reach users while Baileys code merged after it was never tested against it.
@@ -103,7 +104,7 @@ jobs:
           if [ "$status" -eq 0 ]; then echo "passed=true" >> "$GITHUB_OUTPUT"; else echo "passed=false" >> "$GITHUB_OUTPUT"; fi
 
       - name: Move to a new major
-        if: steps.extract.outputs.changed == 'true' && steps.gate.outputs.passed != 'true'
+        if: steps.extract.outputs.changed == 'true' && contains(steps.gate.outputs.failed, 'Baileys type check')
         run: node packages/proto/scripts/bump-major.mjs
 
       - name: Read the new version
@@ -141,7 +142,7 @@ jobs:
           author: 'github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>'
           committer: 'github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>'
           commit-message: 'chore(proto): protococktail ${{ steps.plan.outputs.version }} from WhatsApp v${{ steps.extract.outputs.wa_version }}'
-          title: "Whatsapp v${{ steps.extract.outputs.wa_version }} proto/version change${{ steps.gate.outputs.passed != 'true' && ' (BREAKING: new protococktail major)' || '' }}"
+          title: "Whatsapp v${{ steps.extract.outputs.wa_version }} proto/version change${{ contains(steps.gate.outputs.failed, 'Baileys type check') && ' (BREAKING: new protococktail major)' || '' }}"
           # One branch per WhatsApp revision, so each update is its own PR and a newer revision does not
           # rewrite one that is under review.
           branch: 'protococktail/${{ steps.extract.outputs.revision }}'
@@ -159,7 +160,7 @@ jobs:
 
             Nothing is published from this branch, and nothing merges on its own. Review the diff and merge
             it once CI passes; the merge tags `protococktail@${{ steps.plan.outputs.version }}` on master and publishes it.
-            If CI fails, bump the major (`node packages/proto/scripts/bump-major.mjs`) and fix Baileys in
+            If CI fails, fix Baileys in
             this PR before merging. Types missing from this revision are kept with their last known definition: ${{ steps.extract.outputs.kept || 'none' }}
           add-paths: |
             packages/proto/WAProto.proto

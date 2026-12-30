@@ -23,6 +23,38 @@ await sock.addLabel('', { id: '12', deleted: true })
 
 O ID da etiqueta é uma string que você escolhe. Para não colidir com etiquetas existentes, leia os IDs dos eventos `labels.edit` primeiro.
 
+Ao editar uma etiqueta que veio de `labels.edit`, passe também o `type` e o `isActive` dela, para que continue sendo o mesmo tipo de lista.
+
+## Mudar a ordem
+
+`reorderLabels` substitui a ordem em que o WhatsApp Business mostra as suas etiquetas. Passe o ID de todas as etiquetas como número, a partir do último evento `labels.reorder`, porque a ordem que você passa substitui a ordem inteira.
+
+```typescript
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+
+// before makeWASocket(), so you don't miss a change while the file loads
+const file = 'label-order.json'
+let order: number[] | undefined = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : undefined
+
+const sock = makeWASocket({ auth: state })
+
+sock.ev.on('labels.reorder', ({ sortedLabelIds }) => {
+  order = sortedLabelIds
+  try {
+    writeFileSync(file, JSON.stringify(sortedLabelIds))
+  } catch (err) {
+    console.error('label order not saved', err)
+  }
+})
+
+// once connected: put label 3 first
+if (order) await sock.reorderLabels([3, ...order.filter(id => id !== 3)])
+```
+
+Se outro dispositivo mudar a ordem no mesmo momento, a chamada lança um `Boom` com status 409. Nesse momento o seu listener já tem a nova ordem, então monte a lista outra vez e tente de novo.
+
+O Baileys não envia `labels.reorder` de novo depois de um reinício, então salve-o. Com um banco de dados, grave as mudanças na ordem em que chegam. Se você nunca recebeu um, ou se o seu app pode ter caído antes de salvar o último, mude a ordem no aplicativo uma vez: cada mudança envia a ordem completa.
+
 ## Etiquetar conversas e mensagens
 
 ```typescript
@@ -39,6 +71,9 @@ As etiquetas chegam pela sincronização de app state. O Baileys emite:
 
 - `labels.edit` com um `Label` (`id`, `name`, `color`, `deleted`, `predefinedId`) quando uma etiqueta é criada, alterada ou apagada. `predefinedId` vem preenchido nas etiquetas que o WhatsApp Business cria por padrão. Quando o WhatsApp os envia, o evento também traz `type` (um `proto.SyncActionValue.LabelEditAction.ListType`: uma etiqueta personalizada ou uma lista embutida, como favoritos ou não lidas), `isActive`, `isImmutable` e `orderIndex`.
 - `labels.association` com `{ association, type }` quando uma etiqueta é adicionada ou removida de uma conversa ou mensagem. `type` é `'add'` ou `'remove'`. `association.type` é `'label_jid'` para uma conversa, com `chatId` e `labelId`, ou `'label_message'` para uma mensagem, que acrescenta `messageId`.
+
+- `labels.reorder` com `{ sortedLabelIds }` quando a ordem muda. É a lista completa.
+- `labels.sublist` quando uma conversa entra (`type: 'set'`, com `subListId`) ou sai (`type: 'remove'`) de uma sublista de uma das etiquetas padrão. Traz o `predefinedId` da etiqueta e o `chatId`.
 
 ```typescript
 const labels = new Map<string, string>()

@@ -4,6 +4,7 @@ import { operations } from 'protococktail/mex'
 import type { BinaryNode } from '../../WABinary'
 
 const query = jest.fn<(node: BinaryNode) => Promise<BinaryNode>>()
+const getPNForLID = jest.fn<(lid: string) => Promise<string | null>>()
 const ws = new EventEmitter()
 const ME_PN = '5511888888888@s.whatsapp.net'
 const ME_LID = '147261644390421@lid'
@@ -12,6 +13,7 @@ const OTHER = '5511999999999@s.whatsapp.net'
 jest.unstable_mockModule('../../Socket/messages-recv', () => ({
 	makeMessagesRecvSocket: () => ({
 		authState: { creds: { me: { id: '5511888888888:3@s.whatsapp.net', lid: '147261644390421:3@lid' } } },
+		signalRepository: { lidMapping: { getPNForLID } },
 		ev: new EventEmitter(),
 		ws,
 		query,
@@ -93,8 +95,131 @@ describe('business catalog over GraphQL HTTP', () => {
 	})
 
 	afterEach(() => {
+		getPNForLID.mockReset()
 		query.mockReset()
 		fetchMock.mockReset()
+	})
+
+	it.each([true, false])('reads product and collection details with the right owner endpoint (own=%s)', async own => {
+		if (own) serveTokens(['token', 'actor'])
+		const jid = own ? ME_PN : OTHER
+		const address = own ? ME_LID : OTHER
+		const url = own ? FACEBOOK_GRAPHQL_ENDPOINT : WHATSAPP_CATALOG_GRAPHQL_ENDPOINT
+		fetchMock
+			.mockResolvedValueOnce(
+				graphResponse({
+					data: {
+						[own ? 'xfb_whatsapp_catalog_product' : 'xwa_product_catalog_get_product']: { product_catalog: { product } }
+					}
+				})
+			)
+			.mockResolvedValueOnce(
+				graphResponse({
+					data: {
+						[own ? 'xfb_whatsapp_catalog_collection' : 'xwa_product_catalog_get_single_collection']: {
+							collection: { id: 'c', products: [product] },
+							paging: { after: 'next' }
+						}
+					}
+				})
+			)
+		expect(await sock.getCatalogProduct('p', jid)).toEqual(parseProductGraphQL(product))
+		expect(await sock.getCollection('c', { jid, cursor: 'page' })).toEqual({
+			collection: expect.objectContaining({ id: 'c', products: [parseProductGraphQL(product)] }),
+			nextPageCursor: 'next'
+		})
+		const dimensions = { width: '100', height: '100', variant_thumbnail_width: null, variant_thumbnail_height: null }
+		expect(sentGraph(0).url).toBe(url)
+		expect(sentGraph(0).body.doc_id).toBe(own ? '24529100180014015' : '28846496438335971')
+		expect(sentGraph(0).body.variables).toEqual({
+			request: { product: { jid: address, product_id: 'p', fetch_compliance_info: 'false', ...dimensions } }
+		})
+		expect(sentGraph(1).url).toBe(url)
+		expect(sentGraph(1).body.doc_id).toBe(own ? '9547298772047931' : '40688642257401415')
+		expect(sentGraph(1).body.variables).toEqual({
+			request: { collection: { biz_jid: address, id: 'c', limit: '10', after: 'page', ...dimensions } }
+		})
+		if (!own) expect(query).not.toHaveBeenCalled()
+	})
+
+	it('distinguishes missing products from malformed replies and invalid requests', async () => {
+		await expect(sock.getCollection('c', { limit: 0 })).rejects.toMatchObject({ output: { statusCode: 400 } })
+		await expect(sock.getCatalogProduct('p', 'chat@g.us')).rejects.toMatchObject({ output: { statusCode: 400 } })
+		expect(fetchMock).not.toHaveBeenCalled()
+		fetchMock
+			.mockResolvedValueOnce(graphResponse({ errors: [{ code: 2498052 }] }))
+			.mockResolvedValueOnce(graphResponse({ data: {} }))
+			.mockResolvedValueOnce(graphResponse({ data: {} }))
+		await expect(sock.getCatalogProduct('p', OTHER)).resolves.toBeUndefined()
+		await expect(sock.getCatalogProduct('p', OTHER)).rejects.toMatchObject({ output: { statusCode: 502 } })
+		await expect(sock.getCollection('c', { jid: OTHER })).rejects.toMatchObject({ output: { statusCode: 502 } })
+	})
+
+	it('refreshes cart items without placing an order or using seller credentials', async () => {
+		const cart = {
+			price_details: { total_amount: '4500', subtotal_amount: 4500, currency: 'EUR' },
+			products: [
+				{
+					id: 'a',
+					price: '5000',
+					sale_price: { price: 4500 },
+					max_available: 0,
+					product_availability: 'OUT_OF_STOCK',
+					variant_info: { variant_properties: [{ name: 'Size', value: 'S' }, { name: 'Color' }] }
+				}
+			]
+		}
+		fetchMock.mockResolvedValueOnce(graphResponse({ data: { xwa_checkout_refresh_cart: { cart } } }))
+		expect(await sock.refreshCart(OTHER, ['a'])).toMatchObject({
+			price: { total: '4500', subtotal: '4500', currency: 'EUR' },
+			products: [
+				{
+					id: 'a',
+					price: '5000',
+					salePrice: { price: '4500' },
+					maxAvailable: 0,
+					status: 'OUT_OF_STOCK',
+					properties: [{ name: 'Size', value: 'S' }]
+				}
+			]
+		})
+		expect(sentGraph(0).url).toBe(WHATSAPP_CATALOG_GRAPHQL_ENDPOINT)
+		expect(sentGraph(0).body.doc_id).toBe('26249779981350522')
+		expect(sentGraph(0).body.variables).toEqual({
+			request: {
+				cart: {
+					jid: OTHER,
+					products: [{ id: 'a' }],
+					image_dimensions: { width: 100, height: 100 },
+					variant_info_fields: 'variant_properties'
+				}
+			}
+		})
+		expect(query).not.toHaveBeenCalled()
+		fetchMock.mockResolvedValueOnce(
+			graphResponse({ data: { xwa_checkout_refresh_cart: { cart: { products: [{}] } } } })
+		)
+		await expect(sock.refreshCart(OTHER, ['a'])).rejects.toMatchObject({ output: { statusCode: 502 } })
+		await expect(sock.refreshCart(OTHER, [])).rejects.toMatchObject({ output: { statusCode: 400 } })
+	})
+
+	it('uses the signed-in phone address for the local seller without reading the mapping store', async () => {
+		fetchMock.mockResolvedValueOnce(graphResponse({ data: { xwa_checkout_refresh_cart: { cart: { products: [] } } } }))
+		await sock.refreshCart(ME_LID, ['a'])
+		expect(sentGraph(0).body.variables.request.cart.jid).toBe(ME_PN)
+		expect(getPNForLID).not.toHaveBeenCalled()
+	})
+
+	it.each([
+		['seller:0@s.whatsapp.net', 'seller@s.whatsapp.net'],
+		[null, 'shop@lid']
+	] as const)('refreshes a cart using the local seller mapping %s without a query', async (pn, expected) => {
+		getPNForLID.mockResolvedValueOnce(pn)
+		fetchMock.mockResolvedValueOnce(graphResponse({ data: { xwa_checkout_refresh_cart: { cart: { products: [] } } } }))
+		await sock.refreshCart('shop:2@lid', ['a'])
+		expect(sentGraph(0).body.variables.request.cart.jid).toBe(expected)
+		expect(getPNForLID).toHaveBeenCalledWith('shop@lid')
+		expect(query).not.toHaveBeenCalled()
 	})
 
 	afterAll(() => fetchMock.mockRestore())

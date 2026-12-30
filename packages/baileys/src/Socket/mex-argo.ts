@@ -803,6 +803,11 @@ const nullableString = (key: string): WireSchema => ({
 	of: { type: 'BLOCK', of: { type: 'STRING' }, key, dedupe: true }
 })
 
+const nullableInt = (): WireSchema => ({
+	type: 'NULLABLE',
+	of: { type: 'BLOCK', of: { type: 'VARINT' }, key: 'Int', dedupe: false }
+})
+
 const nullableRecord = (fields: readonly [string, WireSchema, boolean?][]): WireSchema => ({
 	type: 'NULLABLE',
 	of: {
@@ -903,6 +908,65 @@ export const MEX_WIRE_SCHEMAS: Readonly<Record<string, WireSchema>> = Object.fre
 						{ name: 'time_enforcement_ends', of: nullableString('String'), omittable: true },
 						{ name: 'enforcement_type', of: nullableString('XWA2ReachoutTimelockType'), omittable: true }
 					]
+				},
+				false
+			]
+		])
+	),
+	// QueryIds.THREAD_CAPPING_INFO (WAWebMexFetchNewChatMessageCappingInfoJobQuery)
+	'27910975521856601': mexEnvelope(
+		nullableRecord([
+			[
+				'xwa2_message_capping_info',
+				nullableRecord([
+					['total_quota', nullableInt(), false],
+					['used_quota', nullableInt(), false],
+					['cycle_start_timestamp', nullableString('String'), false],
+					['cycle_end_timestamp', nullableString('String'), false],
+					['server_sent_timestamp', nullableString('String'), false],
+					['ote_status', nullableString('XWA2MessageCappingOTEStatus'), false],
+					['mv_status', nullableString('XWA2MessageCappingMVStatus'), false],
+					['capping_status', nullableString('XWA2MessageCappingStatus'), false],
+					[
+						'subscription_status',
+						nullableRecord([
+							['status', nullableString('XWA2MessageCappingSubscriptionStatusType'), false],
+							['name', nullableString('String'), false]
+						]),
+						false
+					]
+				]),
+				false
+			]
+		])
+	),
+	// QueryIds.NEWSLETTERS_ADMIN_CAPABILITIES (WAWebMexFetchNewslettersAdminCapabilitiesJobQuery)
+	'29854140540934001': mexEnvelope(
+		nullableRecord([
+			[
+				'xwa2_newsletters_admin_capabilities',
+				{
+					type: 'NULLABLE',
+					of: {
+						type: 'ARRAY',
+						of: {
+							type: 'RECORD',
+							fields: [
+								{ name: 'id', of: nullableString('ID'), omittable: false },
+								{
+									name: 'capabilities',
+									of: {
+										type: 'NULLABLE',
+										of: {
+											type: 'ARRAY',
+											of: { type: 'BLOCK', of: { type: 'STRING' }, key: 'XWA2NewsletterAdminCapability', dedupe: true }
+										}
+									},
+									omittable: false
+								}
+							]
+						}
+					}
 				},
 				false
 			]

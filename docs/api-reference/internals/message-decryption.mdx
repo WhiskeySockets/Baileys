@@ -1,0 +1,2036 @@
+---
+title: "Message decryption"
+description: "Decrypt messages, votes, edits, scheduled messages and other add-ons."
+boost: 0.3
+---
+
+<Note>
+  Baileys uses these itself. They can change in any release, and most apps never need them.
+</Note>
+
+Guides: [Encrypted add-ons](/advanced/encrypted-addons), [Delivery and retries](/concepts/message-delivery)
+
+## Types
+
+### MessageAddonKind
+
+One decryption core for every message that piggybacks on a parent's
+`messageContextInfo.messageSecret` (WA Web `WAWebAddonEncryption`,
+`WAWebBotMessageSecret`).
+
+```ts
+type MessageAddonKind =
+  | 'pollVote'
+  | 'encReaction'
+  | 'encComment'
+  | 'eventResponse'
+  | 'eventEdit'
+  | 'messageEdit'
+  | 'pollEdit'
+  | 'pollAddOption'
+  | 'botMessage'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L33)</div>
+
+### MessageAddonFailureReason
+
+Why [`decryptMessageAddon`](/api-reference/internals/message-decryption#decryptmessageaddon) failed.
+
+```ts
+type MessageAddonFailureReason =
+  | 'not-addon'
+  | 'invalid-envelope'
+  | 'parent-missing'
+  | 'secret-missing'
+  | 'secret-bad-length'
+  | 'decrypt-failed'
+  | 'decode-failed'
+  | 'invalid-payload'
+  | 'sender-mismatch'
+  | 'outside-edit-window'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L45)</div>
+
+### MessageAddonEnvelope
+
+The encrypted part of an addon.
+
+<ResponseField name="kind" type="Exclude<MessageAddonKind, 'botMessage'>" required>
+  What kind of addon it is.
+</ResponseField>
+
+<ResponseField name="targetKey" type="proto.IMessageKey | null">
+  The message it belongs to.
+</ResponseField>
+
+<ResponseField name="encPayload" type="Uint8Array | null">
+  The encrypted data.
+</ResponseField>
+
+<ResponseField name="encIv" type="Uint8Array | null">
+  The initialization vector.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L93)</div>
+
+### StoredMessageSecret
+
+A messageSecret as stores hand it back: bytes, base64 text, or a JSON-serialised Buffer.
+
+```ts
+type StoredMessageSecret =
+  | Uint8Array
+  | string
+  | { data: number[]; type: 'Buffer' }
+  | null
+  | undefined
+```
+
+<ResponseField name="data" type="number[]">
+  The bytes.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L164)</div>
+
+### MessageAddonParent
+
+What is needed from the message an addon belongs to.
+
+<ResponseField name="messageSecret" type="StoredMessageSecret">
+  Its secret.
+</ResponseField>
+
+<ResponseField name="timestampS" type="number">
+  The parent's send time in seconds; enables the message-edit window check.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L201)</div>
+
+### MessageAddonDeps
+
+What [`decryptMessageAddon`](/api-reference/internals/message-decryption#decryptmessageaddon) needs from you.
+
+<ResponseField name="me" type="object" required>
+  Our account, as in `creds.me`.
+
+  <Expandable title="fields">
+    <ResponseField name="id" type="string" required>
+      Our phone number JID.
+    </ResponseField>
+
+    <ResponseField name="lid" type="string | null">
+      Our LID.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="getParent" type="(key: WAMessageKey) => Promise<MessageAddonParent | undefined>" required>
+  Called with the parent key as received and, on a miss, with its LID/PN alternate.
+</ResponseField>
+
+<ResponseField name="getStoredParent" type="(key: WAMessageKey) => Promise<MessageAddonParent | undefined>">
+  Parents Baileys stored itself (see `MessageSecretStore`). Tried with the key and
+  its LID/PN alternate before `getParent`, which stays the fallback.
+</ResponseField>
+
+<ResponseField name="lidMapping" type="Pick<LIDMappingStore, 'getLIDForPN' | 'getPNForLID'>">
+  Finds the LID of a phone number and back. Pass `sock.signalRepository.lidMapping`.
+</ResponseField>
+
+<ResponseField name="logger" type="ILogger">
+  Gets debug messages.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L209)</div>
+
+### BotMessageInput
+
+Parsed `<message>` children for a `<enc type="msmsg">` bot reply.
+
+<ResponseField name="ciphertext" type="Uint8Array" required>
+  Content of `<enc type="msmsg">`: a `MessageSecretMessage` protobuf.
+</ResponseField>
+
+<ResponseField name="author" type="string" required>
+  The bot that wrote the reply (stanza `participant` or `from`).
+</ResponseField>
+
+<ResponseField name="targetId" type="string" required>
+  `<meta target_id>`: our message the bot is answering.
+</ResponseField>
+
+<ResponseField name="targetSenderJid" type="string">
+  `<meta target_sender_jid>`.
+</ResponseField>
+
+<ResponseField name="targetChatJid" type="string">
+  `<meta target_chat_jid>`.
+</ResponseField>
+
+<ResponseField name="targetChatLid" type="string">
+  `<meta target_chat_jid_lid>`: the same chat by LID.
+</ResponseField>
+
+<ResponseField name="editTargetId" type="string">
+  `<bot edit_target_id>`.
+</ResponseField>
+
+<ResponseField name="editType" type="string">
+  `<bot edit>`: first, full, inner or last.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L244)</div>
+
+### DecryptMessageAddonInput
+
+An addon to decrypt.
+
+<ResponseField name="key" type="WAMessageKey" required>
+  The addon's own key, from our perspective (as Baileys emits it after `cleanMessage`).
+</ResponseField>
+
+<ResponseField name="message" type="proto.IMessage | null">
+  The addon content: pollUpdateMessage, encReactionMessage, secretEncryptedMessage, ...
+</ResponseField>
+
+<ResponseField name="messageTimestamp" type="number | Long | null">
+  The addon's timestamp in seconds, for the message-edit window.
+</ResponseField>
+
+<ResponseField name="bot" type="BotMessageInput">
+  Set instead of `message` for a Meta AI `<enc type="msmsg">` reply.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L264)</div>
+
+### DecryptedMessageAddon
+
+A decrypted addon. `kind` tells what `message` holds.
+
+```ts
+type DecryptedMessageAddon =
+  | { kind: 'pollVote'; message: proto.Message.IPollVoteMessage }
+  | { kind: 'encReaction'; message: proto.Message.IReactionMessage }
+  | { kind: 'eventResponse'; message: proto.Message.IEventResponseMessage }
+  | {
+      kind:
+        | 'encComment'
+        | 'eventEdit'
+        | 'messageEdit'
+        | 'pollEdit'
+        | 'pollAddOption'
+        | 'botMessage'
+      message: proto.IMessage
+    }
+```
+
+<ResponseField name="kind" type="union">
+  What kind of addon it was.
+
+  ```ts
+  | 'pollVote'
+  | 'encReaction'
+  | 'eventResponse'
+  | 'encComment'
+  | 'eventEdit'
+  | 'messageEdit'
+  | 'pollEdit'
+  | 'pollAddOption'
+  | 'botMessage'
+  ```
+</ResponseField>
+
+<ResponseField name="message" type="union">
+  The options that were voted for, as hashes.
+
+  ```ts
+  | proto.Message.IPollVoteMessage
+  | proto.Message.IReactionMessage
+  | proto.Message.IEventResponseMessage
+  | proto.IMessage
+  ```
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L276)</div>
+
+### MessageAddonResult
+
+What [`decryptMessageAddon`](/api-reference/internals/message-decryption#decryptmessageaddon) returns. Check `ok` first.
+
+```ts
+type MessageAddonResult =
+  | (DecryptedMessageAddon & {
+      ok: true
+      plaintext: Uint8Array
+      targetKey: WAMessageKey
+      usedJids: { addon: string; original: string }
+    })
+  | {
+      error?: unknown
+      kind?: MessageAddonKind
+      ok: false
+      reason: MessageAddonFailureReason
+      targetKey?: WAMessageKey
+    }
+```
+
+<ResponseField name="plaintext" type="Uint8Array">
+  The decrypted bytes, before they were decoded.
+</ResponseField>
+
+<ResponseField name="targetKey" type="WAMessageKey">
+  The parent's key, from our perspective.
+</ResponseField>
+
+<ResponseField name="usedJids" type="object">
+  The JIDs that authenticated: parent author / addon author (bot: target sender / bot).
+
+  <Expandable title="fields">
+    <ResponseField name="addon" type="string" required>
+      The author of the addon. For a bot message, the bot.
+    </ResponseField>
+
+    <ResponseField name="original" type="string" required>
+      The author of the message the addon belongs to. For a bot message, who it was for.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="error" type="unknown">
+  The error behind it, if there was one.
+</ResponseField>
+
+<ResponseField name="kind" type="MessageAddonKind">
+  What kind of addon it is, if that is known.
+</ResponseField>
+
+<ResponseField name="reason" type="MessageAddonFailureReason">
+  Why it failed.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L300)</div>
+
+### AddonJidForms
+
+One user in every form we know: LID, PN and the form it was given in. All without device.
+
+<ResponseField name="stored" type="string" required>
+  The form it was given in.
+</ResponseField>
+
+<ResponseField name="lid" type="string">
+  The LID.
+</ResponseField>
+
+<ResponseField name="pn" type="string">
+  The phone number JID.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L328)</div>
+
+### AddonUseCase
+
+The literal WA Web feeds into the HKDF info for each addon kind.
+
+```ts
+type AddonUseCase =
+  | 'Poll Vote'
+  | 'Enc Reaction'
+  | 'Enc Comment'
+  | 'Event Response'
+  | 'Event Edit'
+  | 'Poll Edit'
+  | 'Poll Add Option'
+  | 'Message Edit'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-crypto.ts#L15)</div>
+
+### AddonJidPair
+
+Who wrote a message, and who wrote the addon to it.
+
+<ResponseField name="originalSender" type="string" required>
+  Who wrote the message.
+</ResponseField>
+
+<ResponseField name="addonSender" type="string" required>
+  Who wrote the addon.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-crypto.ts#L26)</div>
+
+### BotMessageCandidate
+
+Values to try when decrypting a bot's reply.
+
+<ResponseField name="msgId" type="string" required>
+  The message's ID.
+</ResponseField>
+
+<ResponseField name="targetSender" type="string" required>
+  Who the bot answered.
+</ResponseField>
+
+<ResponseField name="botJid" type="string" required>
+  The bot.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-crypto.ts#L34)</div>
+
+### CandidateDecryptResult
+
+A decrypted addon.
+
+<ResponseField name="plaintext" type="Uint8Array" required>
+  The decrypted bytes.
+</ResponseField>
+
+<ResponseField name="index" type="number" required>
+  Which of the values worked.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-crypto.ts#L44)</div>
+
+### MessageSecretCrypto
+
+The encryption of poll votes, event answers and other addons, which use the secret of the message they belong
+to.
+
+<ResponseField name="deriveAddonKey" type="function" required>
+  Makes the key of an addon.
+
+  ```ts
+  (
+    messageSecret: Uint8Array,
+    stanzaId: string,
+    originalSender: string,
+    addonSender: string,
+    useCase: AddonUseCase
+  ) => Uint8Array
+  ```
+
+  - `messageSecret`: the secret of the message
+  - `stanzaId`: the message's ID
+  - `originalSender`: who wrote the message
+  - `addonSender`: who wrote the addon
+  - `useCase`: what kind of addon it is
+
+  Returns the key
+</ResponseField>
+
+<ResponseField name="encryptAddon" type="function" required>
+  Encrypts an addon.
+
+  ```ts
+  (
+    plaintext: Uint8Array,
+    messageSecret: Uint8Array,
+    iv: Uint8Array,
+    stanzaId: string,
+    pair: AddonJidPair,
+    useCase: AddonUseCase
+  ) => Uint8Array
+  ```
+
+  - `plaintext`: the addon as a protobuf
+  - `messageSecret`: the secret of the message
+  - `iv`: 12 random bytes
+  - `stanzaId`: the message's ID
+  - `pair`: who wrote the message and the addon
+  - `useCase`: what kind of addon it is
+
+  Returns the encrypted bytes
+</ResponseField>
+
+<ResponseField name="decryptAddon" type="function" required>
+  Tries each pair in order, returns the first that authenticates; throws if none does.
+
+  ```ts
+  (
+    encPayload: Uint8Array,
+    iv: Uint8Array,
+    messageSecret: Uint8Array,
+    stanzaId: string,
+    candidates: AddonJidPair[],
+    useCase: AddonUseCase
+  ) => CandidateDecryptResult
+  ```
+</ResponseField>
+
+<ResponseField name="deriveBotMessageKey" type="function" required>
+  Makes the key of a bot's reply.
+
+  ```ts
+  (messageSecret: Uint8Array, candidate: BotMessageCandidate) => Uint8Array
+  ```
+
+  - `messageSecret`: the secret of the message it answers
+  - `candidate`: the message, who wrote it, and the bot
+
+  Returns the key
+</ResponseField>
+
+<ResponseField name="encryptBotMessage" type="function" required>
+  Encrypts a message the way bots encrypt their replies.
+
+  ```ts
+  (
+    plaintext: Uint8Array,
+    messageSecret: Uint8Array,
+    iv: Uint8Array,
+    candidate: BotMessageCandidate
+  ) => Uint8Array
+  ```
+
+  - `plaintext`: the reply as a protobuf
+  - `messageSecret`: the secret of the message it answers
+  - `iv`: 12 random bytes
+  - `candidate`: the message, who wrote it, and the bot
+
+  Returns the encrypted bytes
+</ResponseField>
+
+<ResponseField name="decryptBotMessage" type="function" required>
+  Tries each candidate in order, returns the first that authenticates; throws if none does.
+
+  ```ts
+  (
+    encPayload: Uint8Array,
+    iv: Uint8Array,
+    messageSecret: Uint8Array,
+    candidates: BotMessageCandidate[]
+  ) => CandidateDecryptResult
+  ```
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-crypto.ts#L55)</div>
+
+### ScheduledMessageMeta
+
+`<meta type="scheduled_message">` on a message stanza.
+
+<ResponseField name="scheduledTimestamp" type="number" required>
+  When the message is scheduled to go out, in unix seconds.
+</ResponseField>
+
+<ResponseField name="revealKeyId" type="string" required>
+  The ID of the key that decrypts the message.
+</ResponseField>
+
+<ResponseField name="revealKey" type="Uint8Array">
+  The 32-byte reveal key. Only sent for messages you scheduled from your phone.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/scheduled-messages.ts#L18)</div>
+
+### PendingScheduledMessage
+
+A scheduled message whose reveal key has not arrived yet, kept in `scheduledMessageCache`.
+
+<ResponseField name="key" type="WAMessageKey" required>
+  The message.
+</ResponseField>
+
+<ResponseField name="pushName" type="string | null">
+  The sender's name.
+</ResponseField>
+
+<ResponseField name="verifiedBizName" type="string | null">
+  The sender's verified business name.
+</ResponseField>
+
+<ResponseField name="encIv" type="string" required>
+  In base64.
+</ResponseField>
+
+<ResponseField name="encPayload" type="string" required>
+  In base64.
+</ResponseField>
+
+<ResponseField name="outerMessageSecret" type="string">
+  In base64.
+</ResponseField>
+
+<ResponseField name="revealKey" type="string">
+  base64; only for messages you scheduled from your phone.
+</ResponseField>
+
+<ResponseField name="scheduledTimestamp" type="number" required>
+  When it goes out, in Unix seconds.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/scheduled-messages.ts#L107)</div>
+
+### RecentMessageKey
+
+Which sent message it is.
+
+<ResponseField name="to" type="string" required>
+  The chat.
+</ResponseField>
+
+<ResponseField name="id" type="string" required>
+  The message's ID.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L20)</div>
+
+### RecentMessage
+
+A sent message, kept so it can be sent again.
+
+<ResponseField name="message" type="proto.IMessage" required>
+  Its content.
+</ResponseField>
+
+<ResponseField name="timestamp" type="number" required>
+  When it was stored, in milliseconds.
+</ResponseField>
+
+<ResponseField name="groupStatus" type="boolean">
+  The original send was flagged as a group status; unwrapped addons need it to resend the flag.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L28)</div>
+
+### SessionRecreateHistory
+
+When each device's session was last made anew, in milliseconds, by JID.
+
+```ts
+type SessionRecreateHistory = { [jid: string]: number }
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L38)</div>
+
+### RetryCounter
+
+How often each message was tried again, by message ID.
+
+```ts
+type RetryCounter = { [messageId: string]: number }
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L43)</div>
+
+### PendingPhoneRequest
+
+The timers of requests to your phone, by message ID.
+
+```ts
+type PendingPhoneRequest = Record<string, ReturnType<typeof setTimeout>>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L48)</div>
+
+### RetryStatistics
+
+How many retries there were.
+
+<ResponseField name="totalRetries" type="number" required>
+  All of them.
+</ResponseField>
+
+<ResponseField name="successfulRetries" type="number" required>
+  The ones that worked.
+</ResponseField>
+
+<ResponseField name="failedRetries" type="number" required>
+  The ones that failed.
+</ResponseField>
+
+<ResponseField name="mediaRetries" type="number" required>
+  The ones for files.
+</ResponseField>
+
+<ResponseField name="sessionRecreations" type="number" required>
+  How often a session was made anew.
+</ResponseField>
+
+<ResponseField name="phoneRequests" type="number" required>
+  How often your phone was asked for a message.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L51)</div>
+
+### RetryReason
+
+Why a device asks for a message again. The codes are WhatsApp Web's.
+
+| Name | Value | Meaning |
+| --- | --- | --- |
+| `UnknownError` | `0` | Anything else. |
+| `SignalErrorNoSession` | `1` | There is no session with the sender. |
+| `SignalErrorInvalidKey` | `2` | A key is invalid. |
+| `SignalErrorInvalidKeyId` | `3` | A pre-key wasn't found. |
+| `SignalErrorInvalidMessage` | `4` | MAC verification failed - most common cause of decryption failures. |
+| `SignalErrorInvalidSignature` | `5` | A signature is wrong. |
+| `SignalErrorFutureMessage` | `6` | The message is too far ahead of the session. |
+| `SignalErrorBadMac` | `7` | Explicit MAC failure - session is definitely out of sync. |
+| `SignalErrorInvalidSession` | `8` | The session is invalid. |
+| `SignalErrorInvalidMsgKey` | `9` | The message's key is invalid. |
+| `BadBroadcastEphemeralSetting` | `10` | The disappearing timer of a broadcast is wrong. |
+| `UnknownCompanionNoPrekey` | `11` | The message is from an unknown linked device and has no pre-key. |
+| `AdvFailure` | `12` | The linked device's identity couldn't be checked. |
+| `StatusRevokeDelay` | `13` | WhatsApp Web's code for a delayed status deletion. |
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L68)</div>
+
+## Functions
+
+<div className="ref-index">
+
+| Function | What it does |
+| --- | --- |
+| [`getMessageAddonEnvelope()`](#getmessageaddonenvelope) | Finds the addon in a message. |
+| [`getMessageAddonKind()`](#getmessageaddonkind) | Tells what kind of addon a message is. |
+| [`toMessageSecretBytes()`](#tomessagesecretbytes) | Turns a stored message secret back into bytes. |
+| [`getMessageSecret()`](#getmessagesecret) | Reads the message secret of a stored message. |
+| [`makeAddonParentLookup()`](#makeaddonparentlookup) | Makes `getParent` of [`MessageAddonDeps`](/api-reference/internals/message-decryption#messageaddondeps) from the `getMessage` of your config. |
+| [`buildAddonJidCandidates()`](#buildaddonjidcandidates) | JID pairs to try, in WA Web's order (`WAWebAddonEncryption.decryptAddOn`): LID/LID, PN/PN, the forms as stored, then the mixed pairs WA logs as `addon-asymmetric-decryption-*`. |
+| [`decryptMessageAddon()`](#decryptmessageaddon) | Decrypt an addon that uses a message secret. |
+| [`getDecryptionJid()`](#getdecryptionjid) | Finds the JID that a sender's session is stored under: the LID, if it is known. |
+| [`extractAddressingContext()`](#extractaddressingcontext) | Reads from a stanza whether it uses LIDs or phone numbers, and the other JID of the sender and recipient. |
+| [`unwrapDeviceSentMessage()`](#unwrapdevicesentmessage) | Takes a message out of the wrapper that your other devices put around what they send. |
+| [`decodeMessageNode()`](#decodemessagenode) | Reads who sent a message, where, and when. |
+| [`decryptMessageNode()`](#decryptmessagenode) | Reads a message stanza and prepares to decrypt it. |
+| [`getStatusSessionScope()`](#getstatussessionscope) | Tells whether a stanza uses the separate sessions for statuses. |
+| [`cleanMessage()`](#cleanmessage) | Makes the JIDs in a received message uniform: removes device numbers, and corrects the keys in reactions and votes to your point of view. |
+| [`shouldIncrementChatUnread()`](#shouldincrementchatunread) | Tells whether a message counts as unread. |
+| [`decryptPollVote()`](#decryptpollvote) | Decrypt a poll vote |
+| [`decryptEventResponse()`](#decrypteventresponse) | Decrypt an event response |
+| [`getEphemeralExpiration()`](#getephemeralexpiration) | Reads the disappearing messages timer a message was sent with. |
+| [`getMessageSecretKeyId()`](#getmessagesecretkeyid) | Key store id of the `message-secret` record for a message: chat, sender and message id, joined with `_`. |
+| [`parseScheduledMessageMeta()`](#parsescheduledmessagemeta) | Reads `<meta type="scheduled_message" st><key rkid>32 bytes</key></meta>` from a message stanza. |
+| [`decodeScheduledMessageRevealKey()`](#decodescheduledmessagerevealkey) | Decodes the key in the notification that a scheduled message was sent. |
+| [`decryptConditionalRevealMessage()`](#decryptconditionalrevealmessage) | Decrypts a scheduled message (`conditionalRevealMessage`) with its 32-byte reveal key. |
+| [`pendingScheduledMessageCacheKey()`](#pendingscheduledmessagecachekey) | Where `scheduledMessageCache` keeps a message that waits for its key. |
+| [`orphanRevealKeyCacheKey()`](#orphanrevealkeycachekey) | Where `scheduledMessageCache` keeps a key that came before its message. |
+| [`sentScheduledMessageCacheKey()`](#sentscheduledmessagecachekey) | Where `scheduledMessageCache` keeps the key ID of a message you scheduled. |
+| [`cancelledScheduledMessageCacheKey()`](#cancelledscheduledmessagecachekey) | Where `scheduledMessageCache` keeps that a message was unscheduled while its key may still come. |
+| [`getUnschedulableReason()`](#getunschedulablereason) | Tells why a message can't be scheduled. |
+| [`encryptScheduledMessage()`](#encryptscheduledmessage) | Encrypts a message for scheduling, like WhatsApp Web (`WAWebScheduledMsgSenderJob`). |
+| [`buildScheduledMessageMetaNode()`](#buildscheduledmessagemetanode) | Builds the `<meta>` node that schedules or unschedules a message. |
+| [`parseSharableEventNotification()`](#parsesharableeventnotification) | Parses a sharable event MEX notification payload into a typed `SharableEventNotification`, matching `WAWebSharableEventNotificationHandler` and `WAWebSharableEventNotificationRows`. |
+
+</div>
+
+### getMessageAddonEnvelope()
+
+Finds the addon in a message.
+
+```ts
+function getMessageAddonEnvelope(
+  message: proto.IMessage | undefined | null
+): MessageAddonEnvelope | undefined
+```
+
+<ResponseField name="message" type="proto.IMessage | undefined | null" required>
+  The content
+</ResponseField>
+
+**Returns** the encrypted part, or `undefined` if there is no addon or its type is unknown
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L110)</div>
+
+### getMessageAddonKind()
+
+Tells what kind of addon a message is.
+
+```ts
+function getMessageAddonKind(
+  message: proto.IMessage | undefined | null
+):
+  | 'pollAddOption'
+  | 'pollVote'
+  | 'eventResponse'
+  | 'eventEdit'
+  | 'encReaction'
+  | 'encComment'
+  | 'messageEdit'
+  | 'pollEdit'
+  | undefined
+```
+
+<ResponseField name="message" type="proto.IMessage | undefined | null" required>
+  The content
+</ResponseField>
+
+**Returns** the kind, or `undefined` if it isn't one
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L160)</div>
+
+### toMessageSecretBytes()
+
+Turns a stored message secret back into bytes.
+
+```ts
+function toMessageSecretBytes(secret: StoredMessageSecret): Uint8Array | undefined
+```
+
+<ResponseField name="secret" type="StoredMessageSecret" required>
+  The secret, in any form a store returns
+</ResponseField>
+
+**Returns** the bytes, or `undefined` if there are none
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L181)</div>
+
+### getMessageSecret()
+
+Reads the message secret of a stored message.
+
+```ts
+function getMessageSecret(
+  message: proto.IMessage | undefined | null
+): Uint8Array | undefined
+```
+
+<ResponseField name="message" type="proto.IMessage | undefined | null" required>
+  The content
+</ResponseField>
+
+**Returns** the secret, or `undefined` if it has none
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L195)</div>
+
+### makeAddonParentLookup()
+
+Makes `getParent` of [`MessageAddonDeps`](/api-reference/internals/message-decryption#messageaddondeps) from the `getMessage` of your config.
+
+```ts
+function makeAddonParentLookup(
+  getMessage: (key: WAMessageKey) => Promise<proto.IMessage | undefined>
+): (key: WAMessageKey) => Promise<MessageAddonParent | undefined>
+```
+
+<ResponseField name="getMessage" type="(key: WAMessageKey) => Promise<proto.IMessage | undefined>" required>
+  Finds a stored message by its key
+</ResponseField>
+
+**Returns** the function
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L236)</div>
+
+### buildAddonJidCandidates()
+
+JID pairs to try, in WA Web's order (`WAWebAddonEncryption.decryptAddOn`):
+LID/LID, PN/PN, the forms as stored, then the mixed pairs WA logs as
+`addon-asymmetric-decryption-*`. Remaining combinations follow so bot and
+hosted JIDs still get a chance.
+
+```ts
+function buildAddonJidCandidates(
+  original: AddonJidForms,
+  addon: AddonJidForms
+): AddonJidPair[]
+```
+
+<ResponseField name="original" type="AddonJidForms" required>
+  Who wrote the message the addon belongs to
+</ResponseField>
+
+<ResponseField name="addon" type="AddonJidForms" required>
+  Who wrote the addon
+</ResponseField>
+
+**Returns** the pairs, without duplicates
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L347)</div>
+
+### decryptMessageAddon()
+
+Decrypt an addon that uses a message secret.
+
+Supports poll votes, encrypted reactions and comments, event responses,
+secret-encrypted event, message and poll edits, poll option additions,
+and Meta AI `msmsg` replies. Returned failures include a reason.
+
+```ts
+function decryptMessageAddon(
+  input: DecryptMessageAddonInput,
+  deps: MessageAddonDeps
+): Promise<MessageAddonResult>
+```
+
+<ResponseField name="input" type="DecryptMessageAddonInput" required>
+  The addon
+</ResponseField>
+
+<ResponseField name="deps" type="MessageAddonDeps" required>
+  Your account, and how to find the message it belongs to
+</ResponseField>
+
+**Returns** the decrypted addon, or the reason it failed
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L540)</div>
+
+### getDecryptionJid()
+
+Finds the JID that a sender's session is stored under: the LID, if it is known.
+
+```ts
+function getDecryptionJid(
+  sender: string,
+  repository: SignalRepositoryWithLIDStore
+): Promise<string>
+```
+
+<ResponseField name="sender" type="string" required>
+  The sender's JID
+</ResponseField>
+
+<ResponseField name="repository" type="SignalRepositoryWithLIDStore" required>
+  The Signal repository, `sock.signalRepository`
+</ResponseField>
+
+**Returns** the LID, or the JID you passed
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/decode-wa-message.ts#L35)</div>
+
+### extractAddressingContext()
+
+Reads from a stanza whether it uses LIDs or phone numbers, and the other JID of the sender and recipient.
+
+```ts
+function extractAddressingContext(stanza: BinaryNode): {
+  addressingMode: string
+  recipientAlt: string | undefined
+  senderAlt: string | undefined
+}
+```
+
+<ResponseField name="stanza" type="BinaryNode" required>
+  The stanza
+</ResponseField>
+
+**Returns** `addressingMode`, and the other JIDs if the stanza has them
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/decode-wa-message.ts#L129)</div>
+
+### unwrapDeviceSentMessage()
+
+Takes a message out of the wrapper that your other devices put around what they send. Keeps the context of the
+wrapper, which has the message's secret.
+
+```ts
+function unwrapDeviceSentMessage(msg: proto.IMessage): proto.IMessage
+```
+
+<ResponseField name="msg" type="proto.IMessage" required>
+  The content
+</ResponseField>
+
+**Returns** the message inside, or the same content if it has no wrapper
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/decode-wa-message.ts#L172)</div>
+
+### decodeMessageNode()
+
+Reads who sent a message, where, and when. Doesn't decrypt it.
+
+```ts
+function decodeMessageNode(
+  stanza: BinaryNode,
+  meId: string,
+  meLid: string
+): { author: string; fullMessage: WAMessage; msgType: MessageType; sender: string }
+```
+
+<ResponseField name="stanza" type="BinaryNode" required>
+  The message stanza
+</ResponseField>
+
+<ResponseField name="meId" type="string" required>
+  Your own JID
+</ResponseField>
+
+<ResponseField name="meLid" type="string" required>
+  Your own LID
+</ResponseField>
+
+**Returns** the message without content, its author, its sender and its type
+
+**Throws** `Boom` if the stanza isn't a valid message
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/decode-wa-message.ts#L209)</div>
+
+### decryptMessageNode()
+
+Reads a message stanza and prepares to decrypt it.
+
+```ts
+function decryptMessageNode(
+  stanza: BinaryNode,
+  meId: string,
+  meLid: string,
+  repository: SignalRepositoryWithLIDStore,
+  logger: ILogger,
+  statusSessionMode?: 0 | 1 | 2 | 3
+): {
+  author: string
+  category: string | undefined
+  fullMessage: WAMessage
+  getRetryReason: () => RetryReason | undefined
+  decrypt(): Promise<void>
+}
+```
+
+<ResponseField name="stanza" type="BinaryNode" required>
+  The message stanza
+</ResponseField>
+
+<ResponseField name="meId" type="string" required>
+  Your own JID
+</ResponseField>
+
+<ResponseField name="meLid" type="string" required>
+  Your own LID
+</ResponseField>
+
+<ResponseField name="repository" type="SignalRepositoryWithLIDStore" required>
+  The Signal repository, `sock.signalRepository`
+</ResponseField>
+
+<ResponseField name="logger" type="ILogger" required>
+  Gets errors
+</ResponseField>
+
+<ResponseField name="statusSessionMode" type="0 | 1 | 2 | 3">
+  The `statusSessionMode` of the config
+</ResponseField>
+
+**Returns** the message, and `decrypt()`, which fills in its content. If that fails, the message gets the stub type
+`CIPHERTEXT` instead
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/decode-wa-message.ts#L412)</div>
+
+### getStatusSessionScope()
+
+Tells whether a stanza uses the separate sessions for statuses. A group status does only if the stanza says so.
+
+```ts
+function getStatusSessionScope(
+  stanza: BinaryNode,
+  mode?: 0 | 1 | 2 | 3
+): 'status' | undefined
+```
+
+<ResponseField name="stanza" type="BinaryNode" required>
+  The stanza
+</ResponseField>
+
+<ResponseField name="mode" type="0 | 1 | 2 | 3">
+  The `statusSessionMode` of the config
+</ResponseField>
+
+**Returns** `'status'` if it does, otherwise `undefined`
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/decode-wa-message.ts#L585)</div>
+
+### cleanMessage()
+
+Makes the JIDs in a received message uniform: removes device numbers, and corrects the keys in reactions and
+votes to your point of view. Changes the message itself.
+
+```ts
+function cleanMessage(message: WAMessage, meId: string, meLid: string): void
+```
+
+<ResponseField name="message" type="WAMessage" required>
+  The message
+</ResponseField>
+
+<ResponseField name="meId" type="string" required>
+  Your own JID
+</ResponseField>
+
+<ResponseField name="meLid" type="string" required>
+  Your own LID
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/process-message.ts#L189)</div>
+
+### shouldIncrementChatUnread()
+
+Tells whether a message counts as unread.
+
+```ts
+function shouldIncrementChatUnread(message: WAMessage): boolean
+```
+
+<ResponseField name="message" type="WAMessage" required>
+  The message
+</ResponseField>
+
+**Returns** `true` for other people's messages, except notices such as "joined the group"
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/process-message.ts#L283)</div>
+
+### decryptPollVote()
+
+Decrypt a poll vote
+
+```ts
+function decryptPollVote(
+  vote: proto.Message.IPollEncValue,
+  ctx: PollContext
+): proto.Message.PollVoteMessage
+```
+
+<ResponseField name="vote" type="proto.Message.IPollEncValue" required>
+  Encrypted vote
+</ResponseField>
+
+<ResponseField name="ctx" type="PollContext" required>
+  Additional info about the poll required for decryption
+</ResponseField>
+
+**Returns** list of SHA256 options
+
+Votes are decrypted on receive now; `decryptMessageAddon` also tries every LID/PN form
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/process-message.ts#L342)</div>
+
+### decryptEventResponse()
+
+Decrypt an event response
+
+```ts
+function decryptEventResponse(
+  response: proto.Message.IPollEncValue,
+  ctx: EventContext
+): proto.Message.EventResponseMessage
+```
+
+<ResponseField name="response" type="proto.Message.IPollEncValue" required>
+  Encrypted event response
+</ResponseField>
+
+<ResponseField name="ctx" type="EventContext" required>
+  Additional info about the event required for decryption
+</ResponseField>
+
+**Returns** event response message
+
+Answers are decrypted on receive now; `decryptMessageAddon` also tries every LID/PN form
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/process-message.ts#L365)</div>
+
+### getEphemeralExpiration()
+
+Reads the disappearing messages timer a message was sent with.
+
+```ts
+function getEphemeralExpiration(
+  message: proto.IMessage | undefined | null
+): number | undefined
+```
+
+<ResponseField name="message" type="proto.IMessage | undefined | null" required>
+  The content
+</ResponseField>
+
+**Returns** the seconds, or `undefined` if the message carries no timer. A status carries none, though it ends too
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-store.ts#L76)</div>
+
+### getMessageSecretKeyId()
+
+Key store id of the `message-secret` record for a message: chat, sender and
+message id, joined with `_`. Chat and sender are user JIDs without device; for
+messages we sent the sender is our own PN user. Lookups by the LID/PN alternate
+of the chat or sender produce a different id, so callers try both forms.
+
+Returns undefined when the key is incomplete, or when it is ours and `meId` is not known.
+
+```ts
+function getMessageSecretKeyId(
+  key: WAMessageKey,
+  meId: string | undefined
+): string | undefined
+```
+
+<ResponseField name="key" type="WAMessageKey" required>
+  The message
+</ResponseField>
+
+<ResponseField name="meId" type="string | undefined" required>
+  Your own JID
+</ResponseField>
+
+**Returns** the ID, or `undefined`
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-store.ts#L106)</div>
+
+### parseScheduledMessageMeta()
+
+Reads `<meta type="scheduled_message" st><key rkid>32 bytes</key></meta>` from a message stanza.
+Follows the deliver parser in WASmaxMessageDeliverRegularRPC: the key must be exactly 32 raw bytes.
+
+```ts
+function parseScheduledMessageMeta(stanza: BinaryNode): ScheduledMessageMeta | undefined
+```
+
+<ResponseField name="stanza" type="BinaryNode" required>
+  The message stanza
+</ResponseField>
+
+**Returns** the schedule, or `undefined` if the message isn't scheduled
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/scheduled-messages.ts#L34)</div>
+
+### decodeScheduledMessageRevealKey()
+
+Decodes the key in the notification that a scheduled message was sent.
+
+```ts
+function decodeScheduledMessageRevealKey(rk: string): Uint8Array | undefined
+```
+
+<ResponseField name="rk" type="string" required>
+  The key, as URL-safe base64
+</ResponseField>
+
+**Returns** the key, or `undefined` if it is invalid
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/scheduled-messages.ts#L60)</div>
+
+### decryptConditionalRevealMessage()
+
+Decrypts a scheduled message (`conditionalRevealMessage`) with its 32-byte reveal key.
+
+Mirrors WA Web: AES-256-GCM with a 12-byte IV and no additional data (WAWebScheduledMsgCrypto).
+The decrypted message is unwrapped from `associatedChildMessage` keeping its `messageContextInfo`
+(WAWebScheduledMsgDecryptInnerProto), and gets the outer message's `messageSecret` when it has none
+(WAWebConditionalRevealPreProcessor), so reactions, poll votes and edits on it can be decrypted.
+
+`conditionalRevealMessage`
+
+```ts
+function decryptConditionalRevealMessage(
+  message: proto.Message.IConditionalRevealMessage,
+  revealKey: Uint8Array,
+  outerMessageSecret?: Uint8Array | null
+): proto.IMessage
+```
+
+<ResponseField name="message" type="proto.Message.IConditionalRevealMessage" required>
+  The encrypted message
+</ResponseField>
+
+<ResponseField name="revealKey" type="Uint8Array" required>
+  The key
+</ResponseField>
+
+<ResponseField name="outerMessageSecret" type="Uint8Array | null">
+  `messageContextInfo.messageSecret` of the message that carried it
+</ResponseField>
+
+**Returns** the message
+
+**Throws** `Error` if something is missing or the key is wrong
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/scheduled-messages.ts#L82)</div>
+
+### pendingScheduledMessageCacheKey()
+
+Where `scheduledMessageCache` keeps a message that waits for its key.
+
+```ts
+function pendingScheduledMessageCacheKey(revealKeyId: string): string
+```
+
+<ResponseField name="revealKeyId" type="string" required>
+  The key's ID
+</ResponseField>
+
+**Returns** the cache key
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/scheduled-messages.ts#L132)</div>
+
+### orphanRevealKeyCacheKey()
+
+Where `scheduledMessageCache` keeps a key that came before its message.
+
+```ts
+function orphanRevealKeyCacheKey(revealKeyId: string): string
+```
+
+<ResponseField name="revealKeyId" type="string" required>
+  The key's ID
+</ResponseField>
+
+**Returns** the cache key
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/scheduled-messages.ts#L139)</div>
+
+### sentScheduledMessageCacheKey()
+
+Where `scheduledMessageCache` keeps the key ID of a message you scheduled.
+
+```ts
+function sentScheduledMessageCacheKey(chatJid: string, messageId: string): string
+```
+
+<ResponseField name="chatJid" type="string" required>
+  The chat
+</ResponseField>
+
+<ResponseField name="messageId" type="string" required>
+  The message's ID
+</ResponseField>
+
+**Returns** the cache key
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/scheduled-messages.ts#L148)</div>
+
+### cancelledScheduledMessageCacheKey()
+
+Where `scheduledMessageCache` keeps that a message was unscheduled while its key may still come.
+
+```ts
+function cancelledScheduledMessageCacheKey(revealKeyId: string): string
+```
+
+<ResponseField name="revealKeyId" type="string" required>
+  The key's ID
+</ResponseField>
+
+**Returns** the cache key
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/scheduled-messages.ts#L156)</div>
+
+### getUnschedulableReason()
+
+Tells why a message can't be scheduled. WhatsApp takes text, and one image or video that isn't view once.
+
+```ts
+function getUnschedulableReason(
+  message: proto.IMessage | undefined | null
+): string | undefined
+```
+
+<ResponseField name="message" type="proto.IMessage | undefined | null" required>
+  The content
+</ResponseField>
+
+**Returns** the reason, or `undefined` if it can be scheduled
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/scheduled-messages.ts#L167)</div>
+
+### encryptScheduledMessage()
+
+Encrypts a message for scheduling, like WhatsApp Web (`WAWebScheduledMsgSenderJob`). Adds a `messageSecret` if
+it has none.
+
+```ts
+function encryptScheduledMessage(message: proto.IMessage): {
+  encIv: Uint8Array
+  encPayload: Uint8Array
+  messageSecret: Uint8Array
+  revealKey: Uint8Array
+  revealKeyId: `${string}-${string}-${string}-${string}-${string}`
+  wrapped: proto.IMessage
+}
+```
+
+<ResponseField name="message" type="proto.IMessage" required>
+  The content
+</ResponseField>
+
+**Returns** the message to send in `wrapped`, and the key and its ID
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/scheduled-messages.ts#L203)</div>
+
+### buildScheduledMessageMetaNode()
+
+Builds the `<meta>` node that schedules or unschedules a message.
+
+```ts
+function buildScheduledMessageMetaNode(
+  revealKeyId: string,
+  schedule?: { revealKey: Uint8Array; scheduledTimestamp: number }
+): BinaryNode
+```
+
+<ResponseField name="revealKeyId" type="string" required>
+  The key's ID
+</ResponseField>
+
+<ResponseField name="schedule" type="object">
+  When to send it, and the key. Leave it out to unschedule
+
+  <Expandable title="fields">
+    <ResponseField name="revealKey" type="Uint8Array" required>
+
+    </ResponseField>
+
+    <ResponseField name="scheduledTimestamp" type="number" required>
+
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+**Returns** the node
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/scheduled-messages.ts#L234)</div>
+
+### parseSharableEventNotification()
+
+Parses a sharable event MEX notification payload into a typed `SharableEventNotification`,
+matching `WAWebSharableEventNotificationHandler` and `WAWebSharableEventNotificationRows`.
+Returns `undefined` when the operation is unknown or required fields are missing.
+
+```ts
+function parseSharableEventNotification(
+  opName: string,
+  data: Record<string, unknown>
+): SharableEventNotification | undefined
+```
+
+<ResponseField name="opName" type="string" required>
+  The operation in the notification
+</ResponseField>
+
+<ResponseField name="data" type="Record<string, unknown>" required>
+  Its data
+</ResponseField>
+
+**Returns** the notification, or `undefined`
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/event-notifications.ts#L164)</div>
+
+## Classes
+
+### MessageSecretStore
+
+Keeps the `messageSecret` of messages Baileys sends, receives and syncs in the
+auth key store under the `message-secret` type, so addons to those messages
+(poll votes, event responses, encrypted reactions and comments, edits, bot
+replies) decrypt without the app's `getMessage`.
+
+Writes are synchronous in memory and batched to the key store on the next
+tick, outside any key store transaction. Storage errors are logged and never
+reach message processing.
+
+Retention follows WhatsApp Web, which keeps a message's secret on the message
+itself and loses it when the message goes. A secret is deleted when its
+message is revoked or deleted for me, and when its chat is cleared or deleted
+(up to the range the action covers). Secrets of disappearing messages and
+statuses are deleted on the first lookup after the message would have
+expired. There is no age limit otherwise. whatsmeow, for comparison, keeps
+secrets until the device is removed.
+
+```ts
+new MessageSecretStore(
+  keys: SignalKeyStore,
+  getMeId: () => string | undefined,
+  logger?: ILogger,
+  lidMapping?: Pick<LIDMappingStore, 'getLIDForPN' | 'getPNForLID'>
+): MessageSecretStore
+```
+
+<ResponseField name="lidMapping" type="Pick<LIDMappingStore, 'getLIDForPN' | 'getPNForLID'>">
+  Resolves LID/PN alternates, so deletes also reach records stored under the other form
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-store.ts#L133)</div>
+
+#### MessageSecretStore.remember
+
+Store the secret of one message, if it carries one. Never throws.
+
+```ts
+.remember(
+  key: WAMessageKey,
+  message: proto.IMessage | undefined | null,
+  timestampS?: number,
+  ephemeralS?: number | undefined
+): void
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-store.ts#L163)</div>
+
+#### MessageSecretStore.rememberMessages
+
+Store the secrets of received or synced messages. Never throws.
+
+```ts
+.rememberMessages(messages: Iterable<WAMessage>): void
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-store.ts#L198)</div>
+
+#### MessageSecretStore.get
+
+The stored parent for a message key, from memory or the key store. Never throws.
+
+```ts
+.get(key: WAMessageKey): Promise<MessageAddonParent | undefined>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-store.ts#L206)</div>
+
+#### MessageSecretStore.flush
+
+Write queued secrets to the key store now, and retry deletes that failed.
+Secrets whose write failed stay queued, and a retry is scheduled with a
+growing delay while anything is left. Never throws
+
+```ts
+.flush(): Promise<void>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-store.ts#L245)</div>
+
+#### MessageSecretStore.close
+
+Stop retrying failed writes, e.g. when the socket ends. Queued writes still go out with a flush.
+
+```ts
+.close(): void
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-store.ts#L303)</div>
+
+#### MessageSecretStore.forget
+
+Delete the secrets of these messages, as WhatsApp Web does when a message
+is revoked or deleted for me. Also deletes records stored under the
+LID/PN alternate of the chat or sender. A group message key without a
+participant deletes every sender's record with that id in the chat.
+Never throws
+
+```ts
+.forget(keys: WAMessageKey[]): Promise<void>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-store.ts#L316)</div>
+
+#### MessageSecretStore.forgetChat
+
+Delete the secrets of a chat, as WhatsApp Web does when a chat is cleared
+or deleted. With `untilS`, only messages sent at or before that time are
+affected, like the action's message range; records without a send time
+are deleted too. Needs `listIds` on the key store to reach records that
+are no longer in memory. Never throws
+
+```ts
+.forgetChat(jid: string, untilS?: number): Promise<void>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-store.ts#L340)</div>
+
+#### MessageSecretStore.applySyncAction
+
+Apply an app state mutation that deletes messages on WhatsApp: delete for
+me, clear chat and delete chat. Other mutations are ignored. Never throws
+
+```ts
+.applySyncAction(options: ChatMutation): Promise<void>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-store.ts#L364)</div>
+
+### MessageRetryManager
+
+Keeps the messages you sent for a while, so they can be sent again when a device asks. The socket makes one when
+`enableRecentMessageCache` is on.
+
+```ts
+new MessageRetryManager(
+  logger: ILogger,
+  maxMsgRetryCount: number,
+  recentMessageCache?: RecentMessageCacheOptions
+): MessageRetryManager
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L166)</div>
+
+#### MessageRetryManager.addRecentMessage
+
+Add a recent message to the cache for retry handling
+
+```ts
+.addRecentMessage(
+  to: string,
+  id: string,
+  message: proto.IMessage,
+  options?: { groupStatus?: boolean }
+): void
+```
+
+<ResponseField name="to" type="string" required>
+
+</ResponseField>
+
+<ResponseField name="id" type="string" required>
+
+</ResponseField>
+
+<ResponseField name="message" type="proto.IMessage" required>
+
+</ResponseField>
+
+<ResponseField name="options" type="object">
+  <Expandable title="fields">
+    <ResponseField name="groupStatus" type="boolean">
+
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L239)</div>
+
+#### MessageRetryManager.deleteRecentMessage
+
+Drop a message from the cache, e.g. once it is revoked, so a later retry
+receipt cannot resend its content
+
+```ts
+.deleteRecentMessage(to: string, id: string): void
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L275)</div>
+
+#### MessageRetryManager.getRecentMessage
+
+Get a recent message from the cache
+
+```ts
+.getRecentMessage(to: string, id: string): RecentMessage | undefined
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L291)</div>
+
+#### MessageRetryManager.isGroupStatusMessage
+
+True when the message was sent as a group status, even after its cache entry was removed.
+
+```ts
+.isGroupStatusMessage(to: string, id: string): boolean
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L301)</div>
+
+#### MessageRetryManager.shouldRecreateSession
+
+Check if a session should be recreated based on retry count, history, and error code.
+MAC errors (codes 4 and 7) trigger immediate session recreation regardless of timeout.
+
+```ts
+.shouldRecreateSession(
+  jid: string,
+  hasSession: boolean,
+  errorCode?: RetryReason
+): { reason: string; recreate: boolean }
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L314)</div>
+
+#### MessageRetryManager.parseRetryErrorCode
+
+Parse error code from retry receipt's retry node.
+Returns undefined if no error code is present.
+
+```ts
+.parseRetryErrorCode(errorAttr: string | undefined): RetryReason | undefined
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L363)</div>
+
+#### MessageRetryManager.isMacError
+
+Check if an error code indicates a MAC failure
+
+```ts
+.isMacError(errorCode: RetryReason | undefined): boolean
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L384)</div>
+
+#### MessageRetryManager.incrementRetryCount
+
+Increment retry counter for a message
+
+```ts
+.incrementRetryCount(messageId: string): number
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L391)</div>
+
+#### MessageRetryManager.getRetryCount
+
+Get retry count for a message
+
+```ts
+.getRetryCount(messageId: string): number
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L400)</div>
+
+#### MessageRetryManager.restoreRetryCount
+
+Restore a persisted retry count, without lowering the in-memory one.
+
+```ts
+.restoreRetryCount(messageId: string, retryCount: number): void
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L405)</div>
+
+#### MessageRetryManager.hasExceededMaxRetries
+
+Check if message has exceeded maximum retry attempts
+
+```ts
+.hasExceededMaxRetries(messageId: string): boolean
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L414)</div>
+
+#### MessageRetryManager.tryIncrement
+
+Atomic check-and-increment: returns `{ proceed: true, count }` if the
+retry attempt is allowed (and the counter was incremented), or
+`{ proceed: false, count }` if the message is already at or past the
+retry limit. JavaScript's single-threaded execution model means the
+read+increment happens within one sync block, no external await can
+interleave. Prefer this over calling `hasExceededMaxRetries` followed
+by `incrementRetryCount` separately.
+
+```ts
+.tryIncrement(messageId: string): { count: number; proceed: boolean }
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L427)</div>
+
+#### MessageRetryManager.markRetrySuccess
+
+Mark retry as successful
+
+```ts
+.markRetrySuccess(messageId: string, destination?: string): void
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L442)</div>
+
+#### MessageRetryManager.markRetryFailed
+
+Mark retry as failed. The counter stays until it expires, so that another delivery
+of the same message does not start over. A pending phone request stays too: the phone
+can still have a message its sender no longer resends.
+
+```ts
+.markRetryFailed(messageId: string): void
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L457)</div>
+
+#### MessageRetryManager.schedulePhoneRequest
+
+Schedule a phone request with delay
+
+```ts
+.schedulePhoneRequest(
+  messageId: string,
+  callback: () => void,
+  delay?: number
+): void
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L465)</div>
+
+#### MessageRetryManager.cancelPendingPhoneRequest
+
+Cancel pending phone request
+
+```ts
+.cancelPendingPhoneRequest(messageId: string): void
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L481)</div>
+
+#### MessageRetryManager.clear
+
+Forgets this socket's messages and counters, and cancels waiting requests to the phone. Group messages shared
+through `groupReconnectScope` stay for the next socket.
+
+```ts
+.clear(): void
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L494)</div>
+
+#### MessageRetryManager.saveBaseKey
+
+Remembers the key of a device's session when it asks for a message again.
+
+```ts
+.saveBaseKey(addr: string, msgId: string, baseKey: Uint8Array): void
+```
+
+<ResponseField name="addr" type="string" required>
+  The device's Signal address
+</ResponseField>
+
+<ResponseField name="msgId" type="string" required>
+  The message's ID
+</ResponseField>
+
+<ResponseField name="baseKey" type="Uint8Array" required>
+  The session's base key
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L523)</div>
+
+#### MessageRetryManager.hasSameBaseKey
+
+Tells whether a device still has the session it had when it last asked for the message.
+
+```ts
+.hasSameBaseKey(addr: string, msgId: string, baseKey: Uint8Array): boolean
+```
+
+<ResponseField name="addr" type="string" required>
+  The device's Signal address
+</ResponseField>
+
+<ResponseField name="msgId" type="string" required>
+  The message's ID
+</ResponseField>
+
+<ResponseField name="baseKey" type="Uint8Array" required>
+  The session's base key
+</ResponseField>
+
+**Returns** whether it is the same
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L535)</div>
+
+#### MessageRetryManager.deleteBaseKey
+
+Forgets the key saved with `saveBaseKey()`.
+
+```ts
+.deleteBaseKey(addr: string, msgId: string): void
+```
+
+<ResponseField name="addr" type="string" required>
+  The device's Signal address
+</ResponseField>
+
+<ResponseField name="msgId" type="string" required>
+  The message's ID
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L554)</div>
+
+## Constants
+
+| Name | Value | Meaning |
+| --- | --- | --- |
+| `MESSAGE_EDIT_WINDOW_SECONDS` | `20 * 60` | Default `message_edit_window_duration_seconds` WA AB prop |
+| `NO_MESSAGE_FOUND_ERROR_TEXT` | `'Message absent from node'` | Why a message has no content: the stanza had none. |
+| `MISSING_KEYS_ERROR_TEXT` | `'Key used already or never filled'` | Why a message has no content: its key was used already or never arrived. |
+| `ACCOUNT_RESTRICTED_TEXT` | `'Your account has been restricted'` | Why a message failed: WhatsApp restricted your account. |
+| `UNSUPPORTED_STATUS_SESSION_ERROR_TEXT` | `'Signal repository does not support status sessions'` | The error when your Signal repository can't keep separate sessions for statuses. |
+| `messageSecretCrypto` | `wasmMessageSecretCrypto ?? nodeMessageSecretCrypto` | The implementation in use: the one in Rust, or the one for Node.js if the installed `baileys-core` doesn't have it. |
+| `SCHEDULED_MESSAGE_RETENTION_SECONDS` | `30 * 24 * 60 * 60` | WAWebScheduledMsgConstants.SCHEDULED_MSG_REVEAL_KEY_RETENTION_DAYS, in seconds |
+| `SCHEDULED_MESSAGE_LIMIT_NACK_CODE` | `419` | WA Web's NACK code when a chat already has as many scheduled messages as the server allows |
+| `DEFAULT_RECENT_MESSAGE_CACHE_SIZE` | `256` | Default number of sent messages kept in memory for retry receipts. Matches whatsmeow's `recentMessagesSize` ring. |
+
+### SECRET_ENC_TYPE
+
+`SecretEncryptedMessage.SecretEncType` (WAWebProtobufsE2E); 4 and 5 are newer than the bundled proto
+
+```ts
+const SECRET_ENC_TYPE = {
+  EVENT_EDIT: 1,
+  MESSAGE_EDIT: 2,
+  MESSAGE_SCHEDULE: 3,
+  POLL_EDIT: 4,
+  POLL_ADD_OPTION: 5
+}
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L66)</div>
+
+### DECRYPTION_RETRY_CONFIG
+
+How often a failed decryption is tried again, and which errors mean there is no session.
+
+```ts
+const DECRYPTION_RETRY_CONFIG = {
+  maxRetries: 3,
+  baseDelayMs: 100,
+  sessionRecordErrors: ['No session record', 'SessionError: No session record']
+}
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/decode-wa-message.ts#L74)</div>
+
+### NACK_REASONS
+
+NACK reason codes we send to the server (client → server)
+
+```ts
+const NACK_REASONS = {
+  SenderReachoutTimelocked: 463,
+  ParsingError: 487,
+  UnrecognizedStanza: 488,
+  UnrecognizedStanzaClass: 489,
+  UnrecognizedStanzaType: 490,
+  InvalidProtobuf: 491,
+  InvalidHostedCompanionStanza: 493,
+  MissingMessageSecret: 495,
+  SignalErrorOldCounter: 496,
+  MessageDeletedOnPeer: 499,
+  UnhandledError: 500,
+  UnsupportedAdminRevoke: 550,
+  UnsupportedLIDGroup: 551,
+  DBOperationFailed: 552
+}
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/decode-wa-message.ts#L81)</div>
+
+### SERVER_ERROR_CODES
+
+Server-side error codes returned in ack stanzas (server → client) that we
+currently have dedicated handlers for. Extend as more handlers are added.
+Distinct from the client-side NackReason enum (WAWebCreateNackFromStanza).
+
+```ts
+const SERVER_ERROR_CODES = {
+  /**
+   * 1:1 message missing privacy token (tctoken). Usually means the account is
+   * restricted: WhatsApp blocks starting new chats but preserves existing ones,
+   * since established chats already carry a tctoken.
+   */
+  MessageAccountRestriction: '463',
+  /** Stanza validation failure (SMAX_INVALID) — likely stale device session */
+  SmaxInvalid: '479'
+}
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/decode-wa-message.ts#L103)</div>
+
+### nodeMessageSecretCrypto
+
+Pure node:crypto implementation, used when the bridge lacks the WASM functions
+
+```ts expandable
+const nodeMessageSecretCrypto = {
+  deriveAddonKey(messageSecret, stanzaId, originalSender, addonSender, useCase) {
+    assertSecret(messageSecret)
+    return hkdf32(messageSecret, stanzaId + originalSender + addonSender + useCase)
+  },
+  encryptAddon(
+    plaintext,
+    messageSecret,
+    iv,
+    stanzaId,
+    { originalSender, addonSender },
+    useCase
+  ) {
+    if (iv.length !== GCM_IV_LENGTH) {
+      throw new Error(`invalid IV size: expected ${GCM_IV_LENGTH}, got ${iv.length}`)
+    }
+
+    const key = this.deriveAddonKey(
+      messageSecret,
+      stanzaId,
+      originalSender,
+      addonSender,
+      useCase
+    )
+    return gcmSeal(key, iv, addonAad(useCase, stanzaId, addonSender), plaintext)
+  },
+  decryptAddon(encPayload, iv, messageSecret, stanzaId, candidates, useCase) {
+    assertEnvelope(iv, encPayload)
+    assertSecret(messageSecret)
+    if (!candidates.length) throw new Error('no JID candidates supplied')
+    for (const [index, { originalSender, addonSender }] of candidates.entries()) {
+      const key = this.deriveAddonKey(
+        messageSecret,
+        stanzaId,
+        originalSender,
+        addonSender,
+        useCase
+      )
+      try {
+        return {
+          plaintext: gcmOpen(
+            key,
+            iv,
+            addonAad(useCase, stanzaId, addonSender),
+            encPayload
+          ),
+          index
+        }
+      } catch {
+        // wrong JID pair for this payload, try the next one
+      }
+    }
+
+    throw new Error('GCM tag verification failed')
+  },
+  deriveBotMessageKey(messageSecret, { msgId, targetSender, botJid }) {
+    assertSecret(messageSecret)
+    return hkdf32(
+      hkdf32(messageSecret, BOT_MESSAGE_INFO),
+      msgId + targetSender + botJid
+    )
+  },
+  encryptBotMessage(plaintext, messageSecret, iv, candidate) {
+    if (iv.length !== GCM_IV_LENGTH) {
+      throw new Error(`invalid IV size: expected ${GCM_IV_LENGTH}, got ${iv.length}`)
+    }
+
+    const key = this.deriveBotMessageKey(messageSecret, candidate)
+    return gcmSeal(key, iv, `${candidate.msgId}\u0000${candidate.botJid}`, plaintext)
+  },
+  decryptBotMessage(encPayload, iv, messageSecret, candidates) {
+    assertEnvelope(iv, encPayload)
+    assertSecret(messageSecret)
+    if (!candidates.length) throw new Error('no JID candidates supplied')
+    for (const [index, candidate] of candidates.entries()) {
+      const key = this.deriveBotMessageKey(messageSecret, candidate)
+      try {
+        return {
+          plaintext: gcmOpen(
+            key,
+            iv,
+            `${candidate.msgId}\u0000${candidate.botJid}`,
+            encPayload
+          ),
+          index
+        }
+      } catch {
+        // wrong id or JID for this payload, try the next one
+      }
+    }
+
+    throw new Error('GCM tag verification failed')
+  }
+}
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-crypto.ts#L179)</div>
+
+### wasmMessageSecretCrypto
+
+The Rust implementation, or undefined when the installed bridge predates it
+
+```ts
+const wasmMessageSecretCrypto = hasBridgeMessageSecret(bridgeExports)
+  ? makeWasmMessageSecretCrypto(bridgeExports)
+  : undefined
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-crypto.ts#L335)</div>

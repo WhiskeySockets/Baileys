@@ -1,0 +1,420 @@
+---
+title: "Binary nodes"
+description: "Encode, decode and read the nodes WhatsApp sends."
+boost: 0.3
+---
+
+<Note>
+  Baileys uses these itself. They can change in any release, and most apps never need them.
+</Note>
+
+Guides: [Extend Baileys](/advanced/custom-functionality)
+
+## Functions
+
+<div className="ref-index">
+
+| Function | What it does |
+| --- | --- |
+| [`decompressingIfRequired()`](#decompressingifrequired) | Removes the first byte of a frame, and decompresses the rest if that byte says so. |
+| [`decodeDecompressedBinaryNode()`](#decodedecompressedbinarynode) | Turns bytes that aren't compressed into a node. |
+| [`decodeBinaryNode()`](#decodebinarynode) | Turns a frame from WhatsApp into a node. |
+| [`encodeBinaryNode()`](#encodebinarynode) | Turns a node into bytes. |
+| [`getBinaryNodeChildren()`](#getbinarynodechildren) | Finds the children of a node with a certain tag. |
+| [`getBinaryNodeChild()`](#getbinarynodechild) | Finds the first child of a node with a certain tag. |
+| [`getAllBinaryNodeChildren()`](#getallbinarynodechildren) | Gives all children of a node. |
+| [`getBinaryNodeChildBuffer()`](#getbinarynodechildbuffer) | Reads the bytes in a child. |
+| [`getBinaryNodeChildString()`](#getbinarynodechildstring) | Reads the text in a child. |
+| [`getBinaryNodeChildUInt()`](#getbinarynodechilduint) | Reads the number in a child. |
+| [`assertNodeErrorFree()`](#assertnodeerrorfree) | Checks that WhatsApp didn't answer with an error. |
+| [`reduceBinaryNodeToDictionary()`](#reducebinarynodetodictionary) | Turns children that each have a name and a value into an object. |
+| [`getBinaryNodeMessages()`](#getbinarynodemessages) | Decodes the `<message>` children of a node. |
+| [`binaryNodeToString()`](#binarynodetostring) | Writes a node as XML, for logs. |
+| [`buildAckStanza()`](#buildackstanza) | Builds the stanza that tells WhatsApp you got a stanza, like WhatsApp Web (`WAWebHandleMsgSendAck`). |
+
+</div>
+
+### decompressingIfRequired()
+
+Removes the first byte of a frame, and decompresses the rest if that byte says so.
+
+```ts
+function decompressingIfRequired(buffer: Buffer): Promise<Buffer<ArrayBufferLike>>
+```
+
+<ResponseField name="buffer" type="Buffer" required>
+  The frame
+</ResponseField>
+
+**Returns** the bytes of the node
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/decode.ts#L15)</div>
+
+### decodeDecompressedBinaryNode()
+
+Turns bytes that aren't compressed into a node.
+
+```ts
+function decodeDecompressedBinaryNode(
+  buffer: Buffer,
+  opts: Pick<__module, 'TAGS' | 'DOUBLE_BYTE_TOKENS' | 'SINGLE_BYTE_TOKENS'>,
+  indexRef?: { index: number }
+): BinaryNode
+```
+
+<ResponseField name="buffer" type="Buffer" required>
+  The bytes
+</ResponseField>
+
+<ResponseField name="opts" type="Pick<__module, 'TAGS' | 'DOUBLE_BYTE_TOKENS' | 'SINGLE_BYTE_TOKENS'>" required>
+  The tables to use
+</ResponseField>
+
+<ResponseField name="indexRef" type="object">
+  Where to start. Moves to the end of the node
+
+  <Expandable title="fields">
+    <ResponseField name="index" type="number" required>
+
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+**Returns** the node
+
+**Throws** `Error` if the bytes end too early or are invalid
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/decode.ts#L35)</div>
+
+### decodeBinaryNode()
+
+Turns a frame from WhatsApp into a node.
+
+```ts
+function decodeBinaryNode(buff: Buffer): Promise<BinaryNode>
+```
+
+<ResponseField name="buff" type="Buffer" required>
+  The frame, decrypted
+</ResponseField>
+
+**Returns** the node
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/decode.ts#L326)</div>
+
+### encodeBinaryNode()
+
+Turns a node into bytes.
+
+```ts
+function encodeBinaryNode(
+  node: BinaryNode,
+  opts?: Pick<__module, 'TAGS' | 'TOKEN_MAP'>,
+  buffer?: number[]
+): Buffer
+```
+
+<ResponseField name="node" type="BinaryNode" required>
+  The node
+</ResponseField>
+
+<ResponseField name="opts" type="Pick<__module, 'TAGS' | 'TOKEN_MAP'>">
+  The tables to use
+</ResponseField>
+
+<ResponseField name="buffer" type="number[]">
+  What to write in front
+</ResponseField>
+
+**Returns** the bytes
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/encode.ts#L343)</div>
+
+### getBinaryNodeChildren()
+
+Finds the children of a node with a certain tag.
+
+```ts
+function getBinaryNodeChildren(
+  node: BinaryNode | undefined,
+  childTag: string
+): BinaryNode[]
+```
+
+<ResponseField name="node" type="BinaryNode | undefined" required>
+  The node
+</ResponseField>
+
+<ResponseField name="childTag" type="string" required>
+  The tag
+</ResponseField>
+
+**Returns** the children. Empty if there are none
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/generic-utils.ts#L16)</div>
+
+### getBinaryNodeChild()
+
+Finds the first child of a node with a certain tag.
+
+```ts
+function getBinaryNodeChild(
+  node: BinaryNode | undefined,
+  childTag: string
+): BinaryNode | undefined
+```
+
+<ResponseField name="node" type="BinaryNode | undefined" required>
+  The node
+</ResponseField>
+
+<ResponseField name="childTag" type="string" required>
+  The tag
+</ResponseField>
+
+**Returns** the child, or `undefined`
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/generic-utils.ts#L45)</div>
+
+### getAllBinaryNodeChildren()
+
+Gives all children of a node.
+
+```ts
+function getAllBinaryNodeChildren(node: BinaryNode): BinaryNode[]
+```
+
+<ResponseField name="node" type="BinaryNode" required>
+  The node
+</ResponseField>
+
+**Returns** the children. Empty if its content isn't a list
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/generic-utils.ts#L55)</div>
+
+### getBinaryNodeChildBuffer()
+
+Reads the bytes in a child.
+
+```ts
+function getBinaryNodeChildBuffer(
+  node: BinaryNode | undefined,
+  childTag: string
+): Uint8Array | Buffer<ArrayBufferLike> | undefined
+```
+
+<ResponseField name="node" type="BinaryNode | undefined" required>
+  The node
+</ResponseField>
+
+<ResponseField name="childTag" type="string" required>
+  The child's tag
+</ResponseField>
+
+**Returns** the bytes, or `undefined`
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/generic-utils.ts#L70)</div>
+
+### getBinaryNodeChildString()
+
+Reads the text in a child.
+
+```ts
+function getBinaryNodeChildString(
+  node: BinaryNode | undefined,
+  childTag: string
+): string | undefined
+```
+
+<ResponseField name="node" type="BinaryNode | undefined" required>
+  The node
+</ResponseField>
+
+<ResponseField name="childTag" type="string" required>
+  The child's tag
+</ResponseField>
+
+**Returns** the text, or `undefined`
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/generic-utils.ts#L84)</div>
+
+### getBinaryNodeChildUInt()
+
+Reads the number in a child.
+
+```ts
+function getBinaryNodeChildUInt(
+  node: BinaryNode,
+  childTag: string,
+  length: number
+): number | undefined
+```
+
+<ResponseField name="node" type="BinaryNode" required>
+  The node
+</ResponseField>
+
+<ResponseField name="childTag" type="string" required>
+  The child's tag
+</ResponseField>
+
+<ResponseField name="length" type="number" required>
+  How many bytes it has
+</ResponseField>
+
+**Returns** the number, or `undefined`
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/generic-utils.ts#L101)</div>
+
+### assertNodeErrorFree()
+
+Checks that WhatsApp didn't answer with an error.
+
+```ts
+function assertNodeErrorFree(node: BinaryNode): void
+```
+
+<ResponseField name="node" type="BinaryNode" required>
+  The answer
+</ResponseField>
+
+**Throws** `Boom` with WhatsApp's text and its code in `data`. Group creation and addition limits are available in `output.payload.rateLimit` when supplied.
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/generic-utils.ts#L115)</div>
+
+### reduceBinaryNodeToDictionary()
+
+Turns children that each have a name and a value into an object.
+
+```ts
+function reduceBinaryNodeToDictionary(
+  node: BinaryNode,
+  tag: string
+): { [_: string]: string }
+```
+
+<ResponseField name="node" type="BinaryNode" required>
+  The node
+</ResponseField>
+
+<ResponseField name="tag" type="string" required>
+  The children's tag
+</ResponseField>
+
+**Returns** the values by name
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/generic-utils.ts#L142)</div>
+
+### getBinaryNodeMessages()
+
+Decodes the `<message>` children of a node.
+
+```ts
+function getBinaryNodeMessages(node: BinaryNode): proto.WebMessageInfo[]
+```
+
+<ResponseField name="node" type="BinaryNode" required>
+  The node
+</ResponseField>
+
+**Returns** the messages
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/generic-utils.ts#L165)</div>
+
+### binaryNodeToString()
+
+Writes a node as XML, for logs.
+
+```ts
+function binaryNodeToString(
+  node: string | BinaryNode | Uint8Array | BinaryNode[] | undefined,
+  i?: number
+): string
+```
+
+<ResponseField name="node" type="string | BinaryNode | Uint8Array | BinaryNode[] | undefined" required>
+  The node
+</ResponseField>
+
+<ResponseField name="i" type="number">
+  How far to indent it
+</ResponseField>
+
+**Returns** the text
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/generic-utils.ts#L196)</div>
+
+### buildAckStanza()
+
+Builds the stanza that tells WhatsApp you got a stanza, like WhatsApp Web (`WAWebHandleMsgSendAck`).
+
+```ts
+function buildAckStanza(node: BinaryNode, errorCode?: number, meId?: string): BinaryNode
+```
+
+<ResponseField name="node" type="BinaryNode" required>
+  The stanza you got
+</ResponseField>
+
+<ResponseField name="errorCode" type="number">
+  Why you couldn't use it, if so
+</ResponseField>
+
+<ResponseField name="meId" type="string">
+  Your own JID, needed for messages
+</ResponseField>
+
+**Returns** the stanza
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/stanza-ack.ts#L11)</div>
+
+## Types
+
+### BinaryNode
+
+A stanza, or a part of one: what WhatsApp and Baileys send each other. Works like an XML element. It is a plain
+object, so you can save it as it is.
+
+<ResponseField name="tag" type="string" required>
+  The name, such as `message` or `iq`.
+</ResponseField>
+
+<ResponseField name="attrs" type="{ [key: string]: string }" required>
+  The attributes.
+</ResponseField>
+
+<ResponseField name="content" type="BinaryNode[] | string | Uint8Array">
+  What is inside: more nodes, text or bytes.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/types.ts#L6)</div>
+
+### BinaryNodeAttributes
+
+The attributes of a node.
+
+```ts
+type BinaryNodeAttributes = BinaryNode['attrs']
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/types.ts#L15)</div>
+
+### BinaryNodeData
+
+What is inside a node.
+
+```ts
+type BinaryNodeData = BinaryNode['content']
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/types.ts#L17)</div>
+
+### BinaryNodeCodingOptions
+
+The tables of the binary format.
+
+```ts
+type BinaryNodeCodingOptions = typeof constants
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/types.ts#L20)</div>

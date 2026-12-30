@@ -1,0 +1,49 @@
+---
+title: "Criptografar para grupos"
+description: "Envie uma mensagem criptografada para muitas pessoas com sender keys."
+---
+
+Em um grupo, cada membro tem uma sender key. Você entrega a sua a cada membro uma vez, pelas sessões 1:1. Depois disso, criptografa cada mensagem uma única vez, seja qual for o tamanho do grupo.
+
+## Enviar e receber
+
+```typescript
+import { createAddress, groupDecrypt, groupEncrypt, processSenderKeyDistribution } from 'libsignal'
+
+const groupId = 'book-club'
+const alice = createAddress('alice', 1)
+
+// Alice criptografa. A sender key dela é criada na primeira vez.
+const { ciphertext, senderKeyDistributionMessage } = await groupEncrypt(
+	aliceStore,
+	groupId,
+	alice,
+	new TextEncoder().encode('Hello everyone')
+)
+
+// Cada membro guarda a sender key de Alice uma vez e depois descriptografa as mensagens dela.
+await processSenderKeyDistribution(bobStore, groupId, alice, senderKeyDistributionMessage)
+const plaintext = await groupDecrypt(bobStore, groupId, alice, ciphertext)
+```
+
+O endereço é sempre o do membro que envia, dos dois lados.
+
+## Distribuir sua chave
+
+`groupEncrypt()` sempre retorna uma mensagem de distribuição. Envie-a só aos membros que ainda não têm sua chave, criptografada com [`encrypt()`](/libsignal-reference/sessions#encrypt). Nunca a envie aberta: quem a tem consegue ler suas mensagens no grupo.
+
+Para preparar a chave antes da primeira mensagem, chame [`createSenderKeyDistribution()`](/libsignal-reference/groups#createsenderkeydistribution).
+
+Um membro consegue ler as mensagens a partir da mensagem de distribuição, não as anteriores. Uma mensagem mais antiga falha com `DUPLICATE_MESSAGE`.
+
+## Quando alguém sai
+
+Um membro que saiu ainda tem sua sender key. Apague o seu próprio registro do armazenamento, e o próximo `groupEncrypt()` cria uma nova chave, que você entrega a quem ficou.
+
+```typescript
+import { senderKeyId } from 'libsignal'
+
+await deleteSenderKeyRow(senderKeyId(groupId, alice))
+```
+
+O pacote não tem uma função para isso, porque os registros são seus. Mantenha uma lista de quem tem sua chave e limpe-a ao mesmo tempo.

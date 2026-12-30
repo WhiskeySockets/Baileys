@@ -172,6 +172,75 @@ describe('repository on a pre-WASM auth state', () => {
 		await expect(repository.pnsWithSession!([1, 2, 3, 4].map(jid))).resolves.toEqual([1, 2, 3].map(jid))
 	})
 
+	it('includes older companion sessions without listing devices for every member', async () => {
+		const { store } = makeMemoryKeyStore()
+		let scans = 0
+		store.listIds = async function* () {
+			scans++
+			yield '5511900000002.3'
+			yield '5511900000004.7'
+		}
+
+		const keys = addTransactionCapability(store, logger, { maxCommitRetries: 1, delayBetweenTriesMs: 1 })
+		const repository = makeLibSignalRepository({ creds: initAuthCreds(), keys }, logger)
+		const jid = (n: number) => `551190000000${n}@s.whatsapp.net`
+		await expect(repository.pnsWithSession!([1, 2, 3, 4].map(jid))).resolves.toEqual([jid(2), jid(4)])
+		expect(scans).toBe(1)
+	})
+
+	it('reads the sessions of many known devices in parts, also from a store that gives null for missing ones', async () => {
+		const { store } = makeMemoryKeyStore({ session: { '10599.4': rotatedLegacyRecord() } })
+		const sizes: number[] = []
+		const get = store.get.bind(store)
+		store.get = async (type, ids) => {
+			if (type === 'device-list') return Object.fromEntries(ids.map(id => [id, ['0', '1', '2', '3', '4']])) as any
+			sizes.push(ids.length)
+			return { ...Object.fromEntries(ids.map(id => [id, null])), ...(await get(type, ids)) } as any
+		}
+
+		const keys = addTransactionCapability(store, logger, { maxCommitRetries: 1, delayBetweenTriesMs: 1 })
+		const repository = makeLibSignalRepository({ creds: initAuthCreds(), keys }, logger)
+		const pns = Array.from({ length: 600 }, (_, i) => `${10_000 + i}@s.whatsapp.net`)
+		await expect(repository.pnsWithSession!(pns, { confirmDevices: true })).resolves.toEqual([pns[599]])
+		// a chat and a status row for each device
+		expect(sizes.reduce((sum, size) => sum + size)).toBe(6_000)
+		expect(Math.max(...sizes)).toBeLessThanOrEqual(1_200)
+	})
+
+	it('checks the actual status and hosted rows of older companions before a group migration', async () => {
+		const session = { '5511900000001.4_status': rotatedLegacyRecord(), '5511900000002_128.99': rotatedLegacyRecord() }
+		const { store } = makeMemoryKeyStore({ session })
+		store.listIds = async function* () {
+			yield* Object.keys(session)
+			yield '5511900000003.4'
+		}
+
+		const keys = addTransactionCapability(store, logger, { maxCommitRetries: 1, delayBetweenTriesMs: 1 })
+		const repository = makeLibSignalRepository({ creds: initAuthCreds(), keys }, logger)
+		const jid = (n: number) => `551190000000${n}@s.whatsapp.net`
+		await expect(repository.pnsWithSession!([1, 2, 3].map(jid), { confirmDevices: true })).resolves.toEqual([
+			jid(1),
+			jid(2)
+		])
+	})
+
+	it('adds older companions to a device list that lacks the main device', async () => {
+		const session = { '5511900000001.3': rotatedLegacyRecord(), '5511900000002.5': rotatedLegacyRecord() }
+		const lists = { '5511900000001': ['5'], '5511900000002': ['5'], '5511900000003': ['5'] }
+		const { store } = makeMemoryKeyStore({ session, 'device-list': lists })
+		store.listIds = async function* () {
+			yield* Object.keys(session)
+		}
+
+		const keys = addTransactionCapability(store, logger, { maxCommitRetries: 1, delayBetweenTriesMs: 1 })
+		const repository = makeLibSignalRepository({ creds: initAuthCreds(), keys }, logger)
+		const jid = (n: number) => `551190000000${n}@s.whatsapp.net`
+		await expect(repository.pnsWithSession!([1, 2, 3].map(jid), { confirmDevices: true })).resolves.toEqual([
+			jid(1),
+			jid(2)
+		])
+	})
+
 	it.each([
 		['5511900000001:3@s.whatsapp.net', '5511900000001.3'],
 		['5511900000001:99@hosted', '5511900000001_128.99']

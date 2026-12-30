@@ -1,0 +1,81 @@
+---
+title: "Meta AI"
+description: "Ask Meta AI in a chat or a group, read its streamed replies, and look up other AI bots."
+---
+
+You can talk to Meta AI in its own chat, or mention it in a chat or group:
+
+```typescript
+import { META_AI_BOT_JID } from 'baileys'
+
+// Direct chat with Meta AI
+await sock.sendMessage(META_AI_BOT_JID, {
+    text: 'Explain Noise Protocol in two sentences'
+})
+
+// Inline mention in a 1:1 chat or group
+await sock.sendMessage(chatOrGroupJid, {
+    text: '@867051314767696 what is the capital of Japan?',
+    mentions: [META_AI_BOT_JID]
+})
+```
+
+## Read the reply
+
+The first part of the reply arrives in `messages.upsert` like any other message. Meta AI writes the rest as edits of that message, so each longer version arrives in `messages.update`, in `update.message.editedMessage.message`:
+
+```typescript
+import { META_AI_BOT_JID, normalizeMessageContent, type WAMessageKey } from 'baileys'
+
+const isFromMetaAi = ({ fromMe, remoteJid, participant }: WAMessageKey) =>
+  !fromMe && (remoteJid === META_AI_BOT_JID || participant === META_AI_BOT_JID)
+
+sock.ev.on('messages.upsert', ({ messages }) => {
+  for (const msg of messages) {
+    if (!isFromMetaAi(msg.key)) continue
+    console.log('reply', msg.key.id, normalizeMessageContent(msg.message))
+  }
+})
+
+sock.ev.on('messages.update', updates => {
+  for (const { key, update } of updates) {
+    if (!isFromMetaAi(key)) continue
+    const longer = update.message?.editedMessage?.message
+    if (longer) console.log('now', key.id, longer)
+  }
+})
+```
+
+In the bot's own chat, `key.remoteJid` is the bot. When you mentioned it elsewhere, `key.remoteJid` is that chat or group and `key.participant` is the bot.
+
+## What Meta AI gets to see
+
+When you mention the bot, it gets its own encrypted copy of your message. Baileys removes quoted messages that aren't from the bot, so your chat history isn't shared with it. The bot never gets the keys of a group.
+
+## Look up AI bots
+
+`sock.getBotListV2()` lists the AI bots your account can talk to. Query their profiles to get names, descriptions and suggested prompts:
+
+```typescript
+import { USyncQuery, USyncUser } from 'baileys'
+
+const bots = await sock.getBotListV2() // [{ jid, personaId }, ...]
+
+const query = new USyncQuery().withBotProfileProtocol()
+for (const { jid, personaId } of bots) {
+  query.withUser(new USyncUser().withId(jid).withPersonaId(personaId))
+}
+
+const result = await sock.executeUSyncQuery(query)
+for (const user of result?.list ?? []) {
+  const bot = user.bot as { name: string; description: string; prompts: string[] } | undefined
+  if (bot) console.log(bot.name, bot.description, bot.prompts)
+}
+```
+
+Bots without a public profile have no `bot` field.
+
+## Good to know
+
+- Muse (`1807055946647697@bot`) isn't supported yet. Its replies use a separate root secret, so Baileys can't decrypt them.
+- Replies are encrypted with the `messageSecret` of your prompt and arrive as `<enc type="msmsg">`. For a mention, Baileys derives a `botMessageSecret` for the bot instead of giving it the secret of the message. If the secret is missing, or someone other than a bot sends such a reply, Baileys logs `could not decrypt msmsg` at `debug` level and rejects it.

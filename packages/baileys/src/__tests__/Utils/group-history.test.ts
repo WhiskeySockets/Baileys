@@ -186,6 +186,14 @@ describe('validateMessageHistoryBundle', () => {
 	it('finds me in historyReceivers by user, ignoring the device', () => {
 		expect(isGroupHistoryReceiver(valid.messageHistoryMetadata, ['1:3@s.whatsapp.net', '2:5@lid'])).toBe(true)
 		expect(isGroupHistoryReceiver(valid.messageHistoryMetadata, ['1:3@s.whatsapp.net'])).toBe(false)
+
+		// the same digits as a phone number and as a LID are two different people
+		const receivers = (...historyReceivers: string[]) => ({ historyReceivers })
+		expect(isGroupHistoryReceiver(receivers('2@lid'), ['2@s.whatsapp.net'])).toBe(false)
+		expect(isGroupHistoryReceiver(receivers('2@s.whatsapp.net'), ['2@lid', '2@g.us'])).toBe(false)
+		expect(isGroupHistoryReceiver(receivers('2@c.us'), ['2:4@s.whatsapp.net'])).toBe(true)
+		expect(isGroupHistoryReceiver(receivers('2@s.whatsapp.net'), ['2:99@hosted'])).toBe(true)
+		expect(isGroupHistoryReceiver(receivers('2@lid'), ['2:99@hosted.lid'])).toBe(true)
 	})
 })
 

@@ -134,7 +134,13 @@ const setup = async (shouldIgnoreJid?: (jid: string) => boolean) => {
 const message = (attrs: Record<string, string>, content: BinaryNode[] = []): BinaryNode => ({
 	tag: 'message',
 	attrs: { id: 'msg-1', type: 'text', t: '1700000000', ...attrs },
-	content: [...content, { tag: 'unavailable', attrs: { type: 'view_once' } }]
+	content: [...content, { tag: 'enc', attrs: { v: '2', type: 'msg' }, content: Buffer.alloc(1) }]
+})
+
+const rawMessage = (attrs: Record<string, string>, content: BinaryNode[] = []): BinaryNode => ({
+	tag: 'message',
+	attrs: { id: 'msg-1', type: 'text', t: '1700000000', ...attrs },
+	content
 })
 
 const CONTACT_PN = '15550000002@s.whatsapp.net'
@@ -268,15 +274,41 @@ describe('learning usernames from WhatsApp', () => {
 
 		it.each([
 			['a 1:1 message without the phone number', { from: CONTACT_LID }],
+			['a 1:1 message with a non-PN sender_pn', { from: CONTACT_LID, sender_pn: CONTACT_LID }],
 			['a 1:1 message from a phone number', { from: CONTACT_PN, sender_lid: CONTACT_LID }],
 			['a group message', { from: GROUP, participant: CONTACT_LID, participant_pn: CONTACT_PN, sender_pn: CONTACT_PN }],
 			['a broadcast', { from: '1700000000@broadcast', participant: CONTACT_LID, sender_pn: CONTACT_PN }],
 			['a status with participant_username', { ...status, participant_username: 'john' }],
-			['an offline 1:1 message', { ...direct, offline: '1' }],
-			['our own copy', { from: ME_LID, recipient: CONTACT_LID, sender_pn: ME.replace(':1', '') }]
+			['an offline 1:1 message (offline=1)', { ...direct, offline: '1' }],
+			['an offline 1:1 message (offline=0)', { ...direct, offline: '0' }],
+			['an offline 1:1 message (offline="")', { ...direct, offline: '' }],
+			['our own copy', { from: ME_LID, recipient: CONTACT_LID, sender_pn: ME.replace(':1', '') }],
+			['a stanza-level retry', { ...direct, count: '1' }],
+			['a peer category message', { ...direct, category: 'peer' }],
+			['an edit message', { ...direct, edit: '1' }],
+			['a revoke message', { ...direct, edit: '7' }],
+			['a medianotify stanza', { ...direct, type: 'medianotify' }],
+			['a pay stanza', { ...direct, type: 'pay' }],
+			['a Meta AI trigger with recipient', { ...direct, recipient: '867051314767696@bot' }]
 		])('keeps a known username on %s', async (_, attrs) => {
 			client.sock.learnUsernames([{ id: CONTACT_LID, username: 'john' }])
 			await client.receive(message(attrs))
+
+			expect(usernames(client.updates)).toEqual([{ id: CONTACT_LID, username: 'john' }])
+			expect(client.sock.getKnownUsername(CONTACT_LID)).toBe('john')
+		})
+
+		it.each<[string, BinaryNode[]]>([
+			[
+				'an enc retry (count=1)',
+				[{ tag: 'enc', attrs: { v: '2', type: 'msg', count: '1' }, content: Buffer.alloc(1) }]
+			],
+			['a view_once unavailable placeholder', [{ tag: 'unavailable', attrs: { type: 'view_once' } }]],
+			['a sender_drop unavailable placeholder', [{ tag: 'unavailable', attrs: { type: 'sender_drop' } }]],
+			['a message without enc', []]
+		])('keeps a known username on %s', async (_, content) => {
+			client.sock.learnUsernames([{ id: CONTACT_LID, username: 'john' }])
+			await client.receive(rawMessage(direct, content))
 
 			expect(usernames(client.updates)).toEqual([{ id: CONTACT_LID, username: 'john' }])
 			expect(client.sock.getKnownUsername(CONTACT_LID)).toBe('john')
@@ -289,6 +321,52 @@ describe('learning usernames from WhatsApp', () => {
 			await client.receive(message(direct))
 			expect(usernames(client.updates)).toStrictEqual([{ id: CONTACT_LID, username: undefined }])
 		})
+	})
+
+	it('emits the username from incoming group, other-broadcast, and peer-sent 1:1 messages', async () => {
+		await client.receive(message({ from: GROUP, participant: CONTACT_LID, participant_username: 'group.user' }))
+		await client.receive(
+			message({
+				id: 'msg-2',
+				from: '1700000000@broadcast',
+				participant: '300000000000001@lid',
+				participant_username: 'bcast.user'
+			})
+		)
+		await client.receive(
+			message({
+				id: 'msg-3',
+				from: ME_LID,
+				recipient: '400000000000001@lid',
+				peer_recipient_username: 'peer.user'
+			})
+		)
+		expect(usernames(client.updates)).toEqual([
+			{ id: CONTACT_LID, username: 'group.user' },
+			{ id: '300000000000001@lid', username: 'bcast.user' },
+			{ id: '400000000000001@lid', username: 'peer.user' }
+		])
+	})
+
+	it('releases known usernames when the socket closes', async () => {
+		client.sock.learnUsernames([{ id: CONTACT_LID, username: 'john' }])
+		expect(client.sock.getKnownUsername(CONTACT_LID)).toBe('john')
+		await client.sock.end(undefined)
+		expect(client.sock.getKnownUsername(CONTACT_LID)).toBeUndefined()
+	})
+
+	it('bounds known usernames to 1,000 entries with LRU eviction', () => {
+		for (let i = 0; i < 1_000; i++) {
+			client.sock.learnUsernames([{ id: `${200000000000000 + i}@lid`, username: `user.${i}` }])
+		}
+
+		// touch entry 0 so entry 1 becomes least recently used
+		expect(client.sock.getKnownUsername('200000000000000@lid')).toBe('user.0')
+		client.sock.learnUsernames([{ id: '200000000001000@lid', username: 'user.1000' }])
+
+		expect(client.sock.getKnownUsername('200000000000000@lid')).toBe('user.0')
+		expect(client.sock.getKnownUsername('200000000000001@lid')).toBeUndefined()
+		expect(client.sock.getKnownUsername('200000000001000@lid')).toBe('user.1000')
 	})
 
 	it('knows a username from the history while events are buffered', async () => {
@@ -361,17 +439,23 @@ describe('learning usernames from WhatsApp', () => {
 		expect(client.updates).toEqual([{ id: CONTACT_LID, username: 'john' }])
 	})
 
-	it('emits the username of every reader in an aggregated receipt', async () => {
+	it.each<[string, Record<string, string>, Record<string, string>]>([
+		['by type', { key: 'msg-1' }, {}],
+		['by message', { message_id: 'msg-1' }, { type: 'read' }]
+	])('emits the username of every reader in an aggregated receipt (%s)', async (_, participantsAttrs, userAttrs) => {
 		await client.receive({
 			tag: 'receipt',
-			attrs: { id: 'msg-1', from: GROUP, type: 'read' },
+			attrs: { id: 'msg-1', from: GROUP, ...(participantsAttrs.key ? { type: 'read' } : {}) },
 			content: [
 				{
 					tag: 'participants',
-					attrs: { key: 'msg-1' },
+					attrs: participantsAttrs,
 					content: [
-						{ tag: 'user', attrs: { jid: CONTACT_LID, t: '1700000000', participant_username: 'john' } },
-						{ tag: 'user', attrs: { jid: '300000000000001@lid', t: '1700000000', participant_username: 'jane' } }
+						{ tag: 'user', attrs: { jid: CONTACT_LID, t: '1700000000', participant_username: 'john', ...userAttrs } },
+						{
+							tag: 'user',
+							attrs: { jid: '300000000000001@lid', t: '1700000000', participant_username: 'jane', ...userAttrs }
+						}
 					]
 				}
 			]
@@ -427,7 +511,7 @@ describe('learning usernames from WhatsApp', () => {
 	it('emits the usernames of the caller and of the people in a group call', async () => {
 		await client.receive({
 			tag: 'call',
-			attrs: { id: 'call-1', from: CONTACT_LID, t: '1700000000' },
+			attrs: { id: 'call-1', from: '200000000000001:99@hosted.lid', t: '1700000000' },
 			content: [
 				{
 					tag: 'offer',

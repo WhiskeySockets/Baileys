@@ -60,6 +60,32 @@ describe('getBusinessProfile', () => {
 							tag: 'profile',
 							attrs: { jid: '5511999999999@s.whatsapp.net', tag: '12345' },
 							content: [
+								{ tag: 'latitude', attrs: {}, content: '0' },
+								{ tag: 'longitude', attrs: {}, content: '-1' },
+								{ tag: 'price_tier', attrs: { id: '2' } },
+								{ tag: 'profile_options', attrs: {}, content: [{ tag: 'cart_enabled', attrs: {}, content: 'false' }] },
+								{
+									tag: 'service_areas',
+									attrs: {},
+									content: [
+										{ tag: 'service_area', attrs: {} },
+										{
+											tag: 'service_area',
+											attrs: {},
+											content: [
+												{ tag: 'area_radius_meters', attrs: {}, content: '50' },
+												{
+													tag: 'area_center',
+													attrs: {},
+													content: [
+														{ tag: 'latitude', attrs: {}, content: '0' },
+														{ tag: 'longitude', attrs: {}, content: '1' }
+													]
+												}
+											]
+										}
+									]
+								},
 								{ tag: 'address', attrs: {}, content: encodeUtf8('1 Main St') },
 								{ tag: 'description', attrs: {}, content: encodeUtf8('Fresh bread') },
 								{ tag: 'email', attrs: {}, content: encodeUtf8('hi@bakery.test') },
@@ -95,6 +121,12 @@ describe('getBusinessProfile', () => {
 			description: 'Fresh bread',
 			email: 'hi@bakery.test',
 			website: ['https://bakery.test', 'https://shop.bakery.test'],
+			categories: [{ id: '1', name: 'Bakery' }],
+			priceTier: '2',
+			latitude: 0,
+			longitude: -1,
+			cartEnabled: false,
+			serviceAreas: [{ areaDescription: '', radius: 50, latitude: 0, longitude: 1 }],
 			category: 'Bakery',
 			business_hours: {
 				timezone: 'Europe/Lisbon',

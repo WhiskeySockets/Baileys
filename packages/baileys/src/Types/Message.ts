@@ -64,6 +64,11 @@ export type WAMessage = proto.IWebMessageInfo & {
 	 * `isGroupStatusMessage` also checks the `groupStatusMessageV2` wrapper.
 	 */
 	isGroupStatus?: boolean
+	/**
+	 * When the message was edited, in milliseconds. Set on the `messages.update` of an edit, next to
+	 * `messageTimestamp`, which has the same time in seconds. `applyMessageEdit` uses it to put edits in order.
+	 */
+	editTimestampMs?: number
 	/** An option added to a poll (emitted on `messages.update`, or imported from a group history bundle). */
 	pollAddOption?: PollAddOptionMessage
 }
@@ -93,6 +98,13 @@ export type WAMessageKey = proto.IMessageKey & {
 	server_id?: string
 	/** Whether the chat uses phone numbers (`'pn'`) or LIDs (`'lid'`). */
 	addressingMode?: string
+	/**
+	 * The ID of the sender's device that sent the message. Compare it with `WADeviceId`: 0 is their phone, and linked
+	 * devices such as WhatsApp Web or this socket have a higher one. The JIDs of the key never include it. Missing for
+	 * channels and bots, and when WhatsApp doesn't say, as for the history. Not part of the protobuf, so stores that
+	 * keep only the encoded message drop it.
+	 */
+	device?: number
 	/** Whether it is a view-once message that only the phone can open. */
 	isViewOnce?: boolean // TODO: remove out of the message key, place in WebMessageInfo
 }
@@ -193,6 +205,7 @@ export type MessageReceiptType =
 	| 'sender'
 	| 'inactive'
 	| 'played'
+	| 'played-self'
 	| undefined
 
 /** Where to upload files, and permission to do so. */
@@ -230,12 +243,25 @@ export interface WAUrlInfo {
 	originalThumbnailUrl?: string
 }
 
+/** A group that is mentioned in a text. */
+export type GroupMention = {
+	/** The JID of the group. */
+	groupJid: string
+	/** The name of the group. */
+	groupSubject: string
+}
+
 // types to generate WA messages
 type Mentionable = {
 	/** The JIDs of the people mentioned in the text. The text needs `@` and the number for each. */
 	mentions?: string[]
 	/** Mentions everyone in the group. */
 	mentionAll?: boolean
+	/**
+	 * The groups mentioned in the text, for example other groups of a community. The text needs `@` and the
+	 * `groupJid` for each. People see the `groupSubject`, and can open the group.
+	 */
+	groupMentions?: GroupMention[]
 }
 type Contextable = {
 	/** Extra fields for the message's {@link WAContextInfo}. They are merged with the ones Baileys sets. */
@@ -263,7 +289,7 @@ export type PollMessageOptions = {
 	name: string
 	/** How many options people can pick. `0`, the default, means any number. A quiz always uses `1`. */
 	selectableCount?: number
-	/** The options. */
+	/** The options. WhatsApp shows 2 to 12 different ones. `validatePoll` checks a poll against the limits. */
 	values: string[]
 	/**
 	 * Turns the poll into a quiz: the option that is right, written exactly as in `values`.
@@ -293,6 +319,14 @@ export type PollMessageOptions = {
 	 * Emits `pollCreationMessageV6` (unless `toAnnouncementGroup` is set).
 	 */
 	hideParticipantName?: boolean
+}
+
+/** Something in a poll or event that the WhatsApp apps may not accept. */
+export type ContentProblem = {
+	/** The field with the problem, for example `'name'` or `'values[2]'`. */
+	field: string
+	/** What is wrong with it. */
+	problem: string
 }
 
 /** An option to add to a poll. */
@@ -332,7 +366,7 @@ export type EventResponseOptions = {
 
 /** An event people can answer in the chat. */
 export type EventMessageOptions = {
-	/** The event's name. */
+	/** The event's name, up to 100 characters. `validateEvent` checks an event against the limits of WhatsApp. */
 	name: string
 	/** The event's description. */
 	description?: string
@@ -377,6 +411,24 @@ type SharePhoneNumber = {
 	sharePhoneNumber: boolean
 }
 
+/** A sticker to react with. */
+export type StickerReactionContent = {
+	/** The key of the message to react to. */
+	key: WAMessageKey
+	/** The sticker, as WebP. */
+	sticker: WAMediaUpload
+	/** Whether the sticker moves. */
+	isAnimated?: boolean
+} & WithDimensions
+
+/** A sticker someone reacted with. */
+export type StickerReaction = {
+	/** The key of the message they reacted to. */
+	key: WAMessageKey
+	/** The sticker. Download it with `downloadMediaMessage`. */
+	sticker: proto.Message.IStickerMessage
+}
+
 type RequestPhoneNumber = {
 	/** Asks someone whose LID you know for their phone number. */
 	requestPhoneNumber: boolean
@@ -410,6 +462,10 @@ export type AnyMediaMessageContent = (
 			caption?: string
 			/** A small JPEG as base64. Made from the image when missing, if `sharp` or `jimp` is installed. */
 			jpegThumbnail?: string
+			/** URL encoded in a QR code overlaid on the image. */
+			qrUrl?: string
+			/** Interactive overlays (links, locations, stickers) placed over the image. */
+			annotations?: proto.IInteractiveAnnotation[]
 	  } & Mentionable &
 			Contextable &
 			WithDimensions)
@@ -420,6 +476,12 @@ export type AnyMediaMessageContent = (
 			caption?: string
 			/** Plays the video like a GIF: silent and in a loop. The file must still be MP4. */
 			gifPlayback?: boolean
+			/** Source of a GIF sent with `gifPlayback`; defaults to `NONE` (0) for GIFs. */
+			gifAttribution?: proto.Message.VideoMessage.Attribution
+			/** Description of the video for accessibility, as set by GIF providers. */
+			accessibilityLabel?: string
+			/** Interactive overlays (links, locations, stickers) placed over the video. */
+			annotations?: proto.IInteractiveAnnotation[]
 			/** A small JPEG as base64. Made from the video when missing, if `ffmpeg` is installed. */
 			jpegThumbnail?: string
 			/** Duration in seconds; read from the file when not set, as are width & height. */
@@ -432,16 +494,32 @@ export type AnyMediaMessageContent = (
 	| {
 			/** The audio. */
 			audio: WAMediaUpload
-			/** Send as a voice note. */
+			/** Send as a voice note. The audio should be mono Ogg Opus; see `convertAudio`. */
 			ptt?: boolean
+			/**
+			 * With `ptt`, turns the audio into the format of WhatsApp's own voice notes: mono Ogg Opus at 16 kHz, with
+			 * several frames in a packet. Audio that already has it is sent as it is, and only its start is checked for
+			 * damage. Needs `ffmpeg`, unless the file is Ogg Opus and only has to be packed differently.
+			 */
+			convertAudio?: boolean
 			/** Duration in seconds. Read from the file when not set. */
 			seconds?: number
+			/** The bars of a voice note: 64 values from 0 to 100. Made from the audio when missing, if `audio-decode` is installed. */
+			waveform?: Uint8Array
 	  }
 	| ({
 			/** The sticker, as WebP. */
 			sticker: WAMediaUpload
 			/** Whether the sticker moves. */
 			isAnimated?: boolean
+			/** Emojis the sticker stands for, space-separated. */
+			emojis?: string
+			/** Whether the sticker was generated by AI. */
+			isAiSticker?: boolean
+			/** Whether the sticker is a Lottie animation. */
+			isLottie?: boolean
+			/** Premium status of the sticker pack it came from. */
+			premium?: number
 			/** Sound to play with the sticker: Ogg Opus or MP4/M4A, at most 1 MB and 30 seconds. */
 			sound?: WAMediaUpload
 	  } & WithDimensions)
@@ -452,12 +530,20 @@ export type AnyMediaMessageContent = (
 			mimetype: string
 			/** The name people see. */
 			fileName?: string
+			/** Whether the document is a contact card sent over MMS. */
+			contactVcard?: boolean
 			/** Text under the file. */
 			caption?: string
 			/** Display title of the document; defaults to `fileName` as WhatsApp Web does. */
 			title?: string
 			/** JPEG thumbnail bytes or base64 string. */
 			jpegThumbnail?: string | Uint8Array
+			/**
+			 * A picture of the first page. Baileys makes `jpegThumbnail` from it, and uploads a sharp version of up to
+			 * 480 pixels, as WhatsApp Web does for a PDF. Needs `sharp` or `jimp`. Channels only get `jpegThumbnail`.
+			 * The image can have up to 16 MB. If the preview fails or takes over 30 seconds, the document is sent without it.
+			 */
+			previewImage?: WAMediaUpload
 			/** Number of pages (e.g. for PDF documents). */
 			pageCount?: number
 	  } & Mentionable &
@@ -649,6 +735,10 @@ export type AnyRegularMessageContent = (
 			react: proto.Message.IReactionMessage
 	  }
 	| {
+			/** A reaction with a sticker instead of an emoji. Delete the sent message to remove it. */
+			stickerReaction: StickerReactionContent
+	  }
+	| {
 			/** Your answer to a message with buttons. */
 			buttonReply: ButtonReplyInfo
 			/**
@@ -702,6 +792,54 @@ export type AnyRegularMessageContent = (
 	AssociableMessage
 
 /**
+ * Why WhatsApp does not let people forward a message:
+ * - `no-content`: there is nothing to forward, for example because the message was deleted.
+ * - `view-once`: it can only be opened once.
+ * - `round-video`: it is a round video someone else sent.
+ * - `live-location`: it is a location that still changes.
+ * - `buttons`: it has buttons, a menu or a carousel.
+ * - `kind`: messages of this kind can't be forwarded, for example polls, events, invites, orders and payments.
+ */
+export type ForwardBlockReason = 'no-content' | 'view-once' | 'round-video' | 'live-location' | 'buttons' | 'kind'
+
+/** A comment on a post in the announcement group of a community. */
+export type CommentOptions = {
+	/** The post to comment on. It must be in the group you send to, and the LID of its author must be known. */
+	key: WAMessageKey
+	/** The text of the comment. */
+	text: string
+	/**
+	 * The `messageContextInfo.messageSecret` of the post, 32 bytes. By default Baileys looks it up from the messages
+	 * it has seen and from `getMessage`.
+	 */
+	messageSecret?: Uint8Array
+}
+
+/** A new caption for a photo, video or file you sent. The file itself is not sent again. */
+export type CaptionEditOptions = {
+	/** The message to change. You can edit your own messages for about 15 minutes. */
+	key: WAMessageKey
+	/** What the message is. */
+	mediaType: 'image' | 'video' | 'document'
+	/** The new caption. It can't be empty, because WhatsApp ignores an edit without one. */
+	caption: string
+}
+
+/** What WhatsApp allows and shows when a message is forwarded. `getForwardInfo` returns it. */
+export type ForwardInfo = {
+	/** Whether the WhatsApp apps let people forward the message. */
+	canForward: boolean
+	/** Why they don't. Only set when `canForward` is `false`. */
+	reason?: ForwardBlockReason
+	/** Whether the message was forwarded to this chat. */
+	isForwarded: boolean
+	/** Whether the message was forwarded many times. The apps show it with two arrows. */
+	isFrequentlyForwarded: boolean
+	/** The forwarding score of a copy you forward. `0` means the copy is not shown as forwarded. */
+	nextScore: number
+}
+
+/**
  * Everything `sendMessage()` can send. Use one form at a time.
  *
  * @see https://baileys.wiki/messaging/sending-messages
@@ -709,7 +847,7 @@ export type AnyRegularMessageContent = (
 export type AnyMessageContent =
 	| AnyRegularMessageContent
 	| ({
-			/** The message to forward. */
+			/** The message to forward. `getForwardInfo` tells whether WhatsApp lets people forward it. */
 			forward: WAMessage
 			/** Shows it as forwarded even if you wrote it. */
 			force?: boolean
@@ -729,6 +867,18 @@ export type AnyMessageContent =
 	| {
 			/** Answer an event invitation. */
 			eventResponse: EventResponseOptions
+	  }
+	| ({
+			/**
+			 * Change only the caption of a photo, video or file you sent. Use `edit` instead in channels, where the
+			 * file has to be sent again.
+			 */
+			editCaption: CaptionEditOptions
+	  } & Mentionable &
+			Contextable)
+	| {
+			/** Comment on a post in the announcement group of a community. */
+			comment: CommentOptions
 	  }
 	| {
 			/** Edit or cancel an event you created (pass `isCancelled: true` to cancel). */
@@ -873,6 +1023,10 @@ export type MiscMessageGenerationOptions = MinimalRelayOptions & {
 	quoted?: WAMessage
 	/** Disappearing messages settings. */
 	ephemeralExpiration?: number | string
+	/** When the chat timer was set, in Unix seconds. Pair with a zero expiration to carry an explicit switch off. */
+	ephemeralSettingTimestamp?: number
+	/** Who set the disappearing timer and how it changed, as carried in the message context. */
+	disappearingMode?: proto.IDisappearingMode
 	/**
 	 * How long to wait for a media upload, in milliseconds.
 	 * On Node.js it is how long an upload may go without network activity before the next host is tried
@@ -913,6 +1067,8 @@ export type MiscMessageGenerationOptions = MinimalRelayOptions & {
 export type MessageGenerationOptionsFromContent = MiscMessageGenerationOptions & {
 	/** Your own JID. */
 	userJid: string
+	/** Your own LID. Names you when you reply to your own message in a chat that uses LIDs. */
+	userLid?: string
 	/** Gets a warning when the quote is left out. */
 	logger?: ILogger
 }
