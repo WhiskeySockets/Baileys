@@ -2789,21 +2789,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	}
 
 	/**
-	 * In-memory cache of storage JIDs with stored tctokens, seeded from the persisted index.
-	 * Used to coalesce writes during a session; pruning always re-reads the persisted index
-	 * to cover writes made by other layers (e.g. history sync).
+	 * In-memory cache of storage JIDs with stored tctokens, populated from the
+	 * persisted index on first prune. Used to coalesce writes during a session;
+	 * `commitTcTokenWithIndex` always merges with the persisted index on flush.
 	 */
 	const tcTokenKnownJids = new Set<string>()
-
-	const tcTokenIndexLoaded = (async () => {
-		try {
-			const jids = await readTcTokenIndex(authState.keys)
-			for (const jid of jids) tcTokenKnownJids.add(jid)
-			logger.debug({ count: tcTokenKnownJids.size }, 'loaded tctoken index')
-		} catch (err: any) {
-			logger.warn({ err: err?.message }, 'failed to load tctoken index')
-		}
-	})()
 
 	let tcTokenIndexTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -4307,6 +4297,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			isWsOpen: () => ws.isOpen,
 			onUnexpectedError,
 			yieldToEventLoop: nextTurn,
+			// A single immediate is enough while still in the previous check phase.
+			yieldAgain: () => new Promise(resolve => setImmediate(resolve)),
 			onEmpty: finishOfflineEnd
 		}
 	)
@@ -4557,16 +4549,13 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 	async function pruneExpiredTcTokens() {
 		try {
-			await tcTokenIndexLoaded
-
 			// Union with the persisted index picks up JIDs added by other layers
 			// (history sync) without needing inter-module wiring.
 			const persisted = await readTcTokenIndex(authState.keys)
-			const allJids = new Set<string>(tcTokenKnownJids)
-			for (const jid of persisted) allJids.add(jid)
-			if (!allJids.size) return
+			for (const jid of persisted) tcTokenKnownJids.add(jid)
+			if (!tcTokenKnownJids.size) return
 
-			const jids = [...allJids]
+			const jids = [...tcTokenKnownJids]
 			const allTokens = await authState.keys.get('tctoken', jids)
 
 			type TcTokenWriteValue = null | { token: Buffer; timestamp?: string; senderTimestamp?: number }

@@ -409,7 +409,15 @@ export const getNextPreKeys = async (
 	const { newPreKeys, lastPreKeyId, preKeysRange } = generateOrGetPreKeys(creds, count)
 	const stored = await getPreKeys(keys, preKeysRange[0], preKeysRange[0] + preKeysRange[1])
 
-	const taken = Object.keys(newPreKeys).filter(id => stored[id])
+	let hasStored = false
+	for (const id in stored) {
+		if (stored[id]) {
+			hasStored = true
+			break
+		}
+	}
+
+	const taken = hasStored ? Object.keys(newPreKeys).filter(id => stored[id]) : []
 	let isKeyMissing = false
 	for (let id = creds.firstUnuploadedPreKeyId; id < Math.min(creds.nextPreKeyId, preKeysRange[0] + count); id++) {
 		if (!stored[id]) isKeyMissing = true
