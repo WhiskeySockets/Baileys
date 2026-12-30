@@ -22,7 +22,7 @@ export const canFreeBytes = 'transfer' in ArrayBuffer.prototype
 export const freeBytes = (bytes: Uint8Array) => {
 	const buffer = bytes.buffer as Releasable
 	// a part of a larger buffer, such as the pool for small ones, belongs to others too
-	if (canFreeBytes && buffer.byteLength === bytes.byteLength) {
+	if (canFreeBytes && buffer.byteLength > 0 && buffer.byteLength === bytes.byteLength) {
 		buffer.transfer!(0)
 	}
 }

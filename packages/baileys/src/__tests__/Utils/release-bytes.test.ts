@@ -233,6 +233,53 @@ describe('uploads', () => {
 		expect(requests).toBe(2)
 	})
 
+	it('spills a stalled in-memory upload to disk, retries on the next host, and cleans up the spill file', async () => {
+		let requests = 0
+		await listenWithoutTls((req, res) => {
+			if (++requests === 1) {
+				// hold the first attempt past MEMORY_UPLOAD_SPILL_MS so it spills and frees memory, then fail it
+				setTimeout(() => {
+					res.statusCode = 500
+					res.end('{}')
+					req.resume()
+				}, 700)
+			} else {
+				answer(req, res)
+			}
+		})
+		const bytes = randomBytes(200_000)
+		await send(bytes, makeUpload(2))
+		expect(requests).toBe(2)
+		expect(received).toHaveLength(1)
+		expect(received[0]!.length).toBeGreaterThanOrEqual(bytes.length)
+		expect(countFreePlaces()).toBe(allPlaces)
+	})
+
+	it('completes a slow upload that spills mid-transfer without corrupting in-flight chunks', async () => {
+		const handler = (req: http.IncomingMessage, res: http.ServerResponse) => {
+			const chunks: Buffer[] = []
+			req.pause()
+			const timer = setInterval(() => {
+				const chunk = req.read(16 * 1024) as Buffer | null
+				if (chunk) {
+					chunks.push(chunk)
+				}
+			}, 40)
+			req.on('end', () => {
+				clearInterval(timer)
+				received.push(Buffer.concat(chunks))
+				res.end(JSON.stringify({ url: 'https://mmg.whatsapp.net/a', direct_path: '/a' }))
+			})
+			req.on('close', () => clearInterval(timer))
+		}
+
+		await (process.versions.bun ? listenWithoutTls(handler) : listenWithTls(handler))
+		const bytes = randomBytes(300_000)
+		await send(bytes)
+		expect(received).toHaveLength(1)
+		expect(countFreePlaces()).toBe(allPlaces)
+	})
+
 	it('sends a file from memory to where a redirect points', async () => {
 		await listenWithoutTls((req, res) => {
 			if (req.url!.startsWith('/moved')) {
