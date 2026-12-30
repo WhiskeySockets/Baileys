@@ -189,6 +189,16 @@ export async function openSqliteAuthStore(opts: SqliteAuthStoreOptions): Promise
 				db.exec('PRAGMA synchronous = NORMAL')
 			}
 
+			if (mode === 'wal' && dbPath !== ':memory:') {
+				// Apple's SQLite, which Bun uses on macOS, cuts the write-ahead log to 32 KB after each checkpoint. The next
+				// commits then wait while it grows again. Let it keep the size it reaches between two checkpoints.
+				const pragma = (name: string) =>
+					Number((db.prepare(`PRAGMA ${name}`).get() as Record<string, number> | undefined)?.[name])
+				const limit = pragma('journal_size_limit')
+				const size = pragma('wal_autocheckpoint') * pragma('page_size')
+				if (limit > 0 && limit < size) db.exec(`PRAGMA journal_size_limit = ${size}`)
+			}
+
 			return openSqliteDatabase(db)
 		} catch (error) {
 			db.close()
