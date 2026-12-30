@@ -1,5 +1,6 @@
 import { findOtherIdentities, listDevice, mergeSenderKeys, sessionIdentityOf } from '../../Signal/lid-layout'
 import type { LidLayout } from '../../Types'
+import { WADeviceId } from '../../WABinary'
 import type { ILogger } from '../logger'
 import type { Sql, SqlRow } from './database'
 import { senderKeyFromGo, senderKeyToGo, sessionFromGo } from './records'
@@ -79,7 +80,7 @@ const targetsOf = (found: Map<string, string[]>, lids: Map<string, string>, isSe
 				address,
 				address.replace(PN_ADDRESS, (_, _pn, hosted, rest, device) => {
 					// Baileys looks for the session of device 99 only as that of a hosted device
-					const kind = hosted || (device === '99' && !isSenderKeys) ? '_129' : '_1'
+					const kind = hosted || (Number(device) === WADeviceId.COEXISTENCE && !isSenderKeys) ? '_129' : '_1'
 					return `${lid}${kind}${rest}`
 				})
 			)
