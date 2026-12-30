@@ -344,44 +344,16 @@ export const makeEventBufferWith = (
 		bufferCount++
 	}
 
-	function flush() {
-		if (!isBuffering) {
-			return false
-		}
-
-		logger.debug({ bufferCount }, 'Flushing event buffer')
-		isBuffering = false
-		bufferCount = 0
-		bufferGeneration++
-		isHeld = false
-
-		// Clear timeout
-		if (bufferTimeout) {
-			clearTimeout(bufferTimeout)
-			bufferTimeout = null
-		}
-
-		if (flushPendingTimeout) {
-			clearTimeout(flushPendingTimeout)
-			flushPendingTimeout = null
-		}
-
+	/** Sends what is held and empties the buffer */
+	function sendHeld() {
 		// Clear history cache if it exceeds the max size
 		if (historyCache.size > MAX_HISTORY_CACHE_SIZE) {
 			logger.debug({ cacheSize: historyCache.size }, 'Clearing history cache')
 			historyCache.clear()
 		}
 
-		let conditionalChatUpdatesLeft = 0
-		for (const updates of pendingChatUpdates.values()) {
-			conditionalChatUpdatesLeft += updates.length
-		}
-
 		// Fast path: nothing was buffered during this window
-		if (!isHolding()) {
-			logger.trace({ conditionalChatUpdatesLeft }, 'released buffered events')
-			return true
-		}
+		if (!isHolding()) return
 
 		const pendingSingleEvents = singleEvents
 		singleEvents = []
@@ -427,7 +399,57 @@ export const makeEventBufferWith = (
 		} finally {
 			waiters?.forEach(onSent => onSent())
 		}
+	}
 
+	/** History of different requests can't be joined, so what is held goes out first, as with a flush. */
+	function sendOtherHistory({ syncType, peerDataRequestSessionId }: BaileysEventMap['messaging-history.set']) {
+		// Imported history has no syncType and can join any other. A listener can add other history again.
+		while (
+			isBuffering &&
+			typeof syncType === 'number' &&
+			typeof data.historySets.syncType === 'number' &&
+			(data.historySets.peerDataRequestSessionId || undefined) !== (peerDataRequestSessionId || undefined)
+		) {
+			const held = data
+			try {
+				sendHeld()
+			} catch (err) {
+				// nothing was sent, so this would never end
+				if (data === held) throw err
+				// a listener failed, the new history has nothing to do with it
+				logger.error({ err }, 'a listener failed on held events')
+			}
+		}
+	}
+
+	function flush() {
+		if (!isBuffering) {
+			return false
+		}
+
+		logger.debug({ bufferCount }, 'Flushing event buffer')
+		isBuffering = false
+		bufferCount = 0
+		bufferGeneration++
+		isHeld = false
+
+		// Clear timeout
+		if (bufferTimeout) {
+			clearTimeout(bufferTimeout)
+			bufferTimeout = null
+		}
+
+		if (flushPendingTimeout) {
+			clearTimeout(flushPendingTimeout)
+			flushPendingTimeout = null
+		}
+
+		let conditionalChatUpdatesLeft = 0
+		for (const updates of pendingChatUpdates.values()) {
+			conditionalChatUpdatesLeft += updates.length
+		}
+
+		sendHeld()
 		logger.trace({ conditionalChatUpdatesLeft }, 'released buffered events')
 
 		return true
@@ -445,6 +467,8 @@ export const makeEventBufferWith = (
 			}
 		},
 		emit<T extends BaileysEvent>(event: BaileysEvent, evData: BaileysEventMap[T]) {
+			if (event === 'messaging-history.set') sendOtherHistory(evData as BaileysEventMap['messaging-history.set'])
+
 			// Messages the phone sent back for a request (placeholder resend) carry its requestId. They go out
 			// at once as their own event, so they keep the requestId and never mix with buffered messages.
 			// They never added to the unread count, so nothing buffered needs them later.
