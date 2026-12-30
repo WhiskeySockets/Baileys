@@ -715,13 +715,21 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		})
 	}
 
+	// Both attempts hold the same per-message lock, so a newer request cannot take ownership between deletes.
+	const deletePlaceholderEntry = async (msgId: string) => {
+		try {
+			await placeholderResendCache.del(msgId)
+		} catch {
+			await placeholderResendCache.del(msgId)
+		}
+	}
+
 	/**
 	 * Cancels a pending placeholder resend at once: the request checks its marker before it asks the phone.
 	 * The cache entry is cleared in the background, after any cache write in progress, and is left alone
 	 * if a newer request took it.
 	 */
-	const cancelPlaceholderResend = (msgId: string, token = pendingPlaceholderResends.get(msgId)) => {
-		if (!token) return
+	const cancelPlaceholderResend = (msgId: string, token: symbol, timedOutKey?: WAMessageKey) => {
 		if (pendingPlaceholderResends.get(msgId) === token) pendingPlaceholderResends.delete(msgId)
 		const armed = ownPlaceholderResendTimers.get(msgId)
 		if (armed?.token === token) {
@@ -732,10 +740,21 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		placeholderResendLocks
 			.withLock({ namespace: 'placeholder-resend', id: msgId }, async () => {
 				if (placeholderOwners.get(msgId) !== token) return
-				placeholderOwners.delete(msgId)
-				await placeholderResendCache.del(msgId)
+				try {
+					if (timedOutKey) {
+						if (!(await placeholderResendCache.get(msgId))) return
+						logger.debug(
+							{ messageKey: timedOutKey },
+							'PDO message without response after 8 seconds. Phone possibly offline'
+						)
+					}
+
+					await deletePlaceholderEntry(msgId)
+				} finally {
+					placeholderOwners.delete(msgId)
+				}
 			})
-			.catch(error => logger.warn({ error, msgId }, 'failed to clear placeholder resend cache'))
+			.catch(err => logger.warn({ err, msgId }, 'failed to clear placeholder resend cache'))
 	}
 
 	const requestPlaceholderResend = async (
@@ -862,24 +881,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			peerDataOperationRequestType: proto.Message.PeerDataOperationRequestType.PLACEHOLDER_MESSAGE_RESEND
 		}
 
-		const timer = setTimeout(async () => {
-			if (ownPlaceholderResendTimers.get(resendId)?.timer === timer) {
-				ownPlaceholderResendTimers.delete(resendId)
-			}
-
-			try {
-				await placeholderResendLocks.withLock({ namespace: 'placeholder-resend', id: resendId }, async () => {
-					if (placeholderOwners.get(resendId) !== attemptToken) return
-					placeholderOwners.delete(resendId)
-					if (await placeholderResendCache.get(resendId)) {
-						logger.debug({ messageKey }, 'PDO message without response after 8 seconds. Phone possibly offline')
-						await placeholderResendCache.del(resendId)
-					}
-				})
-			} catch (error) {
-				logger.warn({ error, msgId: resendId }, 'failed to clear placeholder resend cache')
-			}
-		}, 8_000)
+		const timer = setTimeout(() => cancelPlaceholderResend(resendId, attemptToken, messageKey), 8_000)
 		clearTimeout(ownPlaceholderResendTimers.get(resendId)?.timer)
 		ownPlaceholderResendTimers.set(resendId, { timer, token: attemptToken })
 
@@ -3961,10 +3963,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				} else {
 					if (msg.key.id && category !== 'peer') {
 						messageRetryManager?.cancelPendingPhoneRequest(msg.key.id)
-						if (pendingPlaceholderResends.has(msg.key.id)) {
-							// the message is here, so its delivery never waits for the cache store
-							cancelPlaceholderResend(msg.key.id)
-						}
+						// A duplicate may be checking the cache while the first request waits for the phone.
+						const pending = pendingPlaceholderResends.get(msg.key.id)
+						if (pending) cancelPlaceholderResend(msg.key.id, pending)
+						const armed = ownPlaceholderResendTimers.get(msg.key.id)
+						if (armed) cancelPlaceholderResend(msg.key.id, armed.token)
 					}
 
 					if (await isBlockedNonAdminMessage(msg)) {
@@ -4505,8 +4508,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		sentMessageRecipients.clear()
 
 		// a cache passed in by the caller can outlive this socket, so don't leave entries that block later requests
-		for (const msgId of [...pendingPlaceholderResends.keys()]) {
-			cancelPlaceholderResend(msgId)
+		for (const [msgId, token] of pendingPlaceholderResends) {
+			cancelPlaceholderResend(msgId, token)
 		}
 
 		for (const [msgId, { token }] of ownPlaceholderResendTimers) {

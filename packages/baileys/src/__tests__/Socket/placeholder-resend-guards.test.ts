@@ -1,3 +1,4 @@
+import { Boom } from '@hapi/boom'
 import { jest } from '@jest/globals'
 import P from 'pino'
 import { AbstractSocketClient } from '../../Socket/Client/types'
@@ -571,6 +572,68 @@ describe('placeholder resend guards (#2591)', () => {
 			release()
 			await first.end()
 			await second.end()
+		}
+	})
+
+	it.each(['throw', 'reject', 'late 428'])('retries a failed cache delete after a 428 (%s)', async failure => {
+		jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })
+		const shared = makeMapCache()
+		let deletes = 0
+		shared.cache.del = id => {
+			if (++deletes === 1) {
+				const error = new Error('cache unavailable')
+				if (failure === 'throw') throw error
+				return Promise.reject(error)
+			}
+
+			shared.data.delete(id)
+		}
+
+		const first = setup({ sharedPlaceholderCache: shared })
+		const second = setup({ sharedPlaceholderCache: shared })
+		const key = { remoteJid: CONTACT, id: 'failed-send', fromMe: false }
+		const closed = new Boom('Connection Closed', { statusCode: 428 })
+		first.sock.ws.send = (_data, cb) => {
+			if (failure === 'late 428') setTimeout(() => cb?.(closed), 8500)
+			else cb?.(closed)
+			return false
+		}
+
+		try {
+			const failed = expect(first.sock.requestPlaceholderResend(key)).rejects.toBe(closed)
+			await jest.advanceTimersByTimeAsync(failure === 'late 428' ? 10_600 : 2100)
+			await failed
+			await first.end()
+			await new Promise(resolve => setImmediate(resolve))
+			expect(deletes).toBe(2)
+			expect(shared.data.has(key.id)).toBe(false)
+
+			const replacement = second.sock.requestPlaceholderResend(key)
+			await jest.advanceTimersByTimeAsync(8100)
+			expect(await replacement).toBeTruthy()
+			expect(shared.data.has(key.id)).toBe(true)
+			expect(deletes).toBe(2)
+		} finally {
+			await first.end()
+			await second.end()
+		}
+	})
+
+	it('clears the armed timer and cache when the message decrypts after the phone request', async () => {
+		jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })
+		const plaintext = encodeWAMessage({ conversation: 'recovered from sender' })
+		const client = setup({ decryptMessage: async () => plaintext })
+		const key = { remoteJid: CONTACT, id: 'late-decrypt', fromMe: false }
+		try {
+			const request = client.sock.requestPlaceholderResend(key)
+			await jest.advanceTimersByTimeAsync(2100)
+			expect(await request).toBeTruthy()
+			expect(client.placeholderData.has(key.id)).toBe(true)
+			await client.handleMessage(encryptedMessage(key.id))
+			await new Promise(resolve => setImmediate(resolve))
+			expect(client.placeholderData.has(key.id)).toBe(false)
+		} finally {
+			await client.end()
 		}
 	})
 
