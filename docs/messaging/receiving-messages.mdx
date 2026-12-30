@@ -79,11 +79,41 @@ sock.ev.on('messages.upsert', ({ messages }) => {
 |---|---|
 | `remoteJid` | The chat: a person, a group, a channel or `status@broadcast` |
 | `participant` | Who wrote it, in groups and for Status |
-| `fromMe` | `true` when your account sent it, from this socket or another device |
+| `fromMe` | `true` when your account sent it, from this socket or another device. [`msg.fromDevice`](#let-a-person-take-over-a-chat) says which |
 | `id` | The ID of the message. It is unique only together with the chat, the sender and `fromMe` |
 | `remoteJidAlt`, `participantAlt` | The same chat or person with the other kind of ID, phone number or LID, if WhatsApp sent it |
 
 `msg.pushName` is the name the sender chose for themselves. See [JIDs and LIDs](/concepts/jids) to match the two kinds of ID.
+
+## Let a person take over a chat
+
+On your own messages, `msg.fromDevice` is the number of the device that sent it. Your phone is always `0`. Linked devices, such as WhatsApp Web or this socket, have a higher number.
+
+When a bot shares its account with people, it can go quiet as soon as someone answers from the phone:
+
+```typescript
+const pausedChats = new Set<string>()
+
+sock.ev.on('messages.upsert', ({ messages }) => {
+  for (const msg of messages) {
+    if (msg.fromDevice === 0) {
+      pausedChats.add(msg.key.remoteJid!) // someone answered on the phone
+    }
+  }
+})
+```
+
+Reactions and edits made on the phone count too. To include people who answer in WhatsApp Web, pause on every number except the one of this socket:
+
+```typescript
+import { jidDecode, type WAMessage } from 'baileys'
+
+// sock.user is only known once the account is linked, so read it for each message
+const isByHand = (msg: WAMessage) =>
+  msg.fromDevice !== undefined && msg.fromDevice !== jidDecode(sock.user?.id)?.device
+```
+
+`fromDevice` is missing on messages from other people, and when WhatsApp doesn't say, as for [old chats](/concepts/history-sync). It isn't part of the protobuf, so save it separately if you store encoded messages.
 
 ## When a message changes
 

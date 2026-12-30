@@ -16,6 +16,7 @@ import {
 	isJidStatusBroadcast,
 	isLidUser,
 	isPnUser,
+	jidDecode,
 	jidNormalizedUser
 	//	transferDevice
 } from '../WABinary'
@@ -366,6 +367,8 @@ export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: strin
 
 	if (key.fromMe) {
 		fullMessage.status = proto.WebMessageInfo.Status.SERVER_ACK
+		// WhatsApp writes the phone, device 0, without a device number
+		fullMessage.fromDevice = jidDecode(author)?.device ?? 0
 	}
 
 	return {

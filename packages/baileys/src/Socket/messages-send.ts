@@ -2898,6 +2898,7 @@ export const makeMessagesSocket = (
 	) => {
 		const pending: PendingScheduledMessage = {
 			key: { remoteJid: key.remoteJid, fromMe: true, id: key.id, participant: key.participant },
+			fromDevice: jidDecode(authState.creds.me?.id)?.device,
 			encIv: Buffer.from(scheduled.encIv).toString('base64'),
 			encPayload: Buffer.from(scheduled.encPayload).toString('base64'),
 			outerMessageSecret: Buffer.from(scheduled.messageSecret).toString('base64'),
@@ -3301,6 +3302,7 @@ export const makeMessagesSocket = (
 	})
 
 	const emitOwnMessage = (fullMsg: WAMessage) => {
+		fullMsg.fromDevice = jidDecode(authState.creds.me?.id)?.device
 		if (config.emitOwnEvents) {
 			// Detached on purpose — `relayMessage` already returned. The
 			// upsert is a best-effort projection into the local event
