@@ -178,49 +178,125 @@ export function makeLibSignalRepository(
 		pnToLIDFunc,
 		onMappingUpdate
 	)
-	const layout = auth.keys.lidLayout
-	// Bound delegate so repository methods can pre-resolve before acquiring locks.
-	const resolveLIDSignalAddress = async (id: string, checkConnection?: () => void) => {
-		for (let round = 0; round < MAX_ROUNDS; round++) {
-			const resolved = await resolveSignalAddressId(id, lidMapping)
-			if (!layout?.sessions.size || (await moveToLid(layout, id, resolved, checkConnection))) return resolved
-		}
-
-		throw changingLidError()
+	if (auth.keys.lidLayout) {
+		return makeLidLayoutRepository(auth, logger, lidMapping, auth.keys.lidLayout)
 	}
 
-	const loadRow = sessionRowLoader(auth, resolveLIDSignalAddress)
-	const loadSession = async (id: string, checkConnection?: () => void): Promise<Uint8Array | null> => {
-		try {
-			const row = await loadRow(id, false, checkConnection)
-			return isLegacySessionRecord(row) ? importOpenLegacyRow(row, auth.creds) : (row ?? null)
-		} catch {
-			// a move that was stopped doesn't mean that there is no session
-			checkConnection?.()
-			return null
-		}
+	return makeStandardRepository(auth, logger, lidMapping)
+}
+
+function isReadableOpenRow(
+	row: LegacySessionRecord,
+	readableRows: WeakSet<object>,
+	creds: SignalAuthState['creds']
+): boolean {
+	try {
+		if (readableRows.has(row)) return hasOpenLegacySession(row)
+		if (!importOpenLegacyRow(row, creds)) return false
+	} catch {
+		return false
 	}
 
-	/**
-	 * 6.x rows the core wrote or has imported once, so each is converted at most once. A row that looks open but cannot
-	 * be imported has no usable session. It is tried again each time, as someone may repair it. A row the store replaced
-	 * is a different object and is checked again.
-	 */
-	const readableRows = new WeakSet<object>()
-	// Baileys' `addTransactionCapability` returns a store with `transactWith`
-	// implemented; narrow to the record-transaction variant so the internal
-	// call sites don't have to null-check the (publicly optional) method.
+	readableRows.add(row)
+	return true
+}
+
+/** whether a stored row holds a session that can send; throws when it can't be read */
+function checkSessionRow(
+	row: StoredSession | null | undefined,
+	readableRows: WeakSet<object>,
+	creds: SignalAuthState['creds']
+): { exists: boolean; reason?: string } {
+	if (!row) {
+		return { exists: false, reason: 'no session' }
+	}
+
+	if (isLegacySessionRecord(row)) {
+		if (!isReadableOpenRow(row, readableRows, creds)) {
+			return { exists: false, reason: 'no session' }
+		}
+
+		return { exists: true }
+	}
+
+	const record = SessionRecord.deserialize(row)
+	try {
+		return record.haveOpenSession() ? { exists: true } : { exists: false, reason: 'no open session' }
+	} finally {
+		record.free()
+	}
+}
+
+function hasUsableSessionRow(
+	row: StoredSession | null | undefined,
+	readableRows: WeakSet<object>,
+	creds: SignalAuthState['creds']
+) {
+	try {
+		return checkSessionRow(row, readableRows, creds).exists
+	} catch {
+		return false
+	}
+}
+
+/**
+ * A sender may mark a status as status-scoped yet build it on the chat session it
+ * already has with us. Its one-time pre-key was consumed when that chat session
+ * began, so the absent status row cannot open it. Only that case is redirected:
+ * no status session yet, and a handshake matching a retained chat session.
+ */
+async function decryptStatusHandshake(
+	address: SignalAddress,
+	ciphertext: Uint8Array,
+	{ store, statusStore }: { store: SignalStore; statusStore: SignalStore },
+	options: SignalOptions,
+	logger: ILogger
+) {
+	const id = addressToString(address)
+	const message = { type: 'pkmsg' as const, ciphertext }
+	return statusStore.transaction!(
+		[
+			{ type: 'session', id },
+			{ type: 'identity', id }
+		],
+		async () => {
+			try {
+				return await decrypt(statusStore, address, message, options)
+			} catch (error) {
+				if (!isSignalError(error, 'MISSING_PRE_KEY')) throw error
+				const [chat, status] = await Promise.all([store.loadSession(id), statusStore.loadSession(id)])
+				const handshakeBaseKey = preKeyMessageBaseKey(ciphertext)
+				if (status || !handshakeBaseKey) throw error
+				const current = currentBaseKey(chat)
+				if (current && sameBytes(current, handshakeBaseKey)) {
+					logger.debug({ address: id }, 'decrypting status handshake with the matching chat session')
+					return decrypt(store, address, message, options)
+				}
+
+				const plaintext = await decryptArchivedStatus(store, address, ciphertext, chat, options, error)
+				logger.debug({ address: id }, 'decrypted status handshake with its archived chat session')
+				return plaintext
+			}
+		}
+	)
+}
+
+const makeScopedStores = (base: SignalStore) => ({
+	store: scopedSignalStore(base, 'default'),
+	statusStore: scopedSignalStore(base, 'status')
+})
+
+function makeStandardRepository(
+	auth: SignalAuthState,
+	logger: ILogger,
+	lidMapping: LIDMappingStore
+): SignalRepositoryWithLIDStore {
 	const parsedKeys = auth.keys as SignalKeyStoreWithRecordTransaction
-
-	/**
-	 * In a transaction of someone else, everything would be saved at its end, but the locks would be free before. Then
-	 * another operation could move the records in between, and what is saved last would be out of date.
-	 */
-	const assertOwnTransaction = () => {
-		if (layout && parsedKeys.isInTransaction()) {
-			throw new Error('With this auth store, messages and sessions cannot be handled inside a key store transaction')
-		}
-	}
+	const readableRows = new WeakSet<object>()
+	const options: SignalOptions = { logger }
+	const sharedStore = signalStore(auth, parsedKeys, readableRows)
+	const ordinaryStores = makeScopedStores(sharedStore)
+	const { store, statusStore } = ordinaryStores
 
 	// 6.x never wrote `device-list`, so for its contacts the session ids are
 	// the only record of which devices we talk to. Built once, on the first
@@ -248,453 +324,37 @@ export function makeLibSignalRepository(
 		return legacyPnDevices
 	}
 
-	const isReadableOpenRow = (row: LegacySessionRecord): boolean => {
+	const loadRow = async (id: string, statusSession = false): Promise<StoredSession | undefined> => {
+		const resolved = await resolveSignalAddressId(id, lidMapping)
+		const wireJid = statusSession ? statusSessionId(resolved) : resolved
+		const { [wireJid]: row } = await parsedKeys.get('session', [wireJid])
+		return row
+	}
+
+	const loadSession = async (id: string): Promise<Uint8Array | null> => {
 		try {
-			if (readableRows.has(row)) return hasOpenLegacySession(row)
-			if (!importOpenLegacyRow(row, auth.creds)) return false
+			const row = await loadRow(id)
+			return isLegacySessionRecord(row) ? importOpenLegacyRow(row, auth.creds) : (row ?? null)
 		} catch {
-			return false
-		}
-
-		readableRows.add(row)
-		return true
-	}
-
-	/** whether a stored row holds a session that can send; throws when it can't be read */
-	const checkSession = (row: StoredSession | null | undefined): { exists: boolean; reason?: string } => {
-		if (!row) {
-			return { exists: false, reason: 'no session' }
-		}
-
-		if (isLegacySessionRecord(row)) {
-			if (!isReadableOpenRow(row)) {
-				return { exists: false, reason: 'no session' }
-			}
-
-			return { exists: true }
-		}
-
-		const record = SessionRecord.deserialize(row)
-		try {
-			return record.haveOpenSession() ? { exists: true } : { exists: false, reason: 'no open session' }
-		} finally {
-			record.free()
-		}
-	}
-
-	const hasUsableSession = (row: StoredSession | null | undefined) => {
-		try {
-			return checkSession(row).exists
-		} catch {
-			return false
-		}
-	}
-
-	const sharedStore = signalStore(auth, parsedKeys, readableRows)
-	const scopedStores = (base: SignalStore, checkConnection?: () => void) => ({
-		store: scopedSignalStore(base, 'default'),
-		statusStore: scopedSignalStore(base, 'status'),
-		checkConnection
-	})
-	const ordinaryStores = scopedStores(sharedStore)
-	const { store, statusStore } = ordinaryStores
-	/** the stores to decrypt with; a received message gets its own, and a check before its records move */
-	const storesFor = (options: object) => {
-		const inbound = inboundDecryptions.get(options)
-		return inbound ? scopedStores(stopWhenDestroyed(sharedStore, inbound), () => stopIfLeft(inbound)) : ordinaryStores
-	}
-
-	const options: SignalOptions = {
-		logger,
-		// such a store converts the core's own records itself
-		...(layout ? { sessionFormat: 'native', senderKeyFormat: 'native' } : {})
-	}
-
-	/**
-	 * The address the session rows live under: a PN address resolves to its
-	 * LID once a mapping exists, so PN and LID operations share one row and lock.
-	 */
-	const wireAddress = async (jid: string, checkConnection?: () => void): Promise<SignalAddress> =>
-		parseAddress(await resolveLIDSignalAddress(addressId(jid), checkConnection))
-
-	/**
-	 * Moves the session of a device that is still under the phone number, before anything looks for it under the LID.
-	 * This takes the locks of both, so a message that is being handled under the phone number is done first.
-	 *
-	 * @returns false if the phone number has another LID by now
-	 */
-	const moveToLid = async ({ sessions }: LidLayout, id: string, resolved: string, checkConnection?: () => void) => {
-		const address = parseAddress(resolved)
-		const lidUser = lidUserOf(address)
-		if (!lidUser) return true
-		// the LID of someone who only writes with it can have come from another account
-		const pn =
-			id === resolved
-				? jidDecode((await lidMapping.getPNForLID(`${lidUser}@lid`)) ?? undefined)?.user
-				: userOf(parseAddress(id))
-		const device = String(address.deviceId)
-		return (
-			!pn || !sessions.get(pn)?.has(device) || !!(await moveSessions(pn, lidUser, [device], false, checkConnection))
-		)
-	}
-
-	/**
-	 * Whether a pair is still what all accounts of the database share. Another one can have replaced it since it was
-	 * cached here, and to move keys to the LID of someone else would delete them.
-	 */
-	const isCurrentPair = async (pnUser: string, lidUser: string) => {
-		const { [pnUser]: current } = await parsedKeys.get('lid-mapping', [pnUser])
-		if (current === lidUser) return true
-		forgetLidPair(lidMapping, pnUser, lidUser)
-		return false
-	}
-
-	/**
-	 * Moves the sessions of devices to the LID, under the locks of all names they can have.
-	 *
-	 * @param onlyNew - leave those alone that have a session under the LID too
-	 * @param checkConnection - throws if nobody waits for the move any more
-	 * @returns undefined if the phone number has another LID by now
-	 */
-	const moveSessions = async (
-		pnUser: string,
-		lidUser: string,
-		devices: Iterable<string>,
-		onlyNew = false,
-		checkConnection?: () => void
-	) => {
-		const sessionIds: string[] = []
-		const routes: { plain: string; hosted?: string; target: string; device: string }[] = []
-		for (const device of devices) {
-			const id = Number(device)
-			if (!Number.isInteger(id) || id < 0 || id > 0xffff_ffff) continue
-
-			const plain = `${pnUser}.${device}`
-			// The entry JID's domain says nothing about the other devices in the batch.
-			const target = addressId(jidEncode(lidUser, id === 99 ? 'hosted.lid' : 'lid', id))
-			// Device 99 historically used both a plain PN row and a hosted PN row.
-			const hosted = id === 99 ? `${pnUser}_${WAJIDDomains.HOSTED}.${device}` : undefined
-			// The status ratchet is a separate row and moves with its chat row.
-			for (const row of [(rowId: string) => rowId, statusSessionId]) {
-				const route = { plain: row(plain), hosted: hosted ? row(hosted) : undefined, target: row(target), device }
-				routes.push(route)
-				sessionIds.push(route.plain, route.target)
-				if (route.hosted) sessionIds.push(route.hosted)
-			}
-		}
-
-		const records: RecordRef[] = sessionIds.map(id => ({ type: 'session', id }))
-		// the layout has a list of its own
-		if (!layout) records.push({ type: 'device-list', id: pnUser })
-		sessionMoves.add(records)
-		// whatsmeow keeps identities under the same address as sessions, Baileys finds them again without that
-		const identityIds = layout ? sessionIds.filter(id => !id.endsWith(statusSessionId(''))) : []
-		for (const id of identityIds) records.push({ type: 'identity-key', id })
-		let stopped: { error: unknown } | undefined
-		// Stopping is no failure: the transaction ends normally, and saves what others put into it.
-		const isStopped = () => {
-			try {
-				checkConnection?.()
-			} catch (error) {
-				stopped = { error }
-			}
-
-			return !!stopped
-		}
-
-		const result = await parsedKeys.transactWith({ records }, async () => {
-			const isCurrent = !layout || (await isCurrentPair(pnUser, lidUser))
-			// also with an outdated pair, which the caller of the last round would save again
-			if (isStopped() || !isCurrent) return undefined
-			const sessions = await parsedKeys.get('session', sessionIds)
-			const identities = identityIds.length ? await parsedKeys.get('identity-key', identityIds) : {}
-			// The reads may have waited past the end of the socket. Without sessions, the caller would still save the pair.
-			if (isStopped()) return undefined
-			const updates: NonNullable<SignalDataSet['session']> = {}
-			const identityUpdates: NonNullable<SignalDataSet['identity-key']> = {}
-			// Counted per device, so a chat and a status row of one device count once.
-			const seenDevices = new Set<string>()
-			const migratedDevices = new Set<string>()
-
-			// sessions of older versions have no saved identity
-			const identityOf = (id: string) =>
-				identities[id] ?? sessionIdentityOf(sessions[id]) ?? sessionIdentityOf(sessions[statusSessionId(id)])
-			// another identity there means that one of the two is not of this contact, or out of date
-			const isTaken = ({ plain, hosted, target }: (typeof routes)[number]) => {
-				const identity = layout && !target.endsWith(statusSessionId('')) ? identityOf(target) : undefined
-				const isOther = (row?: string) => {
-					const other = identity && row ? identityOf(row) : undefined
-					return !!identity && !!other && !sameBytes(withoutKeyType(other), withoutKeyType(identity))
-				}
-
-				return !!sessions[target] || isOther(plain) || isOther(hosted)
-			}
-
-			const taken = new Set(onlyNew ? routes.filter(isTaken).map(({ device }) => device) : [])
-			if (layout) {
-				const rate = (id: string) => (hasOpenSession(sessions[id]) ? 2 : sessions[id] ? 1 : 0)
-				for (const { plain, hosted, target, device } of routes) {
-					// the route of a status session has no identity of its own
-					if (taken.has(device) || !identityIds.includes(target)) continue
-					const aliases = hosted ? [hosted, plain] : [plain]
-					if (aliases.some(id => sessions[id] || sessions[statusSessionId(id)])) seenDevices.add(device)
-					const rows = [target, ...aliases].map(address => ({
-						address,
-						identity: identityOf(address),
-						chat: rate(address),
-						status: rate(statusSessionId(address))
-					}))
-					for (const address of findOtherIdentities(rows)) {
-						const status = statusSessionId(address)
-						if (sessions[address]) updates[address] = null
-						if (sessions[status]) updates[status] = null
-						delete sessions[address]
-						delete sessions[status]
-						identityUpdates[address] = null
-						delete identities[address]
-					}
-				}
-			}
-
-			for (const { plain, hosted, target, device } of routes) {
-				if (taken.has(device)) continue
-				const plainSession = sessions[plain]
-				const hostedSession = hosted ? sessions[hosted] : undefined
-				if (!plainSession && !hostedSession) continue
-				seenDevices.add(device)
-
-				// A live LID takes precedence. A live hosted PN takes precedence over its plain alias.
-				if (updates[target] || hasOpenSession(sessions[target])) continue
-				const source = hosted && (hasOpenSession(hostedSession) || !plainSession) ? hosted : plain
-				const session = sessions[source]!
-				// late messages can still need an archived one, and here nobody would find it under the phone number
-				if (!hasOpenSession(session) && (!layout || sessions[target])) continue
-
-				const isKept = !!layout || isLegacySessionRecord(session)
-				updates[target] = isKept ? session : projectSessionForMigration(session, logger)
-				updates[source] = null
-				if (identities[source]) identityUpdates[target] = identities[source]
-				migratedDevices.add(device)
-			}
-
-			if (layout) {
-				// whatsmeow replaces the rows of a LID by those that are still under the phone number, however old they are
-				for (const { plain, hosted, target, device } of routes) {
-					if (taken.has(device)) continue
-					for (const alias of hosted ? [hosted, plain] : [plain]) {
-						if (sessions[alias]) updates[alias] = null
-						if (!identities[alias]) continue
-						if (!identities[target]) identityUpdates[target] ||= identities[alias]!
-						identityUpdates[alias] = null
-					}
-				}
-			}
-
-			const total = seenDevices.size
-			const migrated = migratedDevices.size
-			const hasIdentities = Object.keys(identityUpdates).length > 0
-			if (hasIdentities || Object.keys(updates).length) {
-				await parsedKeys.set({ session: updates, ...(hasIdentities ? { 'identity-key': identityUpdates } : {}) })
-			}
-
-			return { migrated, skipped: total - migrated, total, taken }
-		})
-		if (stopped) throw stopped.error
-		if (!result) return undefined
-		const { taken, ...counts } = result
-		const left = layout?.sessions.get(pnUser)
-		for (const device of devices) if (!taken.has(device)) left?.delete(device)
-		if (!left?.size) layout?.sessions.delete(pnUser)
-		return counts
-	}
-
-	let isClosed = false
-	const assertOpen = () => {
-		if (isClosed) throw new Error('The socket has ended')
-	}
-
-	if (layout) {
-		layout.onLid = (pnUser, lidUser) => {
-			keepOnlyLidPair(lidMapping, pnUser, lidUser)
-			const devices = [...(layout.sessions.get(pnUser) ?? [])]
-			if (!devices.length) return
-			// What saved the LID can hold the locks that this waits for. Nobody has used the pair yet, and it can still turn
-			// out to be wrong, so it replaces no session that works.
-			outsideTransactions(auth.keys, () => moveSessions(pnUser, lidUser, devices, true, assertOpen)).catch(error =>
-				logger.debug({ err: describeError(error) }, 'sessions stay under the phone number until they are used')
-			)
-		}
-	}
-
-	/** Runs an operation that changes the session with a device, under the address its rows live under. */
-	const withSession = async <T>(
-		jid: string,
-		work: (address: SignalAddress) => Promise<T>,
-		{ store, checkConnection } = ordinaryStores
-	): Promise<T> => {
-		assertOwnTransaction()
-		for (let round = 0; round < MAX_ROUNDS; round++) {
-			const address = await wireAddress(jid, checkConnection)
-			const id = addressToString(address)
-			if (!layout || lidUserOf(address)) return work(address)
-			const done = await store.transaction!(
-				[
-					{ type: 'session', id },
-					{ type: 'identity', id }
-				],
-				async () => {
-					// from here on, an operation under the LID waits for this one
-					listDevice(layout, 'sessions', userOf(address), String(address.deviceId))
-					// while this waited for the lock, the session can have moved
-					const isCurrent = (await resolveSignalAddressId(id, lidMapping, { useUSync: false })) === id
-					return isCurrent ? { result: await work(address) } : undefined
-				}
-			)
-			if (done) return done.result
-		}
-
-		throw changingLidError()
-	}
-
-	/**
-	 * Runs an operation on the sender key of a group member. It lives under the address the message came from, except in
-	 * the layout of whatsmeow, which looks under the LID if it knows it.
-	 */
-	const withMember = async <T>(
-		group: string,
-		jid: string,
-		work: (address: SignalAddress) => Promise<T>,
-		{ store, checkConnection } = ordinaryStores
-	): Promise<T> => {
-		assertOwnTransaction()
-		const isPn = isPnUser(jid) || isHostedPnUser(jid)
-		if (!layout || !(isPn || isLidUser(jid) || isHostedLidUser(jid))) return work(jidToSignalProtocolAddress(jid))
-		for (let round = 0; round < MAX_ROUNDS; round++) {
-			const findLid = () => lidMapping.getLIDForPN(jid, { useUSync: false })
-			const lid = isPn ? await findLid() : jid
-			const pn = isPn ? jid : layout.senderKeys.size ? await lidMapping.getPNForLID(jid) : null
-			const pnAddress = pn ? jidToSignalProtocolAddress(pn) : undefined
-			const address = lid ? jidToSignalProtocolAddress(lid) : pnAddress!
-			const isLeft = !!pnAddress && layout.senderKeys.has(`${userOf(pnAddress)}.${pnAddress.deviceId}`)
-			if (lid && !isLeft) return work(address)
-
-			const [id, pnId] = [address, pnAddress!].map(member => senderKeyId(group, member)) as [string, string]
-			const done = await store.transaction!(
-				[...new Set([id, pnId])].map(id => ({ type: 'sender-key', id })),
-				async () => {
-					if (!lid) {
-						listDevice(layout, 'senderKeys', userOf(address), String(address.deviceId))
-						// while this waited for the lock, another message can have brought the LID
-						if (await findLid()) return undefined
-					} else {
-						const { [id]: byLid, [pnId]: byPn } = await parsedKeys.get('sender-key', [id, pnId])
-						if (byPn) {
-							if (!(await isCurrentPair(userOf(pnAddress!), userOf(address)))) return undefined
-							checkConnection?.()
-							const merged = byLid ? mergeSenderKeys(byLid, byPn) : byPn
-							await parsedKeys.set({ 'sender-key': { [id]: merged, [pnId]: null } })
-						}
-					}
-
-					return { result: await work(address) }
-				}
-			)
-			if (done) return done.result
-		}
-
-		throw changingLidError()
-	}
-
-	/**
-	 * A sender may mark a status as status-scoped yet build it on the chat session it
-	 * already has with us. Its one-time pre-key was consumed when that chat session
-	 * began, so the absent status row cannot open it. Only that case is redirected:
-	 * no status session yet, and a handshake matching a retained chat session.
-	 */
-	const decryptStatusHandshake = async (
-		address: SignalAddress,
-		ciphertext: Uint8Array,
-		{ store, statusStore }: typeof ordinaryStores
-	) => {
-		const id = addressToString(address)
-		const message = { type: 'pkmsg' as const, ciphertext }
-		return statusStore.transaction!(
-			[
-				{ type: 'session', id },
-				{ type: 'identity', id }
-			],
-			async () => {
-				try {
-					return await decrypt(statusStore, address, message, options)
-				} catch (error) {
-					if (!isSignalError(error, 'MISSING_PRE_KEY')) throw error
-					const [chat, status] = await Promise.all([store.loadSession(id), statusStore.loadSession(id)])
-					const handshakeBaseKey = preKeyMessageBaseKey(ciphertext)
-					if (status || !handshakeBaseKey) throw error
-					const current = currentBaseKey(chat)
-					if (current && sameBytes(current, handshakeBaseKey)) {
-						logger.debug({ address: id }, 'decrypting status handshake with the matching chat session')
-						return decrypt(store, address, message, options)
-					}
-
-					const plaintext = await decryptArchivedStatus(store, address, ciphertext, chat, options, error)
-					logger.debug({ address: id }, 'decrypted status handshake with its archived chat session')
-					return plaintext
-				}
-			}
-		)
-	}
-
-	const getSessionInfo = async (jid: string, checkConnection?: () => void) => {
-		assertOwnTransaction()
-		const addr = addressId(jid)
-		const serialized = await loadSession(addr, checkConnection)
-		if (!serialized) {
-			return null
-		}
-
-		try {
-			const { currentSession } = proto.RecordStructure.decode(serialized)
-			const baseKey = currentSession?.aliceBaseKey
-			const registrationId = currentSession?.remoteRegistrationId
-			if (!baseKey?.length || typeof registrationId !== 'number') {
-				return null
-			}
-
-			return { baseKey: new Uint8Array(baseKey), registrationId }
-		} catch (error) {
-			logger.debug({ jid, err: error }, 'failed to decode session record for session info')
 			return null
 		}
 	}
 
-	const validateSession = async (jid: string, sessionScope?: 'status', checkConnection?: () => void) => {
-		assertOwnTransaction()
-		try {
-			const row = await loadRow(addressId(jid), sessionScope === 'status', checkConnection).catch(() => {
-				// a move that was stopped doesn't mean that there is no session
-				checkConnection?.()
-				return undefined
-			})
-			return checkSession(row)
-		} catch (error) {
-			checkConnection?.()
-			return { exists: false, reason: 'validation error' }
-		}
+	const storesFor = (msgOptions: object) => {
+		const inbound = inboundDecryptions.get(msgOptions)
+		return inbound ? makeScopedStores(stopWhenDestroyed(sharedStore, inbound)) : ordinaryStores
 	}
+
+	const wireAddress = async (jid: string): Promise<SignalAddress> =>
+		parseAddress(await resolveSignalAddressId(addressId(jid), lidMapping))
 
 	const repository: SignalRepositoryWithLIDStore = {
 		supportsStatusSessions: true,
 		async decryptGroupMessage(message) {
 			const { group, authorJid, msg } = message
-			const stores = storesFor(message)
+			const { store: msgStore } = storesFor(message)
 			try {
-				return await withMember(
-					group,
-					authorJid,
-					address => groupDecrypt(stores.store, group, address, msg, options),
-					stores
-				)
+				return await groupDecrypt(msgStore, group, jidToSignalProtocolAddress(authorJid), msg, options)
 			} catch (error) {
 				throw normalizeDecryptError(error)
 			}
@@ -715,9 +375,7 @@ export function makeLibSignalRepository(
 				throw new Error('Sender key distribution message is required')
 			}
 
-			return withMember(groupId, authorJid, address =>
-				processSenderKeyDistribution(store, groupId, address, distribution, options)
-			)
+			return processSenderKeyDistribution(store, groupId, jidToSignalProtocolAddress(authorJid), distribution, options)
 		},
 		async decryptMessage(message) {
 			const { jid, type, ciphertext, sessionScope } = message
@@ -726,33 +384,27 @@ export function makeLibSignalRepository(
 				throw new Error('Unsupported session scope')
 			}
 
-			const work = async (address: SignalAddress) => {
-				try {
-					if (sessionScope === 'status' && type === 'pkmsg') {
-						return await decryptStatusHandshake(address, ciphertext, stores)
-					}
-
-					return await decrypt(
-						sessionScope === 'status' ? stores.statusStore : stores.store,
-						address,
-						{ type, ciphertext },
-						options
-					)
-				} catch (error) {
-					throw normalizeDecryptError(error)
+			const address = await wireAddress(jid)
+			try {
+				if (sessionScope === 'status' && type === 'pkmsg') {
+					return await decryptStatusHandshake(address, ciphertext, stores, options, logger)
 				}
+
+				return await decrypt(
+					sessionScope === 'status' ? stores.statusStore : stores.store,
+					address,
+					{ type, ciphertext },
+					options
+				)
+			} catch (error) {
+				throw normalizeDecryptError(error)
 			}
-
-			return withSession(jid, work, stores)
 		},
-
 		async encryptMessage({ jid, data }) {
-			const { type, ciphertext } = await withSession(jid, address => encrypt(store, address, data, options))
+			const { type, ciphertext } = await encrypt(store, await wireAddress(jid), data, options)
 			return { type, ciphertext }
 		},
-
 		async encryptGroupMessage({ group, meId, data }) {
-			assertOwnTransaction()
 			let senderKeyReplaced = false
 			const encrypted = await groupEncrypt(store, group, jidToSignalProtocolAddress(meId), data, {
 				...options,
@@ -764,9 +416,7 @@ export function makeLibSignalRepository(
 			})
 			return senderKeyReplaced ? { ...encrypted, senderKeyReplaced } : encrypted
 		},
-
 		async getSenderKeyDistributionMessage({ group, meId }) {
-			assertOwnTransaction()
 			return createSenderKeyDistribution(store, group, jidToSignalProtocolAddress(meId), {
 				...options,
 				// A retry goes to just one device. Leave replacement to the next group send.
@@ -775,88 +425,44 @@ export function makeLibSignalRepository(
 				}
 			})
 		},
-
 		async hasSenderKey({ group, meId }) {
 			const senderName = senderKeyId(group, jidToSignalProtocolAddress(meId))
 			const { [senderName]: key } = await auth.keys.get('sender-key', [senderName])
 			// the SQL store gives an empty record for a key that can't be read
 			return !!key && key.length !== 0
 		},
-
-		getSessionInfo: jid => getSessionInfo(jid),
-
-		injectE2ESession: ({ jid, session, onlyIfMissing }) =>
-			withSession(jid, async address => {
-				const setUp = (sessionStore: SignalStore = store) => {
-					logger.trace({ jid }, 'injecting E2EE session')
-					return processPreKeyBundle(
-						sessionStore,
-						address,
-						{
-							registrationId: session.registrationId,
-							identityKey: session.identityKey,
-							preKey: session.preKey ? { keyId: session.preKey.keyId, publicKey: session.preKey.publicKey } : undefined,
-							signedPreKey: {
-								keyId: session.signedPreKey.keyId,
-								publicKey: session.signedPreKey.publicKey,
-								signature: session.signedPreKey.signature
-							}
-						},
-						options
-					)
-				}
-
-				if (!onlyIfMissing) return setUp()
-
-				// checked under the locks the setup takes, so two answers can't both set up a session
-				const id = addressToString(address)
-				await store.transaction!(
-					[
-						{ type: 'session', id },
-						{ type: 'identity', id }
-					],
-					async () => {
-						const row = await store.loadSession(id)
-						if (hasUsableSession(row)) {
-							const identity = await store.loadIdentity(id)
-							// an answer from before an identity change can have set up a session with the old identity
-							if (!identity || sameBytes(withoutKeyType(identity), withoutKeyType(session.identityKey))) {
-								logger.debug({ jid }, 'session was set up in the meantime, keeping it')
-								return
-							}
-						}
-
-						// The key store does not cache misses. This read belongs to this setup alone, under the same locks.
-						await setUp({ ...store, loadSession: key => (key === id ? row : store.loadSession(key)) })
-					}
-				)
-			}),
-
+		async getSessionInfo(jid) {
+			return decodeSessionInfo(await loadSession(addressId(jid)), jid, logger)
+		},
+		async injectE2ESession({ jid, session, onlyIfMissing }) {
+			return injectSessionAt(
+				store,
+				await wireAddress(jid),
+				jid,
+				session,
+				onlyIfMissing,
+				options,
+				readableRows,
+				auth.creds,
+				logger
+			)
+		},
 		jidToSignalProtocolAddress(jid) {
 			return addressId(jid)
 		},
-
-		// Optimized direct access to LID mapping store
 		lidMapping,
-
-		validateSession: (jid, sessionScope) => validateSession(jid, sessionScope),
-
-		async deleteSession(jids: string[], sessionScope?: 'default' | 'status') {
+		async validateSession(jid, sessionScope) {
+			try {
+				const row = await loadRow(addressId(jid), sessionScope === 'status').catch(() => undefined)
+				return checkSessionRow(row, readableRows, auth.creds)
+			} catch {
+				return { exists: false, reason: 'validation error' }
+			}
+		},
+		async deleteSession(jids, sessionScope) {
 			if (!jids.length) return
 			if (sessionScope !== undefined && sessionScope !== 'default' && sessionScope !== 'status') {
 				throw new Error('Unsupported session deletion scope')
-			}
-
-			// Without a scope both ratchets go: callers reset a device, not one channel.
-			const deleteAt = async (addresses: SignalAddress[]) => {
-				if (sessionScope !== 'status') await deleteSignalSessions(store, addresses)
-				if (sessionScope !== 'default') await deleteSignalSessions(statusStore, addresses)
-			}
-
-			if (layout) {
-				// one by one, as each can move to its LID meanwhile
-				for (const jid of jids) await withSession(jid, address => deleteAt([address]))
-				return
 			}
 
 			// Pre-resolve each JID to its wire address so the lock and the
@@ -866,16 +472,14 @@ export function makeLibSignalRepository(
 				addresses.push(await wireAddress(jid))
 			}
 
-			await deleteAt(addresses)
+			// Without a scope both ratchets go: callers reset a device, not one channel.
+			if (sessionScope !== 'status') await deleteSignalSessions(store, addresses)
+			if (sessionScope !== 'default') await deleteSignalSessions(statusStore, addresses)
 		},
-
 		close() {
-			isClosed = true
 			lidMapping.close()
 		},
-
 		async pnsWithSession(pns, { confirmDevices = false } = {}) {
-			if (layout) return pns.filter(pn => layout.sessions.has(jidDecode(pn)?.user ?? ''))
 			const candidates: { pn: string; user: string; device: number; end: number }[] = []
 			const users = new Set<string>()
 			for (const pn of pns) {
@@ -942,7 +546,6 @@ export function makeLibSignalRepository(
 
 			return found
 		},
-
 		async migrateSession(
 			fromJid: string,
 			toJid: string,
@@ -953,29 +556,6 @@ export function makeLibSignalRepository(
 
 			const pn = jidDecode(fromJid)!
 			const lid = jidDecode(toJid)!
-			assertOwnTransaction()
-			const checkConnection = inbound && (() => stopIfLeft(inbound))
-			if (layout) {
-				const reverse = `${lid.user}_reverse`
-				const saved = await parsedKeys.get('lid-mapping', [pn.user, reverse])
-				const isReplaced = (saved[pn.user] ?? lid.user) !== lid.user || (saved[reverse] ?? pn.user) !== pn.user
-				// Another process can have replaced it, so the cache may still have the pair of the message as saved.
-				if (isReplaced) forgetLidPair(lidMapping, pn.user, lid.user)
-				// Without a message that brought it, the pair can come from an earlier lookup, and the saved one is newer.
-				if (inbound || !isReplaced) {
-					// The other way round, nobody would find the sessions until the pair is saved.
-					await lidMapping.storeLIDPNMappings([{ lid: toJid, pn: fromJid }], { checkConnection })
-					const devices = [...(layout.sessions.get(pn.user) ?? [])]
-					if (!devices.length) return { migrated: 0, skipped: 0, total: 0 }
-					const moved = await moveSessions(pn.user, lid.user, devices, false, checkConnection)
-					if (moved) return moved
-				}
-
-				// Nothing is lost: the sessions move to the newer LID when one of them is used.
-				const total = layout.sessions.get(pn.user)?.size ?? 0
-				return { migrated: 0, skipped: total, total }
-			}
-
 			const { [pn.user]: userDevices } = await parsedKeys.get('device-list', [pn.user])
 			// No `device-list` (a 6.x store): take the devices from the stored
 			// session ids, or at least the primary device.
@@ -989,18 +569,718 @@ export function makeLibSignalRepository(
 			devices.add(String(pn.device ?? 0))
 			// The device lookup can outlive a transaction that was also saving the pair.
 			if (sealedTransaction(parsedKeys)) return { migrated: 0, skipped: devices.size, total: devices.size }
-			return (await moveSessions(pn.user, lid.user, devices, false, checkConnection))!
-		}
-	}
+			const sessionIds: string[] = []
+			const routes: { plain: string; hosted?: string; target: string; device: string }[] = []
+			for (const device of devices) {
+				const id = Number(device)
+				if (!Number.isInteger(id) || id < 0 || id > 0xffff_ffff) continue
 
-	// in other stores a lookup moves nothing
-	if (layout) {
-		checkedLookups.set(repository.getSessionInfo, getSessionInfo)
-		checkedLookups.set(repository.validateSession, (jid, check) => validateSession(jid, undefined, check))
+				const plain = `${pn.user}.${device}`
+				// The entry JID's domain says nothing about the other devices in the batch.
+				const target = addressId(jidEncode(lid.user, id === 99 ? 'hosted.lid' : 'lid', id))
+				// Device 99 historically used both a plain PN row and a hosted PN row.
+				const hosted = id === 99 ? `${pn.user}_${WAJIDDomains.HOSTED}.${device}` : undefined
+				// The status ratchet is a separate row and moves with its chat row.
+				for (const row of [(rowId: string) => rowId, statusSessionId]) {
+					const route = { plain: row(plain), hosted: hosted ? row(hosted) : undefined, target: row(target), device }
+					routes.push(route)
+					sessionIds.push(route.plain, route.target)
+					if (route.hosted) sessionIds.push(route.hosted)
+				}
+			}
+
+			const records: RecordRef[] = sessionIds.map(id => ({ type: 'session', id }))
+			records.push({ type: 'device-list', id: pn.user })
+			sessionMoves.add(records)
+			return parsedKeys.transactWith({ records }, async () => {
+				const sessions = await parsedKeys.get('session', sessionIds)
+				// A new socket may already have advanced the LID session while this read was pending.
+				if (inbound?.isLeftToNextSocket()) {
+					inbound.isStopped = true
+					return { migrated: 0, skipped: 0, total: 0 }
+				}
+
+				const updates: SignalDataSet['session'] = {}
+				// Counted per device, so a chat and a status row of one device count once.
+				const seenDevices = new Set<string>()
+				const migratedDevices = new Set<string>()
+
+				for (const { plain, hosted, target, device } of routes) {
+					const plainSession = sessions[plain]
+					const hostedSession = hosted ? sessions[hosted] : undefined
+					if (!plainSession && !hostedSession) continue
+					seenDevices.add(device)
+
+					// A live LID takes precedence. A live hosted PN takes precedence over its plain alias.
+					if (updates[target] || hasOpenSession(sessions[target])) continue
+					const source = hosted && (hasOpenSession(hostedSession) || !plainSession) ? hosted : plain
+					const session = sessions[source]!
+					if (!hasOpenSession(session)) continue
+
+					updates[target] = isLegacySessionRecord(session) ? session : projectSessionForMigration(session, logger)
+					updates[source] = null
+					migratedDevices.add(device)
+				}
+
+				const total = seenDevices.size
+				const migrated = migratedDevices.size
+				if (migrated) await parsedKeys.set({ session: updates })
+				return { migrated, skipped: total - migrated, total }
+			})
+		}
 	}
 
 	inboundMigrations.add(repository.migrateSession)
 	return repository
+}
+
+function makeLidLayoutRepository(
+	auth: SignalAuthState,
+	logger: ILogger,
+	lidMapping: LIDMappingStore,
+	layout: LidLayout
+): SignalRepositoryWithLIDStore {
+	const parsedKeys = auth.keys as SignalKeyStoreWithRecordTransaction
+	const readableRows = new WeakSet<object>()
+	// such a store converts the core's own records itself
+	const options: SignalOptions = { logger, sessionFormat: 'native', senderKeyFormat: 'native' }
+	const sharedStore = signalStore(auth, parsedKeys, readableRows)
+
+	/**
+	 * In a transaction of someone else, everything would be saved at its end, but the locks would be free before. Then
+	 * another operation could move the records in between, and what is saved last would be out of date.
+	 */
+	const assertOwnTransaction = () => {
+		if (parsedKeys.isInTransaction()) {
+			throw new Error('With this auth store, messages and sessions cannot be handled inside a key store transaction')
+		}
+	}
+
+	// Bound delegate so repository methods can pre-resolve before acquiring locks.
+	const resolveLIDSignalAddress = async (id: string, checkConnection?: () => void) => {
+		for (let round = 0; round < MAX_ROUNDS; round++) {
+			const resolved = await resolveSignalAddressId(id, lidMapping)
+			if (!layout.sessions.size || (await moveToLid(layout, id, resolved, checkConnection))) return resolved
+		}
+
+		throw changingLidError()
+	}
+
+	const loadRow = sessionRowLoader(auth, resolveLIDSignalAddress)
+	const loadSession = async (id: string, checkConnection?: () => void): Promise<Uint8Array | null> => {
+		try {
+			const row = await loadRow(id, false, checkConnection)
+			return isLegacySessionRecord(row) ? importOpenLegacyRow(row, auth.creds) : (row ?? null)
+		} catch {
+			// a move that was stopped doesn't mean that there is no session
+			checkConnection?.()
+			return null
+		}
+	}
+
+	const scopedStores = (base: SignalStore, checkConnection?: () => void) => ({
+		store: scopedSignalStore(base, 'default'),
+		statusStore: scopedSignalStore(base, 'status'),
+		checkConnection
+	})
+	const ordinaryStores = scopedStores(sharedStore)
+	const { store, statusStore } = ordinaryStores
+	/** the stores to decrypt with; a received message gets its own, and a check before its records move */
+	const storesFor = (msgOptions: object) => {
+		const inbound = inboundDecryptions.get(msgOptions)
+		return inbound ? scopedStores(stopWhenDestroyed(sharedStore, inbound), () => stopIfLeft(inbound)) : ordinaryStores
+	}
+
+	/**
+	 * The address the session rows live under: a PN address resolves to its
+	 * LID once a mapping exists, so PN and LID operations share one row and lock.
+	 */
+	const wireAddress = async (jid: string, checkConnection?: () => void): Promise<SignalAddress> =>
+		parseAddress(await resolveLIDSignalAddress(addressId(jid), checkConnection))
+
+	/**
+	 * Moves the session of a device that is still under the phone number, before anything looks for it under the LID.
+	 * This takes the locks of both, so a message that is being handled under the phone number is done first.
+	 *
+	 * @returns false if the phone number has another LID by now
+	 */
+	const moveToLid = async ({ sessions }: LidLayout, id: string, resolved: string, checkConnection?: () => void) => {
+		const address = parseAddress(resolved)
+		const lidUser = lidUserOf(address)
+		if (!lidUser) return true
+		// the LID of someone who only writes with it can have come from another account
+		const pn =
+			id === resolved
+				? jidDecode((await lidMapping.getPNForLID(`${lidUser}@lid`)) ?? undefined)?.user
+				: userOf(parseAddress(id))
+		const device = String(address.deviceId)
+		return (
+			!pn ||
+			!sessions.get(pn)?.has(device) ||
+			!!(await moveSessions(parsedKeys, logger, lidMapping, layout, pn, lidUser, [device], false, checkConnection))
+		)
+	}
+
+	let isClosed = false
+	const assertOpen = () => {
+		if (isClosed) throw new Error('The socket has ended')
+	}
+
+	layout.onLid = (pnUser, lidUser) => {
+		keepOnlyLidPair(lidMapping, pnUser, lidUser)
+		const devices = [...(layout.sessions.get(pnUser) ?? [])]
+		if (!devices.length) return
+		// What saved the LID can hold the locks that this waits for. Nobody has used the pair yet, and it can still turn
+		// out to be wrong, so it replaces no session that works.
+		outsideTransactions(auth.keys, () =>
+			moveSessions(parsedKeys, logger, lidMapping, layout, pnUser, lidUser, devices, true, assertOpen)
+		).catch(error =>
+			logger.debug({ err: describeError(error) }, 'sessions stay under the phone number until they are used')
+		)
+	}
+
+	/** Runs an operation that changes the session with a device, under the address its rows live under. */
+	const withSession = async <T>(
+		jid: string,
+		work: (address: SignalAddress) => Promise<T>,
+		{ store: sessionStore, checkConnection } = ordinaryStores
+	): Promise<T> => {
+		assertOwnTransaction()
+		for (let round = 0; round < MAX_ROUNDS; round++) {
+			const address = await wireAddress(jid, checkConnection)
+			const id = addressToString(address)
+			if (lidUserOf(address)) return work(address)
+			const done = await sessionStore.transaction!(
+				[
+					{ type: 'session', id },
+					{ type: 'identity', id }
+				],
+				async () => {
+					// from here on, an operation under the LID waits for this one
+					listDevice(layout, 'sessions', userOf(address), String(address.deviceId))
+					// while this waited for the lock, the session can have moved
+					const isCurrent = (await resolveSignalAddressId(id, lidMapping, { useUSync: false })) === id
+					return isCurrent ? { result: await work(address) } : undefined
+				}
+			)
+			if (done) return done.result
+		}
+
+		throw changingLidError()
+	}
+
+	/**
+	 * Runs an operation on the sender key of a group member. It lives under the address the message came from, except in
+	 * the layout of whatsmeow, which looks under the LID if it knows it.
+	 */
+	const withMember = async <T>(
+		group: string,
+		jid: string,
+		work: (address: SignalAddress) => Promise<T>,
+		{ store: memberStore, checkConnection } = ordinaryStores
+	): Promise<T> => {
+		assertOwnTransaction()
+		const isPn = isPnUser(jid) || isHostedPnUser(jid)
+		if (!(isPn || isLidUser(jid) || isHostedLidUser(jid))) return work(jidToSignalProtocolAddress(jid))
+		for (let round = 0; round < MAX_ROUNDS; round++) {
+			const findLid = () => lidMapping.getLIDForPN(jid, { useUSync: false })
+			const lid = isPn ? await findLid() : jid
+			const pn = isPn ? jid : layout.senderKeys.size ? await lidMapping.getPNForLID(jid) : null
+			const pnAddress = pn ? jidToSignalProtocolAddress(pn) : undefined
+			const address = lid ? jidToSignalProtocolAddress(lid) : pnAddress!
+			const isLeft = !!pnAddress && layout.senderKeys.has(`${userOf(pnAddress)}.${pnAddress.deviceId}`)
+			if (lid && !isLeft) return work(address)
+
+			const [id, pnId] = [address, pnAddress!].map(member => senderKeyId(group, member)) as [string, string]
+			const done = await memberStore.transaction!(
+				[...new Set([id, pnId])].map(id => ({ type: 'sender-key', id })),
+				async () => {
+					if (!lid) {
+						listDevice(layout, 'senderKeys', userOf(address), String(address.deviceId))
+						// while this waited for the lock, another message can have brought the LID
+						if (await findLid()) return undefined
+					} else {
+						const { [id]: byLid, [pnId]: byPn } = await parsedKeys.get('sender-key', [id, pnId])
+						if (byPn) {
+							if (!(await isCurrentPair(parsedKeys, lidMapping, userOf(pnAddress!), userOf(address)))) return undefined
+							checkConnection?.()
+							const merged = byLid ? mergeSenderKeys(byLid, byPn) : byPn
+							await parsedKeys.set({ 'sender-key': { [id]: merged, [pnId]: null } })
+						}
+					}
+
+					return { result: await work(address) }
+				}
+			)
+			if (done) return done.result
+		}
+
+		throw changingLidError()
+	}
+
+	const getSessionInfo = async (jid: string, checkConnection?: () => void) => {
+		assertOwnTransaction()
+		return decodeSessionInfo(await loadSession(addressId(jid), checkConnection), jid, logger)
+	}
+
+	const validateSession = async (jid: string, sessionScope?: 'status', checkConnection?: () => void) => {
+		assertOwnTransaction()
+		try {
+			const row = await loadRow(addressId(jid), sessionScope === 'status', checkConnection).catch(() => {
+				// a move that was stopped doesn't mean that there is no session
+				checkConnection?.()
+				return undefined
+			})
+			return checkSessionRow(row, readableRows, auth.creds)
+		} catch (error) {
+			checkConnection?.()
+			return { exists: false, reason: 'validation error' }
+		}
+	}
+
+	const repository: SignalRepositoryWithLIDStore = {
+		supportsStatusSessions: true,
+		async decryptGroupMessage(message) {
+			const { group, authorJid, msg } = message
+			const stores = storesFor(message)
+			try {
+				return await withMember(
+					group,
+					authorJid,
+					address => groupDecrypt(stores.store, group, address, msg, options),
+					stores
+				)
+			} catch (error) {
+				throw normalizeDecryptError(error)
+			}
+		},
+		async processSenderKeyDistributionMessage({ item, authorJid }) {
+			const { groupId, axolotlSenderKeyDistributionMessage: distribution } = item
+			if (!groupId) {
+				throw new Error('Group ID is required for sender key distribution message')
+			}
+
+			// groupId comes from the sender and becomes part of a key store id (a file name in
+			// useMultiFileAuthState), so only accept well-formed group and broadcast JIDs
+			if (!SENDER_KEY_GROUP_ID.test(groupId)) {
+				throw new Error('Invalid group ID in sender key distribution message')
+			}
+
+			if (!distribution) {
+				throw new Error('Sender key distribution message is required')
+			}
+
+			return withMember(groupId, authorJid, address =>
+				processSenderKeyDistribution(store, groupId, address, distribution, options)
+			)
+		},
+		async decryptMessage(message) {
+			const { jid, type, ciphertext, sessionScope } = message
+			const stores = storesFor(message)
+			if (sessionScope !== undefined && sessionScope !== 'status') {
+				throw new Error('Unsupported session scope')
+			}
+
+			const work = async (address: SignalAddress) => {
+				try {
+					if (sessionScope === 'status' && type === 'pkmsg') {
+						return await decryptStatusHandshake(address, ciphertext, stores, options, logger)
+					}
+
+					return await decrypt(
+						sessionScope === 'status' ? stores.statusStore : stores.store,
+						address,
+						{ type, ciphertext },
+						options
+					)
+				} catch (error) {
+					throw normalizeDecryptError(error)
+				}
+			}
+
+			return withSession(jid, work, stores)
+		},
+
+		async encryptMessage({ jid, data }) {
+			const { type, ciphertext } = await withSession(jid, address => encrypt(store, address, data, options))
+			return { type, ciphertext }
+		},
+
+		async encryptGroupMessage({ group, meId, data }) {
+			assertOwnTransaction()
+			let senderKeyReplaced = false
+			const encrypted = await groupEncrypt(store, group, jidToSignalProtocolAddress(meId), data, {
+				...options,
+				// This runs inside the sender key transaction. Its one save must invalidate the old holders too.
+				onSenderKeyReplaced: async () => {
+					await parsedKeys.set({ 'sender-key-memory': { [group]: null } })
+					senderKeyReplaced = true
+				}
+			})
+			return senderKeyReplaced ? { ...encrypted, senderKeyReplaced } : encrypted
+		},
+
+		async getSenderKeyDistributionMessage({ group, meId }) {
+			assertOwnTransaction()
+			return createSenderKeyDistribution(store, group, jidToSignalProtocolAddress(meId), {
+				...options,
+				// A retry goes to just one device. Leave replacement to the next group send.
+				onSenderKeyReplaced: () => {
+					throw new Error('The stored sender key is damaged')
+				}
+			})
+		},
+
+		async hasSenderKey({ group, meId }) {
+			const senderName = senderKeyId(group, jidToSignalProtocolAddress(meId))
+			const { [senderName]: key } = await auth.keys.get('sender-key', [senderName])
+			// the SQL store gives an empty record for a key that can't be read
+			return !!key && key.length !== 0
+		},
+
+		getSessionInfo: jid => getSessionInfo(jid),
+
+		injectE2ESession: ({ jid, session, onlyIfMissing }) =>
+			withSession(jid, address =>
+				injectSessionAt(store, address, jid, session, onlyIfMissing, options, readableRows, auth.creds, logger)
+			),
+
+		jidToSignalProtocolAddress(jid) {
+			return addressId(jid)
+		},
+
+		// Optimized direct access to LID mapping store
+		lidMapping,
+
+		validateSession: (jid, sessionScope) => validateSession(jid, sessionScope),
+
+		async deleteSession(jids: string[], sessionScope?: 'default' | 'status') {
+			if (!jids.length) return
+			if (sessionScope !== undefined && sessionScope !== 'default' && sessionScope !== 'status') {
+				throw new Error('Unsupported session deletion scope')
+			}
+
+			// one by one, as each can move to its LID meanwhile
+			for (const jid of jids) {
+				await withSession(jid, async address => {
+					// Without a scope both ratchets go: callers reset a device, not one channel.
+					if (sessionScope !== 'status') await deleteSignalSessions(store, [address])
+					if (sessionScope !== 'default') await deleteSignalSessions(statusStore, [address])
+				})
+			}
+		},
+
+		close() {
+			isClosed = true
+			lidMapping.close()
+		},
+
+		async pnsWithSession(pns) {
+			return pns.filter(pn => layout.sessions.has(jidDecode(pn)?.user ?? ''))
+		},
+
+		async migrateSession(
+			fromJid: string,
+			toJid: string,
+			inbound?: InboundDecryption
+		): Promise<{ migrated: number; skipped: number; total: number }> {
+			if (!fromJid || (!isLidUser(toJid) && !isHostedLidUser(toJid))) return { migrated: 0, skipped: 0, total: 0 }
+			if (!isPnUser(fromJid) && !isHostedPnUser(fromJid)) return { migrated: 0, skipped: 0, total: 1 }
+
+			const pn = jidDecode(fromJid)!
+			const lid = jidDecode(toJid)!
+			assertOwnTransaction()
+			const checkConnection = inbound && (() => stopIfLeft(inbound))
+			const reverse = `${lid.user}_reverse`
+			const saved = await parsedKeys.get('lid-mapping', [pn.user, reverse])
+			const isReplaced = (saved[pn.user] ?? lid.user) !== lid.user || (saved[reverse] ?? pn.user) !== pn.user
+			// Another process can have replaced it, so the cache may still have the pair of the message as saved.
+			if (isReplaced) forgetLidPair(lidMapping, pn.user, lid.user)
+			// Without a message that brought it, the pair can come from an earlier lookup, and the saved one is newer.
+			if (inbound || !isReplaced) {
+				// The other way round, nobody would find the sessions until the pair is saved.
+				await lidMapping.storeLIDPNMappings([{ lid: toJid, pn: fromJid }], { checkConnection })
+				const devices = [...(layout.sessions.get(pn.user) ?? [])]
+				if (!devices.length) return { migrated: 0, skipped: 0, total: 0 }
+				const moved = await moveSessions(
+					parsedKeys,
+					logger,
+					lidMapping,
+					layout,
+					pn.user,
+					lid.user,
+					devices,
+					false,
+					checkConnection
+				)
+				if (moved) return moved
+			}
+
+			// Nothing is lost: the sessions move to the newer LID when one of them is used.
+			const total = layout.sessions.get(pn.user)?.size ?? 0
+			return { migrated: 0, skipped: total, total }
+		}
+	}
+
+	checkedLookups.set(repository.getSessionInfo, getSessionInfo)
+	checkedLookups.set(repository.validateSession, (jid, check) => validateSession(jid, undefined, check))
+	inboundMigrations.add(repository.migrateSession)
+	return repository
+}
+
+function decodeSessionInfo(serialized: Uint8Array | null, jid: string, logger: ILogger) {
+	if (!serialized) {
+		return null
+	}
+
+	try {
+		const { currentSession } = proto.RecordStructure.decode(serialized)
+		const baseKey = currentSession?.aliceBaseKey
+		const registrationId = currentSession?.remoteRegistrationId
+		if (!baseKey?.length || typeof registrationId !== 'number') {
+			return null
+		}
+
+		return { baseKey: new Uint8Array(baseKey), registrationId }
+	} catch (error) {
+		logger.debug({ jid, err: error }, 'failed to decode session record for session info')
+		return null
+	}
+}
+
+async function injectSessionAt(
+	store: SignalStore,
+	address: SignalAddress,
+	jid: string,
+	session: Parameters<SignalRepositoryWithLIDStore['injectE2ESession']>[0]['session'],
+	onlyIfMissing: boolean | undefined,
+	options: SignalOptions,
+	readableRows: WeakSet<object>,
+	creds: SignalAuthState['creds'],
+	logger: ILogger
+) {
+	const setUp = (sessionStore: SignalStore = store) => {
+		logger.trace({ jid }, 'injecting E2EE session')
+		return processPreKeyBundle(
+			sessionStore,
+			address,
+			{
+				registrationId: session.registrationId,
+				identityKey: session.identityKey,
+				preKey: session.preKey ? { keyId: session.preKey.keyId, publicKey: session.preKey.publicKey } : undefined,
+				signedPreKey: {
+					keyId: session.signedPreKey.keyId,
+					publicKey: session.signedPreKey.publicKey,
+					signature: session.signedPreKey.signature
+				}
+			},
+			options
+		)
+	}
+
+	if (!onlyIfMissing) return setUp()
+
+	// checked under the locks the setup takes, so two answers can't both set up a session
+	const id = addressToString(address)
+	await store.transaction!(
+		[
+			{ type: 'session', id },
+			{ type: 'identity', id }
+		],
+		async () => {
+			const row = await store.loadSession(id)
+			if (hasUsableSessionRow(row, readableRows, creds)) {
+				const identity = await store.loadIdentity(id)
+				// an answer from before an identity change can have set up a session with the old identity
+				if (!identity || sameBytes(withoutKeyType(identity), withoutKeyType(session.identityKey))) {
+					logger.debug({ jid }, 'session was set up in the meantime, keeping it')
+					return
+				}
+			}
+
+			// The key store does not cache misses. This read belongs to this setup alone, under the same locks.
+			await setUp({ ...store, loadSession: key => (key === id ? row : store.loadSession(key)) })
+		}
+	)
+}
+
+/**
+ * Whether a pair is still what all accounts of the database share. Another one can have replaced it since it was
+ * cached here, and to move keys to the LID of someone else would delete them.
+ */
+async function isCurrentPair(
+	parsedKeys: SignalKeyStoreWithRecordTransaction,
+	lidMapping: LIDMappingStore,
+	pnUser: string,
+	lidUser: string
+) {
+	const { [pnUser]: current } = await parsedKeys.get('lid-mapping', [pnUser])
+	if (current === lidUser) return true
+	forgetLidPair(lidMapping, pnUser, lidUser)
+	return false
+}
+
+/**
+ * Moves the sessions of devices to the LID, under the locks of all names they can have.
+ *
+ * @param onlyNew - leave those alone that have a session under the LID too
+ * @param checkConnection - throws if nobody waits for the move any more
+ * @returns undefined if the phone number has another LID by now
+ */
+async function moveSessions(
+	parsedKeys: SignalKeyStoreWithRecordTransaction,
+	logger: ILogger,
+	lidMapping: LIDMappingStore,
+	layout: LidLayout | undefined,
+	pnUser: string,
+	lidUser: string,
+	devices: Iterable<string>,
+	onlyNew = false,
+	checkConnection?: () => void
+) {
+	const sessionIds: string[] = []
+	const routes: { plain: string; hosted?: string; target: string; device: string }[] = []
+	for (const device of devices) {
+		const id = Number(device)
+		if (!Number.isInteger(id) || id < 0 || id > 0xffff_ffff) continue
+
+		const plain = `${pnUser}.${device}`
+		// The entry JID's domain says nothing about the other devices in the batch.
+		const target = addressId(jidEncode(lidUser, id === 99 ? 'hosted.lid' : 'lid', id))
+		// Device 99 historically used both a plain PN row and a hosted PN row.
+		const hosted = id === 99 ? `${pnUser}_${WAJIDDomains.HOSTED}.${device}` : undefined
+		// The status ratchet is a separate row and moves with its chat row.
+		for (const row of [(rowId: string) => rowId, statusSessionId]) {
+			const route = { plain: row(plain), hosted: hosted ? row(hosted) : undefined, target: row(target), device }
+			routes.push(route)
+			sessionIds.push(route.plain, route.target)
+			if (route.hosted) sessionIds.push(route.hosted)
+		}
+	}
+
+	const records: RecordRef[] = sessionIds.map(id => ({ type: 'session', id }))
+	// the layout has a list of its own
+	if (!layout) records.push({ type: 'device-list', id: pnUser })
+	sessionMoves.add(records)
+	// whatsmeow keeps identities under the same address as sessions, Baileys finds them again without that
+	const identityIds = layout ? sessionIds.filter(id => !id.endsWith(statusSessionId(''))) : []
+	for (const id of identityIds) records.push({ type: 'identity-key', id })
+	let stopped: { error: unknown } | undefined
+	// Stopping is no failure: the transaction ends normally, and saves what others put into it.
+	const isStopped = () => {
+		try {
+			checkConnection?.()
+		} catch (error) {
+			stopped = { error }
+		}
+
+		return !!stopped
+	}
+
+	const result = await parsedKeys.transactWith({ records }, async () => {
+		const isCurrent = !layout || (await isCurrentPair(parsedKeys, lidMapping, pnUser, lidUser))
+		// also with an outdated pair, which the caller of the last round would save again
+		if (isStopped() || !isCurrent) return undefined
+		const sessions = await parsedKeys.get('session', sessionIds)
+		const identities = identityIds.length ? await parsedKeys.get('identity-key', identityIds) : {}
+		// The reads may have waited past the end of the socket. Without sessions, the caller would still save the pair.
+		if (isStopped()) return undefined
+		const updates: NonNullable<SignalDataSet['session']> = {}
+		const identityUpdates: NonNullable<SignalDataSet['identity-key']> = {}
+		// Counted per device, so a chat and a status row of one device count once.
+		const seenDevices = new Set<string>()
+		const migratedDevices = new Set<string>()
+
+		// sessions of older versions have no saved identity
+		const identityOf = (id: string) =>
+			identities[id] ?? sessionIdentityOf(sessions[id]) ?? sessionIdentityOf(sessions[statusSessionId(id)])
+		// another identity there means that one of the two is not of this contact, or out of date
+		const isTaken = ({ plain, hosted, target }: (typeof routes)[number]) => {
+			const identity = layout && !target.endsWith(statusSessionId('')) ? identityOf(target) : undefined
+			const isOther = (row?: string) => {
+				const other = identity && row ? identityOf(row) : undefined
+				return !!identity && !!other && !sameBytes(withoutKeyType(other), withoutKeyType(identity))
+			}
+
+			return !!sessions[target] || isOther(plain) || isOther(hosted)
+		}
+
+		const taken = new Set(onlyNew ? routes.filter(isTaken).map(({ device }) => device) : [])
+		if (layout) {
+			const rate = (id: string) => (hasOpenSession(sessions[id]) ? 2 : sessions[id] ? 1 : 0)
+			for (const { plain, hosted, target, device } of routes) {
+				// the route of a status session has no identity of its own
+				if (taken.has(device) || !identityIds.includes(target)) continue
+				const aliases = hosted ? [hosted, plain] : [plain]
+				if (aliases.some(id => sessions[id] || sessions[statusSessionId(id)])) seenDevices.add(device)
+				const rows = [target, ...aliases].map(address => ({
+					address,
+					identity: identityOf(address),
+					chat: rate(address),
+					status: rate(statusSessionId(address))
+				}))
+				for (const address of findOtherIdentities(rows)) {
+					const status = statusSessionId(address)
+					if (sessions[address]) updates[address] = null
+					if (sessions[status]) updates[status] = null
+					delete sessions[address]
+					delete sessions[status]
+					identityUpdates[address] = null
+					delete identities[address]
+				}
+			}
+		}
+
+		for (const { plain, hosted, target, device } of routes) {
+			if (taken.has(device)) continue
+			const plainSession = sessions[plain]
+			const hostedSession = hosted ? sessions[hosted] : undefined
+			if (!plainSession && !hostedSession) continue
+			seenDevices.add(device)
+
+			// A live LID takes precedence. A live hosted PN takes precedence over its plain alias.
+			if (updates[target] || hasOpenSession(sessions[target])) continue
+			const source = hosted && (hasOpenSession(hostedSession) || !plainSession) ? hosted : plain
+			const session = sessions[source]!
+			// late messages can still need an archived one, and here nobody would find it under the phone number
+			if (!hasOpenSession(session) && (!layout || sessions[target])) continue
+
+			const isKept = !!layout || isLegacySessionRecord(session)
+			updates[target] = isKept ? session : projectSessionForMigration(session, logger)
+			updates[source] = null
+			if (identities[source]) identityUpdates[target] = identities[source]
+			migratedDevices.add(device)
+		}
+
+		if (layout) {
+			// whatsmeow replaces the rows of a LID by those that are still under the phone number, however old they are
+			for (const { plain, hosted, target, device } of routes) {
+				if (taken.has(device)) continue
+				for (const alias of hosted ? [hosted, plain] : [plain]) {
+					if (sessions[alias]) updates[alias] = null
+					if (!identities[alias]) continue
+					if (!identities[target]) identityUpdates[target] ||= identities[alias]!
+					identityUpdates[alias] = null
+				}
+			}
+		}
+
+		const total = seenDevices.size
+		const migrated = migratedDevices.size
+		const hasIdentities = Object.keys(identityUpdates).length > 0
+		if (hasIdentities || Object.keys(updates).length) {
+			await parsedKeys.set({ session: updates, ...(hasIdentities ? { 'identity-key': identityUpdates } : {}) })
+		}
+
+		return { migrated, skipped: total - migrated, total, taken }
+	})
+	if (stopped) throw stopped.error
+	if (!result) return undefined
+	const { taken, ...counts } = result
+	const left = layout?.sessions.get(pnUser)
+	for (const device of devices) if (!taken.has(device)) left?.delete(device)
+	if (!left?.size) layout?.sessions.delete(pnUser)
+	return counts
 }
 
 const jidToSignalProtocolAddress = (jid: string): SignalAddress => {
