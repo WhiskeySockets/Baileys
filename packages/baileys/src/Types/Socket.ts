@@ -449,7 +449,11 @@ export type ReconnectContext = {
 	statusCode: number | undefined
 	/** Who ended the connection. */
 	initiatedBy: DisconnectInitiator
-	/** 1 for the first reconnect after a connection opened or `connect()` was called. */
+	/**
+	 * 1 for the first reconnect after `connect()` was called or a connection opened. A connection that ended before its
+	 * `active` request settled doesn't start the count again, even if it opened; once `active` settles (answered,
+	 * refused, or timed out) while the connection is still open, the count restarts.
+	 */
 	attempt: number
 	/** Whether the account is paired (`creds.me` is set). */
 	isLoggedIn: boolean

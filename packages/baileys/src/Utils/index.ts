@@ -45,7 +45,14 @@ export * from './reconnect'
 export * from './group-status'
 export * from './status-audience'
 export { getChatThemeChange } from './chat-theme'
-export * from './username'
+export {
+	getGroupMetadataUsernames,
+	getMessageKeyUsernames,
+	isUsernameKey,
+	normalizeUsername,
+	type UsernameValidationError,
+	validateUsername
+} from './username'
 export { issueTcTokenIfNeeded, readTcToken } from './tc-token-utils'
 export * from './scheduled-messages'
 export * from './new-chat-quota'
