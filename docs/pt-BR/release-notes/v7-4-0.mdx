@@ -1,6 +1,6 @@
 ---
 title: "v7.4.0"
-description: "Botões de pagamento, formulários, temas de conversa e reações com figurinhas, um só banco SQLite ou Postgres para todas as suas contas, bem menos trabalho por mensagem e mais de 100 correções."
+description: "Botões de pagamento, formulários, temas de conversa e reações com figurinhas, um só banco SQLite ou Postgres para todas as suas contas, menos memória por conexão e mais de 100 correções."
 ---
 
 A 7.4.0 é a última grande versão do ano e a maior do Advent da Baileys. O seu bot pode enviar botões de pagamento, formulários e temas de conversa. Todas as suas contas cabem em um arquivo SQLite ou em um banco Postgres. As mensagens dão menos trabalho, as conexões usam menos memória, e entraram mais de 100 correções.
@@ -157,6 +157,7 @@ Veja em [Formulários](/pt-BR/messaging/forms) todos os tipos de etapa e um bot 
 - **Temas de conversa:** defina com `chatTheme` as cores e o papel de parede que todos na conversa veem, e acompanhe as mudanças com `chat-theme.update`. Veja [Temas de conversa](/pt-BR/messaging/chat-themes). ([#3340](https://github.com/WhiskeySockets/Baileys/pull/3340))
 - **Reações com figurinhas:** reaja com uma figurinha em vez de um emoji e reconheça as que você recebe. ([#3468](https://github.com/WhiskeySockets/Baileys/pull/3468))
 - **Páginas dentro do WhatsApp:** `webview: true` abre um botão de link sem sair do app. ([#3470](https://github.com/WhiskeySockets/Baileys/pull/3470))
+- **Botões de catálogo e de WhatsApp Flows** têm os seus próprios tipos, e `getInteractiveResponse` entrega as respostas de um Flow pelo nome do campo. Veja [Botões de catálogo](/pt-BR/messaging/interactive-messages#botões-de-catálogo). ([#3638](https://github.com/WhiskeySockets/Baileys/pull/3638))
 - **Quem enviou, exatamente:** `msg.key.device` é o ID do dispositivo que enviou a mensagem. O seu bot pode parar de responder quando `msg.key.fromMe` é verdadeiro e `msg.key.device` é `WADeviceId.PRIMARY`, porque então alguém respondeu no seu celular. Veja [Deixar uma pessoa assumir a conversa](/pt-BR/messaging/receiving-messages#deixar-uma-pessoa-assumir-a-conversa). ([#3614](https://github.com/WhiskeySockets/Baileys/pull/3614), [#3615](https://github.com/WhiskeySockets/Baileys/pull/3615))
 - **Meta AI e os outros bots do WhatsApp:** envie mensagens para eles e leia as respostas. ([#2857](https://github.com/WhiskeySockets/Baileys/pull/2857))
 - **Legendas e comentários:** `editCaption` muda a legenda de um arquivo que você enviou, e `comment` responde a um aviso de uma comunidade. `groupMentions` menciona um grupo inteiro. ([#3398](https://github.com/WhiskeySockets/Baileys/pull/3398))
@@ -258,6 +259,7 @@ Veja [Empresas](/pt-BR/features/business).
 - Votos em enquetes com imagens são contados, e vale o voto mais recente. ([#3432](https://github.com/WhiskeySockets/Baileys/pull/3432), [#3275](https://github.com/WhiskeySockets/Baileys/pull/3275))
 - O Status chega a todos os dispositivos das pessoas da lista. ([#3277](https://github.com/WhiskeySockets/Baileys/pull/3277))
 - Localizações, vídeos redondos e convites de eventos são enviados como mídia. ([#3313](https://github.com/WhiskeySockets/Baileys/pull/3313))
+- Vídeos com o índice no fim do arquivo, como muitas câmeras os salvam, não deixam mais de abrir. ([#3637](https://github.com/WhiskeySockets/Baileys/pull/3637))
 - Com `mediaCache`, um arquivo enviado duas vezes não fica mais com a legenda da primeira mensagem. ([#3307](https://github.com/WhiskeySockets/Baileys/pull/3307))
 - Miniaturas e fotos de perfil ficam na posição certa. ([#3496](https://github.com/WhiskeySockets/Baileys/pull/3496))
 - Um envio de arquivo continua no próximo servidor quando uma resposta é cortada. ([#3445](https://github.com/WhiskeySockets/Baileys/pull/3445))

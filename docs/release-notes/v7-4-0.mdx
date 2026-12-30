@@ -1,6 +1,6 @@
 ---
 title: "v7.4.0"
-description: "Payment buttons, forms, chat themes and sticker reactions, one SQLite or Postgres store for all your accounts, far less work for each message, and more than 100 fixes."
+description: "Payment buttons, forms, chat themes and sticker reactions, one SQLite or Postgres store for all your accounts, less memory for each connection, and more than 100 fixes."
 ---
 
 7.4.0 is the last big release of the year, and the largest one of Baileys Advent. Your bot can send payment buttons, forms and chat themes. All your accounts fit in one SQLite file or a Postgres database. Messages take less work and connections less memory, and more than 100 fixes went in.
@@ -157,6 +157,7 @@ See [Forms](/messaging/forms) for every kind of step and a booking bot from star
 - **Chat themes:** set the colors and wallpaper that everyone in a chat sees with `chatTheme`, and follow changes with `chat-theme.update`. See [Chat themes](/messaging/chat-themes). ([#3340](https://github.com/WhiskeySockets/Baileys/pull/3340))
 - **Sticker reactions:** react with a sticker instead of an emoji, and recognize the ones you get. ([#3468](https://github.com/WhiskeySockets/Baileys/pull/3468))
 - **Pages inside WhatsApp:** `webview: true` opens a link button without leaving the app. ([#3470](https://github.com/WhiskeySockets/Baileys/pull/3470))
+- **Catalog and WhatsApp Flows buttons** have their own types, and `getInteractiveResponse` gives you the answers of a Flow by field name. See [Catalog buttons](/messaging/interactive-messages#catalog-buttons). ([#3638](https://github.com/WhiskeySockets/Baileys/pull/3638))
 - **Who sent it, exactly:** `msg.key.device` is the ID of the device that sent a message. Your bot can go quiet when `msg.key.fromMe` is true and `msg.key.device` is `WADeviceId.PRIMARY`, because then someone answered on your phone. See [Let a person take over a chat](/messaging/receiving-messages#let-a-person-take-over-a-chat). ([#3614](https://github.com/WhiskeySockets/Baileys/pull/3614), [#3615](https://github.com/WhiskeySockets/Baileys/pull/3615))
 - **Meta AI and WhatsApp's other bots:** send them messages and read their answers. ([#2857](https://github.com/WhiskeySockets/Baileys/pull/2857))
 - **Captions and comments:** `editCaption` changes the caption of a file you sent, and `comment` answers an announcement in a community. `groupMentions` mentions a whole group. ([#3398](https://github.com/WhiskeySockets/Baileys/pull/3398))
@@ -258,6 +259,7 @@ See [Business](/features/business).
 - Votes in image polls count, and the newest vote wins. ([#3432](https://github.com/WhiskeySockets/Baileys/pull/3432), [#3275](https://github.com/WhiskeySockets/Baileys/pull/3275))
 - Statuses reach every device of the people on the list. ([#3277](https://github.com/WhiskeySockets/Baileys/pull/3277))
 - Locations, round videos and event invites are sent as media. ([#3313](https://github.com/WhiskeySockets/Baileys/pull/3313))
+- Videos whose index is at the end of the file, as many cameras save them, no longer fail to open. ([#3637](https://github.com/WhiskeySockets/Baileys/pull/3637))
 - With `mediaCache`, a file sent twice no longer keeps the caption of the first message. ([#3307](https://github.com/WhiskeySockets/Baileys/pull/3307))
 - Thumbnails and profile pictures are upright. ([#3496](https://github.com/WhiskeySockets/Baileys/pull/3496))
 - An upload goes on with the next server when an answer breaks off. ([#3445](https://github.com/WhiskeySockets/Baileys/pull/3445))
