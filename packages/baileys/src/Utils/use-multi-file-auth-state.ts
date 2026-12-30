@@ -1,4 +1,3 @@
-import { Mutex } from 'async-mutex'
 import { mkdir, readdir, readFile, rename, stat, unlink, writeFile } from 'fs/promises'
 import { join } from 'path'
 import { proto } from 'protococktail'
@@ -26,28 +25,29 @@ export class AuthFileCorruptError extends Error {
 	}
 }
 
-// One mutex per file path. The map is pruned on every release so a long-lived
-// process iterating over many distinct keys doesn't accumulate entries
-// indefinitely.
-const fileLocks = new Map<string, { mutex: Mutex; refCount: number }>()
+// One lock queue per file path. Each entry is pruned as soon as the last caller
+// waiting on that path releases, so a long-lived process does not accumulate keys.
+const fileLocks = new Map<string, Promise<void>>()
 
 const acquireFileLock = async (path: string): Promise<() => void> => {
-	let entry = fileLocks.get(path)
-	if (!entry) {
-		entry = { mutex: new Mutex(), refCount: 0 }
-		fileLocks.set(path, entry)
-	}
+	const previous = fileLocks.get(path)
+	let release!: () => void
+	const tail = new Promise<void>(resolve => {
+		release = resolve
+	})
+	fileLocks.set(path, tail)
 
-	entry.refCount++
-	const release = await entry.mutex.acquire()
+	await previous
 
+	let released = false
 	return () => {
-		release()
-		entry.refCount--
-		// Drop the entry only when the last caller leaves and the map still holds it.
-		if (entry.refCount === 0 && fileLocks.get(path) === entry) {
+		if (released) return
+		released = true
+		if (fileLocks.get(path) === tail) {
 			fileLocks.delete(path)
 		}
+
+		release()
 	}
 }
 

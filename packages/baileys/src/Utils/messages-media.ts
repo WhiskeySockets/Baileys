@@ -56,7 +56,12 @@ import {
 } from './http-request'
 import type { ILogger } from './logger'
 import { getImageProcessingLibrary, turnUpright } from './media-image'
-import { createFirstFrameSidecar, createScansSidecar, createStreamingSidecar } from './media-sidecar'
+import {
+	createFirstFrameSidecar,
+	createScansSidecar,
+	createStreamableCheck,
+	createStreamingSidecar
+} from './media-sidecar'
 import { chunkToBuffer } from './media-stream'
 
 const getTmpFilesDirectory = () => tmpdir()
@@ -879,8 +884,9 @@ export const encryptedStream = async (
 	const hmac = Crypto.createHmac('sha256', macKey!).update(iv)
 	const sha256Plain = knownSha256 ? undefined : Crypto.createHash('sha256')
 	const sha256Enc = Crypto.createHash('sha256')
-	const streamingSidecarBuilder =
-		mediaType === 'video' || mediaType === 'audio' ? createStreamingSidecar(macKey!, iv) : undefined
+	const isPlayable = mediaType === 'video' || mediaType === 'audio'
+	const streamingSidecarBuilder = isPlayable ? createStreamingSidecar(macKey!, iv) : undefined
+	const streamableCheck = isPlayable ? createStreamableCheck() : undefined
 	const firstFrameSidecarBuilder = mediaType === 'sticker' ? createFirstFrameSidecar(macKey!, iv) : undefined
 	const scansSidecarBuilder = mediaType === 'image' ? createScansSidecar(macKey!, iv, logger) : undefined
 
@@ -904,6 +910,7 @@ export const encryptedStream = async (
 		}
 
 		sha256Plain?.update(slice)
+		streamableCheck?.update(slice)
 		firstFrameSidecarBuilder?.feedPlaintext(slice)
 		scansSidecarBuilder?.feedPlaintext(slice)
 		await onChunk(aes.update(slice))
@@ -947,7 +954,7 @@ export const encryptedStream = async (
 		const firstFrameDetails = firstFrameSidecarBuilder?.finalize(fileLength)
 		sha256Enc.update(mac)
 		streamingSidecarBuilder?.update(mac)
-		const streamingSidecar = streamingSidecarBuilder?.finalize()
+		const streamingSidecar = streamableCheck?.isStreamable() ? streamingSidecarBuilder?.finalize() : undefined
 
 		const fileSha256 = knownSha256 ?? sha256Plain!.digest()
 		const fileEncSha256 = sha256Enc.digest()
@@ -1646,6 +1653,19 @@ const NEWSLETTER_MEDIA_PATHS: Partial<Record<MediaType, string>> = {
 // (WAWebMediaGatingUtils.isThumbnailGenerationOnServerEnabledForMediaType), not for gifs or PTVs.
 const NEWSLETTER_SERVER_THUMB_MEDIA_TYPES: ReadonlySet<MediaType> = new Set(['image', 'video'])
 
+const uploadHeaders = (headers: HeadersInit | undefined) => {
+	// Default Node uploads can skip loading undici. Keep Headers' iteration order for supplied headers and Bun.
+	if (headers === undefined && hasNodeHttpClient() && process.versions.bun === undefined) {
+		return { 'content-type': 'application/octet-stream', origin: DEFAULT_ORIGIN }
+	}
+
+	const requestHeaders = new Headers(headers)
+	requestHeaders.set('Content-Type', 'application/octet-stream')
+	requestHeaders.set('Origin', DEFAULT_ORIGIN)
+	requestHeaders.delete('Content-Length')
+	return toHeaderRecord(requestHeaders)
+}
+
 /**
  * Makes the function that uploads files to WhatsApp.
  *
@@ -1672,13 +1692,7 @@ export const getWAUploadToServer = (
 		// PPS cover uploads need a media_id or the business_profile IQ rejects the upload receipt as bad-request
 		const mediaId = mediaType === 'biz-cover-photo' ? `&media_id=${Crypto.randomInt(0, 281474976710655)}` : ''
 
-		// Prepare common headers
-		const requestHeaders = new Headers(options?.headers)
-		requestHeaders.set('Content-Type', 'application/octet-stream')
-		requestHeaders.set('Origin', DEFAULT_ORIGIN)
-		// set from the file by each uploader
-		requestHeaders.delete('Content-Length')
-		const headers = toHeaderRecord(requestHeaders)
+		const headers = uploadHeaders(options?.headers)
 
 		for (const { hostname } of hosts) {
 			logger.debug(`uploading to "${hostname}"`)
@@ -1729,10 +1743,7 @@ export const getWAUploadToServer = (
 				}
 			} catch (error: any) {
 				const isLast = hostname === hosts[uploadInfo.hosts.length - 1]?.hostname
-				logger.warn(
-					{ trace: error?.stack, uploadResult: result },
-					`Error in uploading to ${hostname} ${isLast ? '' : ', retrying...'}`
-				)
+				logger.warn({ trace: error?.stack }, `Error in uploading to ${hostname} ${isLast ? '' : ', retrying...'}`)
 			}
 		}
 

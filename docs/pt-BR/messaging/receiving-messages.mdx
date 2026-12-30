@@ -79,11 +79,45 @@ sock.ev.on('messages.upsert', ({ messages }) => {
 |---|---|
 | `remoteJid` | A conversa: uma pessoa, um grupo, um canal ou `status@broadcast` |
 | `participant` | Quem escreveu, em grupos e em Status |
-| `fromMe` | `true` quando a sua conta enviou, por este socket ou por outro dispositivo |
+| `fromMe` | `true` quando a sua conta enviou, por este socket ou por outro dispositivo. `device` diz qual |
+| `device` | O dispositivo que enviou. `0` é o celular do remetente, e os dispositivos conectados, como o WhatsApp Web ou este socket, têm um número maior. Veja [`WADeviceId`](/pt-BR/concepts/jids#dispositivos-em-um-jid) |
 | `id` | O ID da mensagem. Ele só é único junto com a conversa, o remetente e `fromMe` |
 | `remoteJidAlt`, `participantAlt` | A mesma conversa ou pessoa com o outro tipo de ID, número de telefone ou LID, se o WhatsApp o enviou |
 
 `msg.pushName` é o nome que a pessoa escolheu para si. Veja [JIDs e LIDs](/pt-BR/concepts/jids) para associar os dois tipos de ID.
+
+## Deixar uma pessoa assumir a conversa
+
+Quando um bot divide a conta com pessoas, ele pode parar de responder assim que alguém responde pelo celular, que é sempre `WADeviceId.PRIMARY`:
+
+```typescript
+import { WADeviceId } from 'baileys'
+
+const pausedChats = new Set<string>()
+
+sock.ev.on('messages.upsert', ({ messages }) => {
+  for (const msg of messages) {
+    if (msg.key.fromMe && msg.key.device === WADeviceId.PRIMARY) {
+      pausedChats.add(msg.key.remoteJid!) // someone answered on the phone
+    }
+  }
+})
+```
+
+Reações e edições feitas no celular também contam. Para incluir quem responde pelo WhatsApp Web, pause em todos os dispositivos, menos este socket e a Plataforma do WhatsApp Business:
+
+```typescript
+import { jidDecode, WADeviceId, type WAMessageKey } from 'baileys'
+
+// sock.user is only known once the account is linked, so read it for each message
+const isByHand = (key: WAMessageKey) =>
+  key.fromMe &&
+  key.device !== undefined &&
+  key.device !== WADeviceId.COEXISTENCE &&
+  key.device !== jidDecode(sock.user?.id)?.device
+```
+
+`key.device` não existe em canais e bots, nem quando o WhatsApp não diz qual foi o dispositivo, como nas [conversas antigas](/pt-BR/concepts/history-sync). `remoteJid` e `participant` nunca o incluem, então uma pessoa tem sempre o mesmo JID. `device` não faz parte do protobuf, então salve-o à parte se você guarda mensagens codificadas.
 
 ## Quando uma mensagem muda
 
