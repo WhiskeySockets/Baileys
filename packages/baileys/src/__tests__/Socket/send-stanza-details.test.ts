@@ -140,13 +140,20 @@ describe('details of the sent stanza', () => {
 	}
 
 	/** A device asks for a message again; resolves with the stanza of the resend */
-	const requestAgain = async (jid: string, id: string, participant?: string) => {
+	const requestAgain = async (jid: string, id: string, participant?: string, recipient?: string) => {
 		const before = sendNode.mock.calls.length
 		// only members get a group message again
 		if (participant) serverGroup.participants = [{ id: participant }]
 		sock.ws.emit('CB:receipt', {
 			tag: 'receipt',
-			attrs: { id, from: jid, type: 'retry', t: '1700000000', ...(participant ? { participant } : {}) },
+			attrs: {
+				id,
+				from: jid,
+				type: 'retry',
+				t: '1700000000',
+				...(participant && { participant }),
+				...(recipient && { recipient })
+			},
 			content: [
 				{ tag: 'retry', attrs: { count: '1', id, t: '1700000000', v: '1' } },
 				{ tag: 'registration', attrs: {}, content: Buffer.from([0, 0, 0, 1]) }
@@ -198,6 +205,18 @@ describe('details of the sent stanza', () => {
 			expect(original.node.attrs.edit).toBe(edit)
 			expect(node.attrs.edit).toBe(original.node.attrs.edit)
 			expect((await requestAgain(group, node.attrs.id!, peerChat))?.attrs.edit).toBe(edit)
+		})
+
+		it('marks an event edit on the first send and retry', async () => {
+			const secretEncryptedMessage = {
+				targetMessageKey: key,
+				encPayload: Buffer.alloc(16),
+				encIv: Buffer.alloc(12),
+				secretEncType: proto.Message.SecretEncryptedMessage.SecretEncType.EVENT_EDIT
+			}
+			const { node } = await send(group, { raw: { secretEncryptedMessage } })
+			expect(node.attrs.edit).toBe('1')
+			expect((await requestAgain(group, node.attrs.id!, peerChat))?.attrs.edit).toBe('1')
 		})
 
 		// WA Web gives an interactive message type="text" and no mediatype, whatever its header holds
@@ -262,11 +281,75 @@ describe('details of the sent stanza', () => {
 			expect(options).toEqual(before)
 		})
 
-		it.each(['id', 'to'])('rejects the reserved %s attribute before sending', async name => {
+		it.each([
+			'id',
+			'to',
+			'participant',
+			'recipient',
+			'recipient_pn',
+			'recipient_lid',
+			'peer_recipient_pn',
+			'peer_recipient_lid',
+			'peer_recipient_username',
+			'addressing_mode',
+			'phash',
+			'device_fanout',
+			'category'
+		])('rejects the reserved %s attribute before sending', async name => {
 			await expect(
 				sock.sendMessage(peerChat, { text: 'hi' }, { additionalAttributes: { [name]: 'x' } })
 			).rejects.toMatchObject({ output: { statusCode: 400 } })
 			expect(sendNode).not.toHaveBeenCalled()
+		})
+
+		it.each([
+			['participant', group, group, peerChat, undefined, peerChat],
+			['recipient', peerChat, '11111:2@s.whatsapp.net', undefined, peerChat, peerChat]
+		])('keeps its own %s on a resend', async (name, chat, from, participant, recipient, expected) => {
+			const other = '44444@s.whatsapp.net'
+			const resend = async (additionalAttributes: Record<string, string>, messageId: string) => {
+				await send(chat, { text: 'hi' }, { additionalAttributes, messageId })
+				return requestAgain(from, messageId, participant, recipient)
+			}
+
+			const allowed = await resend({ custom: '1' }, 'ALLOWED')
+			expect(allowed?.attrs).toMatchObject({ to: from, [name]: expected, custom: '1' })
+			// undefined when the send itself was refused
+			const replaced = await resend({ [name]: other }, 'REPLACED').catch(() => undefined)
+			expect(replaced?.attrs[name]).not.toBe(other)
+			expect(replaced).toBeUndefined()
+		})
+
+		it('keeps the title and copy button of a product header for phones, linked devices and resends', async () => {
+			const linked = '22222:2@s.whatsapp.net'
+			await sock.userDevicesCache.set(
+				peerChat,
+				[0, 2].map(device => ({ user: '22222', server: 's.whatsapp.net', device }))
+			)
+			const buttons = [{ name: 'cta_copy', buttonParamsJson: '{"display_text":"Copy","copy_code":"SAVE"}' }]
+			const raw = {
+				interactiveMessage: {
+					header: { title: 'Shoes', productMessage: { product: { productId: '1' } } },
+					nativeFlowMessage: { buttons, messageVersion: 1 }
+				}
+			}
+			for (const [index, device] of [peerChat, linked].entries()) {
+				const { node } = await send(peerChat, { raw })
+				const first = getBinaryNodeChildren(getBinaryNodeChild(node, 'participants'), 'to')[index]
+				expect(first?.attrs.jid).toBe(device)
+				for (const stanza of [first, await requestAgain(peerChat, node.attrs.id!, device)]) {
+					const message = contentOf(stanza)
+					expect(!!message.documentWithCaptionMessage).toBe(device === peerChat)
+					const { interactiveMessage } = message.documentWithCaptionMessage?.message ?? message
+					expect(interactiveMessage?.header).toMatchObject({
+						title: 'Shoes',
+						hasMediaAttachment: true,
+						productMessage: { product: { productId: '1' } }
+					})
+					expect(interactiveMessage?.nativeFlowMessage).toMatchObject({ buttons })
+					expect(interactiveMessage?.nativeFlowMessage?.messageParamsJson).toBeFalsy()
+				}
+			}
 		})
 
 		it.each([group, peerChat])('composes hooks for %s and remembers the overrides for retries', async jid => {

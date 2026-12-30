@@ -446,22 +446,16 @@ export class MessageRetryManager {
 	}
 
 	/**
-	 * Mark retry as successful
+	 * Mark retry as successful. `keep` leaves the message in the cache for the other devices of a direct chat.
 	 */
-	markRetrySuccess(messageId: string, destination?: string): void {
+	markRetrySuccess(messageId: string, destination?: string, keep = false): void {
 		this.statistics.successfulRetries++
 		// Clean up retry counter for successful message
 		this.retryCounters.delete(messageId)
 		this.cancelPendingPhoneRequest(messageId)
 		// Other devices in a group can request the same message independently.
 		if (destination === undefined) this.removeRecentMessage(messageId)
-		else if (
-			!isJidGroup(destination) &&
-			!this.recentMessagesMap.peek(this.keyToString({ to: destination, id: messageId }))?.sendOverrides
-		) {
-			// Another device can ask for the same patch. getMessage only restores the content.
-			this.deleteRecentMessage(destination, messageId)
-		}
+		else if (!keep && !isJidGroup(destination)) this.deleteRecentMessage(destination, messageId)
 	}
 
 	/**

@@ -53,7 +53,7 @@ import {
 import { prepareChatThemeMessage } from './chat-theme'
 import { validateEvent, validatePoll } from './content-checks'
 import { sha256 } from './crypto'
-import { makeThumbnail, startDocumentPreview } from './document-preview'
+import { largeThumbnailFields, makeThumbnail, startDocumentPreview } from './document-preview'
 import { getFutureProofMessage, isViewOnceContent, wrapContent } from './future-proof-message'
 import { generateMessageIDV2, getKeyAuthor, toNumber, unixTimestampSeconds } from './generics'
 import { hasGroupStatusWrapper, isGroupStatusAddon, wrapGroupStatusMessage } from './group-status'
@@ -313,11 +313,7 @@ export const prepareWAMessageMedia = async (
 		// WA Web sends no thumbnail with view-once media; one would preview
 		// the content before the recipient opens it
 		delete uploadData.jpegThumbnail
-		delete uploadData.thumbnailDirectPath
-		delete uploadData.thumbnailSha256
-		delete uploadData.thumbnailEncSha256
-		delete uploadData.thumbnailWidth
-		delete uploadData.thumbnailHeight
+		for (const field of largeThumbnailFields) delete uploadRecord[field]
 	}
 
 	// a voice note always goes out as Ogg Opus; other audio gets the type of the file
@@ -453,11 +449,7 @@ export const prepareWAMessageMedia = async (
 
 		if (isViewOnce) {
 			delete cached.jpegThumbnail
-			delete cached.thumbnailDirectPath
-			delete cached.thumbnailSha256
-			delete cached.thumbnailEncSha256
-			delete cached.thumbnailWidth
-			delete cached.thumbnailHeight
+			for (const field of largeThumbnailFields) delete cached[field]
 		}
 
 		Object.assign(cached, { ...uploadData, media: undefined })

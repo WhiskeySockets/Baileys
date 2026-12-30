@@ -183,7 +183,6 @@ const getEditAttribute = (message: proto.IMessage | undefined, isGroup: boolean)
 
 	if (
 		protocol?.type === proto.Message.ProtocolMessage.Type.MESSAGE_EDIT ||
-		secretType === SECRET_ENC_TYPE.EVENT_EDIT ||
 		secretType === SECRET_ENC_TYPE.MESSAGE_EDIT ||
 		secretType === SECRET_ENC_TYPE.POLL_EDIT
 	) {

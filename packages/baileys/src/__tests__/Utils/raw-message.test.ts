@@ -38,10 +38,10 @@ describe('raw messages', () => {
 			scanLengths: [5],
 			thumbnailDirectPath: '/old-thumb'
 		}
-		const raw = { viewOnceMessage: { message: { interactiveMessage: { header: { imageMessage: image } } } } }
+		const raw = { ephemeralMessage: { message: { interactiveMessage: { header: { imageMessage: image } } } } }
 		const before = JSON.stringify(raw)
 		const result = await build(raw)
-		const sent = result.viewOnceMessage?.message?.interactiveMessage?.header?.imageMessage
+		const sent = result.ephemeralMessage?.message?.interactiveMessage?.header?.imageMessage
 		expect(sent).toMatchObject({
 			caption: 'Hi',
 			mimetype: 'image/png',
@@ -180,14 +180,57 @@ describe('raw messages', () => {
 		[{ imageMessage: { fileLength: { low: 34, high: 0, unsigned: 'no' } } }, 'imageMessage.fileLength.unsigned'],
 		[{ imageMessage: { fileLength: { low: 34, high: 0, unsigned: true, typo: 1 } } }, 'imageMessage.fileLength.typo'],
 		[{ imageMessage: { scanLengths: [1, 'oops'] } }, 'imageMessage.scanLengths[1]'],
-		[{ imageMessage: { upload: file, jpegThumbnail: { type: 'Buffer', data: ['oops'] } } }, 'Invalid raw message'],
-		[{ imageMessage: { upload: file, jpegThumbnail: { type: 'Buffer', data: [1, 256] } } }, 'Invalid raw message']
+		[
+			{ imageMessage: { upload: file, jpegThumbnail: { type: 'Buffer', data: ['oops'] } } },
+			'imageMessage.jpegThumbnail'
+		],
+		[
+			{ imageMessage: { upload: file, jpegThumbnail: { type: 'Buffer', data: [1, 256] } } },
+			'imageMessage.jpegThumbnail'
+		],
+		[{ imageMessage: { upload: file, width: 1.9 } }, 'imageMessage.width'],
+		[{ imageMessage: { upload: file, width: '1.9' } }, 'imageMessage.width'],
+		[{ imageMessage: { upload: file, mediaKeyTimestamp: 1.9 } }, 'imageMessage.mediaKeyTimestamp'],
+		[{ imageMessage: { upload: file, scansSidecar: [1, 256] } }, 'imageMessage.scansSidecar'],
+		[{ imageMessage: { upload: file, scansSidecar: [1.5] } }, 'imageMessage.scansSidecar'],
+		[{ imageMessage: { upload: file, scansSidecar: { length: 5 } } }, 'imageMessage.scansSidecar'],
+		[{ imageMessage: { upload: file, scansSidecar: 'YW=j' } }, 'imageMessage.scansSidecar'],
+		[{ imageMessage: { upload: file, scansSidecar: { type: 'Buffer', data: '%%%' } } }, 'imageMessage.scansSidecar'],
+		[{ imageMessage: { upload: file, scansSidecar: { type: 'Buffer', data: 5 } } }, 'imageMessage.scansSidecar'],
+		[{ imageMessage: { upload: { type: 'Buffer', data: 'YWJjZ' } } }, 'imageMessage.upload'],
+		[
+			{
+				imageMessage: { upload: file },
+				interactiveMessage: {
+					carouselMessage: { cards: [{ header: { jpegThumbnail: { type: 'Buffer', data: 'a b' } } }] }
+				}
+			},
+			'interactiveMessage.carouselMessage.cards[0].header.jpegThumbnail'
+		]
 	] as const)('rejects invalid input %j', async (raw, reason) => {
 		await expect(build(raw as RawMessage)).rejects.toMatchObject({
 			message: expect.stringContaining(reason),
 			output: { statusCode: 400 }
 		})
 		expect(upload).not.toHaveBeenCalled()
+	})
+
+	it('accepts bytes in every form that keeps their value', async () => {
+		const bytes = Buffer.from([251, 255, 1, 2])
+		const base64 = bytes.toString('base64')
+		const forms = [
+			new Uint8Array(bytes),
+			[...bytes],
+			base64,
+			bytes.toJSON(),
+			{ type: 'Buffer', data: base64 },
+			{ type: 'Buffer', data: bytes.toString('base64url') }
+		]
+		for (const mediaKey of forms) {
+			const { imageMessage } = await build({ imageMessage: { mediaKey } } as RawMessage)
+			expect(Buffer.from(imageMessage!.mediaKey!).toString('base64')).toBe(base64)
+			expect(imageMessage!.mediaKey).toBeInstanceOf(Uint8Array)
+		}
 	})
 
 	it('accepts numbers as text and enum names whose value is 0', async () => {
@@ -213,6 +256,61 @@ describe('raw messages', () => {
 		const sent = await make({ [wrapper]: { message: { imageMessage: { upload: image } } } })
 		expect(own).toHaveBeenCalledTimes(2)
 		expect(sent[wrapper]?.message?.imageMessage?.viewOnce).toBe(true)
+	})
+
+	describe('view-once media', () => {
+		const old = {
+			thumbnailDirectPath: '/old',
+			thumbnailSha256: 'YWJj',
+			thumbnailEncSha256: 'YWJj'
+		}
+		const wrap: [string, (message: RawMessage) => RawMessage][] = [
+			['the viewOnce flag', ({ imageMessage }) => ({ imageMessage: { ...imageMessage, viewOnce: true } })],
+			['viewOnceMessage', message => ({ viewOnceMessage: { message } })],
+			['viewOnceMessageV2', message => ({ viewOnceMessageV2: { message } })],
+			['viewOnceMessageV2Extension', message => ({ viewOnceMessageV2Extension: { message } })],
+			[
+				'a wrapper around a header',
+				message => ({ viewOnceMessage: { message: { interactiveMessage: { header: message } } } })
+			]
+		]
+		const open = (message: proto.IMessage): proto.Message.IImageMessage => {
+			const inner = (message.viewOnceMessage ?? message.viewOnceMessageV2 ?? message.viewOnceMessageV2Extension)
+				?.message
+			return (inner?.interactiveMessage?.header ?? inner ?? message).imageMessage!
+		}
+
+		it.each(wrap)('is uploaded without a thumbnail with %s', async (_, wrapped) => {
+			for (const given of ['bytes', 'file']) {
+				const read = jest.fn()
+				const stream = new Readable({
+					read() {
+						read()
+						this.push(null)
+					}
+				})
+				const jpegThumbnail = given === 'bytes' ? 'YWJj' : { upload: { stream } }
+				const image = { upload: file, caption: 'Hi', width: 1, height: 1, jpegThumbnail, ...old }
+				const sent = open(await build(wrapped({ imageMessage: image })))
+				expect(sent).toMatchObject({ directPath: '/image', caption: 'Hi', viewOnce: true })
+				for (const field of ['jpegThumbnail', ...Object.keys(old)]) {
+					expect([field, sent[field as keyof typeof sent] || undefined]).toEqual([field, undefined])
+				}
+
+				expect(read).not.toHaveBeenCalled()
+			}
+		})
+
+		it('makes no thumbnail for a file that WhatsApp has already', async () => {
+			const jpegThumbnail = {
+				upload: await sharp({ create: { width: 9, height: 9, channels: 3, background: '#c81e1e' } })
+					.png()
+					.toBuffer()
+			}
+			const { imageMessage } = await build({ imageMessage: { directPath: '/mine', viewOnce: true, jpegThumbnail } })
+			expect(imageMessage).toMatchObject({ directPath: '/mine', viewOnce: true })
+			expect(imageMessage?.jpegThumbnail).toBeFalsy()
+		})
 	})
 
 	it('accepts Long values of either sign type, but no negative size', async () => {

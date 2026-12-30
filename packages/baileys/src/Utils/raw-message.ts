@@ -2,7 +2,7 @@ import { Boom } from '@hapi/boom'
 import { proto } from 'protococktail'
 import { Readable } from 'stream'
 import type { AnyMediaMessageContent, RawMessage, WAMediaUpload } from '../Types'
-import { BufferJSON } from './generics'
+import { largeThumbnailFields } from './document-preview'
 
 type Fields = Record<string, unknown>
 type PrepareMedia = (media: AnyMediaMessageContent & { previewImage?: WAMediaUpload }) => Promise<proto.IMessage>
@@ -11,20 +11,27 @@ type PrepareThumbnail = (image: WAMediaUpload, message: object) => Promise<Field
 
 const invalid = (path: string) => new Boom(`Unknown or invalid raw message field: ${path}`, { statusCode: 400 })
 
+// Buffer.from makes bytes of anything, and skips what isn't base64.
+const isByteArray = (value: unknown): value is number[] =>
+	Array.isArray(value) && value.every(byte => Number.isInteger(byte) && byte >= 0 && byte <= 255)
+const isBase64 = (value: string) =>
+	/^[\w+/-]*={0,2}$/.test(value) && (value.endsWith('=') ? value.length % 4 === 0 : value.length % 4 !== 1)
+
 // fromObject returns existing protobuf instances (including nested ones) by reference.
-const copy = (value: unknown, upload = false): unknown => {
+const copy = (value: unknown, path = '', upload = false): unknown => {
 	if (!value || typeof value !== 'object') return value
 	if (value instanceof Uint8Array) return upload ? value : Buffer.from(value)
-	if (Array.isArray(value)) return value.map(item => copy(item))
+	if (Array.isArray(value)) return value.map((item, index) => copy(item, `${path}[${index}]`))
 	if ('type' in value && value.type === 'Buffer' && 'data' in value && Object.keys(value).length === 2) {
-		if (!Array.isArray(value.data)) return BufferJSON.reviver('', value)
-		// Buffer.from turns anything that isn't a byte into one
-		if (!value.data.every(byte => Number.isInteger(byte) && byte >= 0 && byte <= 255)) throw new Error('invalid bytes')
-		return Buffer.from(value.data)
+		if (typeof value.data === 'string' && isBase64(value.data)) return Buffer.from(value.data, 'base64')
+		if (isByteArray(value.data)) return Buffer.from(value.data)
+		throw invalid(path)
 	}
 
 	if (upload) return value
-	return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, copy(item, key === 'upload')]))
+	return Object.fromEntries(
+		Object.entries(value).map(([key, item]) => [key, copy(item, path ? `${path}.${key}` : key, key === 'upload')])
+	)
 }
 
 const isUpload = (value: unknown): value is WAMediaUpload => {
@@ -43,7 +50,7 @@ const mediaType = (value: object) => {
 }
 
 // These identify a particular upload, even when replacing a file in a received message.
-const fileFields = new Set([
+const fileFields = new Set<string>([
 	'url',
 	'directPath',
 	'mediaKey',
@@ -51,11 +58,7 @@ const fileFields = new Set([
 	'fileSha256',
 	'fileEncSha256',
 	'fileLength',
-	'thumbnailDirectPath',
-	'thumbnailSha256',
-	'thumbnailEncSha256',
-	'thumbnailWidth',
-	'thumbnailHeight',
+	...largeThumbnailFields,
 	'midQualityFileSha256',
 	'midQualityFileEncSha256',
 	'staticUrl',
@@ -70,15 +73,6 @@ const fileFields = new Set([
 	'firstScanSidecar',
 	'firstScanLength'
 ])
-
-/** These describe the larger version of a thumbnail, so they don't fit a new one. */
-const largeThumbnailFields = [
-	'thumbnailDirectPath',
-	'thumbnailSha256',
-	'thumbnailEncSha256',
-	'thumbnailWidth',
-	'thumbnailHeight'
-]
 
 /** The media of an interactive header. They share a oneof, so receivers keep only the last one. */
 const headerMedia = [
@@ -115,7 +109,10 @@ const uploadMedia = async (
 	previewImage: WAMediaUpload | undefined,
 	prepare: PrepareMedia
 ) => {
-	const fields = Object.fromEntries(Object.entries(child).filter(([name]) => !fileFields.has(name)))
+	// A thumbnail would show view-once media before it is opened.
+	const fields = Object.fromEntries(
+		Object.entries(child).filter(([name]) => !fileFields.has(name) && !(viewOnce && name === 'jpegThumbnail'))
+	)
 	// A sticker's sound and other message-specific fields must stay out of the URL cache.
 	const options = Object.fromEntries(Object.entries(fields).filter(([name]) => preparationFields.has(name)))
 	// The image size is read while making the thumbnail. Keep the caller's thumbnail afterwards.
@@ -132,6 +129,7 @@ const uploadMedia = async (
 
 const replaceThumbnail = async (message: Fields, image: WAMediaUpload, prepare: PrepareThumbnail) => {
 	const thumbnail = await prepare(image, message)
+	// they describe the old one
 	for (const field of largeThumbnailFields) delete message[field]
 	if (message instanceof proto.Message.ExtendedTextMessage) {
 		// in a text, the key belongs to the thumbnail
@@ -154,9 +152,9 @@ const enumNames = (message: object): EnumNames => {
 
 /** protobufjs turns the text 'false' into true and other text into 0 instead of refusing it. */
 const isSameScalar = (value: unknown, converted: unknown, key: string, names: EnumNames) => {
-	if (converted instanceof Uint8Array) return true
+	if (converted instanceof Uint8Array) return typeof value === 'string' && isBase64(value)
 	if (typeof converted === 'string' || typeof converted === 'boolean') return value === converted
-	if (typeof value === 'number') return String(Math.trunc(value)) === String(converted) || value === converted
+	if (typeof value === 'number') return value === Number(String(converted))
 	if (typeof value !== 'string' || !value.trim()) return false
 	return value === String(converted) || Number(value) === converted || names()[key] === value
 }
@@ -169,6 +167,7 @@ export const parseRawMessage = (raw: RawMessage, prepare: PrepareMedia, prepareT
 		source = copy(raw) as Fields
 		message = proto.Message.fromObject(source)
 	} catch (err) {
+		if (err instanceof Boom) throw err
 		throw new Boom('Invalid raw message', { statusCode: 400, data: err })
 	}
 
@@ -223,6 +222,13 @@ export const parseRawMessage = (raw: RawMessage, prepare: PrepareMedia, prepareT
 				continue
 			}
 
+			// protobufjs puts whatever has a length into a field for bytes, unchanged
+			if (value === converted) {
+				if (!isByteArray(value)) throw invalid(field)
+				output[key] = Buffer.from(value)
+				continue
+			}
+
 			if (!converted || typeof converted !== 'object' || Array.isArray(value) !== Array.isArray(converted)) {
 				throw invalid(field)
 			}
@@ -243,14 +249,16 @@ export const parseRawMessage = (raw: RawMessage, prepare: PrepareMedia, prepareT
 				continue
 			}
 
-			const once = viewOnce || viewOnceWrappers.has(key)
+			const type = mediaType(child)
+			const wrapped = viewOnce || viewOnceWrappers.has(key)
 			const childNames = Array.isArray(child) ? () => names()[key] as Fields : enumNames(child)
 			if ('upload' in value) {
-				const type = mediaType(child)
 				const { upload, ...rest } = value
 				if (!type) throw invalid(`${field}.upload`)
 				const outer = uploads.length
-				visit(rest, child, field, once, childNames)
+				visit(rest, child, field, wrapped, childNames)
+				const once = wrapped || child.viewOnce === true
+				if (once) thumbnails.delete(child)
 				if (upload === undefined) {
 					addThumbnail(child)
 					continue
@@ -268,7 +276,8 @@ export const parseRawMessage = (raw: RawMessage, prepare: PrepareMedia, prepareT
 					output[key] = await uploadMedia(child, type, key === 'ptvMessage', once, upload, previewImage, prepare)
 				})
 			} else {
-				visit(value as Fields, child, field, once, childNames)
+				visit(value as Fields, child, field, wrapped, childNames)
+				if (type && (wrapped || child.viewOnce === true)) thumbnails.delete(child)
 				addThumbnail(child)
 			}
 		}

@@ -1065,7 +1065,8 @@ export type MessageSendOverrides = Pick<
 export type MiscMessageGenerationOptions = MinimalRelayOptions & {
 	/**
 	 * Escape hatch for extra stanza attributes. Your values override derived ones such as `edit` and `type`.
-	 * Set the ID with `messageId` and the destination with the chat JID.
+	 * Set the ID with `messageId` and the destination with the chat JID. Baileys refuses these and the other
+	 * attributes that pick the recipient or describe the encryption, such as `participant` and `recipient`.
 	 */
 	additionalAttributes?: BinaryNode['attrs']
 	/**

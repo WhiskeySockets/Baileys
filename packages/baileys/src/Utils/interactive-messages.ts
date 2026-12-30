@@ -568,7 +568,13 @@ const hasCopyButton = (message: proto.Message.IInteractiveMessage | null | undef
 	!!message?.nativeFlowMessage?.buttons?.some(button => button.name === COPY_NATIVE_FLOW)
 
 const hasHeaderMedia = (header: proto.Message.InteractiveMessage.IHeader | null | undefined): boolean =>
-	!!(header?.imageMessage || header?.videoMessage || header?.documentMessage || header?.locationMessage)
+	!!(
+		header?.imageMessage ||
+		header?.videoMessage ||
+		header?.documentMessage ||
+		header?.locationMessage ||
+		header?.productMessage
+	)
 
 const parseCopyButtonParams = (
 	paramsJson: string | null | undefined

@@ -16,6 +16,21 @@ const transportNodes = new Set([
 	'tctoken'
 ])
 
+/** These pick who gets the message, or tell the server and the devices how it was encrypted. */
+const transportAttributes = [
+	'participant',
+	'recipient',
+	'recipient_pn',
+	'recipient_lid',
+	'peer_recipient_pn',
+	'peer_recipient_lid',
+	'peer_recipient_username',
+	'addressing_mode',
+	'phash',
+	'device_fanout',
+	'category'
+]
+
 export const getSendOverrides = ({
 	additionalAttributes,
 	additionalNodes,
@@ -25,6 +40,9 @@ export const getSendOverrides = ({
 	if (additionalAttributes && ('id' in additionalAttributes || 'to' in additionalAttributes)) {
 		throw new Boom('Set id with messageId and to with the destination JID', { statusCode: 400 })
 	}
+
+	const reserved = additionalAttributes && transportAttributes.find(name => name in additionalAttributes)
+	if (reserved) throw new Boom(`Baileys manages the ${reserved} attribute`, { statusCode: 400 })
 
 	for (const node of additionalNodes ?? []) {
 		if (transportNodes.has(node.tag)) {

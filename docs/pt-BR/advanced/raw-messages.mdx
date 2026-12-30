@@ -104,9 +104,13 @@ await sock.sendMessage(jid, {
 
 Isso precisa do `sharp` ou do `jimp`. Em canais não há upload extra, então só a miniatura pequena é enviada. A imagem pode ter até 16 MB, exceto em uma prévia de link fora de canais, que não tem limite. Se não for possível criar a miniatura, por exemplo porque o arquivo não existe, a mensagem é enviada sem ela e o logger recebe um aviso.
 
+O upload de mídia de visualização única é feito sem miniatura, mesmo que você defina uma, porque ela mostraria o conteúdo antes de a mensagem ser aberta.
+
 ## Colar uma mensagem em JSON
 
 `raw` também aceita JSON. Enums podem ser nomes, como `'REVOKE'`, e bytes podem ser base64 ou o que `JSON.stringify` gera de um `Buffer`.
+
+Valide o JSON dos seus usuários antes de passá-lo para `raw`: `upload.url` pode ler arquivos locais e acessar endereços de rede.
 
 ```typescript
 import { readFile } from 'fs/promises'
@@ -120,6 +124,7 @@ await sock.sendMessage(jid, { raw })
 O Baileys confere a mensagem inteira antes de fazer qualquer upload e lança um erro `Boom` com status 400 quando:
 
 - um campo não existe ou tem o tipo errado. O erro traz o caminho completo, como `interactiveMessage.header.imageMesage`.
+- um número não é inteiro onde o WhatsApp espera um inteiro, ou os bytes não são base64 válido nem bytes de 0 a 255.
 - `upload` está em algo que não é mídia nem um `jpegThumbnail`, ou não é um arquivo.
 - um cabeçalho tem dois tipos de mídia.
 - a mensagem não tem conteúdo.
@@ -144,7 +149,7 @@ await sock.sendMessage(jid, { text: 'Hi' }, {
 | `additionalNodes` | Adiciona nós. Um nó `biz` ou `bot` substitui o que o Baileys cria. Um nó `meta` é combinado com o dele, e os seus valores prevalecem. |
 | `additionalAttributes` | Adiciona atributos ao nó `message`. Os seus valores prevalecem sobre os que o Baileys define, como `edit` e `type`. |
 
-Não dá para definir `id` e `to` assim: use a opção `messageId` e o JID da conversa. Nós que levam a mensagem cifrada, como `enc` e `participants`, também são recusados.
+Não dá para definir `id` e `to` assim: use a opção `messageId` e o JID da conversa. Também são recusados os atributos que decidem quem recebe a mensagem ou como ela é cifrada, como `participant`, `recipient`, `addressing_mode` e `phash`, e os nós que levam a mensagem cifrada, como `enc` e `participants`.
 
 ## Alterar uma mensagem antes de ela ser cifrada
 

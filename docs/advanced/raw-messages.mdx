@@ -104,9 +104,13 @@ await sock.sendMessage(jid, {
 
 This needs `sharp` or `jimp`. In channels nothing extra is uploaded, so only the small thumbnail is sent. The image can have up to 16 MB, except for a link preview outside channels, which has no limit. If the thumbnail can't be made, for example because the file doesn't exist, the message is sent without it and the logger gets a warning.
 
+View-once media is uploaded without a thumbnail, also when you set one, because it would show the content before the message is opened.
+
 ## Paste a message as JSON
 
 `raw` also takes JSON. Enums can be names, such as `'REVOKE'`, and bytes can be base64 or what `JSON.stringify` makes of a `Buffer`.
+
+Validate JSON from your users before you pass it to `raw`: `upload.url` can read local files and fetch network addresses.
 
 ```typescript
 import { readFile } from 'fs/promises'
@@ -120,6 +124,7 @@ await sock.sendMessage(jid, { raw })
 Baileys checks the whole message before it uploads anything, and throws a `Boom` error with status 400 when:
 
 - a field doesn't exist or has the wrong type. The error has the full path, such as `interactiveMessage.header.imageMesage`.
+- a number isn't whole where WhatsApp expects a whole one, or bytes aren't valid base64 or bytes from 0 to 255.
 - `upload` is on something that isn't media or a `jpegThumbnail`, or isn't a file.
 - a header has two kinds of media.
 - the message has no content.
@@ -144,7 +149,7 @@ await sock.sendMessage(jid, { text: 'Hi' }, {
 | `additionalNodes` | Adds nodes. A `biz` or `bot` node replaces the one Baileys makes. A `meta` node is merged with it, and your values win. |
 | `additionalAttributes` | Adds attributes to the `message` node. Your values win over those Baileys sets, such as `edit` and `type`. |
 
-You can't set `id` and `to` this way: use the `messageId` option and the chat's JID. Nodes that carry the encrypted message, such as `enc` and `participants`, are refused too.
+You can't set `id` and `to` this way: use the `messageId` option and the chat's JID. Attributes that decide who gets the message or how it is encrypted, such as `participant`, `recipient`, `addressing_mode` and `phash`, are refused too. So are nodes that carry the encrypted message, such as `enc` and `participants`.
 
 ## Change one message before it is encrypted
 

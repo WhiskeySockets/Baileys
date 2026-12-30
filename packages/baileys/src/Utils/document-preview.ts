@@ -20,15 +20,16 @@ const PREVIEW_TIMEOUT_MS = 30_000
 /** how long an upload that was given up on keeps its file, as it may be about to open it */
 const ABANDONED_FILE_MS = 1000
 
-type DocumentPreview = Pick<
-	proto.Message.IDocumentMessage,
-	| 'jpegThumbnail'
-	| 'thumbnailDirectPath'
-	| 'thumbnailSha256'
-	| 'thumbnailEncSha256'
-	| 'thumbnailWidth'
-	| 'thumbnailHeight'
->
+/** These describe the larger version of `jpegThumbnail` */
+export const largeThumbnailFields = [
+	'thumbnailDirectPath',
+	'thumbnailSha256',
+	'thumbnailEncSha256',
+	'thumbnailWidth',
+	'thumbnailHeight'
+] as const
+
+type DocumentPreview = Pick<proto.Message.IDocumentMessage, 'jpegThumbnail' | (typeof largeThumbnailFields)[number]>
 
 /** Makes a JPEG whose longest side is at most `edge`. A smaller image keeps its size */
 const fitInside = async (image: Buffer, edge: number) => {
