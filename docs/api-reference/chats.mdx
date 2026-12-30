@@ -1,0 +1,1089 @@
+---
+title: "Chat and contact methods"
+sidebarTitle: "Chats and contacts"
+description: "Change chats, look people up, and show or follow who is online."
+---
+
+Guides: [Manage chats](/messaging/chat-management), [Contacts](/features/contacts), [Presence](/features/presence), [Chat themes](/messaging/chat-themes)
+
+## Methods
+
+<div className="ref-index">
+
+| Method | What it does |
+| --- | --- |
+| [`chatModify()`](#chatmodify) | Changes a chat on all your devices: archive, mute, pin, mark read or unread, clear, delete and more. |
+| [`onWhatsApp()`](#onwhatsapp) | Checks which phone numbers have WhatsApp. |
+| [`sendPresenceUpdate()`](#sendpresenceupdate) | Shows you as online or offline, or as typing or recording in a chat. |
+| [`presenceSubscribe()`](#presencesubscribe) | Asks to be told when someone is online or typing. |
+| [`profilePictureUrl()`](#profilepictureurl) | Gets the link of someone's profile picture, or of a group's. |
+| [`fetchStatus()`](#fetchstatus) | Reads people's About text. |
+| [`setFavorites()`](#setfavorites) | Replaces the ordered list of favorite chats. |
+| [`fetchDisappearingDuration()`](#fetchdisappearingduration) | Reads how long messages last by default in new chats people start. |
+| [`fetchUsernames()`](#fetchusernames) | Reads people's usernames. |
+| [`resolveUsername()`](#resolveusername) | Finds the account with a username. |
+| [`getKnownUsername()`](#getknownusername) | Gives someone's username if this socket has already seen it, without asking WhatsApp. |
+| [`addOrEditContact()`](#addoreditcontact) | Saves someone to your contacts, or changes their name there. |
+| [`removeContact()`](#removecontact) | Removes someone from your contacts. |
+| [`fetchBlocklist()`](#fetchblocklist) | Lists the people you blocked. |
+| [`updateBlockStatus()`](#updateblockstatus) | Blocks or unblocks someone. |
+| [`reportChat()`](#reportchat) | Reports a person or a group to WhatsApp. |
+| [`getBotListV2()`](#getbotlistv2) | Lists the AI bots WhatsApp offers. |
+
+</div>
+
+### chatModify
+
+Changes a chat on all your devices: archive, mute, pin, mark read or unread, clear, delete and
+more. See [`ChatModification`](/api-reference/chats#chatmodification) for every change.
+
+Archiving, clearing, deleting and marking as read or unread need the chat's last messages. A wrong
+list can make WhatsApp log out your linked devices.
+
+```ts
+sock.chatModify(mod: ChatModification, jid: string): Promise<void>
+```
+
+<ResponseField name="mod" type="ChatModification" required>
+  What to change
+</ResponseField>
+
+<ResponseField name="jid" type="string" required>
+  The chat; an empty string for changes that aren't about a chat
+</ResponseField>
+
+**Throws** `Boom` 409 if another device archives or pins the chat while you do. Nothing is changed then
+
+```ts Example
+// mute for 8 hours: `mute` is the time it ends, in milliseconds
+await sock.chatModify({ mute: Date.now() + 8 * 60 * 60 * 1000 }, jid)
+```
+
+<div className="ref-links">[Manage chats](/messaging/chat-management) [Pin a chat](/messaging/chat-management#pin-a-chat) [Archive a chat](/messaging/chat-management#archive-a-chat) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/chats.ts#L40)</div>
+
+### onWhatsApp
+
+Checks which phone numbers have WhatsApp. Numbers that don't are left out of the answer.
+
+```ts
+sock.onWhatsApp(...phoneNumber: string[]): Promise<OnWhatsAppResult[] | undefined>
+```
+
+<ResponseField name="phoneNumber" type="string[]" required>
+  Phone numbers in international format, phone number JIDs or LIDs
+</ResponseField>
+
+**Returns** the accounts found, or `undefined` if WhatsApp didn't answer
+
+```ts Example
+const [account] = (await sock.onWhatsApp('15551234567')) ?? []
+if (account) await sock.sendMessage(account.jid, { text: 'Hello!' })
+```
+
+<div className="ref-links">[Check if a number is on WhatsApp](/features/contacts#check-if-a-number-is-on-whatsapp) [Build a JID from a phone number](/concepts/jids#build-a-jid-from-a-phone-number) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/chats.ts#L88)</div>
+
+### sendPresenceUpdate
+
+Shows you as online or offline, or as typing or recording in a chat.
+
+```ts
+sock.sendPresenceUpdate(type: WAPresence, toJid?: string): Promise<void>
+```
+
+<ResponseField name="type" type="WAPresence" required>
+  `'available'` or `'unavailable'` for the whole account; `'composing'`, `'recording'` or
+  `'paused'` for one chat
+</ResponseField>
+
+<ResponseField name="toJid" type="string">
+  The chat; required for `'composing'`, `'recording'` and `'paused'`
+</ResponseField>
+
+```ts Example
+await sock.sendPresenceUpdate('composing', jid)
+```
+
+<div className="ref-links">[Presence](/features/presence) [Show that you are typing](/features/presence#show-that-you-are-typing) [Keep notifications on your phone](/features/presence#keep-notifications-on-your-phone) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/chats.ts#L66)</div>
+
+### presenceSubscribe
+
+Asks to be told when someone is online or typing. The changes arrive in `presence.update`. Ask again
+after a reconnect.
+
+```ts
+sock.presenceSubscribe(toJid: string): Promise<void>
+```
+
+<ResponseField name="toJid" type="string" required>
+  The person or group
+</ResponseField>
+
+```ts Example
+await sock.presenceSubscribe(jid)
+```
+
+<div className="ref-links">[See who is online or typing](/features/presence#see-who-is-online-or-typing) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/chats.ts#L74)</div>
+
+### profilePictureUrl
+
+Gets the link of someone's profile picture, or of a group's. The link expires.
+
+```ts
+sock.profilePictureUrl(
+  jid: string,
+  type?: 'preview' | 'image',
+  timeoutMs?: number
+): Promise<string | undefined>
+```
+
+<ResponseField name="jid" type="string" required>
+  The person or group
+</ResponseField>
+
+<ResponseField name="type" type="'preview' | 'image'">
+  `'preview'` for a small picture (the default), `'image'` for the full one
+</ResponseField>
+
+<ResponseField name="timeoutMs" type="number">
+  How long to wait for the answer
+</ResponseField>
+
+**Returns** the link, or `undefined` if there is none
+
+**Throws** `Boom` when there is no picture or you may not see it
+
+```ts Example
+const ppLowRes = await sock.profilePictureUrl(jid)
+```
+
+<div className="ref-links">[Profile picture](/features/contacts#profile-picture) [Follow changes](/features/contacts#follow-changes) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/chats.ts#L99)</div>
+
+### fetchStatus
+
+Reads people's About text.
+
+```ts
+sock.fetchStatus(...jids: string[]): Promise<USyncQueryResultList[] | undefined>
+```
+
+<ResponseField name="jids" type="string[]" required>
+  The people
+</ResponseField>
+
+**Returns** one entry per person, with a [`StatusData`](/api-reference/internals/usync#statusdata) in `status`, or `undefined` if WhatsApp didn't answer
+
+```ts Example
+const [user] = (await sock.fetchStatus(jid)) ?? []
+console.log(user?.status) // { status: 'Hello World!', setAt: 2026-12-22T10:00:00.000Z }
+```
+
+<div className="ref-links">[About text](/features/contacts#about-text) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/chats.ts#L107)</div>
+
+### setFavorites
+
+Replaces the ordered list of favorite chats. An empty list clears it.
+Save the last `favorites.update` event next to your session and build the list from it. The event is not
+sent again after a restart, and whatever you leave out is removed. If you never received one, change the
+favorites in the app once: every change sends the full list. This call overwrites
+changes already synced before it began without reporting a conflict.
+
+```ts
+sock.setFavorites(orderedJids: readonly string[]): Promise<void>
+```
+
+<ResponseField name="orderedJids" type="readonly string[]" required>
+  Up to 100 distinct users or groups. The first occurrence wins.
+</ResponseField>
+
+**Throws** Boom 409 if another device changed the list during sync. Retry with the last `favorites.update` list.
+
+```ts Example
+if (favorites) await sock.setFavorites([...favorites, jid])
+```
+
+<div className="ref-links">[Favorite chats](/messaging/chat-management#favorite-chats) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/chats.ts#L51)</div>
+
+### fetchDisappearingDuration
+
+Reads how long messages last by default in new chats people start. This isn't the timer of a chat
+you already have: that comes in `chats.update`, and in `ephemeralDuration` of `groupMetadata()`.
+
+```ts
+sock.fetchDisappearingDuration(
+  ...jids: string[]
+): Promise<USyncQueryResultList[] | undefined>
+```
+
+<ResponseField name="jids" type="string[]" required>
+  The people
+</ResponseField>
+
+**Returns** one entry per person, with a [`DisappearingModeData`](/api-reference/internals/usync#disappearingmodedata) in `disappearing_mode`
+
+```ts Example
+const list = await sock.fetchDisappearingDuration('1234@s.whatsapp.net', '5678@s.whatsapp.net')
+for (const entry of list ?? []) {
+  console.log(entry.id, entry.disappearing_mode)
+}
+```
+
+<div className="ref-links">[Look up someone's default](/messaging/disappearing-messages#look-up-someones-default) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/chats.ts#L116)</div>
+
+### fetchUsernames
+
+Reads people's usernames. Also emits them in `contacts.update`.
+
+```ts
+sock.fetchUsernames(
+  ...jids: string[]
+): Promise<{ id: string; username: string | null }[]>
+```
+
+<ResponseField name="jids" type="string[]" required>
+  The people
+</ResponseField>
+
+**Returns** one entry per person; `username` is `null` if they have none
+
+```ts Example
+const usernames = await sock.fetchUsernames(lid)
+```
+
+<div className="ref-links">[WhatsApp usernames](/features/usernames) [Usernames of other users](/features/usernames#usernames-of-other-users) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/chats.ts#L125)</div>
+
+### resolveUsername
+
+Finds the account with a username.
+
+```ts
+sock.resolveUsername(
+  username: string,
+  options?: { key?: string }
+): Promise<ResolvedUsername>
+```
+
+<ResponseField name="username" type="string" required>
+  The username, with or without `@`
+</ResponseField>
+
+<ResponseField name="options" type="object">
+  The account's username key as `key`, if it has one
+
+  <Expandable title="fields">
+    <ResponseField name="key" type="string">
+
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+**Returns** the account's LID, `{ keyRequired: true }` if the key is missing or wrong, or `null` if nobody has
+the username
+
+```ts Example
+const result = await sock.resolveUsername('@jane.doe', { key: '4821' })
+```
+
+<div className="ref-links">[Find an account by username](/features/usernames#find-an-account-by-username) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/chats.ts#L135)</div>
+
+### getKnownUsername
+
+Gives someone's username if this socket has already seen it, without asking WhatsApp.
+
+```ts
+sock.getKnownUsername(jid: string): string | undefined
+```
+
+<ResponseField name="jid" type="string" required>
+  The person
+</ResponseField>
+
+**Returns** the username without `@`, or `undefined` if it isn't known
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/chats.ts#L143)</div>
+
+### addOrEditContact
+
+Saves someone to your contacts, or changes their name there.
+
+```ts
+sock.addOrEditContact(
+  jid: string,
+  contact: proto.SyncActionValue.IContactAction
+): Promise<void>
+```
+
+<ResponseField name="jid" type="string" required>
+  The person
+</ResponseField>
+
+<ResponseField name="contact" type="proto.SyncActionValue.IContactAction" required>
+  The name to save, and whether to save it to the phone's address book
+</ResponseField>
+
+```ts Example
+await sock.addOrEditContact('1234@s.whatsapp.net', {
+  fullName: 'Ana Souza',
+  firstName: 'Ana',
+  saveOnPrimaryAddressbook: true
+})
+```
+
+<div className="ref-links">[Save a contact](/features/contacts#save-a-contact) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/chats.ts#L151)</div>
+
+### removeContact
+
+Removes someone from your contacts.
+
+```ts
+sock.removeContact(jid: string): Promise<void>
+```
+
+<ResponseField name="jid" type="string" required>
+  The person
+</ResponseField>
+
+```ts Example
+await sock.removeContact('1234@s.whatsapp.net')
+```
+
+<div className="ref-links">[Save a contact](/features/contacts#save-a-contact) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/chats.ts#L158)</div>
+
+### fetchBlocklist
+
+Lists the people you blocked. Also emits them in `blocklist.set`.
+
+```ts
+sock.fetchBlocklist(): Promise<(string | undefined)[]>
+```
+
+**Returns** their JIDs
+
+```ts Example
+const response = await sock.fetchBlocklist()
+console.log(response)
+```
+
+<div className="ref-links">[Fetch your block list](/features/privacy#fetch-your-block-list) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/chats.ts#L165)</div>
+
+### updateBlockStatus
+
+Blocks or unblocks someone. A LID is enough, also for people whose phone number you don't know.
+
+```ts
+sock.updateBlockStatus(jid: string, action: 'block' | 'unblock'): Promise<void>
+```
+
+<ResponseField name="jid" type="string" required>
+  The person's phone number JID or LID
+</ResponseField>
+
+<ResponseField name="action" type="'block' | 'unblock'" required>
+  `'block'` or `'unblock'`
+</ResponseField>
+
+**Throws** `Boom` 400 if Baileys doesn't know the LID of the phone number. Look the number up with `onWhatsApp()` first
+
+```ts Example
+await sock.updateBlockStatus(jid, 'block')   // Block user
+await sock.updateBlockStatus(jid, 'unblock') // Unblock user
+```
+
+<div className="ref-links">[Block and unblock users](/features/privacy#block-and-unblock-users) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/chats.ts#L175)</div>
+
+### reportChat
+
+Reports a person or a group to WhatsApp. Only the messages you pass go with the report, without the messages
+they quote and without the secrets of the chat. Media goes with its own key, as in WhatsApp Web, so WhatsApp can
+open it. It doesn't block the person, leave the group or delete the chat.
+
+```ts
+sock.reportChat(jid: string, options: ReportChatOptions): Promise<ReportChatResult>
+```
+
+<ResponseField name="jid" type="string" required>
+  The person or group
+</ResponseField>
+
+<ResponseField name="options" type="ReportChatOptions" required>
+  The messages to show WhatsApp
+</ResponseField>
+
+**Returns** the ID of the report, if WhatsApp gave one
+
+**Throws** `Boom` 400 if a message is your own, is from another chat or has no content, or if the chat isn't a person or a group. Nothing is sent then
+
+```ts Example
+const { reportId } = await sock.reportChat(message.key.remoteJid!, { messages: [message] })
+```
+
+<div className="ref-links">[Report a chat](/features/privacy#report-a-chat) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/chats.ts#L193)</div>
+
+### getBotListV2
+
+Lists the AI bots WhatsApp offers.
+
+```ts
+sock.getBotListV2(): Promise<BotListInfo[]>
+```
+
+**Returns** their JIDs and persona IDs
+
+```ts Example
+const bots = await sock.getBotListV2()
+```
+
+<div className="ref-links">[Look up AI bots](/messaging/meta-ai#look-up-ai-bots) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/chats.ts#L200)</div>
+
+## Functions
+
+### getChatThemeChange()
+
+Reads the theme change in a message, with the checks Android makes before it applies one. Whether the author may
+change the group's info is not checked, as that needs the group's metadata.
+
+```ts
+function getChatThemeChange(
+  message: Pick<WAMessage, 'message' | 'key'>,
+  meId?: string
+): ChatThemeChange | undefined
+```
+
+<ResponseField name="message" type="Pick<WAMessage, 'message' | 'key'>" required>
+  The message
+</ResponseField>
+
+<ResponseField name="meId" type="string">
+  Your JID, the author of messages you sent
+</ResponseField>
+
+**Returns** the change, or `undefined` if the message has none that phones would apply
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-theme.ts#L215)</div>
+
+## Types
+
+### ChatModification
+
+A change to a chat or setting, for `chatModify()`. Use one form at a time.
+
+```ts
+type ChatModification =
+  | { archive: boolean; lastMessages: LastMessageList }
+  | { pushNameSetting: string }
+  | { lastMessages?: LastMessageList; pin: boolean }
+  | { mute: number | null }
+  | { clear: boolean; keepStarred?: boolean; lastMessages: LastMessageList }
+  | { deleteForMe: { deleteMedia: boolean; key: WAMessageKey; timestamp: number } }
+  | {
+      star: {
+        messages: { fromMe?: boolean; id: string; participant?: string | null }[]
+        star: boolean
+      }
+    }
+  | { lastMessages: LastMessageList; markRead: boolean }
+  | { delete: true; lastMessages: LastMessageList }
+  | { contact: proto.SyncActionValue.IContactAction | null }
+  | {
+      disableLinkPreviews: proto.SyncActionValue.IPrivacySettingDisableLinkPreviewsAction
+    }
+  | { statusMute: boolean }
+  | { statusAudience: proto.SyncActionValue.IStatusPrivacyAction }
+  | { chatAssignment: { agentId: string } }
+  | { addLabel: LabelActionBody }
+  | { addChatLabel: ChatLabelAssociationActionBody }
+  | { removeChatLabel: ChatLabelAssociationActionBody }
+  | { addMessageLabel: MessageLabelAssociationActionBody }
+  | { removeMessageLabel: MessageLabelAssociationActionBody }
+  | { quickReply: QuickReplyAction }
+  | { groupHistoryToggle: boolean }
+```
+
+<ResponseField name="archive" type="boolean">
+  `true` archives the chat and unpins it, `false` unarchives it.
+</ResponseField>
+
+<ResponseField name="lastMessages" type="LastMessageList">
+  The chat's last messages, newest first.
+</ResponseField>
+
+<ResponseField name="pushNameSetting" type="string">
+  Your new name, as people who don't have you in their contacts see it.
+</ResponseField>
+
+<ResponseField name="pin" type="boolean">
+  `true` pins the chat and unarchives it, `false` unpins it.
+</ResponseField>
+
+<ResponseField name="mute" type="number | null">
+  When the mute ends, in Unix milliseconds. `-1` mutes with no end, `null` unmutes.
+</ResponseField>
+
+<ResponseField name="clear" type="boolean">
+  Removes the chat's messages and keeps the chat.
+</ResponseField>
+
+<ResponseField name="keepStarred" type="boolean">
+  Keep starred messages when clearing the chat (default: false).
+</ResponseField>
+
+<ResponseField name="deleteForMe" type="object">
+  Deletes one message on your devices only. `timestamp` is the message's, and `deleteMedia` also deletes the
+  downloaded file.
+
+  <Expandable title="fields">
+    <ResponseField name="deleteMedia" type="boolean" required>
+      Also delete the downloaded file.
+    </ResponseField>
+
+    <ResponseField name="key" type="WAMessageKey" required>
+      The message.
+    </ResponseField>
+
+    <ResponseField name="timestamp" type="number" required>
+      When the message was sent, in Unix seconds.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="star" type="object">
+  Stars or unstars messages.
+
+  <Expandable title="fields">
+    <ResponseField name="messages" type="object[]" required>
+      `participant` is needed for someone else's message in a group.
+
+      <Expandable title="fields">
+        <ResponseField name="fromMe" type="boolean">
+          Whether you sent it.
+        </ResponseField>
+
+        <ResponseField name="id" type="string" required>
+          The message's ID.
+        </ResponseField>
+
+        <ResponseField name="participant" type="string | null">
+          Who sent it. Needed for someone else's message in a group.
+        </ResponseField>
+      </Expandable>
+    </ResponseField>
+
+    <ResponseField name="star" type="boolean" required>
+      `true` stars the messages, `false` removes the star.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="markRead" type="boolean">
+  `true` marks the chat as read, `false` as unread.
+</ResponseField>
+
+<ResponseField name="delete" type="true">
+  Deletes the chat.
+</ResponseField>
+
+<ResponseField name="contact" type="proto.SyncActionValue.IContactAction | null">
+  Saves the contact, or removes it with `null`.
+</ResponseField>
+
+<ResponseField name="disableLinkPreviews" type="proto.SyncActionValue.IPrivacySettingDisableLinkPreviewsAction">
+  Turns link previews off or on for the account.
+</ResponseField>
+
+<ResponseField name="statusMute" type="boolean">
+  Mutes or unmutes the statuses of this person or group on all devices.
+</ResponseField>
+
+<ResponseField name="statusAudience" type="proto.SyncActionValue.IStatusPrivacyAction">
+  Replaces who sees the statuses you post, and your custom lists.
+</ResponseField>
+
+<ResponseField name="chatAssignment" type="object">
+  Assigns the chat to an agent of the business. An empty `agentId` removes the assignment.
+
+  <Expandable title="fields">
+    <ResponseField name="agentId" type="string" required>
+      The agent's ID, or an empty string for no agent.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="addLabel" type="LabelActionBody">
+  Creates, changes or deletes a label.
+</ResponseField>
+
+<ResponseField name="addChatLabel" type="ChatLabelAssociationActionBody">
+  Puts a label on the chat.
+</ResponseField>
+
+<ResponseField name="removeChatLabel" type="ChatLabelAssociationActionBody">
+  Takes a label off the chat.
+</ResponseField>
+
+<ResponseField name="addMessageLabel" type="MessageLabelAssociationActionBody">
+  Puts a label on a message.
+</ResponseField>
+
+<ResponseField name="removeMessageLabel" type="MessageLabelAssociationActionBody">
+  Takes a label off a message.
+</ResponseField>
+
+<ResponseField name="quickReply" type="QuickReplyAction">
+  Creates, changes or deletes a quick reply.
+</ResponseField>
+
+<ResponseField name="groupHistoryToggle" type="boolean">
+  Whether to share recent messages by default when you add members. Groups only.
+</ResponseField>
+
+<div className="ref-links">[Manage chats](/messaging/chat-management) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Chat.ts#L156)</div>
+
+### LastMessageList
+
+The last messages of a chat, newest first. The change covers these messages and everything older than the last one, so
+don't leave any out in between. The newest message alone is enough.
+
+```ts
+type LastMessageList = MinimalMessage[] | proto.SyncActionValue.ISyncActionMessageRange
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Chat.ts#L149)</div>
+
+### Chat
+
+A chat, with its unread count, mute, pin and other settings.
+
+```ts
+type Chat = proto.IConversation & {
+  groupHistoryToggle?: boolean
+  lastMessageRecvTimestamp?: number
+}
+```
+
+<ResponseField name="groupHistoryToggle" type="boolean">
+  For groups: whether to share recent messages by default when adding members,
+  synced through the `group_history_toggle` app state action
+</ResponseField>
+
+<ResponseField name="lastMessageRecvTimestamp" type="number">
+  When the last message of the chat arrived, in Unix seconds.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Chat.ts#L120)</div>
+
+### ChatUpdate
+
+The parts of a chat that changed.
+
+```ts
+type ChatUpdate = Partial<
+  Chat & {
+    conditional: (bufferedData: BufferedEventData) => boolean | undefined
+    timestamp?: number
+  }
+>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Chat.ts#L131)</div>
+
+### Contact
+
+Someone you know on WhatsApp, or a member of a group.
+
+<ResponseField name="id" type="string" required>
+  The person's JID or LID. Use this one to send messages.
+</ResponseField>
+
+<ResponseField name="lid" type="string">
+  The person's LID, ending in `@lid`.
+</ResponseField>
+
+<ResponseField name="phoneNumber" type="string">
+  The person's phone number JID, ending in `@s.whatsapp.net`.
+</ResponseField>
+
+<ResponseField name="name" type="string">
+  The name you saved for them.
+</ResponseField>
+
+<ResponseField name="notify" type="string">
+  The name they chose for themselves.
+</ResponseField>
+
+<ResponseField name="username" type="string">
+  Username associated with this contact, when provided by WA. When the contact removes it,
+  `contacts.update` carries `username` as an explicit `undefined` property
+</ResponseField>
+
+<ResponseField name="verifiedName" type="string">
+  The name WhatsApp verified, for a business.
+</ResponseField>
+
+<ResponseField name="imgUrl" type="string | null">
+  The person's profile picture: a link, `'changed'` when there is a new one, or `null` when there is none.
+</ResponseField>
+
+<ResponseField name="status" type="string">
+  The contact's About text.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Contact.ts#L2)</div>
+
+### ContactNumberChange
+
+Someone changed their phone number.
+
+<ResponseField name="oldJid" type="string" required>
+  Their old phone number JID.
+</ResponseField>
+
+<ResponseField name="newJid" type="string" required>
+  Their new phone number JID.
+</ResponseField>
+
+<ResponseField name="oldLid" type="string">
+  The LID that belonged to the old number, if WhatsApp gave it.
+</ResponseField>
+
+<ResponseField name="newLid" type="string">
+  The LID that belongs to the new number, if WhatsApp gave it. It can be the same as `oldLid`.
+</ResponseField>
+
+<ResponseField name="timestamp" type="number">
+  When WhatsApp sent this, in Unix seconds.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Contact.ts#L29)</div>
+
+### ContactLidChange
+
+Someone got a new LID.
+
+<ResponseField name="oldLid" type="string" required>
+  The LID they had.
+</ResponseField>
+
+<ResponseField name="newLid" type="string" required>
+  The LID they have now.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Contact.ts#L43)</div>
+
+### OnWhatsAppResult
+
+An account found on WhatsApp.
+
+<ResponseField name="jid" type="string" required>
+  The account's phone number JID, when WhatsApp gives it, otherwise the JID you asked about.
+</ResponseField>
+
+<ResponseField name="exists" type="boolean" required>
+  `true` for every result; accounts that don't exist are left out.
+</ResponseField>
+
+<ResponseField name="lid" type="string">
+  The account's LID, when WhatsApp gives it.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/chats.ts#L7)</div>
+
+### WAPresence
+
+What someone is doing in a chat, or whether they are online.
+
+```ts
+type WAPresence = 'unavailable' | 'available' | 'composing' | 'recording' | 'paused'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Chat.ts#L59)</div>
+
+### PresenceData
+
+What someone is doing in a chat.
+
+<ResponseField name="lastKnownPresence" type="WAPresence" required>
+  Whether the person is online, offline, typing or recording.
+</ResponseField>
+
+<ResponseField name="lastSeen" type="number">
+  When the person was last online, in Unix seconds, if they share it.
+</ResponseField>
+
+<ResponseField name="groupOnlineCount" type="number">
+  How many members of the group are online.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Chat.ts#L78)</div>
+
+### ReportChatOptions
+
+What a report of a chat contains.
+
+<ResponseField name="messages" type="WAMessage[]" required>
+  The messages to show WhatsApp, up to 210. They must be from the chat, and not your own. WhatsApp can read them
+  then and open their media, so ask the person who uses your app first. Pass an empty list to report the chat
+  without any message.
+</ResponseField>
+
+<ResponseField name="subject" type="string">
+  The name of the group. Baileys looks it up if you leave it out.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Chat.ts#L300)</div>
+
+### ReportChatResult
+
+WhatsApp's answer to a report.
+
+<ResponseField name="reportId" type="string">
+  WhatsApp's ID of the report. Missing if WhatsApp gave none.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Chat.ts#L312)</div>
+
+### ResolvedUsername
+
+Result of `resolveUsername`: the LID behind a username, `keyRequired` when the
+account has a username key and none or a wrong one was given, or `null` when
+no account has the username
+
+```ts
+type ResolvedUsername = { lid: string; username: string } | { keyRequired: true } | null
+```
+
+<ResponseField name="lid" type="string">
+  The LID of the account.
+</ResponseField>
+
+<ResponseField name="username" type="string">
+  The username without `@`.
+</ResponseField>
+
+<ResponseField name="keyRequired" type="true">
+  The account has a username key, and it was missing or wrong.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Username.ts#L55)</div>
+
+### ChatThemeColorScheme
+
+The colors of a chat theme, such as `'Royal-Blue'`. `@Tonal` and `@Minimal` pick a variant of the same color.
+WhatsApp can add more, so any string is allowed. Phones show the default colors for a name they don't know.
+
+```ts
+type ChatThemeColorScheme =
+  | 'Default'
+  | 'Default@Minimal'
+  | 'WhatsApp-Green'
+  | 'WhatsApp-Green@Minimal'
+  | `${ChatThemeMinimalName}${'@Minimal' | '@Tonal@Minimal'}`
+  | `${ChatThemeColorName}${'' | '@Minimal' | '@Tonal' | '@Tonal@Minimal'}`
+  | (string & {})
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/ChatTheme.ts#L29)</div>
+
+### ChatThemeColorPair
+
+One color for the light theme of the app and one for its dark theme, as `'#RRGGBB'` or `'#RRGGBBAA'`.
+
+<ResponseField name="light" type="string" required>
+  The color when the app uses its light theme.
+</ResponseField>
+
+<ResponseField name="dark" type="string" required>
+  The color when the app uses its dark theme.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/ChatTheme.ts#L39)</div>
+
+### ChatThemeDefaultWallpaper
+
+The standard wallpaper.
+
+<ResponseField name="type" type="'default'" required>
+  The standard wallpaper.
+</ResponseField>
+
+<ResponseField name="doodle" type="boolean">
+  Whether to draw the small WhatsApp pictures on it. Phones draw them if you leave this out.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/ChatTheme.ts#L47)</div>
+
+### ChatThemeSolidWallpaper
+
+A wallpaper in one color.
+
+<ResponseField name="type" type="'solid'" required>
+  A wallpaper in one color.
+</ResponseField>
+
+<ResponseField name="color" type="string | ChatThemeColorPair" required>
+  The background, always opaque. Give one color for both, or one for the light and one for the dark theme.
+</ResponseField>
+
+<ResponseField name="doodle" type="boolean">
+  Whether to draw the small WhatsApp pictures on it. Phones draw them if you leave this out.
+</ResponseField>
+
+<ResponseField name="doodleColor" type="string | ChatThemeColorPair">
+  The color of the small pictures. Phones pick one that fits the background if you leave this out.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/ChatTheme.ts#L55)</div>
+
+### ChatThemeStockWallpaper
+
+One of the pictures that come with WhatsApp.
+
+<ResponseField name="type" type="'stock'" required>
+  One of the pictures that come with WhatsApp.
+</ResponseField>
+
+<ResponseField name="id" type="string" required>
+  The name of the picture without its file extension, such as `'wallpaper_sunset_001'`.
+</ResponseField>
+
+<ResponseField name="dim" type="number">
+  How much to darken the picture, from 0 to 1.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/ChatTheme.ts#L67)</div>
+
+### ChatThemeAnimatedWallpaper
+
+One of the moving wallpapers that come with WhatsApp.
+
+<ResponseField name="type" type="'animated'" required>
+  One of the moving wallpapers that come with WhatsApp.
+</ResponseField>
+
+<ResponseField name="id" type="'gradient' | 'iridescent' | 'aurora' | 'lavaLamp' | string &amp; {}" required>
+  Which one. Older phones don't show it.
+</ResponseField>
+
+<ResponseField name="dim" type="number">
+  How much to darken the wallpaper, from 0 to 1.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/ChatTheme.ts#L77)</div>
+
+### ChatThemeCustomWallpaperUpload
+
+Your own picture as the wallpaper. Baileys uploads it.
+
+<ResponseField name="type" type="'custom'" required>
+  Your own picture.
+</ResponseField>
+
+<ResponseField name="image" type="WAMediaUpload" required>
+  The picture, as a JPEG.
+</ResponseField>
+
+<ResponseField name="dim" type="number">
+  How much to darken the picture, from 0 to 1.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/ChatTheme.ts#L87)</div>
+
+### ChatThemeCustomWallpaper
+
+A picture someone uploaded as the wallpaper.
+
+<ResponseField name="type" type="'custom'" required>
+  A picture someone uploaded.
+</ResponseField>
+
+<ResponseField name="media" type="DownloadableMessage" required>
+  Pass this to `downloadContentFromMessage(media, 'chat-wallpaper-image')` to download the picture.
+</ResponseField>
+
+<ResponseField name="dim" type="number">
+  How much the picture is darkened, from 0 to 1.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/ChatTheme.ts#L97)</div>
+
+### ChatThemeOptions
+
+The theme to set with `sendMessage(jid, { chatTheme })`. Give at least one of the two. The one you leave out stays
+as it is in the chat.
+
+<ResponseField name="colorScheme" type="ChatThemeColorScheme">
+  The colors of the message bubbles and buttons.
+</ResponseField>
+
+<ResponseField name="wallpaper" type="union">
+  What to show behind the messages.
+
+  ```ts
+  | ChatThemeDefaultWallpaper
+  | ChatThemeSolidWallpaper
+  | ChatThemeStockWallpaper
+  | ChatThemeAnimatedWallpaper
+  | ChatThemeCustomWallpaperUpload
+  ```
+</ResponseField>
+
+<div className="ref-links">[Chat themes](/messaging/chat-themes) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/ChatTheme.ts#L112)</div>
+
+### ChatTheme
+
+A theme someone set in a chat. Whichever of the two is missing was not changed.
+
+<ResponseField name="colorScheme" type="ChatThemeColorScheme">
+  The colors of the message bubbles and buttons.
+</ResponseField>
+
+<ResponseField name="wallpaper" type="union">
+  What to show behind the messages.
+
+  ```ts
+  | ChatThemeDefaultWallpaper
+  | (Omit<ChatThemeSolidWallpaper, 'color' | 'doodleColor'> & {
+      color: ChatThemeColorPair
+      doodleColor?: ChatThemeColorPair
+    })
+  | ChatThemeStockWallpaper
+  | ChatThemeAnimatedWallpaper
+  | ChatThemeCustomWallpaper
+  ```
+
+  <Expandable title="fields">
+    <ResponseField name="color" type="ChatThemeColorPair">
+      The background.
+    </ResponseField>
+
+    <ResponseField name="doodleColor" type="ChatThemeColorPair">
+      The color of the small pictures, if one was chosen.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/ChatTheme.ts#L125)</div>
+
+### ChatThemeChange
+
+A change of the theme everyone in a chat sees. The `chat-theme.update` event carries it.
+
+<ResponseField name="id" type="string" required>
+  The chat.
+</ResponseField>
+
+<ResponseField name="theme" type="ChatTheme | null" required>
+  The new theme, or `null` if it was removed.
+</ResponseField>
+
+<ResponseField name="timestamp" type="number" required>
+  When it was changed, in Unix milliseconds. Phones ignore a change older than the last one they applied.
+</ResponseField>
+
+<ResponseField name="author" type="string">
+  Who changed it.
+</ResponseField>
+
+<ResponseField name="authorAlt" type="string">
+  The other JID of the author: the phone number for a LID, or the LID for a phone number.
+</ResponseField>
+
+<div className="ref-links">[Chat themes](/messaging/chat-themes) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/ChatTheme.ts#L147)</div>

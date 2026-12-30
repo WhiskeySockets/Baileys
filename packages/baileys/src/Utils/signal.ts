@@ -1,5 +1,5 @@
 import { isSignalError } from 'libsignal'
-import { KEY_BUNDLE_TYPE } from '../Defaults'
+import { INITIAL_PREKEY_COUNT, KEY_BUNDLE_TYPE } from '../Defaults'
 import type { SignalRepositoryWithLIDStore } from '../Types'
 import type {
 	AuthenticationCreds,
@@ -20,6 +20,7 @@ import {
 	getServerFromDomainType,
 	jidDecode,
 	S_WHATSAPP_NET,
+	WADeviceId,
 	WAJIDDomains
 } from '../WABinary'
 import type { DeviceListData, ParsedDeviceInfo, USyncQueryResultList } from '../WAUSync'
@@ -295,9 +296,9 @@ export const extractDeviceJids = (
 		if (!Array.isArray(deviceList)) continue
 		for (const { id: device, keyIndex, isHosted } of deviceList) {
 			if (
-				(!excludeZeroDevices || device !== 0) && // if zero devices are not-excluded, or device is non zero
+				(!excludeZeroDevices || device !== WADeviceId.PRIMARY) && // if zero devices are not-excluded, or device is non zero
 				(ownUser !== user || myDevice !== device) &&
-				(device === 0 || !!keyIndex) // ensure that "key-index" is specified for "non-zero" devices, produces a bad req otherwise
+				(device === WADeviceId.PRIMARY || !!keyIndex) // ensure that "key-index" is specified for "non-zero" devices, produces a bad req otherwise
 			) {
 				// Per device on purpose: one shared variable let a hosted device
 				// leave the domain rewritten for every device listed after it.
@@ -305,7 +306,7 @@ export const extractDeviceJids = (
 				// Device 99 must always be on the hosted domain. An already-hosted
 				// LID stays on the LID side: mapping it to plain HOSTED would move
 				// the JID into the PN namespace and address the wrong session.
-				if (isHosted || device === 99) {
+				if (isHosted || device === WADeviceId.COEXISTENCE) {
 					const isLidSide = domainType === WAJIDDomains.LID || domainType === WAJIDDomains.HOSTED_LID
 					domainType = isLidSide ? WAJIDDomains.HOSTED_LID : WAJIDDomains.HOSTED
 				}
@@ -324,6 +325,19 @@ export const extractDeviceJids = (
 }
 
 /**
+ * The ID after all pre-keys that the store has from `nextId` on. It reads a whole batch at a time, as one by one would take
+ * seconds. Numbers between them were used up, so they don't get another key.
+ */
+const skipSavedPreKeys = async (keys: SignalKeyStore, nextId: number) => {
+	for (;;) {
+		const saved = await getPreKeys(keys, nextId, nextId + INITIAL_PREKEY_COUNT)
+		const ids = Object.keys(saved).filter(id => saved[id])
+		if (!ids.length) return nextId
+		nextId = Math.max(...ids.map(Number)) + 1
+	}
+}
+
+/**
  * Gets pre-keys to upload, and makes and saves the missing ones. Never replaces a saved key: another process that
  * shares the store may have made it, and a session that was started with it needs its private half.
  *
@@ -338,7 +352,15 @@ export const getNextPreKeys = async (
 	const { newPreKeys, lastPreKeyId, preKeysRange } = generateOrGetPreKeys(creds, count)
 	const stored = await getPreKeys(keys, preKeysRange[0], preKeysRange[0] + preKeysRange[1])
 
-	const taken = Object.keys(newPreKeys).filter(id => stored[id])
+	let hasStored = false
+	for (const id in stored) {
+		if (stored[id]) {
+			hasStored = true
+			break
+		}
+	}
+
+	const taken = hasStored ? Object.keys(newPreKeys).filter(id => stored[id]) : []
 	let isKeyMissing = false
 	for (let id = creds.firstUnuploadedPreKeyId; id < Math.min(creds.nextPreKeyId, preKeysRange[0] + count); id++) {
 		if (!stored[id]) isKeyMissing = true
@@ -348,7 +370,9 @@ export const getNextPreKeys = async (
 		// If some are taken, these credentials are older than the store, so continue after the keys it has.
 		// If one is missing, its save failed, or it was sent and used and the confirmation of the upload got lost. That
 		// looks the same here, and an ID that was sent must not get another key. So all of these IDs are left behind.
-		const nextPreKeyId = Math.max(creds.nextPreKeyId, ...taken.map(id => Number(id) + 1))
+		const nextPreKeyId = taken.length
+			? await skipSavedPreKeys(keys, Math.max(...taken.map(Number)) + 1)
+			: creds.nextPreKeyId
 		return getNextPreKeys({ creds: { ...creds, nextPreKeyId, firstUnuploadedPreKeyId: nextPreKeyId }, keys }, count)
 	}
 
@@ -376,7 +400,8 @@ export const getNextPreKeysNode = async (state: AuthenticationState, count: numb
 	const { creds } = state
 	const { update, preKeys } = await getNextPreKeys(state, count)
 
-	const allocUpdate: Partial<AuthenticationCreds> = { nextPreKeyId: update.nextPreKeyId }
+	// new keys on the server have to be compared with the saved ones again
+	const allocUpdate: Partial<AuthenticationCreds> = { nextPreKeyId: update.nextPreKeyId, lastPreKeyMatch: undefined }
 	// when IDs were skipped, an upload that fails must not go back to them: another process has those keys
 	const firstPreKeyId = Number(Object.keys(preKeys)[0])
 	if (firstPreKeyId > creds.firstUnuploadedPreKeyId) allocUpdate.firstUnuploadedPreKeyId = firstPreKeyId

@@ -1,0 +1,156 @@
+---
+title: "Telemetry"
+description: "Encode the usage statistics that WhatsApp Web sends."
+boost: 0.3
+---
+
+<Note>
+  Baileys uses these itself. They can change in any release, and most apps never need them.
+</Note>
+
+## Functions
+
+### encodeWAM()
+
+Encodes usage statistics. Send the result with `sock.sendWAMBuffer()`.
+
+```ts
+function encodeWAM(binaryInfo: BinaryInfo): Buffer<ArrayBuffer>
+```
+
+<ResponseField name="binaryInfo" type="BinaryInfo" required>
+  The statistics
+</ResponseField>
+
+**Returns** the bytes
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAM/encode.ts#L21)</div>
+
+## Classes
+
+### BinaryInfo
+
+Usage statistics to send to WhatsApp, as WhatsApp Web does. Encode them with [`encodeWAM`](/api-reference/internals/telemetry#encodewam).
+
+```ts
+new BinaryInfo(options?: Partial<BinaryInfo>): BinaryInfo
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAM/BinaryInfo.ts#L4)</div>
+
+<ResponseField name="protocolVersion" type="number">
+  The version of the format.
+</ResponseField>
+
+<ResponseField name="sequence" type="number">
+  The number of this batch. Count up by one each time. At most 65535.
+</ResponseField>
+
+<ResponseField name="events" type="array">
+  What happened.
+
+  ```ts
+  {
+    [key: string]: { globals: { [x: string]: Value }; props: { [key: string]: Value } }
+  }[]
+  ```
+</ResponseField>
+
+<ResponseField name="buffer" type="Buffer<ArrayBufferLike>[]">
+  Used while encoding.
+</ResponseField>
+
+## Types
+
+### Event
+
+An event WhatsApp Web can report.
+
+<ResponseField name="name" type="string" required>
+  Its name.
+</ResponseField>
+
+<ResponseField name="id" type="number" required>
+  Its number.
+</ResponseField>
+
+<ResponseField name="props" type="{ [key: string]: [number, string | { [key: string]: number }] }" required>
+  Its values: each has a number and a type.
+</ResponseField>
+
+<ResponseField name="weight" type="number" required>
+  How many events each report stands for, because WhatsApp Web reports only some of them.
+</ResponseField>
+
+<ResponseField name="wamChannel" type="string" required>
+  How it is sent, for example `'regular'`.
+</ResponseField>
+
+<ResponseField name="privateStatsIdInt" type="number">
+  The ID that replaces yours in private statistics.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAM/constants.ts#L22872)</div>
+
+### Global
+
+A value for all events.
+
+<ResponseField name="name" type="string" required>
+  Its name.
+</ResponseField>
+
+<ResponseField name="id" type="number" required>
+  Its number.
+</ResponseField>
+
+<ResponseField name="type" type="string | { [key: string]: number }" required>
+  Its type, or its possible values.
+</ResponseField>
+
+<ResponseField name="validator" type="string">
+  How it is checked.
+</ResponseField>
+
+<ResponseField name="channels" type="string[]" required>
+  Which kinds of statistics it is for.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAM/constants.ts#L22888)</div>
+
+### EventInputType
+
+An event to report: its values, and the values for all events.
+
+```ts
+type EventInputType = {
+  [key in Event['name']]: {
+    globals: { [x: string]: Value }
+    props: { [k in keyof EventByName<key>['props']]: Value }
+  }
+} & {}
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAM/constants.ts#L22904)</div>
+
+### Value
+
+A value in the statistics.
+
+```ts
+type Value = number | string | null
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAM/constants.ts#L22915)</div>
+
+## Constants
+
+| Name | Value | Meaning |
+| --- | --- | --- |
+| `WEB_EVENTS` | `Event[]` | Every event WhatsApp Web can report. |
+| `WEB_GLOBALS` | `Global[]` | Every value WhatsApp Web can add to all events. |
+| `FLAG_BYTE` | `8` | The ID takes two bytes. |
+| `FLAG_GLOBAL` | `0` | A value for all events follows. |
+| `FLAG_EVENT` | `1` | An event follows. |
+| `FLAG_FIELD` | `2` | A value of an event follows. |
+| `FLAG_EXTENDED` | `4` | It is the last value of the event. |

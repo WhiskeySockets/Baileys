@@ -1,0 +1,723 @@
+---
+title: "App state internals"
+description: "Encode, decode and check the patches that sync chats and settings."
+boost: 0.3
+---
+
+<Note>
+  Baileys uses these itself. They can change in any release, and most apps never need them.
+</Note>
+
+Guides: [App state](/concepts/app-state)
+
+## Functions
+
+<div className="ref-index">
+
+| Function | What it does |
+| --- | --- |
+| [`makeLtHashGenerator()`](#makelthashgenerator) | Works out the new hash of a collection from the changes made to it. |
+| [`newLTHashState()`](#newlthashstate) | Makes the state of a collection that was never synced. |
+| [`ensureLTHashStateVersion()`](#ensurelthashstateversion) | Sets the version of a stored state to 0 if it isn't a number. |
+| [`isMissingKeyError()`](#ismissingkeyerror) | Check if an error is a missing app state sync key. |
+| [`isAppStateSyncIrrecoverable()`](#isappstatesyncirrecoverable) | Determines if an app state sync error is unrecoverable. |
+| [`encodeSyncdPatch()`](#encodesyncdpatch) | Encrypts one or more changes to a collection so they can be sent. |
+| [`decodeSyncdMutations()`](#decodesyncdmutations) | Decrypts a list of changes. |
+| [`decodeSyncdPatch()`](#decodesyncdpatch) | Decrypts a patch, which is one version of a collection. |
+| [`extractSyncdPatches()`](#extractsyncdpatches) | Reads WhatsApp's answer to a request to sync the app state, and downloads the snapshots in it. |
+| [`downloadExternalBlob()`](#downloadexternalblob) | Downloads and decrypts app state that is too large to be sent in a stanza. |
+| [`downloadExternalPatch()`](#downloadexternalpatch) | Downloads the changes of a patch that is too large to be sent in a stanza. |
+| [`decodeSyncdSnapshot()`](#decodesyncdsnapshot) | Decrypts a snapshot, which is a whole collection. |
+| [`decodePatches()`](#decodepatches) | Decrypts the patches of a collection in order. |
+| [`chatModificationToAppPatch()`](#chatmodificationtoapppatch) | Turns what you pass to `chatModify()` into a change to the app state. |
+| [`processSyncAction()`](#processsyncaction) | Emits the events for a decrypted change, such as `chats.update` or `contacts.upsert`. |
+
+</div>
+
+### makeLtHashGenerator()
+
+Works out the new hash of a collection from the changes made to it.
+
+```ts
+function makeLtHashGenerator(state: Pick<LTHashState, 'hash' | 'indexValueMap'>): {
+  finish: () => {
+    hash: Buffer<ArrayBuffer>
+    indexValueMap: {
+      [indexMacBase64: string]: { valueMac: Uint8Array | Buffer<ArrayBufferLike> }
+    }
+  }
+  mix: (options: Mac) => void
+}
+```
+
+<ResponseField name="state" type="Pick<LTHashState, 'hash' | 'indexValueMap'>" required>
+  The collection's state before the changes
+</ResponseField>
+
+**Returns** `mix()` to add a change, and `finish()` to get the new hash and index
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L134)</div>
+
+### newLTHashState()
+
+Makes the state of a collection that was never synced.
+
+```ts
+function newLTHashState(): LTHashState
+```
+
+**Returns** the state, at version 0
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L195)</div>
+
+### ensureLTHashStateVersion()
+
+Sets the version of a stored state to 0 if it isn't a number. Changes the state itself.
+
+```ts
+function ensureLTHashStateVersion(state: LTHashState): LTHashState
+```
+
+<ResponseField name="state" type="LTHashState" required>
+  The state
+</ResponseField>
+
+**Returns** the same state
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L203)</div>
+
+### isMissingKeyError()
+
+Check if an error is a missing app state sync key.
+WA Web treats these as "Blocked" (waits for key arrival), not fatal.
+In Baileys we retry with a snapshot which may use a different key.
+
+```ts
+function isMissingKeyError(error: any): boolean
+```
+
+<ResponseField name="error" type="any" required>
+  The error
+</ResponseField>
+
+**Returns** whether a key is missing
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L222)</div>
+
+### isAppStateSyncIrrecoverable()
+
+Determines if an app state sync error is unrecoverable.
+TypeError indicates a WASM crash; otherwise we give up after MAX_SYNC_ATTEMPTS.
+Missing keys are NOT checked here, they are handled separately as "Blocked".
+
+```ts
+function isAppStateSyncIrrecoverable(error: any, attempts: number): boolean
+```
+
+<ResponseField name="error" type="any" required>
+  The error
+</ResponseField>
+
+<ResponseField name="attempts" type="number" required>
+  How many times it was tried
+</ResponseField>
+
+**Returns** whether to give up
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L235)</div>
+
+### encodeSyncdPatch()
+
+Encrypts one or more changes to a collection so they can be sent.
+
+```ts
+function encodeSyncdPatch(
+  patchCreate: WAPatchCreate | WAPatchCreate[],
+  myAppStateKeyId: string,
+  state: LTHashState,
+  getAppStateSyncKey: FetchAppStateSyncKey
+): Promise<{ patch: proto.ISyncdPatch; state: LTHashState }>
+```
+
+<ResponseField name="patchCreate" type="WAPatchCreate | WAPatchCreate[]" required>
+  The change, or several changes to the same collection that must apply together
+</ResponseField>
+
+<ResponseField name="myAppStateKeyId" type="string" required>
+  The ID of the key to use, `myAppStateKeyId` of the credentials
+</ResponseField>
+
+<ResponseField name="state" type="LTHashState" required>
+  The collection's state
+</ResponseField>
+
+<ResponseField name="getAppStateSyncKey" type="FetchAppStateSyncKey" required>
+  Finds a key by its ID
+</ResponseField>
+
+**Returns** the encrypted patch, and the state after it
+
+**Throws** `Boom` if the key is missing. See [`isMissingKeyError`](/api-reference/internals/app-state#ismissingkeyerror)
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L249)</div>
+
+### decodeSyncdMutations()
+
+Decrypts a list of changes.
+
+```ts
+function decodeSyncdMutations(
+  msgMutations: (proto.ISyncdMutation | proto.ISyncdRecord)[],
+  initialState: LTHashState,
+  getAppStateSyncKey: FetchAppStateSyncKey,
+  onMutation: (mutation: ChatMutation) => void,
+  validateMacs: boolean
+): Promise<{
+  hash: Buffer<ArrayBuffer>
+  indexValueMap: {
+    [indexMacBase64: string]: { valueMac: Uint8Array | Buffer<ArrayBufferLike> }
+  }
+}>
+```
+
+<ResponseField name="msgMutations" type="(proto.ISyncdMutation | proto.ISyncdRecord)[]" required>
+  The changes
+</ResponseField>
+
+<ResponseField name="initialState" type="LTHashState" required>
+  The collection's state before them
+</ResponseField>
+
+<ResponseField name="getAppStateSyncKey" type="FetchAppStateSyncKey" required>
+  Finds a key by its ID
+</ResponseField>
+
+<ResponseField name="onMutation" type="(mutation: ChatMutation) => void" required>
+  Gets each decrypted change
+</ResponseField>
+
+<ResponseField name="validateMacs" type="boolean" required>
+  Check the signature of each change
+</ResponseField>
+
+**Returns** the new hash and index
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L337)</div>
+
+### decodeSyncdPatch()
+
+Decrypts a patch, which is one version of a collection.
+
+```ts
+function decodeSyncdPatch(
+  msg: proto.ISyncdPatch,
+  name:
+    | 'critical_unblock_low'
+    | 'regular_high'
+    | 'regular_low'
+    | 'critical_block'
+    | 'regular',
+  initialState: LTHashState,
+  getAppStateSyncKey: FetchAppStateSyncKey,
+  onMutation: (mutation: ChatMutation) => void,
+  validateMacs: boolean
+): Promise<{
+  hash: Buffer<ArrayBuffer>
+  indexValueMap: {
+    [indexMacBase64: string]: { valueMac: Uint8Array | Buffer<ArrayBufferLike> }
+  }
+}>
+```
+
+<ResponseField name="msg" type="proto.ISyncdPatch" required>
+  The patch
+</ResponseField>
+
+<ResponseField name="name" type="union" required>
+  The collection
+
+  ```ts
+  | 'critical_unblock_low'
+  | 'regular_high'
+  | 'regular_low'
+  | 'critical_block'
+  | 'regular'
+  ```
+</ResponseField>
+
+<ResponseField name="initialState" type="LTHashState" required>
+  The collection's state before it
+</ResponseField>
+
+<ResponseField name="getAppStateSyncKey" type="FetchAppStateSyncKey" required>
+  Finds a key by its ID
+</ResponseField>
+
+<ResponseField name="onMutation" type="(mutation: ChatMutation) => void" required>
+  Gets each decrypted change
+</ResponseField>
+
+<ResponseField name="validateMacs" type="boolean" required>
+  Check the signatures
+</ResponseField>
+
+**Returns** the new hash and index
+
+**Throws** `Boom` if a key is missing or the signature is wrong
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L456)</div>
+
+### extractSyncdPatches()
+
+Reads WhatsApp's answer to a request to sync the app state, and downloads the snapshots in it.
+
+```ts
+function extractSyncdPatches(
+  result: BinaryNode,
+  options: RequestInit,
+  host?: string
+): Promise<{
+  critical_block: {
+    hasMorePatches: boolean
+    patches: proto.ISyncdPatch[]
+    snapshot?: proto.ISyncdSnapshot
+  }
+  critical_unblock_low: {
+    hasMorePatches: boolean
+    patches: proto.ISyncdPatch[]
+    snapshot?: proto.ISyncdSnapshot
+  }
+  regular: {
+    hasMorePatches: boolean
+    patches: proto.ISyncdPatch[]
+    snapshot?: proto.ISyncdSnapshot
+  }
+  regular_high: {
+    hasMorePatches: boolean
+    patches: proto.ISyncdPatch[]
+    snapshot?: proto.ISyncdSnapshot
+  }
+  regular_low: {
+    hasMorePatches: boolean
+    patches: proto.ISyncdPatch[]
+    snapshot?: proto.ISyncdSnapshot
+  }
+}>
+```
+
+<ResponseField name="result" type="BinaryNode" required>
+  The answer
+</ResponseField>
+
+<ResponseField name="options" type="RequestInit" required>
+  Options for the downloads
+</ResponseField>
+
+<ResponseField name="host" type="string">
+  The server to download from, `sock.getMediaHost()`. Without it, [`DEF_MEDIA_HOST`](/api-reference/internals/media#constants) is used,
+  which may not work in every region
+</ResponseField>
+
+**Returns** the patches of each collection, whether there are more, and the snapshot, if it has one
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L499)</div>
+
+### downloadExternalBlob()
+
+Downloads and decrypts app state that is too large to be sent in a stanza.
+
+```ts
+function downloadExternalBlob(
+  blob: proto.IExternalBlobReference,
+  options: RequestInit,
+  host?: string
+): Promise<Buffer<ArrayBuffer>>
+```
+
+<ResponseField name="blob" type="proto.IExternalBlobReference" required>
+  Where it is
+</ResponseField>
+
+<ResponseField name="options" type="RequestInit" required>
+  Options for the download
+</ResponseField>
+
+<ResponseField name="host" type="string">
+  The server to download from
+</ResponseField>
+
+**Returns** the bytes
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L559)</div>
+
+### downloadExternalPatch()
+
+Downloads the changes of a patch that is too large to be sent in a stanza.
+
+```ts
+function downloadExternalPatch(
+  blob: proto.IExternalBlobReference,
+  options: RequestInit,
+  host?: string
+): Promise<proto.SyncdMutations>
+```
+
+<ResponseField name="blob" type="proto.IExternalBlobReference" required>
+  Where it is
+</ResponseField>
+
+<ResponseField name="options" type="RequestInit" required>
+  Options for the download
+</ResponseField>
+
+<ResponseField name="host" type="string">
+  The server to download from
+</ResponseField>
+
+**Returns** the changes, still encrypted
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L577)</div>
+
+### decodeSyncdSnapshot()
+
+Decrypts a snapshot, which is a whole collection.
+
+```ts
+function decodeSyncdSnapshot(
+  name:
+    | 'critical_unblock_low'
+    | 'regular_high'
+    | 'regular_low'
+    | 'critical_block'
+    | 'regular',
+  snapshot: proto.ISyncdSnapshot,
+  getAppStateSyncKey: FetchAppStateSyncKey,
+  minimumVersionNumber: number | undefined,
+  validateMacs?: boolean,
+  logger?: ILogger
+): Promise<{ mutationMap: ChatMutationMap; state: LTHashState }>
+```
+
+<ResponseField name="name" type="union" required>
+  The collection
+
+  ```ts
+  | 'critical_unblock_low'
+  | 'regular_high'
+  | 'regular_low'
+  | 'critical_block'
+  | 'regular'
+  ```
+</ResponseField>
+
+<ResponseField name="snapshot" type="proto.ISyncdSnapshot" required>
+  The snapshot
+</ResponseField>
+
+<ResponseField name="getAppStateSyncKey" type="FetchAppStateSyncKey" required>
+  Finds a key by its ID
+</ResponseField>
+
+<ResponseField name="minimumVersionNumber" type="number | undefined" required>
+  Return the changes only if the snapshot is newer than this version
+</ResponseField>
+
+<ResponseField name="validateMacs" type="boolean">
+  Check the signatures
+</ResponseField>
+
+<ResponseField name="logger" type="ILogger">
+  Gets a warning when the snapshot's hash is wrong
+</ResponseField>
+
+**Returns** the new state and the changes
+
+**Throws** `Boom` if a key is missing
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L599)</div>
+
+### decodePatches()
+
+Decrypts the patches of a collection in order. A patch that can't be read is skipped.
+
+```ts
+function decodePatches(
+  name:
+    | 'critical_unblock_low'
+    | 'regular_high'
+    | 'regular_low'
+    | 'critical_block'
+    | 'regular',
+  syncds: proto.ISyncdPatch[],
+  initial: LTHashState,
+  getAppStateSyncKey: FetchAppStateSyncKey,
+  options: RequestInit,
+  minimumVersionNumber?: number,
+  logger?: ILogger,
+  validateMacs?: boolean,
+  host?: string
+): Promise<{ mutationMap: ChatMutationMap; state: LTHashState }>
+```
+
+<ResponseField name="name" type="union" required>
+  The collection
+
+  ```ts
+  | 'critical_unblock_low'
+  | 'regular_high'
+  | 'regular_low'
+  | 'critical_block'
+  | 'regular'
+  ```
+</ResponseField>
+
+<ResponseField name="syncds" type="proto.ISyncdPatch[]" required>
+  The patches
+</ResponseField>
+
+<ResponseField name="initial" type="LTHashState" required>
+  The collection's state before them
+</ResponseField>
+
+<ResponseField name="getAppStateSyncKey" type="FetchAppStateSyncKey" required>
+  Finds a key by its ID
+</ResponseField>
+
+<ResponseField name="options" type="RequestInit" required>
+  Options for the downloads
+</ResponseField>
+
+<ResponseField name="minimumVersionNumber" type="number">
+  Return only the changes newer than this version
+</ResponseField>
+
+<ResponseField name="logger" type="ILogger">
+  Gets a warning for a patch that is skipped
+</ResponseField>
+
+<ResponseField name="validateMacs" type="boolean">
+  Check the signatures
+</ResponseField>
+
+<ResponseField name="host" type="string">
+  The server to download from
+</ResponseField>
+
+**Returns** the new state and the changes
+
+**Throws** [`LTHashMismatchError`](/api-reference/internals/app-state#lthashmismatcherror) if the hash is wrong, or `Boom` if a key is missing
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L671)</div>
+
+### chatModificationToAppPatch()
+
+Turns what you pass to `chatModify()` into a change to the app state.
+
+```ts
+function chatModificationToAppPatch(mod: ChatModification, jid: string): WAPatchCreate
+```
+
+<ResponseField name="mod" type="ChatModification" required>
+  The change to the chat
+</ResponseField>
+
+<ResponseField name="jid" type="string" required>
+  The chat
+</ResponseField>
+
+**Returns** the change, ready for [`encodeSyncdPatch`](/api-reference/internals/app-state#encodesyncdpatch)
+
+**Throws** `Boom` if the change isn't supported
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L769)</div>
+
+### processSyncAction()
+
+Emits the events for a decrypted change, such as `chats.update` or `contacts.upsert`.
+
+```ts
+function processSyncAction(
+  syncAction: ChatMutation,
+  ev: CoreEventSink,
+  me: Contact,
+  initialSyncOpts?: InitialAppStateSyncOptions,
+  logger?: ILogger,
+  statusAliases?: ReadonlyMap<string, string>
+): void
+```
+
+<ResponseField name="syncAction" type="ChatMutation" required>
+  The change
+</ResponseField>
+
+<ResponseField name="ev" type="CoreEventSink" required>
+  The event emitter
+</ResponseField>
+
+<ResponseField name="me" type="Contact" required>
+  Your own account
+</ResponseField>
+
+<ResponseField name="initialSyncOpts" type="InitialAppStateSyncOptions">
+  Set during the first sync
+</ResponseField>
+
+<ResponseField name="logger" type="ILogger">
+  Gets each change
+</ResponseField>
+
+<ResponseField name="statusAliases" type="ReadonlyMap<string, string>">
+  Alternate identities known for status posters in this batch
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L1114)</div>
+
+## Classes
+
+### LTHashMismatchError
+
+Thrown when a patch's local and server LTHash MACs differ.
+
+`decodePatches` throws this error so the caller can recover by resyncing the
+collection from a snapshot.
+
+Extends `Error`.
+
+```ts
+new LTHashMismatchError(patchName: string, version: number): LTHashMismatchError
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L17)</div>
+
+<ResponseField name="patchName" type="string">
+  The collection that differs.
+</ResponseField>
+
+<ResponseField name="version" type="number">
+  The version it was at.
+</ResponseField>
+
+## Types
+
+### ChatMutationMap
+
+The changes in a collection, by the index of each one as JSON.
+
+```ts
+type ChatMutationMap = { [index: string]: ChatMutation }
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L79)</div>
+
+### WAPatchName
+
+The name of a collection of synced settings.
+
+```ts
+type WAPatchName = (typeof ALL_WA_PATCH_NAMES)[number]
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Chat.ts#L75)</div>
+
+### BotListInfo
+
+An AI bot that WhatsApp offers.
+
+<ResponseField name="jid" type="string" required>
+  The bot's JID.
+</ResponseField>
+
+<ResponseField name="personaId" type="string" required>
+  The ID of the bot's persona.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Chat.ts#L88)</div>
+
+### ChatMutation
+
+One change to the account's synced settings, decrypted.
+
+<ResponseField name="operation" type="proto.SyncdMutation.SyncdOperation">
+  Whether the setting was set or removed.
+</ResponseField>
+
+<ResponseField name="syncAction" type="proto.ISyncActionData" required>
+  The new value.
+</ResponseField>
+
+<ResponseField name="index" type="string[]" required>
+  What changed: the name of the action, followed by the chat or message it is about.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Chat.ts#L96)</div>
+
+### WAPatchCreate
+
+A change to send to the account's synced settings with `appPatch()`. `chatModify()` builds it for you.
+
+<ResponseField name="syncAction" type="proto.ISyncActionValue" required>
+  The new value.
+</ResponseField>
+
+<ResponseField name="index" type="string[]" required>
+  What changes: the name of the action, followed by the chat or message it is about.
+</ResponseField>
+
+<ResponseField name="type" type="WAPatchName" required>
+  The collection the setting is in.
+</ResponseField>
+
+<ResponseField name="apiVersion" type="number" required>
+  The version of the action.
+</ResponseField>
+
+<ResponseField name="operation" type="proto.SyncdMutation.SyncdOperation" required>
+  Whether to set or remove the setting.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Chat.ts#L106)</div>
+
+### InitialReceivedChatsState
+
+When each chat last got a message, by JID.
+
+```ts
+type InitialReceivedChatsState = {
+  [jid: string]: { lastMsgRecvTimestamp?: number; lastMsgTimestamp: number }
+}
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Chat.ts#L284)</div>
+
+### InitialAppStateSyncOptions
+
+What the first sync of the account's settings needs to know.
+
+<ResponseField name="accountSettings" type="AccountSettings" required>
+  The account's settings.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Chat.ts#L294)</div>
+
+## Constants
+
+| Name | Value | Meaning |
+| --- | --- | --- |
+| `MAX_SYNC_ATTEMPTS` | `2` | How many times Baileys tries to sync a collection before it gives up. |
+| `LT_HASH_ANTI_TAMPERING` | `new LTHashAntiTampering()` | LT Hash is a summation based hash algorithm that maintains the integrity of a piece of data over a series of mutations. You can add/remove mutations and it'll return a hash equal to if the same series of mutations was made sequentially. |
+
+### ALL_WA_PATCH_NAMES
+
+The names of the collections WhatsApp splits synced settings into.
+
+```ts
+const ALL_WA_PATCH_NAMES = [
+  'critical_block',
+  'critical_unblock_low',
+  'regular_high',
+  'regular_low',
+  'regular'
+]
+```
+
+<div className="ref-links">[App state](/concepts/app-state) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Chat.ts#L66)</div>

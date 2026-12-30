@@ -1,0 +1,94 @@
+---
+title: "Use the core"
+description: "Encode nodes, create keys, encrypt for a device and read the logs."
+---
+
+## Nodes
+
+WhatsApp Web sends nodes: a tag, attributes, and content that is text, bytes or more nodes. `encodeNode()` and `decodeNode()` turn them into bytes and back.
+
+```typescript
+import { decodeNode, encodeNode } from 'baileys-core'
+
+const bytes = encodeNode({
+	tag: 'iq',
+	attrs: { id: '1', type: 'get', to: 's.whatsapp.net' },
+	content: [{ tag: 'ping', attrs: {} }]
+})
+
+const node = decodeNode(bytes)
+node.tag // 'iq'
+node.attrs.type // 'get'
+```
+
+A decoded node reads its parts from WebAssembly memory when you ask for them. Call `toJSON()` to get plain objects that you can keep, compare or print.
+
+## Keys
+
+Public keys come out with 33 bytes: the type byte `0x05`, then the key. Functions that take a public key accept 32 or 33 bytes. Private keys have 32.
+
+```typescript
+import { calculateAgreement, calculateSignature, generateKeyPair, hkdf, verifySignature } from 'baileys-core'
+
+const alice = generateKeyPair()
+const bob = generateKeyPair()
+
+// Both sides get the same secret.
+const secret = calculateAgreement(bob.pubKey, alice.privKey)
+const encryptionKey = hkdf(secret, 32, { info: 'my app' })
+
+const text = new TextEncoder().encode('hello')
+const signature = calculateSignature(alice.privKey, text)
+verifySignature(alice.pubKey, text, signature) // true
+```
+
+## Signal sessions
+
+The core never touches your storage. You pass a snapshot of what an operation can read, and it returns the result with the `changes` to store. If the operation fails, nothing changed.
+
+```typescript
+import type { SignalSnapshot, SnapshotBundle } from 'baileys-core'
+import { encryptWithSnapshot, processBundleWithSnapshot, ProtocolAddress } from 'baileys-core'
+
+async function firstMessage(me: Pick<SignalSnapshot, 'identity' | 'registrationId'>, bundle: SnapshotBundle) {
+	const bob = new ProtocolAddress('15551234567', 0)
+
+	// Start a session from the keys the device published.
+	const { changes } = await processBundleWithSnapshot(me, bob, bundle)
+
+	const text = new TextEncoder().encode('hello')
+	const message = await encryptWithSnapshot({ ...me, session: changes.session, peerIdentity: changes.identity }, bob, text)
+
+	// Store message.changes before you send message.ciphertext.
+	return message
+}
+```
+
+Three rules keep a session healthy:
+
+- Store the changes before you use the result. Encrypting twice from the same snapshot uses the same message key twice.
+- Run one operation at a time for each device.
+- A field that is missing from `changes` did not change. When `sessionCleared` is true, delete the stored session.
+
+[`libsignal`](/libsignal/overview) follows these rules for you.
+
+## Memory
+
+Objects such as `NoiseSession`, `ProtocolAddress` and decoded nodes hold WebAssembly memory. It is released when JavaScript collects the object. If you create many of them, call `free()` when you are done. Don't use an object after that.
+
+## Logs
+
+The core writes no logs until you give it a logger. A [pino](https://github.com/pinojs/pino) logger works as it is.
+
+```typescript
+import { setLogger } from 'baileys-core'
+import pino from 'pino'
+
+setLogger(pino({ level: 'debug' }))
+```
+
+There is one logger for the whole process. `updateLogger()` replaces it.
+
+## Optional features
+
+The audio, image and sticker functions are left out of the package on npm. `getEnabledFeatures()` says what a build has, and [Protobufs and the core](/contribute/protobufs-and-core) says how to build your own.

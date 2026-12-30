@@ -15,6 +15,20 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
 
+    # Only for the tests of the SQL auth store, which make a database for each test. The password protects nothing.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: throwaway
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -25,6 +39,8 @@ jobs:
         uses: ./.github/actions/setup-workspace
 
       - name: Run tests
+        env:
+          TEST_POSTGRES: postgres://postgres:throwaway@127.0.0.1:5432/postgres
         run: pnpm test
 
       - name: Run protococktail tests

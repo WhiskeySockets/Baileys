@@ -19,7 +19,7 @@ export const preKeyAllocation = <T>(hooks: PreKeyAllocationHooks, work: () => Pr
 
 /** The hooks for saving what `work` changed. None if it changed anything else, as that must always be saved. */
 export const getAllocationHooks = (work: PreKeyAllocation, mutations: SignalDataSet) =>
-	Object.keys(mutations).every(type => type === 'pre-key') ? work[allocationHooks] : undefined
+	work[allocationHooks] && Object.keys(mutations).every(type => type === 'pre-key') ? work[allocationHooks] : undefined
 
 /**
  * Pre-key validation + transactional-cache projection.

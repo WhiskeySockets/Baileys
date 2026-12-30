@@ -1,6 +1,6 @@
 import { Boom } from '@hapi/boom'
 import type { proto } from 'protococktail'
-import type { FormAnswers, FormChoiceStep, FormOptions, FormTextStep } from '../Types'
+import type { FormAnswers, FormFollowUp, FormOptions, FormPill, FormPillStep, FormTextStep } from '../Types'
 
 /** Button and flow name of a form that travels inside the message (WAWebInteractiveMessagesNativeFlowName) */
 export const FORM_NATIVE_FLOW = 'form_message'
@@ -10,6 +10,8 @@ const FORM_VERSION = '2'
 const FORM_PAYLOAD_TYPE = 'a2ui_form'
 const MAX_STEPS = 3
 const MAX_CHOICE_OPTIONS = 100
+const MAX_PILLS = 14
+const MAX_FOLLOW_UPS = 3
 const MAX_TEXT_FIELDS = 5
 const MAX_DEFAULT_LENGTH = 128
 
@@ -30,8 +32,8 @@ const assertText = (value: string | undefined, what: string) => {
 	}
 }
 
-const buildChoice = (step: FormChoiceStep) => {
-	assertCount(step.options.length, MAX_CHOICE_OPTIONS, `Question "${step.id}" takes options`)
+const buildChoice = (step: FormFollowUp & { button?: string }, maxOptions = MAX_CHOICE_OPTIONS) => {
+	assertCount(step.options.length, maxOptions, `Question "${step.id}" takes options`)
 	const optionIds = new Set<string>()
 	for (const { id, title } of step.options) {
 		assertText(id, `An option ID of question "${step.id}"`)
@@ -62,6 +64,38 @@ const buildChoice = (step: FormChoiceStep) => {
 		allow_custom_answer: step.allowCustomAnswer ?? false,
 		default_id: step.default,
 		button: step.button
+	}
+}
+
+const followUpsOf = (pill: FormPill) => pill.followUps ?? []
+
+const buildPills = (step: FormPillStep) => {
+	const pills = buildChoice(step, MAX_PILLS)
+	const options = step.options.map(pill => {
+		const followUps = followUpsOf(pill)
+		if (followUps.length > MAX_FOLLOW_UPS) {
+			throw invalid(`Pill "${pill.id}" takes up to ${MAX_FOLLOW_UPS} follow-up questions`)
+		}
+
+		if (followUps.length && step.multiple) {
+			throw invalid(`Question "${step.id}" can't have follow-up questions, because multiple is set`)
+		}
+
+		const children = followUps.map(followUp => buildChoice(followUp))
+		return { id: pill.id, title: pill.title, ...(children.length ? { children } : {}) }
+	})
+	return { ...pills, component: 'CompositePillWithChoicePicker', options }
+}
+
+/** Everything that has an answer of its own */
+const answersOf = (step: FormOptions['steps'][number]): { id: string }[] => {
+	switch (step.type) {
+		case 'text':
+			return step.fields
+		case 'pills':
+			return [step, ...step.options.flatMap(followUpsOf)]
+		default:
+			return [step]
 	}
 }
 
@@ -98,7 +132,7 @@ export const buildFormNativeFlow = (form: FormOptions): proto.Message.Interactiv
 	assertCount(form.steps.length, MAX_STEPS, 'A form takes steps')
 
 	const ids = new Set<string>()
-	for (const { id } of form.steps.flatMap<{ id: string }>(step => (step.type === 'text' ? step.fields : [step]))) {
+	for (const { id } of form.steps.flatMap(answersOf)) {
 		assertText(id, 'The ID of a question')
 		if (RESERVED_IDS.has(id)) {
 			throw invalid(`"${id}" can't be the ID of a question`)
@@ -128,10 +162,12 @@ export const buildFormNativeFlow = (form: FormOptions): proto.Message.Interactiv
 		switch (step.type) {
 			case 'choice':
 				return buildChoice(step)
+			case 'pills':
+				return buildPills(step)
 			case 'text':
 				return buildText(step, makeId(`step_${index + 1}`))
 			default:
-				throw invalid(`Unknown form step type "${(step as { type: string }).type}"; use choice or text`)
+				throw invalid(`Unknown form step type "${(step as { type: string }).type}"; use choice, pills or text`)
 		}
 	})
 

@@ -29,7 +29,7 @@ You may refer to the https://baileys.wiki guide.
 
 To migrate to v7.0.x: https://baileys.wiki/migration/v7
 
-To migrate to v7.1.x: https://baileys.wiki/migration/v7-1-0
+To migrate to v7.1.x: https://baileys.wiki/release-notes/v7-1-0
 
 To migrate to v7.2.x: https://baileys.wiki/migration/v7-2-0
 

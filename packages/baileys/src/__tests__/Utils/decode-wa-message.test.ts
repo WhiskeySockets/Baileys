@@ -12,7 +12,7 @@ import {
 } from '../../Utils/decode-wa-message'
 import { writeRandomPadMax16 } from '../../Utils/generics'
 import { RetryReason } from '../../Utils/message-retry-manager'
-import type { BinaryNode } from '../../WABinary'
+import { type BinaryNode, WADeviceId } from '../../WABinary'
 
 const ME_ID = '5511999999999@s.whatsapp.net'
 const ME_LID = '111111111111111@lid'
@@ -116,6 +116,62 @@ describe('decodeMessageNode', () => {
 			expect(result.fullMessage.key.participant).toBe(PEER_ID)
 			expect(result.fullMessage.key.fromMe).toBeFalsy()
 			expect(result.author).toBe(PEER_ID)
+		})
+
+		it('does not treat another phone number as me when it has the same digits as my LID', () => {
+			const sameDigitsAsMyLid = ME_LID.replace('@lid', '@s.whatsapp.net')
+			const group = decodeMessageNode(
+				message({ id: 'COLLIDE_G', from: GROUP_ID, participant: sameDigitsAsMyLid }),
+				ME_ID,
+				ME_LID
+			)
+			expect(group.fullMessage.key.fromMe).toBe(false)
+
+			const direct = decodeMessageNode(message({ id: 'COLLIDE_D', from: sameDigitsAsMyLid }), ME_ID, ME_LID)
+			expect(direct.fullMessage.key.fromMe).toBe(false)
+		})
+
+		it('does not treat another LID as me when it has the same digits as my phone number', () => {
+			const sameDigitsAsMyPhone = ME_ID.replace('@s.whatsapp.net', '@lid')
+			const group = decodeMessageNode(
+				message({ id: 'COLLIDE_GL', from: GROUP_ID, participant: sameDigitsAsMyPhone }),
+				ME_ID,
+				ME_LID
+			)
+			expect(group.fullMessage.key.fromMe).toBe(false)
+
+			const direct = decodeMessageNode(message({ id: 'COLLIDE_DL', from: sameDigitsAsMyPhone }), ME_ID, ME_LID)
+			expect(direct.fullMessage.key.fromMe).toBe(false)
+		})
+
+		it('still marks my own phone number and LID, including hosted addresses, as fromMe', () => {
+			const ownPhone = decodeMessageNode(
+				message({ id: 'OWN_PN', from: GROUP_ID, participant: ME_ID.replace('@', ':2@') }),
+				ME_ID,
+				ME_LID
+			)
+			expect(ownPhone.fullMessage.key.fromMe).toBe(true)
+
+			const ownLid = decodeMessageNode(
+				message({ id: 'OWN_LID', from: GROUP_ID, participant: ME_LID.replace('@', ':3@') }),
+				ME_ID,
+				ME_LID
+			)
+			expect(ownLid.fullMessage.key.fromMe).toBe(true)
+
+			const ownHostedLid = decodeMessageNode(
+				message({ id: 'OWN_HLID', from: GROUP_ID, participant: ME_LID.replace('@lid', '@hosted.lid') }),
+				ME_ID,
+				ME_LID
+			)
+			expect(ownHostedLid.fullMessage.key.fromMe).toBe(true)
+
+			const ownHostedPhone = decodeMessageNode(
+				message({ id: 'OWN_HPN', from: ME_ID.replace('@s.whatsapp.net', '@hosted') }),
+				ME_ID,
+				ME_LID
+			)
+			expect(ownHostedPhone.fullMessage.key.fromMe).toBe(true)
 		})
 	})
 })
@@ -594,5 +650,206 @@ describe('native bot routing', () => {
 		expect(result.fullMessage.key.participant).toBe(PN_BOT)
 		expect(result.fullMessage.key.remoteJidAlt).toBeUndefined()
 		expect(result.author).toBe(PN_BOT)
+	})
+})
+
+describe('a group message with one part that opens and others that fail', () => {
+	const hello: proto.IMessage = { conversation: 'hello' }
+	const distribution: proto.IMessage = { senderKeyDistributionMessage: { groupId: GROUP_ID } }
+
+	/** each part is its `<enc>` type and what it holds, or the error it fails with */
+	const read = async (...parts: [type: 'msg' | 'pkmsg' | 'skmsg', result: proto.IMessage | string][]) => {
+		const open = async (index: number) => {
+			const result = parts[index]![1]
+			if (typeof result === 'string') throw new Error(result)
+			return writeRandomPadMax16(proto.Message.encode(result).finish())
+		}
+
+		const repository = {
+			lidMapping: { getLIDForPN: async () => null, getPNForLID: async () => null },
+			decryptMessage: ({ ciphertext }: { ciphertext: Uint8Array }) => open(ciphertext[0]!),
+			decryptGroupMessage: ({ msg }: { msg: Uint8Array }) => open(msg[0]!),
+			processSenderKeyDistributionMessage: async () => {}
+		} as unknown as SignalRepositoryWithLIDStore
+		const stanza: BinaryNode = {
+			tag: 'message',
+			attrs: { t: '1700000000', id: 'PARTS', from: GROUP_ID, participant: '222222222222222@lid', type: 'text' },
+			content: parts.map(([type], index) => ({ tag: 'enc', attrs: { v: '2', type }, content: Buffer.from([index]) }))
+		}
+		const { fullMessage, decrypt } = decryptMessageNode(stanza, ME_ID, ME_LID, repository, P({ level: 'silent' }))
+		await decrypt()
+		return fullMessage
+	}
+
+	it.each([
+		['before it', () => read(['msg', MISSING_KEYS_ERROR_TEXT], ['skmsg', hello])],
+		['after it', () => read(['skmsg', hello], ['msg', MISSING_KEYS_ERROR_TEXT])],
+		[
+			'on both sides',
+			() => read(['pkmsg', MISSING_KEYS_ERROR_TEXT], ['skmsg', hello], ['msg', MISSING_KEYS_ERROR_TEXT])
+		]
+	])('is read when a part %s had been used before', async (_, message) => {
+		const { message: content, ...rest } = await message()
+		expect(content?.conversation).toBe('hello')
+		expect(rest).not.toHaveProperty('messageStubType')
+		expect(rest).not.toHaveProperty('messageStubParameters')
+	})
+
+	it.each([
+		'senderKeyDistributionMessage',
+		'fastRatchetKeySenderKeyDistributionMessage',
+		'groupRootKeyShare',
+		'rootSecretDistributeMessage',
+		'messageContextInfo',
+		'statusLinkPreviewMetadata'
+	])('still counts as failed when the group part holds only a %s', async field => {
+		const message = await read(['msg', MISSING_KEYS_ERROR_TEXT], ['skmsg', { [field]: {} }])
+		expect(message.message).toHaveProperty(field)
+		expect(message.messageStubParameters).toEqual([MISSING_KEYS_ERROR_TEXT])
+	})
+
+	it('is read when the group part holds a history notice', async () => {
+		const message = await read(['msg', MISSING_KEYS_ERROR_TEXT], ['skmsg', { messageHistoryNotice: {} }])
+		expect(message.message?.messageHistoryNotice).toBeDefined()
+		expect(message).not.toHaveProperty('messageStubType')
+	})
+
+	it('is read when the sender key comes before the text', async () => {
+		const message = await read(['pkmsg', distribution], ['skmsg', hello])
+		expect(message.message?.conversation).toBe('hello')
+		expect(message).not.toHaveProperty('messageStubType')
+	})
+
+	it.each([
+		['the pairwise part needs a retry', 'bad mac', () => read(['msg', 'bad mac'], ['skmsg', hello])],
+		[
+			'a used part comes after one that needs a retry',
+			MISSING_KEYS_ERROR_TEXT,
+			() => read(['msg', 'bad mac'], ['skmsg', hello], ['msg', MISSING_KEYS_ERROR_TEXT])
+		],
+		[
+			'the group part was used and only a sender key was read',
+			MISSING_KEYS_ERROR_TEXT,
+			() => read(['pkmsg', distribution], ['skmsg', MISSING_KEYS_ERROR_TEXT])
+		],
+		[
+			'the group part holds no more than a sender key',
+			MISSING_KEYS_ERROR_TEXT,
+			() => read(['msg', MISSING_KEYS_ERROR_TEXT], ['skmsg', distribution])
+		],
+		[
+			'the group part holds no more than a fast ratchet key',
+			MISSING_KEYS_ERROR_TEXT,
+			() =>
+				read(
+					['msg', MISSING_KEYS_ERROR_TEXT],
+					['skmsg', { fastRatchetKeySenderKeyDistributionMessage: { groupId: GROUP_ID } }]
+				)
+		],
+		[
+			'only the pairwise part has text',
+			MISSING_KEYS_ERROR_TEXT,
+			() => read(['msg', hello], ['skmsg', MISSING_KEYS_ERROR_TEXT])
+		]
+	])('still counts as failed when %s', async (_, error, message) => {
+		expect(await message()).toMatchObject({
+			messageStubType: proto.WebMessageInfo.StubType.CIPHERTEXT,
+			messageStubParameters: [error]
+		})
+	})
+})
+
+describe('decryptMessageNode ordering', () => {
+	it.each(['22:0@lid', '22:5@hosted.lid'])('defers repository calls for %s until after queued work', async from => {
+		const calls: string[] = []
+		const repository = {
+			decryptMessage: () => {
+				calls.push('decrypt')
+				throw new SignalError('NO_SESSION', 'no session')
+			}
+		} as unknown as SignalRepositoryWithLIDStore
+		const stanza = message({ id: 'LID', from })
+		stanza.content = [{ tag: 'enc', attrs: { type: 'msg' }, content: Buffer.of(1) }]
+		const pending = decryptMessageNode(stanza, ME_ID, ME_LID, repository, P({ level: 'silent' }))
+		const done = pending.decrypt()
+		calls.push('returned')
+		await Promise.resolve()
+		calls.push('queued')
+		await done
+		expect(calls).toEqual(['returned', 'queued', 'decrypt'])
+		expect(pending.getRetryReason()).toBe(RetryReason.SignalErrorNoSession)
+	})
+
+	it('does not fill in a LID plaintext message before returning the promise', async () => {
+		const stanza = message({ id: 'PLAIN', from: '22@lid' })
+		stanza.content = [{ tag: 'plaintext', attrs: {}, content: proto.Message.encode({ conversation: 'hi' }).finish() }]
+		const repository = {} as SignalRepositoryWithLIDStore
+		const pending = decryptMessageNode(stanza, ME_ID, ME_LID, repository, P({ level: 'silent' }))
+		const done = pending.decrypt()
+		expect(pending.fullMessage.message).toBeUndefined()
+		await done
+		expect(pending.fullMessage.message?.conversation).toBe('hi')
+	})
+})
+
+describe('a phone-number envelope with a new LID', () => {
+	it.each([false, true])('waits for the mapping write before decrypting (failure: %s)', async fail => {
+		const calls: string[] = []
+		let finish = () => {}
+
+		const write = new Promise<void>(resolve => {
+			finish = resolve
+		})
+		const repository = {
+			lidMapping: {
+				getLIDForPN: async () => null,
+				storeLIDPNMappings: async () => {
+					calls.push('write')
+					await write
+					if (fail) throw new Error('store busy')
+					calls.push('saved')
+				}
+			},
+			migrateSession: async () => {
+				calls.push('move')
+			},
+			decryptMessage: async () => {
+				calls.push('decrypt')
+				return writeRandomPadMax16(proto.Message.encode({ conversation: 'hi' }).finish())
+			}
+		} as unknown as SignalRepositoryWithLIDStore
+		const stanza = message({ id: 'MAPPING', from: PEER_ID, sender_lid: '22@lid' })
+		stanza.content = [{ tag: 'enc', attrs: { type: 'msg' }, content: Buffer.of(1) }]
+		const pending = decryptMessageNode(stanza, ME_ID, ME_LID, repository, P({ level: 'silent' }))
+		const done = pending.decrypt()
+		await new Promise<void>(resolve => setImmediate(resolve))
+		const before = [...calls]
+		finish()
+		await done
+		expect(before).toEqual(['write'])
+		expect(calls).toEqual(fail ? ['write', 'decrypt'] : ['write', 'saved', 'move', 'decrypt'])
+		expect(pending.fullMessage.message?.conversation).toBe('hi')
+	})
+})
+
+describe('key.device', () => {
+	it.each<[string, Record<string, string>, number | undefined]>([
+		['our phone, in a direct chat', { from: ME_ID, recipient: PEER_ID }, WADeviceId.PRIMARY],
+		['our phone, in a group', { from: GROUP_ID, participant: ME_LID }, 0],
+		['our phone, on Status', { from: 'status@broadcast', participant: ME_ID }, 0],
+		['a linked device of ours', { from: '111111111111111:34@lid', recipient: '222222222222222@lid' }, 34],
+		['the phone of someone else', { from: PEER_ID }, 0],
+		['a linked device of someone else', { from: GROUP_ID, participant: '5511888888888:7@s.whatsapp.net' }, 7],
+		[
+			'a business on the WhatsApp Business Platform',
+			{ from: GROUP_ID, participant: '5511888888888:99@hosted' },
+			WADeviceId.COEXISTENCE
+		],
+		['a channel', { from: '120363000000000000@newsletter' }, undefined],
+		['a bot', { from: '867051314767696@bot' }, undefined],
+		['a bot with a phone number', { from: '13135550002@s.whatsapp.net' }, undefined]
+	])('names the device that sent it: %s', (_, attrs, expected) => {
+		const stanza = message({ id: 'FD', ...attrs })
+		expect(decodeMessageNode(stanza, ME_ID, ME_LID).fullMessage.key.device).toBe(expected)
 	})
 })

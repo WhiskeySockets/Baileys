@@ -9493,10 +9493,8 @@ export const proto = $root.proto = (() => {
             if (q > $util.recursionLimit)
                 throw Error("max depth exceeded");
             if (m.capabilities != null && m.capabilities.length) {
-                w.uint32(10).fork();
                 for (var i = 0; i < m.capabilities.length; ++i)
-                    w.int32(m.capabilities[i]);
-                w.ldelim();
+                    w.uint32(8).int32(m.capabilities[i]);
             }
             return w;
         };
@@ -16508,16 +16506,12 @@ export const proto = $root.proto = (() => {
             if (q > $util.recursionLimit)
                 throw Error("max depth exceeded");
             if (m.mode != null && m.mode.length) {
-                w.uint32(10).fork();
                 for (var i = 0; i < m.mode.length; ++i)
-                    w.int32(m.mode[i]);
-                w.ldelim();
+                    w.uint32(8).int32(m.mode[i]);
             }
             if (m.overrideMode != null && m.overrideMode.length) {
-                w.uint32(18).fork();
                 for (var i = 0; i < m.overrideMode.length; ++i)
-                    w.uint32(m.overrideMode[i]);
-                w.ldelim();
+                    w.uint32(16).uint32(m.overrideMode[i]);
             }
             return w;
         };
@@ -25873,10 +25867,8 @@ export const proto = $root.proto = (() => {
             if (m.connectReason != null && Object.hasOwnProperty.call(m, "connectReason"))
                 w.uint32(104).int32(m.connectReason);
             if (m.shards != null && m.shards.length) {
-                w.uint32(114).fork();
                 for (var i = 0; i < m.shards.length; ++i)
-                    w.int32(m.shards[i]);
-                w.ldelim();
+                    w.uint32(112).int32(m.shards[i]);
             }
             if (m.dnsSource != null && Object.hasOwnProperty.call(m, "dnsSource"))
                 $root.proto.ClientPayload.DNSSource.encode(m.dnsSource, w.uint32(122).fork(), q + 1).ldelim();
@@ -41291,10 +41283,8 @@ export const proto = $root.proto = (() => {
                 if (q > $util.recursionLimit)
                     throw Error("max depth exceeded");
                 if (m.enabledProducts != null && m.enabledProducts.length) {
-                    w.uint32(10).fork();
                     for (var i = 0; i < m.enabledProducts.length; ++i)
-                        w.int32(m.enabledProducts[i]);
-                    w.ldelim();
+                        w.uint32(8).int32(m.enabledProducts[i]);
                 }
                 return w;
             };
@@ -72403,10 +72393,8 @@ export const proto = $root.proto = (() => {
                 if (m.scansSidecar != null && Object.hasOwnProperty.call(m, "scansSidecar"))
                     w.uint32(170).bytes(m.scansSidecar);
                 if (m.scanLengths != null && m.scanLengths.length) {
-                    w.uint32(178).fork();
                     for (var i = 0; i < m.scanLengths.length; ++i)
-                        w.uint32(m.scanLengths[i]);
-                    w.ldelim();
+                        w.uint32(176).uint32(m.scanLengths[i]);
                 }
                 if (m.midQualityFileSha256 != null && Object.hasOwnProperty.call(m, "midQualityFileSha256"))
                     w.uint32(186).bytes(m.midQualityFileSha256);
@@ -132607,10 +132595,8 @@ export const proto = $root.proto = (() => {
                 if (q > $util.recursionLimit)
                     throw Error("max depth exceeded");
                 if (m.sortedLabelIds != null && m.sortedLabelIds.length) {
-                    w.uint32(10).fork();
                     for (var i = 0; i < m.sortedLabelIds.length; ++i)
-                        w.int32(m.sortedLabelIds[i]);
-                    w.ldelim();
+                        w.uint32(8).int32(m.sortedLabelIds[i]);
                 }
                 return w;
             };
@@ -139397,10 +139383,8 @@ export const proto = $root.proto = (() => {
                         $root.proto.SyncActionValue.StatusPrivacyAction.CustomList.encode(m.customLists[i], w.uint32(42).fork(), q + 1).ldelim();
                 }
                 if (m.modes != null && m.modes.length) {
-                    w.uint32(50).fork();
                     for (var i = 0; i < m.modes.length; ++i)
-                        w.int32(m.modes[i]);
-                    w.ldelim();
+                        w.uint32(48).int32(m.modes[i]);
                 }
                 return w;
             };

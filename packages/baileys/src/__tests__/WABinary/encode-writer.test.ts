@@ -88,6 +88,48 @@ describe('encodeBinaryNode', () => {
 		expect(Buffer.compare(decoded.content as Uint8Array, node.content as Uint8Array)).toBe(0)
 	})
 
+	it.each([127, 128, 129, 255, 256, (1 << 20) - 1, 1 << 20])('writes UTF-8 byte lengths around %i', length => {
+		for (const content of ['x'.repeat(length), 'x'.repeat(length - 3) + '\ud800']) {
+			const node = { tag: 'body', attrs: {}, content }
+			const expected = encodeBinaryNode({ ...node, content: Buffer.from(content) })
+			expect(encodeBinaryNode(node).equals(expected)).toBe(true)
+		}
+	})
+
+	it('uses the token table at the time a string is written', () => {
+		const node = { tag: 'iq', attrs: {}, content: 'temporary-token' }
+		const expected = encodeBinaryNode({ ...node, content: 'message' })
+		try {
+			TOKEN_MAP['temporary-token'] = TOKEN_MAP.message!
+			expect(encodeBinaryNode(node)).toEqual(expected)
+		} finally {
+			delete TOKEN_MAP['temporary-token']
+		}
+	})
+
+	it('keeps the original child count when a getter appends another child', () => {
+		const child = bytesNode(1)
+		const children: BinaryNode[] = [
+			{
+				...child,
+				get tag() {
+					if (children.length === 1) children.push(bytesNode(2))
+					return child.tag
+				}
+			}
+		]
+		const node = { tag: 'list', attrs: {}, content: children }
+		expect(encodeBinaryNode(node)).toEqual(encodeBinaryNode({ ...node, content: [child] }))
+	})
+
+	it.each(['1-.', 'AB9', 'A.'.repeat(63), 'F'.repeat(127), '-'.repeat(128), 'A'.repeat(129)])(
+		'preserves packing and padding for %s',
+		content => {
+			const node = { tag: 'iq', attrs: {}, content }
+			expect(encodeBinaryNode(node)).toEqual(encodeWithArray(node))
+		}
+	)
+
 	it('writes lists of more than 255 nodes', async () => {
 		const node = { tag: 'list', attrs: {}, content: Array.from({ length: 300 }, (_, i) => bytesNode(i)) }
 

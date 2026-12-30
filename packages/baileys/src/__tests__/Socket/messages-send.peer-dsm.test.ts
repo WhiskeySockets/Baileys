@@ -39,7 +39,7 @@ const { default: makeWASocket } = await import('../../Socket')
 const { initAuthCreds } = await import('../../Utils/auth-utils')
 const { unpadRandomMax16 } = await import('../../Utils/generics')
 const { getMessageReportingToken } = await import('../../Utils/reporting-utils')
-const { decodeBinaryNode, getBinaryNodeChild, jidNormalizedUser } = await import('../../WABinary')
+const { decodeBinaryNode, getBinaryNodeChild, jidDecode, jidNormalizedUser } = await import('../../WABinary')
 
 const ME_PN = '5511999999999:4@s.whatsapp.net'
 const ME_PRIMARY = '5511999999999@s.whatsapp.net'
@@ -195,6 +195,48 @@ describe('peer category message encryption', () => {
 			expect(recipientCopy).toBeDefined()
 			expect(recipientCopy!.message.deviceSentMessage).toBeFalsy()
 			expect(recipientCopy!.message.conversation).toBe('hello')
+		} finally {
+			await sock.end(undefined)
+		}
+	})
+
+	it.each([ME_PRIMARY, jidNormalizedUser(ME_LID)])('sends one copy per own device to %s', async chat => {
+		const creds = initAuthCreds()
+		creds.me = { id: ME_PN, lid: ME_LID, name: 'Me' }
+		const encrypted: { jid: string; message: proto.IMessage }[] = []
+		const { user, server } = jidDecode(chat)!
+		// our phone, this connection and another linked device
+		const devices = new Map<string, unknown>([[chat, [0, 4, 7].map(device => ({ user, server, device }))]])
+
+		const sock = makeWASocket({
+			...DEFAULT_CONNECTION_CONFIG,
+			logger: P({ level: 'silent' }),
+			markOnlineOnConnect: false,
+			auth: { creds, keys: makeMemoryKeys() },
+			userDevicesCache: {
+				get: <T>(key: string) => devices.get(key) as T | undefined,
+				set: async (key: string, value: unknown) => void devices.set(key, value),
+				del: async (key: string) => void devices.delete(key),
+				flushAll: async () => devices.clear()
+			},
+			makeSignalRepository: (auth, logger) => ({
+				...DEFAULT_CONNECTION_CONFIG.makeSignalRepository(auth, logger, async () => []),
+				validateSession: async () => ({ exists: true }),
+				encryptMessage: async ({ jid, data }) => {
+					encrypted.push({ jid, message: proto.Message.decode(unpadRandomMax16(data)) })
+					return { type: 'msg' as const, ciphertext: new Uint8Array([1, 2, 3]) }
+				}
+			})
+		})
+
+		try {
+			await sock.relayMessage(chat, { conversation: 'note' }, {})
+
+			expect(encrypted.map(({ jid }) => jid).sort()).toEqual([chat.replace('@', ':7@'), chat])
+			for (const { message } of encrypted) {
+				expect(message.deviceSentMessage?.destinationJid).toBe(chat)
+				expect(message.deviceSentMessage?.message?.conversation).toBe('note')
+			}
 		} finally {
 			await sock.end(undefined)
 		}

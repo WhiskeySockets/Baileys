@@ -48,7 +48,17 @@ const pages = (dir, skip = []) =>
 		if (entry.isDirectory()) return pages(full, skip)
 		return entry.name.endsWith('.mdx') ? [readFileSync(full, 'utf8')] : []
 	})
-const notGuides = ['api-reference', 'voip-reference', 'release-notes', 'migration', 'node_modules']
+const notGuides = [
+	'api-reference',
+	'voip-reference',
+	'core-reference',
+	'libsignal-reference',
+	'core',
+	'libsignal',
+	'release-notes',
+	'migration',
+	'node_modules'
+]
 const guides = {
 	en: pages(docs, [...notGuides, 'pt-BR']).join('\n'),
 	'pt-BR': pages(path.join(docs, 'pt-BR'), notGuides).join('\n')

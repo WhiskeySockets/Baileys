@@ -7,10 +7,12 @@ import type {
 	AnyMessageContent,
 	CommentOptions,
 	GroupMetadata,
+	MessageUpsertType,
 	MiscMessageGenerationOptions,
 	NativeFlowButton,
 	NativeFlowOptions,
 	SocketConfig,
+	WAMessage,
 	WAMessageKey
 } from '../../Types'
 import { WAMessageAddressingMode } from '../../Types'
@@ -31,6 +33,7 @@ const stored = new Map<string, { messageSecret: Uint8Array }>()
 const remember = jest.fn<(key: WAMessageKey, message: proto.IMessage) => void>()
 /** What the server says about any group */
 let serverGroup: Partial<GroupMetadata>
+const upsertMessage = jest.fn<(message: WAMessage, type: MessageUpsertType) => Promise<void>>()
 const registerSocketEndHandler = jest.fn<(handler: () => void) => void>()
 const registerConnectionEndHandler = jest.fn<(handler: () => void) => void>()
 
@@ -64,6 +67,7 @@ jest.unstable_mockModule('../../Socket/newsletter', () => ({
 		receiptMutex: makeKeyedMutex(),
 		notificationMutex: makeKeyedMutex(),
 		learnUsernames: () => {},
+		upsertMessage,
 		onUnexpectedError: (err: Error) => {
 			throw err
 		},
@@ -88,8 +92,8 @@ describe('details of the sent stanza', () => {
 		sendNode.mockResolvedValue(undefined)
 		sock = makeMessagesRecvSocket({
 			...DEFAULT_CONNECTION_CONFIG,
-			...config,
 			emitOwnEvents: false,
+			...config,
 			logger: P({ level: process.env.L ?? 'silent' })
 		})
 		await sock.userDevicesCache.set('11111@s.whatsapp.net', [])
@@ -156,6 +160,28 @@ describe('details of the sent stanza', () => {
 		return resend()
 	}
 
+	it.each(['22222:3@s.whatsapp.net', '22222:3@hosted'])(
+		'reports a message sent to the device %s after what goes on in its chat',
+		async device => {
+			await makeSock({ emitOwnEvents: true })
+			let finish!: () => void
+			const earlier = new Promise<void>(resolve => (finish = resolve))
+			const lock = sock.messageMutex.mutex(peerChat, () => earlier)
+			try {
+				const { message } = await send(device, { text: 'hi' })
+				await new Promise(resolve => setTimeout(resolve, 20))
+				expect(upsertMessage).not.toHaveBeenCalled()
+
+				finish()
+				await lock
+				await new Promise(resolve => setTimeout(resolve, 20))
+				expect(upsertMessage.mock.calls).toEqual([[message, 'append']])
+			} finally {
+				finish()
+			}
+		}
+	)
+
 	describe('reporting token', () => {
 		it.each([peerChat, group])('goes with a text to %s', async jid => {
 			const { node } = await send(jid, { text: 'hello' })
@@ -194,6 +220,16 @@ describe('details of the sent stanza', () => {
 		const order = { name: 'review_and_pay', params: { reference_id: 'A1' } }
 		const pay = (jid: string, bizMode: NativeFlowOptions['bizMode'], buttons: NativeFlowButton[] = [order]) =>
 			send(jid, { interactive: { body: 'Order', nativeFlow: { buttons, bizMode } } })
+		const addLinkedDevice = () =>
+			sock.userDevicesCache.set(peerChat, [
+				{ user: '22222', server: 's.whatsapp.net', device: 0 },
+				{ user: '22222', server: 's.whatsapp.net', device: 5 }
+			])
+		/** What each recipient of a stanza decrypts, phone first */
+		const contentsOf = (node: BinaryNode) =>
+			getBinaryNodeChildren(getBinaryNodeChild(node, 'participants'), 'to').map(to => contentOf(to))
+		const buttonNames = (content: proto.IMessage) =>
+			content.interactiveMessage?.nativeFlowMessage?.buttons?.map(b => b.name)
 		const bizOf = (node: BinaryNode | undefined) => getBinaryNodeChildren(node, 'biz')
 
 		const merchant = [{ tag: 'biz', attrs: { native_flow_name: 'order_details' } }]
@@ -223,7 +259,8 @@ describe('details of the sent stanza', () => {
 		it.each<[NativeFlowOptions['bizMode'], unknown]>([
 			['merchant', merchant],
 			['interactive', nested('order_details')],
-			[undefined, nested('mixed', { v: '9' })]
+			[undefined, nested('order_details')],
+			['compat', nested('mixed', { v: '9' })]
 		])('goes with a message that mentions a group (%s)', async (bizMode, biz) => {
 			const { node } = await send(group, {
 				interactive: { body: 'Order @120363000000000000@g.us', nativeFlow: { buttons: [order], bizMode } },
@@ -242,9 +279,56 @@ describe('details of the sent stanza', () => {
 			expect(bizOf(node)).toEqual(nested(name))
 		})
 
-		it.each([undefined, 'compat' as const])('keeps the mixed name with %s', async bizMode => {
-			const { node } = await pay(peerChat, bizMode)
+		it('keeps the mixed name with compat', async () => {
+			const { node } = await pay(peerChat, 'compat')
 			expect(bizOf(node)).toEqual(nested('mixed', { v: '9' }))
+		})
+
+		// Android drops these flows without a notice when they are called mixed
+		it.each<[string, NativeFlowButton]>([
+			['order_details', order],
+			['payment_info', { type: 'pix_key', name: 'Loja', key: 'pix@example.com', keyType: 'EMAIL' }],
+			['payment_reminder', { type: 'payment_reminder', url: 'https://example.com/pay' }],
+			['payment_info', { name: 'payment_info', params: { reference_id: 'A1' } }],
+			['payment_status', { name: 'payment_status', params: { reference_id: 'A1' } }],
+			['payment_method', { name: 'payment_method', params: { reference_id: 'A1' } }]
+		])('names %s without a bizMode, also when sent again', async (name, button) => {
+			const { node } = await pay(peerChat, undefined, [button])
+			expect(bizOf(node)).toEqual(nested(name))
+			expect(bizOf(await requestAgain(peerChat, node.attrs.id!))).toEqual(nested(name))
+		})
+
+		it.each<[string, NativeFlowButton]>([
+			['a link', { type: 'cta_url', text: 'Open', url: 'https://example.com' }],
+			[
+				'a payment request',
+				{ type: 'payment_request', text: 'Pay', method: { type: 'boleto', digitableLine: '03399' } }
+			],
+			['an order update', { type: 'order_status', referenceId: 'A1', status: 'shipped' }]
+		])('keeps the mixed name of %s', async (_, button) => {
+			const { node } = await pay(peerChat, undefined, [button])
+			expect(bizOf(node)).toEqual(nested('mixed', { v: '9' }))
+		})
+
+		it('keeps an order button first for every device when a copy button follows', async () => {
+			await addLinkedDevice()
+			const { node } = await pay(peerChat, undefined, [order, { type: 'cta_copy', text: 'Copy', code: 'A1' }])
+			expect(contentsOf(node).map(buttonNames)).toEqual([
+				['review_and_pay', 'cta_copy'],
+				['review_and_pay', 'cta_copy']
+			])
+		})
+
+		it('still gives linked devices a link for an offer card next to an order', async () => {
+			await addLinkedDevice()
+			const { node } = await send(peerChat, {
+				interactive: {
+					body: 'Order',
+					nativeFlow: { buttons: [order], limitedTimeOffer: { text: 'Sale', url: 'https://example.com' } }
+				}
+			})
+			expect(bizOf(node)).toEqual(nested('order_details'))
+			expect(contentsOf(node).map(buttonNames)).toEqual([['review_and_pay'], ['review_and_pay', 'cta_url']])
 		})
 
 		it('takes the name from the first button and keeps the order', async () => {

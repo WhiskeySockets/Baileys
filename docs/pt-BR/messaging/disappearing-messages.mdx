@@ -1,0 +1,143 @@
+---
+title: "Mensagens temporárias"
+description: "Ative ou desative mensagens temporárias em uma conversa, um grupo ou nas conversas novas, e respeite o temporizador."
+---
+
+O WhatsApp apaga uma mensagem temporária em todos os dispositivos depois do temporizador. O temporizador é da conversa, mas cada mensagem leva a sua própria cópia. Então você faz duas coisas: define o temporizador da conversa e envia as suas mensagens com ele.
+
+Os aplicativos oferecem estes temporizadores:
+
+| Duração | Segundos |
+| --- | --- |
+| Desativado | `0` |
+| 24 horas | `86400` |
+| 7 dias | `604800` |
+| 90 dias | `7776000` |
+
+`WA_DEFAULT_EPHEMERAL` são 7 dias.
+
+## Ativar em uma conversa
+
+<div className="wa-pictures">
+  <Frame caption="Ativadas">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/disappearing-on/web-light.webp" alt="O aviso de que as mensagens temporárias foram ativadas" width="440" height="95" />
+        <img className="hidden dark:block" src="/images/messages/disappearing-on/web-dark.webp" alt="O aviso de que as mensagens temporárias foram ativadas" width="440" height="95" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Configuração">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/screen-chat-disappearing/android-light.webp" alt="A configuração de mensagens temporárias de uma conversa, com 24 horas, 7 dias, 90 dias e desativadas" width="360" height="597" />
+        <img className="hidden dark:block" src="/images/messages/screen-chat-disappearing/android-dark.webp" alt="A configuração de mensagens temporárias de uma conversa, com 24 horas, 7 dias, 90 dias e desativadas" width="360" height="597" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-chat-disappearing/web-light.webp" alt="A configuração de mensagens temporárias de uma conversa, com 24 horas, 7 dias, 90 dias e desativadas" width="478" height="640" />
+        <img className="hidden dark:block" src="/images/messages/screen-chat-disappearing/web-dark.webp" alt="A configuração de mensagens temporárias de uma conversa, com 24 horas, 7 dias, 90 dias e desativadas" width="478" height="640" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+import { WA_DEFAULT_EPHEMERAL } from 'baileys'
+
+// turn on disappearing messages, for 7 days
+await sock.sendMessage(jid, { disappearingMessagesInChat: WA_DEFAULT_EPHEMERAL })
+```
+
+Passe `false` ou `0` para desativar:
+
+<div className="wa-pictures">
+  <Frame caption="Desativadas">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/disappearing-off/android-light.webp" alt="Os avisos de que as mensagens temporárias foram ativadas e depois desativadas" width="360" height="144" />
+        <img className="hidden dark:block" src="/images/messages/disappearing-off/android-dark.webp" alt="Os avisos de que as mensagens temporárias foram ativadas e depois desativadas" width="360" height="144" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/disappearing-off/web-light.webp" alt="Os avisos de que as mensagens temporárias foram ativadas e depois desativadas" width="440" height="140" />
+        <img className="hidden dark:block" src="/images/messages/disappearing-off/web-dark.webp" alt="Os avisos de que as mensagens temporárias foram ativadas e depois desativadas" width="440" height="140" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+await sock.sendMessage(jid, { disappearingMessagesInChat: false })
+```
+
+### Em um grupo
+
+Em um grupo você também pode usar `groupToggleEphemeral`. `0` desativa o temporizador:
+
+```typescript
+await sock.groupToggleEphemeral(jid, 86400)
+```
+
+## Enviar uma mensagem temporária
+
+O Baileys não adiciona o temporizador da conversa às suas mensagens. Passe-o em `ephemeralExpiration`:
+
+```typescript
+await sock.sendMessage(jid, { text: 'hello' }, { ephemeralExpiration: WA_DEFAULT_EPHEMERAL })
+```
+
+Em uma conversa sem temporizador, só essa mensagem desaparece.
+
+É aqui que você encontra o temporizador de uma conversa:
+
+- **Conversa individual:** `ephemeralExpiration` nas conversas de `messaging-history.set` e `chats.upsert`. Mantenha-o atualizado com `chats.update`.
+- **Grupo:** `ephemeralDuration` de `sock.groupMetadata(jid)`.
+
+### Copiar o temporizador da conversa
+
+Os aplicativos do WhatsApp também enviam quando o temporizador foi definido e quem o definiu. Assim o aplicativo do destinatário sabe qual configuração é a mais nova. Se você guarda as suas conversas, passe os três valores:
+
+```typescript
+import { toNumber } from 'baileys'
+
+await sock.sendMessage(jid, { text: 'hello' }, {
+    ephemeralExpiration: chat.ephemeralExpiration ?? 0,
+    ephemeralSettingTimestamp: chat.ephemeralSettingTimestamp ? toNumber(chat.ephemeralSettingTimestamp) : undefined,
+    disappearingMode: chat.disappearingMode ?? undefined
+})
+```
+
+Um temporizador `0` com um horário diz que o temporizador foi desativado naquele momento.
+
+## Definir o padrão para conversas novas
+
+Este temporizador vale para as conversas novas que você começa. Ele não muda as que já existem. `0` o desativa:
+
+```typescript
+const ephemeral = 86400
+await sock.updateDefaultDisappearingMode(ephemeral)
+```
+
+Leia o padrão atual com `fetchDefaultDisappearingMode`. Um `duration` de `0` significa desativado:
+
+```typescript
+const { duration, timestamp } = await sock.fetchDefaultDisappearingMode()
+console.log('timer in seconds:', duration, 'set at:', timestamp)
+```
+
+O Baileys salva a resposta nas credenciais como `accountSettings.defaultDisappearingMode`. Ele também faz isso quando você muda o temporizador em outro dispositivo.
+
+## Consultar o padrão de alguém
+
+`fetchDisappearingDuration` lê o padrão que outras pessoas escolheram para as conversas novas delas, não o temporizador da sua conversa com elas. Cada item tem o `id` do usuário e `disappearing_mode`, com `duration` em segundos e `setAt`.
+
+```typescript
+const list = await sock.fetchDisappearingDuration('1234@s.whatsapp.net', '5678@s.whatsapp.net')
+for (const entry of list ?? []) {
+  console.log(entry.id, entry.disappearing_mode)
+}
+```
+
+## Relacionado
+
+- [Manter uma mensagem](/pt-BR/messaging/message-actions#manter-uma-mensagem) para que ela não desapareça
+- [Visualização única](/pt-BR/messaging/media-messages#visualização-única)

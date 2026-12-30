@@ -1,0 +1,80 @@
+---
+title: "baileys-core"
+sidebarTitle: "Visão geral"
+description: "O núcleo do Baileys em Rust e WebAssembly: o que ele faz e quando usá-lo sozinho."
+---
+
+O `baileys-core` faz o trabalho do Baileys no nível dos bytes: codifica as mensagens que passam pela conexão e cuida da criptografia. Ele é escrito em Rust, sobre o [whatsapp-rust](https://github.com/oxidezap/whatsapp-rust), e compilado para WebAssembly. Por isso não há nada para compilar na instalação.
+
+<Note>
+**Está criando um bot? Você não precisa desta página.** O `baileys` instala o núcleo e o usa por você. Comece pelo [início rápido](/pt-BR/quickstart).
+</Note>
+
+## O que ele faz
+
+| Parte | O que ele oferece | Referência |
+| --- | --- | --- |
+| Nós binários | Codificar e decodificar o formato do WhatsApp Web | [Binary nodes](/core-reference/binary-nodes) |
+| Noise | A conexão criptografada: handshake e frames | [Noise session](/core-reference/noise) |
+| Signal | Criptografar e descriptografar para pessoas e grupos | [Signal sessions](/core-reference/signal-sessions), [Group encryption](/core-reference/group-encryption) |
+| App state | Ler os patches que sincronizam conversas e configurações | [App state](/core-reference/app-state) |
+| Segredos de mensagem | Votos, reações, edições e mensagens para bots | [Message secrets](/core-reference/message-secrets) |
+| Chaves | Chaves Curve25519, assinaturas, HKDF, MD5 | [Keys and hashes](/core-reference/keys) |
+
+Ele não tem socket nem armazenamento, e não sabe o que é uma conversa. Você entrega bytes e chaves, e ele devolve bytes e chaves.
+
+## Quando usá-lo sozinho
+
+- Você escreve seu próprio cliente ou ferramenta e precisa dos formatos do WhatsApp Web.
+- Você lê frames capturados ou vetores de teste.
+- Você trabalha no próprio Baileys.
+
+Para sessões Signal em um app, use o [`libsignal`](/pt-BR/libsignal/overview). Ele roda sobre este núcleo e acrescenta armazenamento, bloqueio de registros e erros claros.
+
+## Instalação
+
+<CodeGroup>
+
+```bash npm
+npm install baileys-core
+```
+
+```bash yarn
+yarn add baileys-core
+```
+
+```bash pnpm
+pnpm add baileys-core
+```
+
+</CodeGroup>
+
+Ele precisa do Node.js 20 ou mais recente e funciona com ESM e CommonJS.
+
+```typescript
+import { decodeNode, encodeNode } from 'baileys-core'
+
+const bytes = encodeNode({ tag: 'iq', attrs: { type: 'get' }, content: [{ tag: 'ping', attrs: {} }] })
+const node = decodeNode(bytes)
+
+console.log(node.tag, node.toJSON())
+```
+
+O pacote se chamava `whatsapp-rust-bridge` e foi criado por João Lucas. Cada versão também sai como `@whiskeysockets/baileys-core`, com o mesmo conteúdo.
+
+## Próximos passos
+
+<CardGroup cols={2}>
+  <Card title="Usar o núcleo" icon="code" href="/pt-BR/core/usage">
+    Nós, chaves, sessões e logs, com exemplos.
+  </Card>
+  <Card title="Bundlers e carregamento" icon="box" href="/pt-BR/core/loading">
+    Os arquivos WebAssembly, bundlers e SIMD.
+  </Card>
+  <Card title="Referência" icon="book" href="/pt-BR/core-reference/overview">
+    Todas as funções e tipos.
+  </Card>
+  <Card title="Trabalhar no núcleo" icon="wrench" href="/pt-BR/contribute/protobufs-and-core">
+    Compile-o a partir do código em Rust.
+  </Card>
+</CardGroup>

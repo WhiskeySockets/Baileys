@@ -16,7 +16,7 @@ import type { UsernameAvailability, UsernameInfo } from '../Username'
 /**
  * Your own profile, username and privacy settings.
  *
- * @see https://baileys.wiki/features/privacy
+ * @see https://baileys.wiki/features/profile
  */
 export type WASocketAccount = {
 	/**

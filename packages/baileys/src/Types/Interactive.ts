@@ -1,5 +1,6 @@
 import type { proto } from 'protococktail'
 import type { WALocationMessage, WAMediaUpload } from './Message'
+import type { PaymentButton } from './Payment'
 
 /**
  * Header of an interactive message or carousel card.
@@ -52,12 +53,13 @@ export type NativeFlowListSection = {
  * A native flow button.
  *
  * The typed variants build `buttonParamsJson` for you. Use `{ name, buttonParamsJson }` (or
- * `{ name, params }`) for any other flow, for example `review_and_pay` or `galaxy_message`.
+ * `{ name, params }`) for any other flow, for example `booking_confirmation`.
  *
  * WhatsApp Web shows either quick replies only (up to 10) or call-to-action buttons only (up to 3).
  * Mixing the two in one message makes WhatsApp Web refuse it.
  */
 export type NativeFlowButton =
+	| PaymentButton
 	| {
 			type: 'quick_reply'
 			/** The ID you get back when someone taps the button. */
@@ -73,6 +75,8 @@ export type NativeFlowButton =
 			url: string
 			/** The link of the business, if it is different. */
 			merchantUrl?: string
+			/** Asks WhatsApp to open the page inside the app instead of the browser. */
+			webview?: boolean
 	  }
 	| {
 			type: 'cta_call'
@@ -88,6 +92,45 @@ export type NativeFlowButton =
 			/** The text to copy. */
 			code: string
 	  }
+	| {
+			type: 'cta_catalog'
+			/** The business phone number with country code (digits only, optional leading `+`). Must not be a LID. */
+			businessPhoneNumber: string
+			/** Product ID to open directly (`catalog_product_id`). Omit to open the full catalog. */
+			productId?: string
+			/** Optional label on the button (`display_text`). When omitted, WhatsApp uses its localized catalog label. */
+			text?: string
+	  }
+	| {
+			type: 'catalog_message'
+			/** The business phone number with country code (digits only, optional leading `+`). Must not be a LID. */
+			businessPhoneNumber: string
+			/** Optional product retailer ID used as the catalog thumbnail (`thumbnail_product_retailer_id`). */
+			thumbnailProductRetailerId?: string
+	  }
+	| {
+			type: 'galaxy_message'
+			/** The text on the button that opens the Flow (`flow_cta`). */
+			text: string
+			/** The Flow ID (`flow_id`, decimal digits). */
+			flowId: string
+			/** Token tying the Flow reply back to this message (`flow_token`). Defaults to a random UUID. */
+			flowToken?: string
+			/** Flow message version (`flow_message_version`). WA Web requires `'3'` or higher. Defaults to `'3'`. */
+			flowMessageVersion?: string
+			/** Action run when the Flow opens (`flow_action`). Defaults to `'navigate'`. */
+			flowAction?: 'navigate' | 'data_exchange'
+			/** Initial screen and payload passed to the Flow (`flow_action_payload`). */
+			flowActionPayload?: Record<string, unknown>
+			/** Flow state (`mode`): `'draft'` for unpublished Flows, `'published'` otherwise. */
+			mode?: 'draft' | 'published'
+			/** Optional Flow name (`flow_name`). */
+			flowName?: string
+			/** Optional inline Flow JSON (`flow_json`). */
+			flowJson?: Record<string, unknown> | string
+			/** Optional form type (`form_type`, for example `'template'` on Business app forms). */
+			formType?: string
+	  }
 	/** Not shown on iPhone or WhatsApp Web. Prefer `list`, which every client shows. */
 	| {
 			type: 'single_select'
@@ -96,7 +139,7 @@ export type NativeFlowButton =
 			/** The rows to pick from, in groups. */
 			sections: NativeFlowListSection[]
 	  }
-	/** Not shown on iPhone, Android or WhatsApp Web. Prefer `requestLocation`. */
+	/** Not shown on iPhone, Android or WhatsApp Web. Ask for the location in a text message. */
 	| {
 			type: 'send_location'
 			/** The text on the button. */
@@ -159,7 +202,11 @@ export type NativeFlowOptions = {
 	 * How the stanza names the flow of the buttons. The name always comes from the first button,
 	 * so put the button that decides the kind of message first.
 	 *
-	 * - `'compat'` (default): the name is always `mixed`. It works with every kind of button.
+	 * By default, a message goes out as `'interactive'` if its first button is `payment_info` (which `pix_key`
+	 * becomes), `review_and_pay`, `payment_reminder`, `payment_status` or `payment_method`, because Android drops
+	 * these under the name `mixed`. Every other message goes out as `'compat'`.
+	 *
+	 * - `'compat'`: the name is always `mixed`.
 	 * - `'merchant'`: the name is an attribute, `<biz native_flow_name="order_details">` for `review_and_pay`.
 	 *   WhatsApp Web sends orders, order status, payment status and payment methods of a business this way.
 	 * - `'interactive'`: the name is in a nested node. WhatsApp Web sends Pix codes, Pix keys and
@@ -224,6 +271,26 @@ export type FormChoiceStep = {
 	button?: string
 }
 
+/** A follow-up question that shows up when someone picks a pill. */
+export type FormFollowUp = Omit<FormChoiceStep, 'type' | 'label' | 'button'> & {
+	/** The question. */
+	label?: string
+}
+
+/** An answer shown as a pill. */
+export type FormPill = FormChoice & {
+	/** Up to 3 questions that show up below once someone picks this pill. Not possible with `multiple`. */
+	followUps?: FormFollowUp[]
+}
+
+/** A question with its answers in a row of pills, which can open follow-up questions. */
+export type FormPillStep = Omit<FormChoiceStep, 'type' | 'options'> & {
+	/** A question with its answers in a row of pills. */
+	type: 'pills'
+	/** The pills, 1 to 14. */
+	options: FormPill[]
+}
+
 /** A text field of a form. */
 export type FormTextField = {
 	/** The name of the field in the answers you get back. */
@@ -253,7 +320,7 @@ export type FormOptions = {
 	/** The text on the button that opens the form. */
 	button: string
 	/** The steps, 1 to 3. People see one at a time. */
-	steps: (FormChoiceStep | FormTextStep)[]
+	steps: (FormChoiceStep | FormPillStep | FormTextStep)[]
 }
 
 /**
@@ -412,6 +479,36 @@ export type NativeFlowResponseOptions = {
 	body?: string
 }
 
+/** One named component answered in a WhatsApp Flow (`galaxy_message`) response. */
+export type FlowResponseField = {
+	/** ID of the screen holding this field. */
+	screenId: string
+	/** Component type reported by WhatsApp. */
+	type: string
+	/** Field name. */
+	name: string
+	/** Field label as text or localized object. */
+	label: string | Record<string, unknown>
+	/** Value submitted by the user, if any. */
+	value?: unknown
+	/** Whether the client marked this field as sensitive (`sensitive` or `isSensitive`). */
+	isSensitive: boolean
+}
+
+/** Parsed response of a WhatsApp Flow (`galaxy_message`) carrying `wa_flow_response_params`. */
+export type FlowResponse = {
+	/** Flow ID (`wa_flow_response_params.flow_id`). */
+	flowId: string
+	/** Flow name (`wa_flow_response_params.flow_name`). */
+	flowName: string
+	/** Flow response bubble title (`wa_flow_response_params.title`). */
+	title: string
+	/** Every answered component across screens, in order. */
+	fields: FlowResponseField[]
+	/** Flattened answers keyed by field `name` (duplicate names keep the last value). */
+	answers: Record<string, unknown>
+}
+
 type InteractiveResponseBase = {
 	/** ID of the message that was answered (`contextInfo.stanzaId`). */
 	quotedId?: string
@@ -465,6 +562,8 @@ export type InteractiveResponse = InteractiveResponseBase &
 				params?: unknown
 				/** The answers, if this is the reply to a form. */
 				answers?: FormAnswers
+				/** Flattened Flow response, if this is a `galaxy_message` reply with `wa_flow_response_params`. */
+				flowResponse?: FlowResponse
 				/** `params.id` when it is a string, as sent for `single_select` rows. */
 				id?: string
 				/** The text of the reply. */
