@@ -9,6 +9,8 @@ type Cursor = { index: number }
 
 const inflatePromise = promisify(inflate)
 
+class NestedJidError extends Error {}
+
 const DEFAULT_TABLES: Tables = {
 	DOUBLE_BYTE_TOKENS: constants.DOUBLE_BYTE_TOKENS,
 	SINGLE_BYTE_TOKENS: constants.SINGLE_BYTE_TOKENS,
@@ -93,7 +95,7 @@ const readPacked8 = (buf: Buffer, cur: Cursor, tag: number, tags: Tables['TAGS']
 	return startByte & 128 ? value.slice(0, -1) : value
 }
 
-const readString = (buf: Buffer, cur: Cursor, tag: number, tables: Tables): string => {
+const readString = (buf: Buffer, cur: Cursor, tag: number, tables: Tables, allowJid = true): string => {
 	const { SINGLE_BYTE_TOKENS, DOUBLE_BYTE_TOKENS, TAGS } = tables
 	if (tag >= 1 && tag < SINGLE_BYTE_TOKENS.length) {
 		return SINGLE_BYTE_TOKENS[tag] || ''
@@ -123,28 +125,33 @@ const readString = (buf: Buffer, cur: Cursor, tag: number, tables: Tables): stri
 			return readUtf8(buf, cur, readInt(buf, cur, 4))
 
 		case TAGS.JID_PAIR: {
-			const i = readString(buf, cur, readByte(buf, cur), tables)
-			const j = readString(buf, cur, readByte(buf, cur), tables)
+			if (!allowJid) throw new NestedJidError('unexpected nested jid tag: ' + tag)
+			const i = readString(buf, cur, readByte(buf, cur), tables, false)
+			const j = readString(buf, cur, readByte(buf, cur), tables, false)
 			if (j) return (i || '') + '@' + j
 			throw new Error('invalid jid pair: ' + i + ', ' + j)
 		}
 
 		case TAGS.FB_JID: {
-			const user = readString(buf, cur, readByte(buf, cur), tables)
+			if (!allowJid) throw new NestedJidError('unexpected nested jid tag: ' + tag)
+			const user = readString(buf, cur, readByte(buf, cur), tables, false)
 			const device = readInt(buf, cur, 2)
-			const server = readString(buf, cur, readByte(buf, cur), tables)
+			const server = readString(buf, cur, readByte(buf, cur), tables, false)
 			return `${user}:${device}@${server}`
 		}
 
 		case TAGS.INTEROP_JID: {
-			const user = readString(buf, cur, readByte(buf, cur), tables)
+			if (!allowJid) throw new NestedJidError('unexpected nested jid tag: ' + tag)
+			const user = readString(buf, cur, readByte(buf, cur), tables, false)
 			const device = readInt(buf, cur, 2)
 			const integrator = readInt(buf, cur, 2)
 			let server = 'interop'
 			const beforeServer = cur.index
 			try {
-				server = readString(buf, cur, readByte(buf, cur), tables)
-			} catch {
+				server = readString(buf, cur, readByte(buf, cur), tables, false)
+			} catch (err) {
+				// An omitted server is allowed, but a JID in its place is never a server name.
+				if (err instanceof NestedJidError) throw err
 				cur.index = beforeServer
 			}
 
@@ -152,9 +159,10 @@ const readString = (buf: Buffer, cur: Cursor, tag: number, tables: Tables): stri
 		}
 
 		case TAGS.AD_JID: {
+			if (!allowJid) throw new NestedJidError('unexpected nested jid tag: ' + tag)
 			const domainType = readByte(buf, cur)
 			const device = readByte(buf, cur)
-			const user = readString(buf, cur, readByte(buf, cur), tables)
+			const user = readString(buf, cur, readByte(buf, cur), tables, false)
 			let server: JidServer = 's.whatsapp.net'
 			if (domainType === WAJIDDomains.LID) server = 'lid'
 			else if (domainType === WAJIDDomains.HOSTED) server = 'hosted'

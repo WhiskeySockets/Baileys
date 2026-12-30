@@ -111,6 +111,7 @@ import {
 	toGroupHistoryWebMessageInfo
 } from '../Utils/group-history'
 import { endHandshakeTurns, type Handshakes, takeHandshakeTurn, takeKeysTurn } from '../Utils/handshake-turns'
+import { withoutPrivateHeaders } from '../Utils/headers'
 import { getBizNodeForMessage, patchInteractiveMessageForDevice } from '../Utils/interactive-messages'
 import { getUrlInfo } from '../Utils/link-preview'
 import type { ILogger } from '../Utils/logger'
@@ -4222,7 +4223,9 @@ export const makeMessagesSocket = (
 							thumbnailWidth: linkPreviewImageThumbnailWidth,
 							fetchOpts: {
 								timeout: 3_000,
-								...(httpRequestOptions || {})
+								...(httpRequestOptions || {}),
+								// the link comes from the text, and with http anyone on the way could read them
+								...(/^http:/i.test(text) ? { headers: withoutPrivateHeaders(httpRequestOptions?.headers) } : {})
 							},
 							logger,
 							uploadImage: generateHighQualityLinkPreview ? waUploadToServer : undefined

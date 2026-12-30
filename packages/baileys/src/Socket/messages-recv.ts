@@ -2741,7 +2741,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					result.participant = node?.attrs.author
 					result.key = {
 						...(result.key || {}),
-						participant: setPicture?.attrs.author
+						participant: pictureChange.attrs.author
 					}
 				}
 

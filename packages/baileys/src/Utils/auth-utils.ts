@@ -778,7 +778,8 @@ export const addTransactionCapability = (
 
 				// Special handling for pre-keys
 				if (key === 'pre-key') {
-					await preKeyManager.processOperations(data, key, ctx.cache, ctx.mutations, true)
+					await preKeyManager.processOperations(data, key, ctx.cache, ctx.mutations, true, ctx)
+					if (ctx.sealed) return
 				} else {
 					// Normal key types
 					Object.assign(ctx.cache[key]!, data[key])
