@@ -687,7 +687,9 @@ function _rStr(b, p, end) {
 	return _utf8(b, start, e);
 }
 
-const _utf8Dec = typeof TextDecoder === "function" ? new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }) : null;
+// Not `fatal`: an exception for each damaged text would take far longer than reading it, and some environments do not
+// have that option.
+const _utf8Dec = typeof TextDecoder === "function" ? new TextDecoder("utf-8", { ignoreBOM: true }) : null;
 
 function _utf8(b, start, end) {
 	if (b.utf8Slice !== undefined) return b.utf8Slice(start, end);
@@ -700,8 +702,9 @@ function _utf8(b, start, end) {
 	}
 	if (_utf8Dec !== null && len >= 32) {
 		try {
-			return _utf8Dec.decode(b.subarray(start, end));
-		} catch {}
+			const s = _utf8Dec.decode(b.subarray(start, end));
+			if (!s.includes("\ufffd")) return s;
+		} catch {} // Shared memory, for example.
 	}
 	// Not a Buffer: protobufjs reads invalid UTF-8 differently there, so its own function has to do it.
 	return $util.utf8.read(b.subarray(start, end), 0, len);

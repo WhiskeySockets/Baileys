@@ -704,3 +704,45 @@ describe('defaults', () => {
 		assert.equal(util.Long.UZERO.toString(), '0')
 	})
 })
+
+describe('text in a Uint8Array', () => {
+	// The reader of protobufjs, which TextDecoder has to agree with.
+	const expected = bytes => util.utf8.read(bytes, 0, bytes.length)
+	const read = (bytes, make = Uint8Array.from.bind(Uint8Array)) => {
+		const { length } = bytes
+		const message = [10, ...(length < 128 ? [length] : [(length & 127) | 128, length >> 7]), ...bytes]
+		return proto.Message.decode(make(message)).conversation
+	}
+	const parts = {
+		'a byte order mark': [0xef, 0xbb, 0xbf],
+		'half a pair': [0xed, 0xa0, 0xbd],
+		'an overlong letter': [0xc1, 0x81],
+		'a cut letter': [0xe6, 0xbc],
+		'a byte that is never valid': [0xff],
+		'a real U+FFFD': [0xef, 0xbf, 0xbd],
+		'an emoji': [0xf0, 0x9f, 0x98, 0x80],
+		'a letter past U+10FFFF': [0xf4, 0x90, 0x80, 0x80]
+	}
+
+	for (const [name, part] of Object.entries(parts)) {
+		it(`reads ${name} at every place`, () => {
+			for (const length of [0, 1, 27, 28, 31, 32, 33, 200]) {
+				const text = new Array(length).fill(0x61)
+				for (const bytes of [[...part, ...text], [...text, ...part], [...text, ...part, ...text], [0xc3, 0xa9, ...text, ...part]]) {
+					assert.equal(read(bytes), expected(Uint8Array.from(bytes)))
+				}
+			}
+		})
+	}
+
+	it('reads shared memory', () => {
+		const text = [...new TextEncoder().encode('é漢😀'.repeat(10))]
+		const shared = bytes => {
+			const view = new Uint8Array(new SharedArrayBuffer(bytes.length))
+			view.set(bytes)
+			return view
+		}
+		assert.equal(read(text, shared), 'é漢😀'.repeat(10))
+		assert.equal(read([...text, 0xff], shared), expected(Uint8Array.from([...text, 0xff])))
+	})
+})
