@@ -1,4 +1,5 @@
-import { mapYielding } from '../../Utils/map-yielding'
+import { stat } from 'fs'
+import { mapYielding, nextTurn } from '../../Utils/map-yielding'
 
 const turn = () => new Promise<void>(resolve => setImmediate(resolve))
 const spin = (ms: number) => {
@@ -78,5 +79,21 @@ describe('mapYielding', () => {
 				return item
 			})
 		).rejects.toThrow('nope')
+	})
+})
+
+describe('nextTurn', () => {
+	it('lets a timer that is due run, also after a socket read', async () => {
+		const hadTurn = await new Promise<boolean>((resolve, reject) => {
+			// a file system call calls back in the same phase of the event loop as a socket
+			stat(process.execPath, () => {
+				let isDue = false
+				setTimeout(() => (isDue = true), 1)
+				const until = performance.now() + 10
+				while (performance.now() < until);
+				nextTurn().then(() => resolve(isDue), reject)
+			})
+		})
+		expect(hadTurn).toBe(true)
 	})
 })

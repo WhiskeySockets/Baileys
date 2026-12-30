@@ -1,4 +1,5 @@
 import { describe, expect, it, jest } from '@jest/globals'
+import { INITIAL_PREKEY_COUNT } from '../../Defaults'
 import type { SignalDataSet, SignalKeyStore } from '../../Types'
 import { initAuthCreds } from '../../Utils/auth-utils'
 import { getNextPreKeys, getNextPreKeysNode } from '../../Utils/signal'
@@ -112,6 +113,44 @@ describe('getNextPreKeys', () => {
 		await getNextPreKeys({ creds: { ...creds, nextPreKeyId: update.nextPreKeyId! }, keys }, 7)
 
 		expect(get).toHaveBeenCalledTimes(2)
+	})
+
+	it.each([1, 3])('steps over %i saved batches with a few reads, and uses no number of them again', async batches => {
+		const keys = memoryKeys()
+		const creds = initAuthCreds()
+		const last = batches * INITIAL_PREKEY_COUNT
+		const saved = Object.fromEntries(Array.from({ length: last }, (_, i) => [i + 1, creds.noiseKey]))
+		// used up since
+		await keys.set({ 'pre-key': { ...saved, '2': null } })
+		const get = jest.spyOn(keys, 'get')
+
+		// such as for a retry request
+		const { update, preKeys } = await getNextPreKeys({ creds, keys }, 1)
+
+		expect(Object.keys(preKeys)).toEqual([`${last + 1}`])
+		expect(update).toEqual({ nextPreKeyId: last + 2, firstUnuploadedPreKeyId: last + 2 })
+		expect(get.mock.calls.length).toBeLessThan(10)
+		// some stores can not read more at once
+		expect(Math.max(...get.mock.calls.map(([, ids]) => ids.length))).toBeLessThanOrEqual(INITIAL_PREKEY_COUNT)
+		const { 2: used, ...others } = await keys.get('pre-key', Object.keys(saved))
+		expect(used).toBeUndefined()
+		expect(Object.keys(others)).toHaveLength(last - 1)
+		expect(Object.values(others).every(key => key === creds.noiseKey)).toBe(true)
+	})
+
+	it('takes a number as free if the store returns null for it', async () => {
+		const { get, set } = memoryKeys()
+		let reads = 0
+		const keys: SignalKeyStore = {
+			set,
+			get: async (type, ids) => {
+				if (++reads > 20) throw new Error('reads without end')
+				return { ...Object.fromEntries(ids.map(id => [id, null])), ...(await get(type, ids)) } as never
+			}
+		}
+		const creds = initAuthCreds()
+		expect(Object.keys((await getNextPreKeys({ creds, keys }, 1)).preKeys)).toEqual(['1'])
+		expect(Object.keys((await getNextPreKeys({ creds, keys }, 1)).preKeys)).toEqual(['2'])
 	})
 
 	it('returns the saved keys that were never confirmed again', async () => {

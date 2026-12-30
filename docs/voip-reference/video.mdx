@@ -1,0 +1,354 @@
+---
+title: "Video"
+description: "Send H.264 video, and save the video you receive."
+---
+
+Guides: [Video](/calls/video)
+
+## Functions
+
+### createVideoPlayer()
+
+Creates a video player. Subscribe a call to it with `call.subscribe(player)`.
+
+```ts
+function createVideoPlayer(options?: CreateVideoPlayerOptions): VideoPlayer
+```
+
+```ts Example
+const video = createVideoPlayer()
+```
+
+<div className="ref-links">[Send video](/calls/video#send-video) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video-player.ts#L278)</div>
+
+### createVideoResource()
+
+Creates something a VideoPlayer can play.
+
+`input` is a file path, a URL or a readable stream. Everything except `H264` input is encoded to
+H.264 Constrained Baseline (`avc1.42E01F`) Annex-B at `width` x `height` and `fps`, with an IDR
+(SPS and PPS included) every `keyframeInterval` frames and on `requestKeyframe()`. Needs FFmpeg
+with libx264 on PATH, or at `FFMPEG_PATH`.
+
+```ts
+function createVideoResource<T = undefined>(
+  input: string | Readable,
+  options: CreateVideoResourceOptions<T>
+): VideoResource<T>
+```
+
+```ts Example
+// Loop a file forever
+createVideoResource('./clip.mp4', { width: 640, height: 360, inputArgs: ['-stream_loop', '-1'] })
+
+// A generated test pattern
+createVideoResource('testsrc=size=640x360:rate=15', { width: 640, height: 360, inputArgs: ['-f', 'lavfi'] })
+```
+
+<div className="ref-links">[Video resources](/calls/video#video-resources) [Send video](/calls/video#send-video) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video.ts#L455)</div>
+
+### createVideoFileWriter()
+
+Writes an Annex-B H.264 stream (for example `receiver.subscribe(jid)` of a VideoReceiver) to a
+file with FFmpeg. End the stream to finalise the file.
+
+```ts
+function createVideoFileWriter(
+  path: string,
+  options?: VideoFileWriterOptions
+): VideoFileWriter
+```
+
+```ts Example
+const recording = createVideoFileWriter(`${call.id}.mp4`, { fps: 15 })
+```
+
+<div className="ref-links">[Receive video](/calls/video#receive-video) [Audio and video in a group call](/calls/group-calls#audio-and-video-in-a-group-call) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video.ts#L502)</div>
+
+## Classes
+
+### VideoPlayer
+
+Plays VideoResources into every call subscribed to it, one access unit per frame interval of the
+resource.
+
+Timestamps are on one 90 kHz clock for the life of the player, so a new resource continues the
+timeline. Frames are never dropped (a P frame cannot be skipped without breaking the picture);
+after a stall the clock resyncs instead. A call that becomes ready, and `requestKeyframe()` (the
+engine's `VideoKeyframeNeeded`), ask the resource for an IDR.
+
+Events: `stateChange(oldState, newState)`, one event per status name (`idle`, `playing`, ...)
+with the same arguments, and `error(error)`.
+
+Extends `EventEmitter`.
+
+```ts
+new VideoPlayer(options?: CreateVideoPlayerOptions): VideoPlayer
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video-player.ts#L52)</div>
+
+<ResponseField name="state" type="VideoPlayerState">
+  The status now, and what is playing
+</ResponseField>
+
+<ResponseField name="playable" type="number">
+  Calls subscribed to this player that are connected and receiving video.
+</ResponseField>
+
+#### VideoPlayer.play
+
+Starts `resource`, replacing whatever was playing.
+
+```ts
+.play<T>(resource: VideoResource<T>): void
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video-player.ts#L82)</div>
+
+#### VideoPlayer.pause
+
+Pauses. Returns `false` when nothing is playing.
+
+```ts
+.pause(): boolean
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video-player.ts#L95)</div>
+
+#### VideoPlayer.unpause
+
+Goes on after a pause. Returns `false` when the player is not paused.
+
+```ts
+.unpause(): boolean
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video-player.ts#L104)</div>
+
+#### VideoPlayer.stop
+
+Stops and goes idle. Returns false when already idle.
+
+```ts
+.stop(): boolean
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video-player.ts#L120)</div>
+
+#### VideoPlayer.requestKeyframe
+
+Asks the playing resource for an IDR. Returns false when it cannot produce one or nothing plays.
+
+```ts
+.requestKeyframe(): boolean
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video-player.ts#L128)</div>
+
+### VideoResource
+
+Video that a VideoPlayer can play: H.264 Constrained Baseline access units pulled one per frame.
+
+`Arbitrary` input is decoded by one FFmpeg process to raw frames of the resource's size and rate,
+and those are encoded by a second FFmpeg (libx264). `requestKeyframe()` ends that encoder and
+starts a fresh one at the next frame, whose first picture is an IDR with SPS and PPS. The old
+encoder finishes the frames it holds (`-tune zerolatency`, at most 2 in flight), so no frame is
+lost, and with at most 4 units queued the IDR is out within 6 frames of the request.
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video.ts#L175)</div>
+
+<ResponseField name="metadata" type="T">
+
+</ResponseField>
+
+<ResponseField name="width" type="number">
+
+</ResponseField>
+
+<ResponseField name="height" type="number">
+
+</ResponseField>
+
+<ResponseField name="fps" type="number">
+
+</ResponseField>
+
+<ResponseField name="playbackDuration" type="number">
+  Milliseconds played so far.
+</ResponseField>
+
+<ResponseField name="error" type="Error | undefined">
+  Why the input stopped early, when it did (for example FFmpeg missing or a bad file).
+</ResponseField>
+
+<ResponseField name="ended" type="boolean">
+  True once every frame was read.
+</ResponseField>
+
+<ResponseField name="readable" type="boolean">
+  True when at least one frame is ready.
+</ResponseField>
+
+#### VideoResource.requestKeyframe
+
+Asks for an IDR as soon as possible (the engine's `VideoKeyframeNeeded`). Returns false when
+the resource cannot produce one on demand (`H264` input) or has ended.
+
+```ts
+.requestKeyframe(): boolean
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video.ts#L243)</div>
+
+## Types
+
+### VideoPlayerStatus
+
+What a video player is doing.
+
+| Name | Value | Meaning |
+| --- | --- | --- |
+| `Idle` | `'idle'` | Nothing to play. |
+| `Buffering` | `'buffering'` | Waiting for the resource's first frames. |
+| `Playing` | `'playing'` | Sending video to every subscribed call. |
+| `Paused` | `'paused'` | Paused by `pause()`. |
+| `AutoPaused` | `'autopaused'` | Paused because no call is subscribed (see `behaviors.noSubscriber`). |
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video-player.ts#L4)</div>
+
+### VideoPlayerState
+
+What `player.state` holds: the status, and the resource unless the player is idle.
+
+```ts
+type VideoPlayerState =
+  | { status: VideoPlayerStatus.Idle }
+  | {
+      resource: VideoResource<unknown>
+      status: Exclude<VideoPlayerStatus, VideoPlayerStatus.Idle>
+    }
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video-player.ts#L16)</div>
+
+### CreateVideoPlayerOptions
+
+Options of `createVideoPlayer()`.
+
+```ts
+type CreateVideoPlayerOptions = {
+  behaviors?: { noSubscriber?: 'pause' | 'play' | 'stop' }
+}
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video-player.ts#L23)</div>
+
+### VideoFrame
+
+An access unit ready for the engine.
+
+<ResponseField name="data" type="Buffer" required>
+  Annex-B access unit (4-byte start codes); an IDR carries its SPS and PPS.
+</ResponseField>
+
+<ResponseField name="keyframe" type="boolean" required>
+
+</ResponseField>
+
+<ResponseField name="timestamp" type="number" required>
+  90 kHz timestamp. Resources count from 0; a VideoPlayer rewrites it onto its own clock.
+</ResponseField>
+
+<ResponseField name="duration" type="number" required>
+  Frame duration in 90 kHz ticks.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video.ts#L15)</div>
+
+### VideoStreamType
+
+The kind of video you hand to `createVideoResource()`.
+
+| Name | Value | Meaning |
+| --- | --- | --- |
+| `Arbitrary` | `'arbitrary'` | Anything FFmpeg can read; scaled, padded and re-timed to the resource's size and rate. |
+| `Raw` | `'raw'` | Raw yuv420p frames of exactly `width` x `height`. Encoded with FFmpeg, nothing decoded. |
+| `H264` | `'h264'` | An H.264 Annex-B elementary stream that is already Constrained Baseline. Passed through as is, so `requestKeyframe()` cannot force an IDR. |
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video.ts#L25)</div>
+
+### CreateVideoResourceOptions
+
+Options of `createVideoResource()`.
+
+<ResponseField name="width" type="number" required>
+  Width of the video you send, in pixels
+</ResponseField>
+
+<ResponseField name="height" type="number" required>
+  Height of the video you send, in pixels
+</ResponseField>
+
+<ResponseField name="fps" type="number">
+  Frames per second. Defaults to 15.
+</ResponseField>
+
+<ResponseField name="inputType" type="VideoStreamType">
+  Defaults to `Arbitrary`.
+</ResponseField>
+
+<ResponseField name="bitrate" type="number">
+  Target bitrate in bits per second. Defaults to 600 kbit/s.
+</ResponseField>
+
+<ResponseField name="keyframeInterval" type="number">
+  Frames between periodic IDRs. Defaults to 2 seconds' worth.
+</ResponseField>
+
+<ResponseField name="inputArgs" type="string[]">
+  Extra FFmpeg arguments placed before `-i` for `Arbitrary` input, for example `['-f', 'lavfi']`
+  for a filter source, `['-re']` to read a file in real time or `['-stream_loop', '-1']` to loop.
+</ResponseField>
+
+<ResponseField name="metadata" type="T">
+  Anything you want to find again in `resource.metadata`
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video.ts#L37)</div>
+
+### VideoFileWriterOptions
+
+Options of `createVideoFileWriter()`.
+
+<ResponseField name="fps" type="number">
+  Rate FFmpeg assumes for the incoming Annex-B stream. Defaults to 15.
+</ResponseField>
+
+<ResponseField name="transcode" type="boolean">
+  Re-encode instead of copying the H.264 stream into the container. Needed for containers or
+  codecs other than H.264 in MP4/MKV, or to apply `outputArgs` filters. Defaults to false.
+</ResponseField>
+
+<ResponseField name="outputArgs" type="string[]">
+  Extra FFmpeg output arguments, placed before the path.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video.ts#L483)</div>
+
+### VideoFileWriter
+
+A writable for Annex-B video; `finished` settles once FFmpeg wrote the file.
+
+```ts
+type VideoFileWriter = Writable & { finished: Promise<void> }
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video.ts#L496)</div>
+
+## Constants
+
+| Name | Value | Meaning |
+| --- | --- | --- |
+| `VIDEO_CLOCK_RATE` | `90_000` | RTP clock of video timestamps. |
+| `VIDEO_CODEC` | `'avc1.42E01F'` | What the engine sends: H.264 Constrained Baseline, level 3.1. |

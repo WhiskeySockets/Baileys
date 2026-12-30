@@ -1,14 +1,19 @@
 import { Boom } from '@hapi/boom'
+import { randomUUID } from 'crypto'
 import { proto } from 'protococktail'
 import type {
 	ButtonsHeader,
+	FlowResponse,
+	FlowResponseField,
 	InteractiveHeader,
 	InteractiveMessageOptions,
 	InteractiveResponse,
 	ListOptions,
 	ListSection,
 	NativeFlowButton,
+	NativeFlowOptions,
 	NativeFlowResponseOptions,
+	PaymentButton,
 	ReplyButton,
 	ReplyButtonsOptions,
 	TemplateButton,
@@ -17,10 +22,11 @@ import type {
 	WAMessage,
 	WAMessageContent
 } from '../Types'
-import { type BinaryNode, jidDecode } from '../WABinary'
+import { type BinaryNode, isHostedLidUser, isLidUser, jidDecode } from '../WABinary'
 import { buildFormNativeFlow, FORM_NATIVE_FLOW, parseFormAnswers } from './form-message'
 import { getFutureProofMessage } from './future-proof-message'
 import type { ILogger } from './logger'
+import { buildPaymentButton } from './payment-buttons'
 
 /**
  * Native flow name for a button name, as WA Web maps it
@@ -61,8 +67,43 @@ const MIXED_NATIVE_FLOW = 'mixed'
 /** The flow of a copy button */
 const COPY_NATIVE_FLOW = 'cta_copy'
 
+/** The flow of a WhatsApp Flow button */
+const GALAXY_NATIVE_FLOW = 'galaxy_message'
+
 const MAX_QUICK_REPLY_BUTTONS = 10
 const MAX_CTA_BUTTONS = 3
+
+/**
+ * Normalizes a business phone number for `cta_catalog` and `catalog_message`.
+ * Rejects LIDs and JIDs because clients build `wa.me/c/<phone>` links from this field
+ * (WAWebGetInteractiveCtaActions), where a LID produces a 404.
+ */
+const normalizeBusinessPhoneNumber = (raw: string): string => {
+	const value = typeof raw === 'string' ? raw.trim() : ''
+	if (!value) {
+		throw new Boom('businessPhoneNumber is required', { statusCode: 400 })
+	}
+
+	if (isLidUser(value) || isHostedLidUser(value) || value.toLowerCase().endsWith('@lid')) {
+		throw new Boom('businessPhoneNumber must be a phone number, not a LID', { statusCode: 400 })
+	}
+
+	if (!/^\+?\d+$/.test(value)) {
+		throw new Boom('businessPhoneNumber must be a phone number (digits only, optional leading +), not a JID or LID', {
+			statusCode: 400
+		})
+	}
+
+	return value.startsWith('+') ? value.slice(1) : value
+}
+
+const requireNonEmptyText = (value: string | undefined, field: string): string => {
+	if (typeof value !== 'string' || !value.trim()) {
+		throw new Boom(`${field} must be a non-empty string`, { statusCode: 400 })
+	}
+
+	return value
+}
 
 /** Uploads one media item and returns the message content holding it. */
 export type InteractiveMediaPreparer = (
@@ -97,7 +138,8 @@ export const buildNativeFlowButton = (
 				buttonParamsJson: JSON.stringify({
 					display_text: button.text,
 					url: button.url,
-					...(button.merchantUrl ? { merchant_url: button.merchantUrl } : {})
+					...(button.merchantUrl ? { merchant_url: button.merchantUrl } : {}),
+					...(button.webview ? { webview_interaction: true } : {})
 				})
 			}
 		case 'cta_call':
@@ -110,6 +152,72 @@ export const buildNativeFlowButton = (
 				name: 'cta_copy',
 				buttonParamsJson: JSON.stringify({ display_text: button.text, copy_code: button.code })
 			}
+		case 'cta_catalog': {
+			const phone = normalizeBusinessPhoneNumber(button.businessPhoneNumber)
+			const productId = button.productId !== undefined ? requireNonEmptyText(button.productId, 'productId') : undefined
+			const text = button.text !== undefined ? requireNonEmptyText(button.text, 'text') : undefined
+			return {
+				name: 'cta_catalog',
+				buttonParamsJson: JSON.stringify({
+					business_phone_number: phone,
+					...(productId !== undefined ? { catalog_product_id: productId } : {}),
+					...(text !== undefined ? { display_text: text } : {})
+				})
+			}
+		}
+
+		case 'catalog_message': {
+			const phone = normalizeBusinessPhoneNumber(button.businessPhoneNumber)
+			const thumbnailProductRetailerId =
+				button.thumbnailProductRetailerId !== undefined
+					? requireNonEmptyText(button.thumbnailProductRetailerId, 'thumbnailProductRetailerId')
+					: undefined
+			return {
+				name: 'catalog_message',
+				buttonParamsJson: JSON.stringify({
+					business_phone_number: phone,
+					...(thumbnailProductRetailerId !== undefined
+						? { thumbnail_product_retailer_id: thumbnailProductRetailerId }
+						: {})
+				})
+			}
+		}
+
+		case 'galaxy_message': {
+			const text = requireNonEmptyText(button.text, 'text')
+			const flowId = requireNonEmptyText(button.flowId, 'flowId').trim()
+			if (!/^\d+$/.test(flowId)) {
+				throw new Boom('flowId must contain only decimal digits', { statusCode: 400 })
+			}
+
+			const flowToken =
+				button.flowToken !== undefined ? requireNonEmptyText(button.flowToken, 'flowToken') : randomUUID()
+			const flowMessageVersion =
+				button.flowMessageVersion !== undefined
+					? requireNonEmptyText(button.flowMessageVersion, 'flowMessageVersion').trim()
+					: '3'
+			if (!/^\d+$/.test(flowMessageVersion) || Number(flowMessageVersion) < 3) {
+				throw new Boom("flowMessageVersion must be an integer string '3' or higher", { statusCode: 400 })
+			}
+
+			const flowAction = button.flowAction ?? 'navigate'
+			return {
+				name: GALAXY_NATIVE_FLOW,
+				buttonParamsJson: JSON.stringify({
+					flow_cta: text,
+					flow_id: flowId,
+					flow_token: flowToken,
+					flow_message_version: flowMessageVersion,
+					flow_action: flowAction,
+					...(button.flowActionPayload !== undefined ? { flow_action_payload: button.flowActionPayload } : {}),
+					...(button.mode !== undefined ? { mode: button.mode } : {}),
+					...(button.flowName !== undefined ? { flow_name: button.flowName } : {}),
+					...(button.flowJson !== undefined ? { flow_json: button.flowJson } : {}),
+					...(button.formType !== undefined ? { form_type: button.formType } : {})
+				})
+			}
+		}
+
 		case 'single_select':
 			if (!button.sections.some(section => section.rows.length)) {
 				throw new Boom('single_select needs at least one row', { statusCode: 400 })
@@ -136,6 +244,15 @@ export const buildNativeFlowButton = (
 				name: 'send_location',
 				buttonParamsJson: JSON.stringify(button.text ? { display_text: button.text } : {})
 			}
+		case 'pix_key':
+		case 'review_and_pay':
+		case 'order_status':
+		case 'payment_request':
+		case 'payment_reminder': {
+			const { name, params } = buildPaymentButton(button)
+			return { name, buttonParamsJson: JSON.stringify(params) }
+		}
+
 		default:
 			throw new Boom(
 				`Unknown native flow button type "${(button as { type: string }).type}"; use list for a menu, or pass { name, params } for another flow`,
@@ -199,12 +316,25 @@ type NamedBizMode = 'merchant' | 'interactive'
 /** Kept beside the message, so the choice also applies when a retry sends the same message again */
 const bizModes = new WeakMap<proto.Message.IInteractiveMessage, NamedBizMode | 'compat'>()
 
+/**
+ * Flows that go out under their own name unless the caller chose a `bizMode`: forms, and the payment flows
+ * Android drops without a notice under the name `mixed`. `payment_request` and `order_status` are fine as `mixed`.
+ */
+const NAMED_FLOWS: ReadonlySet<string> = new Set([
+	FORM_NATIVE_FLOW,
+	'order_details',
+	'payment_info',
+	'payment_reminder',
+	'payment_status',
+	'payment_method'
+])
+
 const firstNativeFlow = (message: proto.Message.IInteractiveMessage) =>
 	knownNativeFlow(message.nativeFlowMessage?.buttons?.[0]?.name)
 
 /** The caller's choice, or else what the first button needs. It depends on the message only, so retries agree. */
 const getBizMode = (message: proto.Message.IInteractiveMessage): NamedBizMode | 'compat' =>
-	bizModes.get(message) ?? (firstNativeFlow(message) === FORM_NATIVE_FLOW ? 'interactive' : 'compat')
+	bizModes.get(message) ?? (NAMED_FLOWS.has(firstNativeFlow(message) ?? '') ? 'interactive' : 'compat')
 
 /** Interactive messages whose caller opted out of automatic per-device `cta_copy` patching */
 const noHybridInteractivePatch = new WeakSet<proto.Message.IInteractiveMessage>()
@@ -350,12 +480,10 @@ export const buildInteractiveMessage = async (
 			bizModes.set(message, bizMode)
 		}
 
-		if (!bizMode || bizMode === 'compat') {
-			checkNativeFlowButtonGrouping(buttons, logger)
-		} else {
+		if (bizMode && bizMode !== 'compat') {
 			assertNamedBizFlow(bizMode, buttons)
-			// the name belongs to the first button, and the patch for phones moves or drops a copy button
-			noHybridInteractivePatch.add(message)
+		} else {
+			checkNativeFlowButtonGrouping(buttons, logger)
 		}
 
 		message.nativeFlowMessage = {
@@ -758,12 +886,19 @@ export const patchInteractiveMessageForDevice = (message: proto.IMessage, recipi
 		return message
 	}
 
+	const named = getBizMode(interactive) !== 'compat'
+	if (named && bizModes.has(interactive)) {
+		return message
+	}
+
+	// only adds a button at the end or text, so the first button still names the flow
 	if ((jidDecode(recipientJid)?.device ?? 0) > 0) {
 		const forLinked = toLinkedDeviceOfferMessage(interactive)
 		return forLinked ? { ...message, interactiveMessage: forLinked } : message
 	}
 
-	if (!hasCopyButton(interactive)) {
+	// the patch for phones moves or drops a copy button, which could change the first button
+	if (named || !hasCopyButton(interactive)) {
 		return message
 	}
 
@@ -857,7 +992,11 @@ export const buildInteractiveContent = async (
 }
 
 /** Native flow button for a reply button: a quick reply, or the native flow the proto button names */
-const replyButtonToNativeFlow = (button: ReplyButton): NativeFlowButton => {
+type ReplyNativeFlowButton =
+	| { type: 'quick_reply'; id: string; text: string }
+	| { name: string; buttonParamsJson: string }
+
+const replyButtonToNativeFlow = (button: ReplyButton): ReplyNativeFlowButton => {
 	if ('text' in button && 'id' in button) {
 		return { type: 'quick_reply', id: button.id, text: button.text }
 	}
@@ -876,7 +1015,13 @@ const replyButtonToNativeFlow = (button: ReplyButton): NativeFlowButton => {
  * @returns the options for {@link buildInteractiveMessage}
  * @throws `Boom` 400 if there are no buttons
  */
-export const replyButtonsToInteractive = (options: ReplyButtonsOptions): InteractiveMessageOptions => {
+export const replyButtonsToInteractive = (
+	options: ReplyButtonsOptions
+): Omit<InteractiveMessageOptions, 'nativeFlow' | 'carousel'> & {
+	nativeFlow: Omit<NativeFlowOptions, 'buttons'> & {
+		buttons: Exclude<NativeFlowButton, PaymentButton | { type: 'cta_catalog' | 'catalog_message' | 'galaxy_message' }>[]
+	}
+} => {
 	if (!options.buttons.length) {
 		throw new Boom('buttons must not be empty', { statusCode: 400 })
 	}
@@ -1039,7 +1184,7 @@ const knownNativeFlow = (name: string | null | undefined) =>
 		: undefined
 
 /**
- * Native flow name for the `<biz>` node: always `mixed` for an interactive message. WA Web accepts
+ * The general native flow name for the `<biz>` node: `mixed` for an interactive message. WA Web accepts
  * `mixed` for any button set (WAWebE2EProtoUtils.isValidNativeFlowName) and still validates each flow
  * from the buttons themselves.
  *
@@ -1075,8 +1220,8 @@ const unwrap = (content: WAMessageContent | null | undefined) => {
  *
  * - interactive message: `<biz><interactive type="native_flow" v="1"><native_flow v="9" name="mixed"/></interactive></biz>`,
  *   named by {@link getNativeFlowName}. WA Web omits `v` on `<native_flow>`, but receivers show no buttons
- *   without `v="9"`. With `nativeFlow.bizMode`, and for a form, the node names the flow of the first button
- *   instead, in one of the two shapes of WAWebSendMsgCreateFanoutStanza.
+ *   without `v="9"`. With `nativeFlow.bizMode`, and for forms and payment buttons, the node names the flow of the
+ *   first button instead, in one of the two shapes of WAWebSendMsgCreateFanoutStanza.
  * - list: `<biz><list type="product_list" v="2"/></biz>`, for every list type. Receivers drop a list without the
  *   node, and the server does not deliver one sent with `type="single_select"` (it can answer with error 405).
  *
@@ -1133,6 +1278,101 @@ export const getBizNodeForMessage = (message: WAMessageContent | null | undefine
 	}
 
 	return undefined
+}
+
+const asPlainRecord = (value: unknown): Record<string, unknown> | undefined =>
+	value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined
+
+/**
+ * Parses a WhatsApp Flow (`galaxy_message`) response carrying `wa_flow_response_params`
+ * (WAWebGetGalaxyFlowCtaButton, WAWebSendGalaxyFlowResponseMessage).
+ * Version 2 stores screens under `screens`; earlier versions store them under `response`.
+ */
+const parseGalaxyFlowResponse = (params: unknown): FlowResponse | undefined => {
+	const root = asPlainRecord(params)
+	const flowParams = asPlainRecord(root?.wa_flow_response_params)
+	if (!flowParams || typeof flowParams.flow_id !== 'string' || typeof flowParams.response_message !== 'string') {
+		return undefined
+	}
+
+	let body: Record<string, unknown> | undefined
+	try {
+		body = asPlainRecord(JSON.parse(flowParams.response_message))
+	} catch {
+		return undefined
+	}
+
+	if (!body) {
+		return undefined
+	}
+
+	const screens = body.version === 2 ? body.screens : body.response
+	if (!Array.isArray(screens)) {
+		return undefined
+	}
+
+	const fields: FlowResponseField[] = []
+	const answers: Record<string, unknown> = {}
+	for (const screenEntry of screens) {
+		const screen = asPlainRecord(screenEntry)
+		if (!screen || typeof screen.id !== 'string' || !Array.isArray(screen.components)) {
+			continue
+		}
+
+		for (const componentEntry of screen.components) {
+			const component = asPlainRecord(componentEntry)
+			if (
+				!component ||
+				typeof component.name !== 'string' ||
+				component.name === '' ||
+				typeof component.type !== 'string'
+			) {
+				continue
+			}
+
+			const sensitive = component.sensitive ?? component.isSensitive
+			if (sensitive !== undefined && typeof sensitive !== 'boolean') {
+				continue
+			}
+
+			let label: string | Record<string, unknown>
+			if (component.label === undefined) {
+				label = ''
+			} else if (typeof component.label === 'string') {
+				label = component.label
+			} else {
+				const labelRecord = asPlainRecord(component.label)
+				if (!labelRecord) {
+					continue
+				}
+
+				label = labelRecord
+			}
+
+			fields.push({
+				screenId: screen.id,
+				type: component.type,
+				name: component.name,
+				label,
+				value: component.value,
+				isSensitive: sensitive === true
+			})
+			Object.defineProperty(answers, component.name, {
+				value: component.value,
+				enumerable: true,
+				writable: true,
+				configurable: true
+			})
+		}
+	}
+
+	return {
+		flowId: flowParams.flow_id,
+		flowName: typeof flowParams.flow_name === 'string' ? flowParams.flow_name : '',
+		title: typeof flowParams.title === 'string' ? flowParams.title : '',
+		fields,
+		answers
+	}
 }
 
 const isWebMessageInfo = (value: proto.IWebMessageInfo | WAMessageContent): value is proto.IWebMessageInfo =>
@@ -1208,6 +1448,7 @@ export const getInteractiveResponse = (
 			params && typeof params === 'object' && typeof (params as { id?: unknown }).id === 'string'
 				? (params as { id: string }).id
 				: undefined
+		const flowResponse = flow?.name === GALAXY_NATIVE_FLOW ? parseGalaxyFlowResponse(params) : undefined
 		return {
 			type: 'native_flow',
 			name: flow?.name ?? '',
@@ -1215,6 +1456,7 @@ export const getInteractiveResponse = (
 			paramsJson: flow?.paramsJson ?? undefined,
 			params,
 			...(flow?.name === FORM_NATIVE_FLOW ? { answers: parseFormAnswers(params) } : {}),
+			...(flowResponse ? { flowResponse } : {}),
 			id,
 			text: res.body?.text ?? '',
 			...quoted(res.contextInfo)

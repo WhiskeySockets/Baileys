@@ -1,0 +1,92 @@
+---
+title: "Errors"
+description: "The errors an operation throws, and their codes."
+---
+
+Guides: [Handle errors](/libsignal/errors)
+
+## Functions
+
+### isSignalError()
+
+Checks whether an error comes from this package, and optionally whether it has this code.
+
+```ts
+function isSignalError(error: unknown, code?: SignalErrorCode): error is SignalError
+```
+
+```ts Example
+if (isSignalError(error, 'DUPLICATE_MESSAGE')) return
+```
+
+<div className="ref-links">[Handle errors](/libsignal/errors) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/errors.ts#L54)</div>
+
+## Classes
+
+### SignalError
+
+Every error of an operation, except the ones your store throws.
+
+Extends `Error`.
+
+```ts
+new SignalError(
+  code: SignalErrorCode,
+  message: string,
+  options?: { cause?: unknown }
+): SignalError
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/errors.ts#L31)</div>
+
+<ResponseField name="code" type="SignalErrorCode">
+  What went wrong. Check this instead of the message.
+</ResponseField>
+
+### UntrustedIdentityError
+
+Your `isTrustedIdentity()` returned `false`.
+
+Extends `SignalError`.
+
+```ts
+new UntrustedIdentityError(
+  address: string,
+  identityKey: Uint8Array
+): UntrustedIdentityError
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/errors.ts#L41)</div>
+
+<ResponseField name="address" type="string">
+  The address string the identity was checked for.
+</ResponseField>
+
+<ResponseField name="identityKey" type="Uint8Array">
+  The key that was refused
+</ResponseField>
+
+## Types
+
+### SignalErrorCode
+
+Stable error codes. Branch on `error.code`, not on the message: messages
+carry the core's detail and may change between releases.
+
+```ts
+type SignalErrorCode =
+  | 'UNTRUSTED_IDENTITY'
+  | 'NO_SESSION'
+  | 'INVALID_MESSAGE'
+  | 'DUPLICATE_MESSAGE'
+  | 'MISSING_PRE_KEY'
+  | 'INVALID_KEY'
+  | 'INVALID_BUNDLE'
+  | 'INVALID_SESSION'
+  | 'LEGACY_SESSION_IMPORT_LIMIT'
+  | 'LEGACY_FORMAT_UNREPRESENTABLE'
+  | 'SENDER_KEY_ERROR'
+  | 'PROTOCOL_ERROR'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/errors.ts#L5)</div>

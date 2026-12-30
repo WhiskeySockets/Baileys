@@ -1,0 +1,284 @@
+---
+title: "Call manager"
+description: "Place, receive and join calls on a socket."
+---
+
+Guides: [Calls overview](/calls/overview), [Answer and place calls](/calls/answering-and-placing), [Group calls and call links](/calls/group-calls)
+
+## Functions
+
+### createCallManager()
+
+Creates the call manager of a socket. Make one per socket, right after `makeWASocket()`.
+
+```ts
+function createCallManager(sock: WASocket, options?: CallManagerOptions): CallManager
+```
+
+```ts Example
+import { createCallManager } from 'baileys-voip'
+
+const calls = createCallManager(sock)
+calls.on('error', error => console.error('call handling failed', error))
+```
+
+<div className="ref-links">[Answer and place calls](/calls/answering-and-placing) [A first call](/calls/overview#a-first-call) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L434)</div>
+
+## Classes
+
+### CallManager
+
+Calls on one Baileys socket.
+
+Events:
+- `incoming(call: IncomingCall)` for each call ringing on this device, 1:1 or group
+- `missed(callId, reason, info)` when one stopped ringing unanswered, or was offered while
+  this device was offline (`reason` is `offline`, `remote`, or the peer's terminate reason)
+- `endedElsewhere(callId, outcome, info)` when another of your devices answered (`accepted`)
+  or declined (`rejected`) it
+- `groupCallNotice(notice: GroupCallNotice)` when a group call started in one of your groups
+- `error(error)`
+
+Extends `EventEmitter`.
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L161)</div>
+
+<ResponseField name="active" type="ReadonlyMap<string, Call>">
+  Calls currently set up or in progress, by call id.
+</ResponseField>
+
+<ResponseField name="ringing" type="ReadonlyMap<string, IncomingCall>">
+  Calls ringing on this device, by call id.
+</ResponseField>
+
+#### CallManager.get
+
+The call with this ID, if it is set up or in progress.
+
+```ts
+.get(callId: string): Call | undefined
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L234)</div>
+
+#### CallManager.place
+
+Calls `jid` (a PN or LID user jid). Resolves once the offer was sent, with the call in
+`Offering`; wait for `Active` with `entersState(call, CallStatus.Active, 30_000)`.
+
+```ts
+.place(jid: string, options?: CallMediaOptions): Promise<Call>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L242)</div>
+
+#### CallManager.placeGroupCall
+
+Starts a group call. `targets` is either a list of user jids (two or more, or one with
+`options.group`) or a group jid (`...@g.us`), which rings every member of that group.
+
+```ts
+.placeGroupCall(
+  targets: string | string[],
+  options?: GroupCallOptions
+): Promise<Call>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L251)</div>
+
+#### CallManager.joinCallLink
+
+Joins a call link (`https://call.whatsapp.com/<media>/<token>` or the bare token). Resolves
+once WhatsApp accepted the join, in `Waiting` while an admin has to admit you, then `Active`.
+
+```ts
+.joinCallLink(link: string, options?: JoinCallLinkOptions): Promise<Call>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L265)</div>
+
+#### CallManager.createCallLink
+
+Creates a reusable call link.
+
+```ts
+.createCallLink(media?: CallMedia): Promise<CallLink>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L272)</div>
+
+#### CallManager.previewCallLink
+
+Looks a call link up without joining it: who made it and whether it has a waiting room.
+
+```ts
+.previewCallLink(link: string, media?: CallMedia): Promise<CallLinkPreview>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L278)</div>
+
+#### CallManager.destroy
+
+Hangs up every call and stops listening to the socket.
+
+```ts
+.destroy(): Promise<void>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L328)</div>
+
+### IncomingCall
+
+A call ringing on this device. Answer it with `accept()` or decline it with `reject()`.
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L53)</div>
+
+<ResponseField name="id" type="string">
+  The call's ID
+</ResponseField>
+
+<ResponseField name="from" type="string">
+  The caller's device jid (for a group invitation, the inviting device).
+</ResponseField>
+
+<ResponseField name="caller" type="string">
+  The caller's user jid (LID or PN); for a group call, who started it.
+</ResponseField>
+
+<ResponseField name="callerPn" type="string | undefined">
+  The caller's phone number jid, when WhatsApp shared it.
+</ResponseField>
+
+<ResponseField name="name" type="string | undefined">
+  The caller's push name, when present.
+</ResponseField>
+
+<ResponseField name="isVideo" type="boolean">
+  True for a video call. Answer with `accept({ video: true })` to send video back.
+</ResponseField>
+
+<ResponseField name="isGroup" type="boolean">
+  True for a group call or an invitation into one.
+</ResponseField>
+
+<ResponseField name="groupJid" type="string | undefined">
+  The WhatsApp group the call belongs to, if any.
+</ResponseField>
+
+<ResponseField name="participants" type="GroupCallParticipant[]">
+  Who is in the group call already, from the roster the offer carried.
+</ResponseField>
+
+#### IncomingCall.accept
+
+Answers and resolves with the call, in `Connecting` and then `Active`. With `video` a video
+call is answered with video; it fails for a voice call.
+
+```ts
+.accept(options?: CallMediaOptions): Promise<Call>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L108)</div>
+
+#### IncomingCall.reject
+
+Declines the call on every device.
+
+```ts
+.reject(): Promise<void>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L113)</div>
+
+## Types
+
+### CallMediaOptions
+
+Whether a call has video, and at what frame rate.
+
+<ResponseField name="video" type="boolean">
+  Send and receive video from the start. Defaults to false.
+</ResponseField>
+
+<ResponseField name="fps" type="number">
+  Frame rate of the video you send. Defaults to 15.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L20)</div>
+
+### GroupCallOptions
+
+Options of `placeGroupCall()`.
+
+Has everything in [`CallMediaOptions`](/voip-reference/call-manager#callmediaoptions), and:
+
+<ResponseField name="group" type="string">
+  With an array of targets: bind the call to this WhatsApp group (`...@g.us`), ringing only
+  `targets`. To ring every member, pass the group jid itself as the target instead.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L27)</div>
+
+### JoinCallLinkOptions
+
+Options of `joinCallLink()`.
+
+Has everything in [`CallMediaOptions`](/voip-reference/call-manager#callmediaoptions), and:
+
+<ResponseField name="media" type="CallMedia">
+  The link's media, when `link` is a bare token. A URL says it itself. Defaults to `video` when
+  `video` is set, otherwise `audio`.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L35)</div>
+
+### MissedCallReason
+
+Why a call stopped ringing here without being answered.
+
+```ts
+type MissedCallReason = 'offline' | 'remote' | 'unknown' | (string & {})
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L44)</div>
+
+### MissedCallInfo
+
+Who called, and when. The third argument of the `missed` event.
+
+<ResponseField name="from" type="string" required>
+  The JID that called
+</ResponseField>
+
+<ResponseField name="timestamp" type="number">
+  Seconds since the epoch, when WhatsApp sent one.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L46)</div>
+
+### GroupCallNotice
+
+A group call started in a group you are in. It does not ring; join from your phone.
+
+```ts
+type GroupCallNotice = {
+  callId: string
+  creator: string
+  from: string
+  isVideo: boolean
+  isGroup: boolean
+}
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L119)</div>
+
+### CallManagerOptions
+
+Options of `createCallManager()`.
+
+<ResponseField name="dialRelay" type="RelayDialer">
+  Opens the link to WhatsApp's media relay. Defaults to node-datachannel (install it with
+  `npm i node-datachannel`); in a browser pass `createBrowserDatachannelDialer()`.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L127)</div>

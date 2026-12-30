@@ -1,0 +1,93 @@
+---
+title: "Binary nodes"
+description: "Encode and decode the nodes WhatsApp Web speaks."
+---
+
+Guides: [baileys-core](/core/overview), [Use the core](/core/usage)
+
+## Functions
+
+### encodeNode()
+
+Encodes a node into the binary format of WhatsApp Web.
+
+```ts
+function encodeNode(nodeVal: EncodingNode): Uint8Array
+```
+
+```ts Example
+const bytes = encodeNode({
+	tag: 'iq',
+	attrs: { id: '1', type: 'get', to: 's.whatsapp.net' },
+	content: [{ tag: 'ping', attrs: {} }]
+})
+```
+
+<div className="ref-links">[Nodes](/core/usage#nodes) [Install](/core/overview#install) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/binary.rs#L247)</div>
+
+### decodeNode()
+
+Decodes a node, and unpacks it first when it is compressed. Fails on empty input.
+
+```ts
+function decodeNode(data: Uint8Array): InternalBinaryNode
+```
+
+```ts Example
+const node = decodeNode(bytes)
+```
+
+<div className="ref-links">[Nodes](/core/usage#nodes) [Install](/core/overview#install) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/binary.rs#L254)</div>
+
+### getWAConnHeader()
+
+Returns the WhatsApp connection header (WA_CONN_HEADER).
+This is the 4-byte header sent at the start of a WebSocket connection.
+
+```ts
+function getWAConnHeader(): Uint8Array
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/lib.rs#L36)</div>
+
+## Classes
+
+### InternalBinaryNode
+
+A decoded node. It reads its parts from the WebAssembly memory when you ask for them.
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/binary.rs#L115)</div>
+
+<ResponseField name="attrs" type="{ [key: string]: string }">
+  The attributes
+</ResponseField>
+
+<ResponseField name="content" type="string | Uint8Array | BinaryNode[] | undefined">
+  Child nodes, text or bytes
+</ResponseField>
+
+<ResponseField name="tag" type="string">
+  The name of the node
+</ResponseField>
+
+#### InternalBinaryNode.toJSON
+
+Copies the node and its children into plain objects.
+
+```ts
+.toJSON(): any
+```
+
+## Types
+
+### BinaryNode
+
+A node: a tag, attributes, and content.
+
+```ts
+type BinaryNode = {
+  tag: string
+  attrs: { [key: string]: string }
+  content?: string | Uint8Array | BinaryNode[]
+}
+```

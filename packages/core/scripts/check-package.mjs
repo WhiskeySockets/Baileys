@@ -8,8 +8,14 @@ import { fileURLToPath } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const wasmFiles = ['dist/wasm/simd.wasm', 'dist/wasm/nosimd.wasm']
-const baseRequiredFiles = ['dist/index.js', 'dist/index.cjs', 'dist/index.d.ts', 'pkg/baileys_core.d.ts']
-const entryFiles = ['dist/index.js', 'dist/index.cjs']
+const baseRequiredFiles = ['dist/index.js', 'dist/index.cjs', 'dist/index.bun.js', 'dist/index.d.ts', 'pkg/baileys_core.d.ts']
+// fetch-prebuilt.mjs writes this for a pinned release that has no Bun entry. It must never be published, and releases
+// are built without the prebuilt.
+const isBunReexport =
+	process.env.BAILEYS_CORE_SKIP_PREBUILT !== '1' &&
+	existsSync(join(root, 'dist/index.bun.js')) &&
+	readFileSync(join(root, 'dist/index.bun.js'), 'utf8') === "export * from './index.js'\n"
+const entryFiles = ['dist/index.js', 'dist/index.cjs', ...(isBunReexport ? [] : ['dist/index.bun.js'])]
 const literalWasmReferences = ['wasm/simd.wasm', 'wasm/nosimd.wasm']
 // The generated glue is currently below 100 KiB even with every optional Rust feature.
 // Leave ample headroom while making accidental WASM reinlining a deterministic CI failure.

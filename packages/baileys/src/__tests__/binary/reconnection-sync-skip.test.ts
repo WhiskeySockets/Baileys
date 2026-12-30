@@ -1,10 +1,12 @@
 import { jest } from '@jest/globals'
-import { proto, type WAMessage } from '../..'
-import { DEFAULT_CONNECTION_CONFIG } from '../../Defaults'
-import makeWASocket from '../../Socket'
-import { makeSession, mockWebSocket } from '../TestUtils/session'
+import type { WAMessage } from '../..'
+import { mockWebSocket } from '../TestUtils/mock-web-socket'
 
 mockWebSocket()
+const { proto } = await import('../..')
+const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
+const { default: makeWASocket } = await import('../../Socket')
+const { makeSession } = await import('../TestUtils/session')
 
 describe('Reconnection Sync Skip', () => {
 	it('should skip 20s history sync wait on reconnection (accountSyncCounter > 0)', async () => {
@@ -18,6 +20,8 @@ describe('Reconnection Sync Skip', () => {
 			...DEFAULT_CONNECTION_CONFIG,
 			auth: state
 		})
+		// only the mock can tell
+		expect(sock.ws.connect).toHaveBeenCalledTimes(1)
 
 		const messageListener = jest.fn()
 		sock.ev.on('messages.upsert', messageListener)
@@ -60,6 +64,8 @@ describe('Reconnection Sync Skip', () => {
 			...DEFAULT_CONNECTION_CONFIG,
 			auth: state
 		})
+		// only the mock can tell
+		expect(sock.ws.connect).toHaveBeenCalledTimes(1)
 
 		const messageListener = jest.fn()
 		sock.ev.on('messages.upsert', messageListener)

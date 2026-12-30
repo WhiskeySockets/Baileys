@@ -6,6 +6,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 export const OWN_PACKAGE = fileURLToPath(new URL('..', import.meta.url))
 
+/** How many runs of a case only warm it up before its time counts: Bun still compiles code in the 7th. */
+export const WARM_UP = 8
+
 /** mulberry32: keys, IDs and padding must be the same in every run, not secret */
 const seedRandom = () => {
 	let state = 0x5eed

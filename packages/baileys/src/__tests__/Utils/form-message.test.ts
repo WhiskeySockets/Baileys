@@ -73,6 +73,74 @@ describe('form message', () => {
 		})
 	})
 
+	it('shows pills with follow-up questions', async () => {
+		const size = { id: 'size', label: 'Which size?', options: options(2), default: '1' }
+		const { interactiveMessage } = await generate({
+			button: 'Order',
+			steps: [
+				{
+					type: 'pills',
+					id: 'item',
+					label: 'What would you like?',
+					options: [
+						{ id: 'shirt', title: 'Shirt', followUps: [size] },
+						{ id: 'mug', title: 'Mug' }
+					]
+				}
+			]
+		})
+
+		const { components } = JSON.parse(interactiveMessage!.nativeFlowMessage!.messageParamsJson!).payload.data
+		expect(components[1]).toEqual({
+			id: 'item',
+			component: 'CompositePillWithChoicePicker',
+			variant: 'mutuallyExclusive',
+			label: 'What would you like?',
+			allow_custom_answer: false,
+			options: [
+				{
+					id: 'shirt',
+					title: 'Shirt',
+					children: [
+						{
+							id: 'size',
+							component: 'ChoicePicker',
+							variant: 'mutuallyExclusive',
+							label: 'Which size?',
+							options: options(2),
+							allow_custom_answer: false,
+							default_id: '1'
+						}
+					]
+				},
+				{ id: 'mug', title: 'Mug' }
+			]
+		})
+	})
+
+	it.each([
+		['too many pills', { options: options(15) }, '1 to 14'],
+		[
+			'too many follow-ups',
+			{ options: [{ id: 'a', title: 'A', followUps: [1, 2, 3, 4].map(n => ({ id: `q${n}`, options: options(1) })) }] },
+			'up to 3'
+		],
+		[
+			'follow-ups with multiple',
+			{ multiple: true, options: [{ id: 'a', title: 'A', followUps: [{ id: 'q', options: options(1) }] }] },
+			'multiple is set'
+		],
+		[
+			'an ID used twice',
+			{ options: [{ id: 'a', title: 'A', followUps: [{ id: 'item', options: options(1) }] }] },
+			'"item" twice'
+		]
+	])('refuses pills with %s', async (_, step, error) => {
+		await expect(
+			generate({ button: 'Order', steps: [{ type: 'pills', id: 'item', label: 'What?', ...step }] })
+		).rejects.toThrow(error)
+	})
+
 	it('names the flow, also when a retry rebuilds the message', async () => {
 		const message = await generate({ button: 'Open form', steps: [rating] })
 		const node = {
