@@ -964,3 +964,40 @@ it('a message handed to a socket that never connected is still read', async () =
 		await clear()
 	}
 })
+
+describe('held sender lookup across reconnects', () => {
+	it.each([
+		['without a lookup on the new connection', {}],
+		['with the same sender on the new connection', { sender_pn: '15550000002@s.whatsapp.net' }]
+	])('does not block a replacement connection %s or send a stale nack on failure', async (_, newAttrs) => {
+		const { sock, ws, answersTo, finishDecryption, teardown, seen, decrypted } = await setup({ autoConnect: false })
+		let fail!: () => void
+		const held = new Promise<never>((_, reject) => (fail = () => reject(new Error('read failed'))))
+		const read = jest.spyOn(sock.signalRepository.lidMapping, 'getLIDForPN').mockReturnValueOnce(held)
+		try {
+			finishDecryption()
+			ws.emit('CB:message', textMessage('OLD', { sender_pn: '15550000002@s.whatsapp.net' }))
+			await until(() => read.mock.calls.length > 0)
+			await sock.disconnect()
+			sock.connect().catch(() => {})
+			await until(() => ws.frames >= 2)
+			await sleep(10)
+			ws.emit('CB:message', textMessage('NEW', newAttrs))
+			await until(() => decrypted.includes('NEW'))
+			await sleep(20)
+			sock.ev.flush()
+			expect(seen).toEqual(['close', 'NEW'])
+			expect(decrypted).toEqual(['NEW'])
+			expect(answersTo('NEW')).toEqual(['receipt'])
+
+			fail()
+			await sleep(30)
+			sock.ev.flush()
+			expect(answersTo('OLD')).toEqual([])
+			expect(answersTo('NEW')).toEqual(['receipt'])
+		} finally {
+			fail()
+			await teardown()
+		}
+	})
+})

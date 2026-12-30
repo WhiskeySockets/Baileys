@@ -297,6 +297,148 @@ const isLeftToServer = async (config: SocketConfig, chat: string | null | undefi
 	return config.autoConnect !== false || (await arrival.isSentAgain) !== false
 }
 
+/**
+ * The chat in which the app gets a message (see `cleanMessage`). Every device of a contact writes in the same chat,
+ * so their messages wait for each other.
+ */
+const getChatKey = (jid: string | null | undefined) => {
+	const normalized = jidNormalizedUser(jid ?? undefined)
+	if (!normalized) return '__no-chat__'
+	if (normalized.endsWith('@hosted.lid')) return `${normalized.slice(0, -11)}@lid`
+	if (normalized.endsWith('@hosted')) return `${normalized.slice(0, -7)}@s.whatsapp.net`
+	return normalized
+}
+
+/** Maximum time that messages of a chat wait for earlier ones, counted once for all that wait together */
+const MAX_CHAT_ORDER_WAIT_MS = 1_000
+/** Maximum number of later messages allowed to queue behind a pre-turn head in one chat */
+const MAX_CHAT_ORDER_WAITERS = 32
+
+type ChatOrderSlot = {
+	chat: string
+	prev: ChatOrderSlot | undefined
+	next: ChatOrderSlot | undefined
+	done: boolean
+	waiter: (() => void) | undefined
+	waitForTurn(): Promise<void> | undefined
+	release(): void
+}
+
+type ChatOrderChain = {
+	head: ChatOrderSlot
+	tail: ChatOrderSlot
+	length: number
+	/** set when the first message starts to wait, until the queue is empty */
+	deadline: NodeJS.Timeout | undefined
+}
+
+/**
+ * Per-connection arrival queue that preserves per-chat message order while sender lookups run
+ * outside `messageMutex`. Each chat has one deadline for everything that waits in it, and a limit
+ * on how many wait, so slow lookups can't add up.
+ */
+const makeChatOrderQueue = () => {
+	const chains = new Map<string, ChatOrderChain>()
+	let closed = false
+
+	/** Lets everything in the queue of a chat go on, in order */
+	const releaseChain = (chain: ChatOrderChain) => {
+		clearTimeout(chain.deadline)
+		chains.delete(chain.head.chat)
+		let cur: ChatOrderSlot | undefined = chain.head
+		while (cur) {
+			const next: ChatOrderSlot | undefined = cur.next
+			cur.done = true
+			cur.prev = undefined
+			cur.next = undefined
+			const wake = cur.waiter
+			cur.waiter = undefined
+			wake?.()
+			cur = next
+		}
+	}
+
+	const releaseSlot = (slot: ChatOrderSlot) => {
+		if (slot.done) return
+		slot.done = true
+		const chain = chains.get(slot.chat)
+		if (chain) {
+			if (slot.prev) slot.prev.next = slot.next
+			else chain.head = slot.next!
+
+			if (slot.next) slot.next.prev = slot.prev
+			else chain.tail = slot.prev!
+
+			chain.length--
+			if (chain.length <= 0) {
+				clearTimeout(chain.deadline)
+				chains.delete(slot.chat)
+			}
+		}
+
+		slot.prev = undefined
+		slot.next = undefined
+		const wake = slot.waiter
+		slot.waiter = undefined
+		wake?.()
+	}
+
+	const waitForSlotTurn = (slot: ChatOrderSlot): Promise<void> | undefined => {
+		if (slot.done || !slot.prev) return undefined
+		return (async () => {
+			while (!slot.done && slot.prev) {
+				const prev = slot.prev
+				await new Promise<void>(resolve => {
+					prev.waiter = resolve
+				})
+			}
+		})()
+	}
+
+	const reserve = (chat: string): ChatOrderSlot => {
+		const slot: ChatOrderSlot = {
+			chat,
+			prev: undefined,
+			next: undefined,
+			done: closed,
+			waiter: undefined,
+			waitForTurn: () => waitForSlotTurn(slot),
+			release: () => releaseSlot(slot)
+		}
+		if (closed) return slot
+
+		const chain = chains.get(chat)
+		if (!chain) {
+			chains.set(chat, { head: slot, tail: slot, length: 1, deadline: undefined })
+			return slot
+		}
+
+		slot.prev = chain.tail
+		chain.tail.next = slot
+		chain.tail = slot
+		chain.length++
+
+		while (chain.length - 1 > MAX_CHAT_ORDER_WAITERS) {
+			releaseSlot(chain.head)
+		}
+
+		if (!chain.deadline) {
+			chain.deadline = setTimeout(() => releaseChain(chain), MAX_CHAT_ORDER_WAIT_MS)
+			chain.deadline.unref?.()
+		}
+
+		return slot
+	}
+
+	const close = () => {
+		if (closed) return
+		closed = true
+		for (const chain of chains.values()) releaseChain(chain)
+	}
+
+	return { reserve, close }
+}
+
 export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const { logger, retryRequestDelayMs, maxMsgRetryCount, getMessage, shouldIgnoreJid, enableAutoSessionRecreation } =
 		config
@@ -500,7 +642,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	 * serializes the "look up → store → migrate" sequence per participant so
 	 * exactly one migration fires per (genuinely-missing) mapping.
 	 */
-	const lidMigrationLocks = makeLockManager()
+	let lidMigrationLocks = makeLockManager()
+	let chatOrder = makeChatOrderQueue()
+	const pendingChatSlots = new WeakMap<BinaryNode, ChatOrderSlot>()
 
 	/**
 	 * Per-call-id lock so call events for one call are cached and emitted in
@@ -1240,7 +1384,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 		// the placeholder already went through processMessage (unread count, chat, contact), so the
 		// revealed copy replaces its content and moves the chat to the scheduled time
-		await messageMutex.mutex(pending.key.remoteJid ?? '__no-chat__', async () => {
+		await messageMutex.mutex(getChatKey(pending.key.remoteJid), async () => {
 			// an unschedule handled after this reveal claimed the message (in the same chat mutex)
 			const cancelledKey = cancelledScheduledMessageCacheKey(revealKeyId)
 			if (await scheduledMessageCache.get(cancelledKey)) {
@@ -3475,7 +3619,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		message: OpenMessage,
 		work: (release: () => void) => Promise<void>
 	) =>
-		messageMutex.mutex(chat ?? '__no-chat__', async () => {
+		messageMutex.mutex(getChatKey(chat), async () => {
 			// nothing is awaited while the connection is open: its end must see this message in `openMessages`
 			const isOver = isConnectionOver || arrival.connection !== endedConnections
 			if (isOver && (await isLeftToServer(config, chat, arrival))) {
@@ -3539,7 +3683,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	 * the bot (WAWebBotMessageSecret). Without that parent we NACK 495 like WA
 	 * Web does when it has no secret; there is no retry receipt for msmsg.
 	 */
-	const handleBotMessage = async (node: BinaryNode, encNode: BinaryNode) => {
+	const handleBotMessage = async (node: BinaryNode, encNode: BinaryNode, slot?: ChatOrderSlot) => {
 		const metaNode = getBinaryNodeChild(node, 'meta')
 		const botNode = getBinaryNodeChild(node, 'bot')
 		const arrival = { connection: endedConnections, isSentAgain }
@@ -3563,7 +3707,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			}
 
 			const { fullMessage: msg, author } = decoded
-			await processMessageInTurn(node, msg.key.remoteJid, arrival, {}, async () => {
+			const turnWait = slot?.waitForTurn()
+			if (turnWait) await turnWait
+			const turn = processMessageInTurn(node, msg.key.remoteJid, arrival, {}, async () => {
 				const result = await decryptMessageAddon(
 					{
 						key: msg.key,
@@ -3640,15 +3786,19 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				cleanMessage(msg, authState.creds.me!.id, authState.creds.me!.lid!)
 				await upsertInboundMessage(msg, node.attrs.offline ? 'append' : 'notify')
 			})
+			slot?.release()
+			await turn
 		}
 
 		try {
 			await decryptAndUpsert()
 		} catch (error) {
 			logger.error({ error, msgId: node.attrs.id }, 'error in handling msmsg')
-			if (!acked && ws.isOpen) {
+			if (!acked && ws.isOpen && arrival.connection === endedConnections) {
 				await nack('unhandled-error').catch(ackErr => logger.error({ ackErr }, 'failed to ack msmsg after error'))
 			}
+		} finally {
+			slot?.release()
 		}
 	}
 
@@ -3678,12 +3828,16 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const handledMessages = new Map<number, { open: number; stopped: number }>()
 
 	const handleMessage = async (node: BinaryNode) => {
+		let slot = pendingChatSlots.get(node)
+		if (slot) pendingChatSlots.delete(node)
+
 		const encNode = getBinaryNodeChildren(node, 'enc').find(enc => enc.attrs.type === 'msmsg')
 		if (encNode) {
-			return handleBotMessage(node, encNode)
+			return handleBotMessage(node, encNode, slot)
 		}
 
 		const arrival = { connection: endedConnections, isSentAgain }
+		const migrationLocks = lidMigrationLocks
 		// a retry receipt, or the ack in its place, belongs to the connection that delivered the message
 		const connection = offlineConnections.get(node) ?? endedConnections
 		const inbound: InboundDecryption = {
@@ -3712,6 +3866,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				inbound
 			)
 
+			if (!slot) {
+				slot = chatOrder.reserve(getChatKey(msg.key.remoteJid))
+			}
+
 			learnUsernames(getMessageKeyUsernames(msg.key))
 
 			const alt = msg.key.participantAlt || msg.key.remoteJidAlt
@@ -3721,7 +3879,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				// alt-jid. Concurrent inbound messages from the same participant
 				// would otherwise each observe a null mapping and each fire the
 				// migration.
-				await lidMigrationLocks.withLock({ namespace: 'lid-migration', id: alt }, async () => {
+				await migrationLocks.withLock({ namespace: 'lid-migration', id: alt }, async () => {
 					const primaryJid = msg.key.participant || msg.key.remoteJid!
 					// Skip the store + migrate ONLY when the existing mapping
 					// already matches the incoming `primaryJid`. A bare
@@ -3748,12 +3906,16 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				if (inbound.isStopped) return
 			}
 
+			const turnWait = slot.waitForTurn()
+			if (turnWait) await turnWait
+			if (inbound.isStopped) return
+
 			// Per-chat decrypt + side-effect serialization: keyed
 			// on the message's remoteJid so two different chats' inbound
 			// messages decrypt in parallel. Same-chat messages still
 			// serialize so the per-chat history append, receipt projection,
 			// and signal-layer state stay consistent.
-			await processMessageInTurn(node, msg.key?.remoteJid, arrival, inbound, async release => {
+			const turn = processMessageInTurn(node, msg.key?.remoteJid, arrival, inbound, async release => {
 				await decrypt()
 
 				if (
@@ -4005,16 +4167,19 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				await upsertInboundMessage(msg, node.attrs.offline ? 'append' : 'notify')
 				maybeAutoImportGroupHistory(msg)
 			})
+			slot.release()
+			await turn
 		} catch (error) {
 			if (inbound.isStopped) return
 
 			logger.error({ error: describeError(error), node: binaryNodeToString(node) }, 'error in handling message')
-			if (!acked && ws.isOpen) {
+			if (!acked && ws.isOpen && connection === endedConnections) {
 				await sendMessageAck(node, NACK_REASONS.UnhandledError).catch(ackErr =>
 					logger.error({ ackErr }, 'failed to ack message after error')
 				)
 			}
 		} finally {
+			slot?.release()
 			if (inbound.isStopped) handled.stopped++
 			if (!--handled.open) {
 				handledMessages.delete(connection)
@@ -4221,6 +4386,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const handleStatus = async (node: BinaryNode) => {
 		const from = node.attrs.from
 		if (!from || (!isJidStatusBroadcast(from) && !isJidGroup(from) && !isJidNewsletter(from))) {
+			const slot = pendingChatSlots.get(node)
+			if (slot) {
+				pendingChatSlots.delete(node)
+				slot.release()
+			}
+
 			await sendMessageAck(node, NACK_REASONS.ParsingError)
 			return
 		}
@@ -4273,6 +4444,31 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}, MAX_OFFLINE_END_WAIT_MS)
 	})
 
+	const getNodeChatKey = (node: BinaryNode) => {
+		const from = node.attrs.from
+		if (!from) return '__no-chat__'
+		if (isJidGroup(from) || isJidBroadcast(from) || isJidNewsletter(from)) {
+			return getChatKey(from)
+		}
+
+		if (isJidMetaAI(from) || (isBotJid(from) && Boolean(getBinaryNodeChild(node, 'bot')))) {
+			const metaAttrs = getBinaryNodeChild(node, 'meta')?.attrs
+			const targetChat = metaAttrs?.target_chat_jid_lid || metaAttrs?.target_chat_jid
+			return getChatKey(targetChat || from)
+		}
+
+		const recipient = node.attrs.recipient
+		if (recipient) {
+			const isLid = isLidUser(from) || isHostedLidUser(from)
+			const isFromMe = areJidsSameUser(from, isLid ? authState.creds.me?.lid : authState.creds.me?.id)
+			if (isFromMe) {
+				return getChatKey(recipient)
+			}
+		}
+
+		return getChatKey(from)
+	}
+
 	const processNode = async (
 		type: MessageType,
 		node: BinaryNode,
@@ -4313,6 +4509,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 		if (type === 'call') {
 			callHandlerAcks.set(node, runCallStanzaHandler(node))
+		} else if (type === 'message' || type === 'status') {
+			pendingChatSlots.set(node, chatOrder.reserve(getNodeChatKey(node)))
 		}
 
 		const isOffline = !!node.attrs.offline
@@ -4457,6 +4655,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	})
 
 	registerSocketEndHandler(() => {
+		chatOrder.close()
 		newsletterServerIds.clear()
 		fallbackBaseKeys.clear()
 		sentMessageRecipients.clear()
@@ -4483,6 +4682,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	registerConnectionEndHandler(error => {
 		const isLoggedOut = (error as Boom | undefined)?.output?.statusCode === DisconnectReason.loggedOut
 		isConnectionOver = true
+		chatOrder.close()
+		chatOrder = makeChatOrderQueue()
+		lidMigrationLocks = makeLockManager()
 		for (const finish of pendingReceipts) finish()
 		reportOfflineEnd = undefined
 		clearTimeout(offlineEndTimer)
