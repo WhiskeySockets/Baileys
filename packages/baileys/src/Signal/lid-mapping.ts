@@ -727,8 +727,9 @@ export class LIDMappingStore {
 	/**
 	 * Begins `getPNForLID` early, so that the caller can do other work while the store answers. The returned function
 	 * gives the number as of the time it is called. It needs no cleanup, and an unused lookup never rejects.
+	 * Optional, because repositories written for earlier versions don't have it.
 	 */
-	startPNLookup(lid: string): () => Promise<string | null> {
+	startPNLookup?(lid: string): () => Promise<string | null> {
 		// reads of a transaction keep their order
 		if (this.keys.isInTransaction?.()) return () => this.getPNForLID(lid)
 

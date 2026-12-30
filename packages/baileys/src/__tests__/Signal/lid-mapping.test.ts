@@ -134,18 +134,18 @@ describe('LIDMappingStore', () => {
 
 		it('asks the store at once, and only once for each lookup', async () => {
 			const { store, get } = setup()
-			const lookup = store.startPNLookup(pair.lid)
+			const lookup = store.startPNLookup!(pair.lid)
 			expect(get).toHaveBeenCalledTimes(1)
 			expect(await lookup()).toBeNull()
 			expect(get).toHaveBeenCalledTimes(1)
 
-			expect(await store.startPNLookup(pair.lid)()).toBeNull()
+			expect(await store.startPNLookup!(pair.lid)()).toBeNull()
 			expect(get).toHaveBeenCalledTimes(2)
 		})
 
 		it('finds a number that another lookup read in the meantime', async () => {
 			const { store, rows } = setup()
-			const lookup = store.startPNLookup(pair.lid)
+			const lookup = store.startPNLookup!(pair.lid)
 			await new Promise(resolve => setImmediate(resolve))
 			Object.assign(rows, { '111': '900', '900_reverse': '111' })
 			await store.getLIDForPN(pair.pn, { useUSync: false })
@@ -164,11 +164,11 @@ describe('LIDMappingStore', () => {
 				}
 			})
 
-			let lookup = order === 'after' ? store.startPNLookup(pair.lid) : undefined
+			let lookup = order === 'after' ? store.startPNLookup!(pair.lid) : undefined
 			await new Promise(resolve => setImmediate(resolve))
 			const save = store.storeLIDPNMappings([pair])
 			await written
-			lookup ??= store.startPNLookup(pair.lid)
+			lookup ??= store.startPNLookup!(pair.lid)
 			await new Promise(resolve => setImmediate(resolve))
 			Object.assign(rows, { '111': '900', '900_reverse': '111' })
 			fail(new Error('connection lost'))
