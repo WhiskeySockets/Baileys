@@ -260,31 +260,7 @@ export class MessageSecretStore {
 				}
 			}
 
-			const failed = new Map<string, MessageSecretRecord>()
-			/** the last record written for each id, so a failed older write is not retried over a newer one */
-			const attempted = new Map<string, MessageSecretRecord>()
-			try {
-				while (this.pending.size) {
-					const entries = [...this.pending]
-					this.pending = new LiveMap()
-					for (const [id, record] of entries) {
-						this.inFlight.set(id, record)
-						attempted.set(id, record)
-					}
-
-					for (let i = 0; i < entries.length; i += WRITE_CHUNK_SIZE) {
-						const slice = entries.slice(i, i + WRITE_CHUNK_SIZE)
-						if (!(await this.write(slice))) slice.forEach(([id, record]) => failed.set(id, record))
-					}
-				}
-
-				// requeued after the loop, so a failing store is not retried in a tight loop
-				for (const [id, record] of failed) {
-					if (attempted.get(id) === record && !this.pending.has(id)) this.pending.set(id, record)
-				}
-			} finally {
-				this.inFlight.clear()
-			}
+			await this.flushPending()
 
 			if (this.pending.size || this.failedDeletes.size) {
 				this.scheduleRetry()
@@ -296,13 +272,65 @@ export class MessageSecretStore {
 		})
 	}
 
-	/** One key store write. Returns false when it failed */
-	private async write(records: [string, MessageSecretRecord][]) {
+	private async flushPending() {
+		const failed = new Map<string, MessageSecretRecord>()
 		try {
-			await this.keys.set({ 'message-secret': Object.fromEntries(records) })
+			while (this.pending.size) {
+				// Snapshot the batch before awaiting the store. A lookup can expire a record mid-write.
+				const entries = [...this.pending]
+				if (!this.inFlight.size) {
+					this.inFlight = this.pending
+				} else {
+					for (const [id, record] of entries) this.inFlight.set(id, record)
+				}
+
+				this.pending = new LiveMap()
+				for (let i = 0; i < entries.length; i += WRITE_CHUNK_SIZE) {
+					const end = Math.min(i + WRITE_CHUNK_SIZE, entries.length)
+					const saved = await this.write(entries, i, end)
+					if (saved && !failed.size) continue
+
+					// A newer write supersedes any failure of the same id earlier in this flush.
+					this.recordChunkResult(failed, entries, i, end, saved)
+				}
+			}
+
+			// requeued after the loop, so a failing store is not retried in a tight loop
+			for (const [id, record] of failed) {
+				this.pending.set(id, record)
+			}
+		} finally {
+			this.inFlight.clear()
+		}
+	}
+
+	private recordChunkResult(
+		failed: Map<string, MessageSecretRecord>,
+		entries: [string, MessageSecretRecord][],
+		start: number,
+		end: number,
+		saved: boolean
+	) {
+		for (let j = start; j < end; j++) {
+			const [id, record] = entries[j]!
+			if (saved) failed.delete(id)
+			else failed.set(id, record)
+		}
+	}
+
+	/** One key store write. Returns false when it failed */
+	private async write(entries: [string, MessageSecretRecord][], start: number, end: number) {
+		try {
+			const records: Record<string, MessageSecretRecord> = {}
+			for (let i = start; i < end; i++) {
+				const [id, record] = entries[i]!
+				records[id] = record
+			}
+
+			await this.keys.set({ 'message-secret': records })
 			return true
 		} catch (err) {
-			this.logger?.warn({ err: describeError(err), count: records.length }, 'failed to store message secrets')
+			this.logger?.warn({ err: describeError(err), count: end - start }, 'failed to store message secrets')
 			return false
 		}
 	}
