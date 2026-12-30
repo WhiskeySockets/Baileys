@@ -130,7 +130,7 @@ O Baileys envia essa presença a cada conexão, inclusive na primeira depois da 
 | `retryRequestDelayMs` | `250` | Delay entre requisições sucessivas de reentrega. |
 | `enableAutoPlaceholderResend` | `true` | Pede ao seu celular as mensagens que não podem ser decifradas ou que só estão no celular. Veja [Pedir ao celular uma mensagem que falta](/pt-BR/concepts/message-delivery#pedir-ao-celular-uma-mensagem-que-falta). |
 | `placeholderResendCache` | em memória, 1 hora | Um `CacheStore` para mensagens que o Baileys pediu ao seu celular para reenviar. |
-| `enableAutoSessionRecreation` | `true` | Recria a sessão Signal com um contato depois de repetidas tentativas de decifragem. |
+| `enableAutoSessionRecreation` | `true` | Recria a sessão Signal com um contato depois de repetidas tentativas de decifragem, ou já na primeira se o contato informar que não consegue usar a sessão. |
 | `patchMessageBeforeSending` | retorna a mensagem sem mudanças | Altera uma mensagem antes de ela ser criptografada. Veja [`patchMessageBeforeSending`](#patchmessagebeforesending). |
 | `scheduledMessageCache` | em memória, 30 dias | Mensagens agendadas que esperam pela chave. Veja [`scheduledMessageCache`](#scheduledmessagecache). |
 | `generateHighQualityLinkPreview` | `false` | Envia prévias de links com uma imagem grande. Veja [Prévias de links](/pt-BR/messaging/sending-messages#prévias-de-links). |
@@ -158,6 +158,8 @@ const sock = makeWASocket({
 ```
 
 Retorne uma mensagem ou, em conversas diretas, uma por dispositivo com `recipientJid` definido. Retornar um array para um grupo lança um erro.
+
+Para alterar uma única mensagem, [passe-o ao `sendMessage`](/pt-BR/advanced/raw-messages#alterar-uma-mensagem-antes-de-ela-ser-cifrada).
 
 Comentários, votos em enquetes e respostas a eventos já chegam cifrados aqui, então esta função não vê o conteúdo deles. Confira esse conteúdo antes de chamar `sendMessage`.
 
