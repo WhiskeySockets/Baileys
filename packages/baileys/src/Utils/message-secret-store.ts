@@ -324,7 +324,8 @@ export class MessageSecretStore {
 	 * gets everything; a slower one goes on in the background
 	 */
 	async finish() {
-		await Promise.race([this.flush(), nextTurn()])
+		// the app can end the connection inside a transaction, which may roll back or be over already
+		await Promise.race([this.runDetached(() => this.flush()), nextTurn()])
 	}
 
 	/** Waits until the secrets queued so far are in the key store or deleted, however long the store fails. */

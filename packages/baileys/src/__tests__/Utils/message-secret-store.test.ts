@@ -436,6 +436,29 @@ describe('MessageSecretStore', () => {
 		}
 	})
 
+	it('saves secrets on its own when the connection ends inside a transaction', async () => {
+		const { store, data } = memoryKeys()
+		const keys = addTransactionCapability(store, silent, { maxCommitRetries: 1, delayBetweenTriesMs: 1 })
+		const s = new MessageSecretStore(keys, () => ME_ID, silent)
+		const end = async (id: string) => {
+			s.rememberMessages([{ key: { ...parentKey, id }, message: pollMessage(Buffer.alloc(32, id)) }])
+			await s.finish()
+		}
+
+		const rolledBack = keys.transaction(async () => {
+			await end('A')
+			throw new Error('rolled back')
+		}, 'app')
+		await expect(rolledBack).rejects.toThrow('rolled back')
+
+		let late: Promise<void> | undefined
+		await keys.transaction(async () => {
+			late = settle().then(() => end('B'))
+		}, 'app')
+		await late
+		expect(Object.keys(data['message-secret'] ?? {})).toHaveLength(2)
+	})
+
 	it('does not hold up the end of the connection for a slow key store', async () => {
 		const { store } = memoryKeys()
 		let finishWrite = () => {}
