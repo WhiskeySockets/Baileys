@@ -2563,8 +2563,9 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 	// an app that uses this layer or one above it can read, copy and set `user`; only `makeWASocket` makes it live again
 	Object.defineProperty(sock, 'user', { value: sock.user, writable: true, enumerable: true, configurable: true })
+	const settable = sock as Omit<typeof sock, 'user'> & { user: typeof sock.user }
 
-	return Object.assign(sock, {
+	return Object.assign(settable, {
 		serverProps,
 		messageSecretStore,
 		createCallLink,

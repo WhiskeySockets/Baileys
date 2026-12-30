@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, jest } from '@jest/globals'
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals'
 import P from 'pino'
 import makeWASocket, {
 	DEFAULT_CONNECTION_CONFIG,
@@ -41,7 +41,14 @@ const SOME_MEMBERS = [
 
 type Members = Record<string, unknown>
 
-const sockets: { end(error: Error | undefined): Promise<void> }[] = []
+/** How to close each socket, taken before a test can replace `end` on it */
+const closers: (() => Promise<void>)[] = []
+
+const closeLater = <T extends object>(sock: T) => {
+	const { end } = sock as unknown as WASocket
+	closers.push(() => end(undefined))
+	return sock
+}
 
 const makeConfig = (options: Partial<SocketConfig> = {}): SocketConfig => {
 	const logger = P({ level: 'silent' })
@@ -51,16 +58,18 @@ const makeConfig = (options: Partial<SocketConfig> = {}): SocketConfig => {
 	return { ...DEFAULT_CONNECTION_CONFIG, auth: { creds, keys }, logger, autoConnect: false, ...options }
 }
 
-const open = (options?: Partial<SocketConfig>): WASocket => {
-	const sock = makeWASocket(makeConfig(options))
-	sockets.push(sock)
-	return sock
-}
+const open = (options?: Partial<SocketConfig>): WASocket => closeLater(makeWASocket(makeConfig(options)))
 
 const membersOf = (value: object) => value as Members
 
+beforeEach(() => {
+	// the catalog is read over HTTP; nothing here may reach a real server
+	jest.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Connection Closed'))
+})
+
 afterEach(async () => {
-	for (const sock of sockets.splice(0)) await sock.end(undefined)
+	for (const close of closers.splice(0)) await close()
+	jest.restoreAllMocks()
 })
 
 describe('the socket as a plain object', () => {
@@ -149,21 +158,46 @@ describe('replacing a member of the socket', () => {
 		await expect(a.sendMessage('15550000002@s.whatsapp.net', { text: 'hi' })).rejects.toThrow('Connection Closed')
 	})
 
-	it("never changes what Baileys' own methods call", async () => {
-		const names = Object.keys(open())
+	/** Replaces every method but `name`, and notes the ones that are called */
+	const replaceOthers = (sock: Members, name: string, calls: string[]) => {
+		for (const other of Object.keys(sock)) {
+			if (other === name || typeof sock[other] !== 'function') continue
+			sock[other] = () => {
+				calls.push(`${name} -> ${other}`)
+				return Promise.resolve()
+			}
+		}
+	}
+
+	// Each one gets as far as the connection, or `fetch`: that is where "Connection Closed" comes from
+	it.each<[string, (sock: WASocket) => Promise<unknown>]>([
+		['onWhatsApp', sock => sock.onWhatsApp('15550000002')],
+		['fetchStatus', sock => sock.fetchStatus('15550000002@s.whatsapp.net')],
+		['profilePictureUrl', sock => sock.profilePictureUrl('15550000002@s.whatsapp.net')],
+		['groupMetadata', sock => sock.groupMetadata('1@g.us')],
+		['groupParticipantsUpdate', sock => sock.groupParticipantsUpdate('1@g.us', ['2@s.whatsapp.net'], 'add')],
+		['newsletterMetadata', sock => sock.newsletterMetadata('jid', '1@newsletter')],
+		['sendMessage', sock => sock.sendMessage('15550000002@s.whatsapp.net', { text: 'hi' })],
+		['getCatalog', sock => sock.getCatalog({ jid: '15550000002@s.whatsapp.net' })],
+		['communityMetadata', sock => sock.communityMetadata('1@g.us')],
+		['communityAllowMemberGroupCreation', sock => sock.communityAllowMemberGroupCreation('1@g.us', true)]
+	])('%s still reaches the connection when all other methods are replaced', async (name, call) => {
+		const sock = open()
+		const calls: string[] = []
+		replaceOthers(membersOf(sock), name, calls)
+		await expect(call(sock)).rejects.toThrow('Connection Closed')
+		expect(calls).toEqual([])
+	})
+
+	it('changes nothing for the other methods either', async () => {
+		// `connect` would open a real connection
+		const names = Object.keys(open()).filter(name => name !== 'connect')
 		const calls: string[] = []
 		for (const name of names) {
 			const sock = membersOf(open())
 			const method = sock[name]
 			if (typeof method !== 'function') continue
-			for (const other of names) {
-				if (other === name || typeof sock[other] !== 'function') continue
-				sock[other] = () => {
-					calls.push(`${name} -> ${other}`)
-					return Promise.resolve()
-				}
-			}
-
+			replaceOthers(sock, name, calls)
 			try {
 				Promise.resolve(method('1-1@g.us', ['2@s.whatsapp.net'], 'add')).catch(() => {})
 			} catch {}
@@ -185,22 +219,28 @@ describe('the layers of the socket', () => {
 		['makeBusinessSocket', makeBusinessSocket, ['rejectCall', 'getCatalog'], ['communityMetadata']],
 		['makeCommunitiesSocket', makeCommunitiesSocket, ['getCatalog', 'communityMetadata'], ['assertLoggedIn']]
 	])('%s returns its own members and those below it', (_, makeLayer, present, absent) => {
-		const layer = makeLayer(makeConfig()) as WASocket
-		sockets.push(layer)
+		const layer = closeLater(makeLayer(makeConfig()) as WASocket)
 		const names = Object.keys({ ...layer })
 		expect(names).toEqual(expect.arrayContaining(present))
 		expect(names.filter(name => absent.includes(name))).toEqual([])
 		expect(names.filter(name => membersOf(layer)[name] === undefined)).toEqual([])
 	})
 
-	it.each<[string, (config: SocketConfig) => object]>([
-		['makeChatsSocket', makeChatsSocket],
-		['makeMessagesSocket', makeMessagesSocket],
-		['makeCommunitiesSocket', makeCommunitiesSocket]
-	])('%s has a user that can be copied and set', (_, makeLayer) => {
-		const layer = makeLayer(makeConfig()) as WASocket
-		sockets.push(layer)
-		const user = { id: '15550000002:1@s.whatsapp.net' }
+	type Layer = Pick<WASocket, 'authState'> & { user: WASocket['user'] }
+	const user = { id: '15550000002:1@s.whatsapp.net' }
+
+	// `user` is set on the type each layer really has, so that a read-only one doesn't compile
+	it.each<[string, (config: SocketConfig) => Layer, (layer: never) => void]>([
+		['makeChatsSocket', makeChatsSocket, (layer: ReturnType<typeof makeChatsSocket>) => (layer.user = user)],
+		['makeGroupsSocket', makeGroupsSocket, (layer: ReturnType<typeof makeGroupsSocket>) => (layer.user = user)],
+		['makeMessagesSocket', makeMessagesSocket, (layer: ReturnType<typeof makeMessagesSocket>) => (layer.user = user)],
+		[
+			'makeCommunitiesSocket',
+			makeCommunitiesSocket,
+			(layer: ReturnType<typeof makeCommunitiesSocket>) => (layer.user = user)
+		]
+	])('%s has a user that can be copied and set', (_, makeLayer, setUser) => {
+		const layer = closeLater(makeLayer(makeConfig()))
 		expect({ ...layer }.user?.id).toBe('15550000001:1@s.whatsapp.net')
 		expect(Object.getOwnPropertyDescriptor(layer, 'user')).toEqual({
 			value: layer.authState.creds.me,
@@ -208,7 +248,7 @@ describe('the layers of the socket', () => {
 			enumerable: true,
 			configurable: true
 		})
-		;(layer as { user?: unknown }).user = user
+		setUser(layer as never)
 		expect(layer.user).toBe(user)
 	})
 })
