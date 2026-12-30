@@ -656,16 +656,21 @@ const emitMemberTag = ({ key, message, messageTimestamp }: WAMessage, ev: CoreEv
 		return
 	}
 
-	publishMemberLabel(ev, {
-		labelTimestamp: Number(protocolMsg.memberLabel.labelTimestamp) || undefined,
-		groupId: jidNormalizedUser(key.remoteJid!),
-		label: protocolMsg.memberLabel.label ?? '',
-		showAdminBadge: !!protocolMsg.memberLabel.showAdminBadge,
-		participant: key.participant!,
-		participantAlt: key.participantAlt!,
-		// a message recovered from the phone can lack one, and 0 or NaN would break ordering by time
-		messageTimestamp: Number(messageTimestamp) || undefined
-	})
+	publishMemberLabel(
+		ev,
+		{
+			labelTimestamp: Number(protocolMsg.memberLabel.labelTimestamp) || undefined,
+			groupId: jidNormalizedUser(key.remoteJid!),
+			label: protocolMsg.memberLabel.label ?? '',
+			showAdminBadge: !!protocolMsg.memberLabel.showAdminBadge,
+			participant: key.participant!,
+			participantAlt: key.participantAlt!,
+			// a message recovered from the phone can lack one, and 0 or NaN would break ordering by time
+			messageTimestamp: Number(messageTimestamp) || undefined
+		},
+		false,
+		key.id ?? undefined
+	)
 }
 
 /** Publish a theme change, whether the message came directly or from the primary phone */
