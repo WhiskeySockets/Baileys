@@ -17,6 +17,7 @@ import type { UsernameUpdate } from '../Username'
 
 /** Settings WhatsApp's server sends that change how Baileys behaves. */
 export type ServerProps = {
+	/** Send a fallback token (`cstoken`) to people who gave you no privacy token. */
 	nctTokenSendEnabled?: boolean
 	/** Send a privacy token with messages in one-to-one chats. */
 	privacyTokenOn1to1: boolean
