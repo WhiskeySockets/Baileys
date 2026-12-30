@@ -65,6 +65,14 @@ describe('matchesDeviceRoster', () => {
 })
 
 describe('resolveCachedDevices', () => {
+	it('skips entries that are no JID', async () => {
+		const jids = [undefined, null, '12345@lid'] as unknown as string[]
+		expect(await resolveCachedDevices(jids, true, new NodeCache<FullJid[]>(), silentLogger)).toEqual({
+			deviceResults: [],
+			toFetch: ['12345@lid']
+		})
+	})
+
 	const pn = '5511999999999@s.whatsapp.net'
 	const lid = '200000000000001@lid'
 	const explicit = '200000000000001:2@lid'
