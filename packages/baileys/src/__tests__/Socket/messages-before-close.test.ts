@@ -1712,7 +1712,7 @@ describe('held sender lookup across reconnects', () => {
 		}
 	})
 
-	it.each(['getLIDForPN', 'migrateSession'] as const)(
+	it.each(['getLIDForPN', 'migrateSession', 'saving the LID'] as const)(
 		'keeps the newer LID of a sender when %s of the last connection ends late',
 		async name => {
 			const { sock, ws, answersTo, finishDecryption, teardown, decrypted } = await setup({ autoConnect: false })
@@ -1733,6 +1733,15 @@ describe('held sender lookup across reconnects', () => {
 					if (isHeld) return lookUp(...args)
 					await holdOnce()
 					return null
+				}
+			} else if (name === 'saving the LID') {
+				const { keys } = sock.authState
+				const read = keys.get.bind(keys)
+				keys.get = async (type, ids) => {
+					const rows = await read(type, ids)
+					// only a save reads both directions
+					if (type === 'lid-mapping' && ids.some(id => id.endsWith('_reverse')) && ids.length > 1) await holdOnce()
+					return rows
 				}
 			} else {
 				const { migrateSession } = sock.signalRepository
@@ -1765,6 +1774,55 @@ describe('held sender lookup across reconnects', () => {
 			}
 		}
 	)
+
+	it('keeps the newer LID whichever store read of the old message ends late', async () => {
+		const pn = '15550000002@s.whatsapp.net'
+		const held: string[] = []
+		for (let index = 0; ; index++) {
+			const { sock, ws, finishDecryption, teardown, decrypted } = await setup({ autoConnect: false })
+			const { keys } = sock.authState
+			const read = keys.get.bind(keys)
+			let resume!: () => void
+			const paused = new Promise<void>(resolve => (resume = resolve))
+			let reads = 0
+			let isHeld = false
+			keys.get = async (type, ids) => {
+				const rows = await read(type, ids)
+				if (reads++ === index) {
+					isHeld = true
+					held.push(type)
+					await paused
+				}
+
+				return rows
+			}
+
+			try {
+				finishDecryption()
+				ws.emit('CB:message', textMessage('OLD', { sender_pn: pn }))
+				await until(() => isHeld || decrypted.includes('OLD'))
+				// the message no longer reads anything before its turn
+				if (decrypted.includes('OLD')) break
+				await sock.disconnect()
+				sock.connect().catch(() => {})
+				await until(() => ws.frames >= 2)
+				ws.emit('CB:message', textMessage('NEW', { from: '9990003@lid', sender_pn: pn }))
+				await sleep(20)
+				resume()
+				await until(() => decrypted.includes('NEW'))
+				await sleep(20)
+				expect(await sock.signalRepository.lidMapping.getLIDForPN(pn)).toBe('9990003@lid')
+				expect(decrypted).toEqual(['NEW'])
+			} finally {
+				resume()
+				await teardown()
+			}
+		}
+
+		// the lookup, the move of the session and the save
+		expect(new Set(held)).toEqual(new Set(['lid-mapping', 'device-list', 'session']))
+		expect(held.filter(type => type === 'lid-mapping').length).toBeGreaterThan(1)
+	}, 20_000)
 
 	it('does not hold up the offline messages of the new connection', async () => {
 		const { sock, ws, finishDecryption, teardown, decrypted } = await setup({ autoConnect: false })

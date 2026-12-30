@@ -371,6 +371,17 @@ describe('messages of one chat', () => {
 		expect(received).toEqual(['ready', 'last', ...Array.from({ length: 32 }, (_, i) => `tail-${i}`)])
 	})
 
+	it('are answered normally when a ready message lets go of very many others', async () => {
+		const stuck = new Promise<void>(() => {})
+		holdMove = pn => (pn === pnOf(KNOWN) ? undefined : stuck)
+		arrive(inGroup('stuck', 1), inGroup('ready', KNOWN))
+		await turns(4)
+		for (let i = 0; i < 16_384; i++) arrive(inGroup(`stuck-${i}`, 100 + i))
+		await settle()
+		expect(received).toEqual(['ready'])
+		expect(await answers()).toEqual(['receipt ready'])
+	}, 20_000)
+
 	it('release a later message after the bounded wait if a sender lookup stays stuck', async () => {
 		const release = hold(1)
 		arrive(inGroup('stuck', 1), inGroup('after', KNOWN))

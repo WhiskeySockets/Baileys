@@ -93,7 +93,8 @@ import {
 	type InboundDecryption,
 	inboundMigrations,
 	InboundReceiver,
-	type OpenMessage
+	type OpenMessage,
+	stopIfLeft
 } from '../Utils/inbound-decryption'
 import { getBizNodeForMessage } from '../Utils/interactive-messages'
 import { LiveMap } from '../Utils/live-map'
@@ -363,8 +364,7 @@ const makeChatOrderQueue = () => {
 		}
 	}
 
-	const releaseSlot = (slot: ChatOrderSlot) => {
-		if (slot.done) return
+	const removeSlot = (slot: ChatOrderSlot) => {
 		slot.done = true
 		const chain = chains.get(slot.chat)
 		if (chain) {
@@ -386,12 +386,18 @@ const makeChatOrderQueue = () => {
 		const wake = slot.waiter
 		slot.waiter = undefined
 		wake?.()
+		return chain
+	}
+
+	const releaseSlot = (slot: ChatOrderSlot) => {
+		if (slot.done) return
+		const chain = removeSlot(slot)
 		if (chain) limitWaiters(chain)
 	}
 
 	/** A first message that is ready is left to go on, or a later one could overtake it. */
 	const limitWaiters = (chain: ChatOrderChain) => {
-		if (chain.length - 1 > MAX_CHAT_ORDER_WAITERS && !chain.head.isReady) releaseSlot(chain.head)
+		while (chain.length - 1 > MAX_CHAT_ORDER_WAITERS && !chain.head.isReady) removeSlot(chain.head)
 	}
 
 	const waitForSlotTurn = (slot: ChatOrderSlot): Promise<void> | undefined => {
@@ -3863,13 +3869,14 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 
 		if (inbound.isStopped) return
-		// the pair may be out of date by now
-		if (inbound.isLeftToNextSocket()) {
-			inbound.isStopped = true
-			return
+		// the pair may be out of date by now, or when the save has its lock
+		const checkConnection = () => stopIfLeft(inbound)
+		try {
+			checkConnection()
+			await signalRepository.lidMapping.storeLIDPNMappings([{ lid, pn }], { checkConnection })
+		} catch (err) {
+			if (!inbound.isStopped) throw err
 		}
-
-		await signalRepository.lidMapping.storeLIDPNMappings([{ lid, pn }])
 	}
 
 	const sendHistoryReceipt = ({ key }: MinimalMessage) =>
