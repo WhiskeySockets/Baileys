@@ -1453,8 +1453,8 @@ export const makeSocket = (config: SocketConfig) => {
 
 				try {
 					ev.emit('connection.update', { connection: 'connecting', receivedPendingNotifications: false, qr: undefined })
-				} catch {
-					logger.error('a listener failed on connecting update')
+				} catch (error) {
+					logger.error({ error: describeError(error) }, 'a listener failed on connecting update')
 				}
 			})
 		}
@@ -2125,8 +2125,8 @@ export const makeSocket = (config: SocketConfig) => {
 			const qr = buildPairingQRData(ref, noiseKeyB64, identityKeyB64, creds.advSecretKey, browser)
 			try {
 				ev.emit('connection.update', { qr })
-			} catch {
-				logger.error('a listener failed on QR update')
+			} catch (error) {
+				logger.error({ error: describeError(error) }, 'a listener failed on QR update')
 			}
 		}
 
@@ -2236,8 +2236,8 @@ export const makeSocket = (config: SocketConfig) => {
 		if (node.attrs.lid !== authState.creds.me?.lid) {
 			try {
 				ev.emit('creds.update', { me: { ...authState.creds.me!, lid: node.attrs.lid } })
-			} catch {
-				logger.error('a listener failed on creds update during login')
+			} catch (error) {
+				logger.error({ error: describeError(error) }, 'a listener failed on creds update during login')
 			}
 		}
 
@@ -2247,8 +2247,8 @@ export const makeSocket = (config: SocketConfig) => {
 		void sendUnifiedSession()
 		try {
 			ev.emit('connection.update', { connection: 'open' })
-		} catch {
-			logger.error('a listener failed on open update')
+		} catch (error) {
+			logger.error({ error: describeError(error) }, 'a listener failed on open update')
 		}
 
 		settleConnect()
@@ -2272,8 +2272,8 @@ export const makeSocket = (config: SocketConfig) => {
 					await signalRepository.migrateSession(myPN, myLID)
 
 					logger.info('Own LID session created successfully')
-				} catch {
-					logger.error('Failed to create own LID session')
+				} catch (error) {
+					logger.error({ error: describeError(error) }, 'Failed to create own LID session')
 				}
 			})
 		}
