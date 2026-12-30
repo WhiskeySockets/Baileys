@@ -3,8 +3,6 @@ import { type FullJid, jidDecode } from './jid-utils'
 import type { BinaryNode, BinaryNodeCodingOptions } from './types'
 
 const AD_JID_SERVERS = new Set(['s.whatsapp.net', 'lid', 'hosted', 'hosted.lid'])
-// canonical integer in 0..255 (no sign, whitespace or leading zeros)
-const AD_DEVICE_REGEX = /^(?:0|[1-9]\d{0,2})$/
 
 /**
  * Returns the decoded JID only if writing it as JID_PAIR / AD_JID and reading it back
@@ -13,14 +11,13 @@ const AD_DEVICE_REGEX = /^(?:0|[1-9]\d{0,2})$/
  * Note: `user:0@s.whatsapp.net` is still sent as AD_JID (device 0), which is the same
  * address as `user@s.whatsapp.net` on the wire; the decoder omits `:0`.
  */
-const getLosslessJid = (str: string): FullJid | undefined => {
+const getLosslessJid = (str: string, sepIdx: number): FullJid | undefined => {
 	const decoded = jidDecode(str)
 	if (!decoded) {
 		return undefined
 	}
 
 	const { user, server, device } = decoded
-	const sepIdx = str.indexOf('@')
 	// empty server makes readJidPair throw; extra '@' would nest JID tokens
 	if (!server || str.indexOf('@', sepIdx + 1) !== -1) {
 		return undefined
@@ -31,17 +28,53 @@ const getLosslessJid = (str: string): FullJid | undefined => {
 		return `${user}@${server}` === str ? decoded : undefined
 	}
 
-	if (!AD_JID_SERVERS.has(server)) {
+	if (!AD_JID_SERVERS.has(server) || device > 255 || str[user.length] !== ':') {
 		return undefined
 	}
 
-	const userCombined = str.slice(0, sepIdx)
-	const parts = userCombined.split(':')
-	if (parts.length !== 2 || parts[0]!.includes('_') || !AD_DEVICE_REGEX.test(parts[1]!) || device > 255) {
+	// Only canonical decimal devices survive AD_JID encoding.
+	const start = user.length + 1
+	if (sepIdx - start > 3 || (sepIdx - start > 1 && str.charCodeAt(start) === 48)) {
 		return undefined
+	}
+
+	for (let i = start; i < sepIdx; i++) {
+		const code = str.charCodeAt(i)
+		if (code < 48 || code > 57) {
+			return undefined
+		}
 	}
 
 	return decoded
+}
+
+const isAscii = (str: string) => {
+	for (let i = 0; i < str.length; i++) {
+		if (str.charCodeAt(i) > 127) {
+			return false
+		}
+	}
+
+	return true
+}
+
+const isPackable = (str: string, max: number, hex: boolean) => {
+	if (str.length > max) {
+		return false
+	}
+
+	for (let i = 0; i < str.length; i++) {
+		const code = str.charCodeAt(i)
+		if (code >= 48 && code <= 57) {
+			continue
+		}
+
+		if (hex ? code < 65 || code > 70 : code !== 45 && code !== 46) {
+			return false
+		}
+	}
+
+	return true
 }
 
 type Tables = Pick<BinaryNodeCodingOptions, 'TAGS' | 'TOKEN_MAP'>
@@ -61,65 +94,15 @@ const typedArrayLength = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(U
 /** How many bytes there really are. The `length` property can be replaced, and would then show bytes of another node. */
 const countBytes = (bytes: Uint8Array): number => typedArrayLength.call(bytes)
 
-const packNibble = (char: string) => {
-	switch (char) {
-		case '-':
-			return 10
-		case '.':
-			return 11
-		case '\0':
-			return 15
-		default:
-			if (char >= '0' && char <= '9') {
-				return char.charCodeAt(0) - '0'.charCodeAt(0)
-			}
-
-			throw new Error(`invalid byte for nibble "${char}"`)
-	}
-}
-
-const packHex = (char: string) => {
-	if (char >= '0' && char <= '9') {
-		return char.charCodeAt(0) - '0'.charCodeAt(0)
-	}
-
-	if (char >= 'A' && char <= 'F') {
-		return 10 + char.charCodeAt(0) - 'A'.charCodeAt(0)
-	}
-
-	if (char >= 'a' && char <= 'f') {
-		return 10 + char.charCodeAt(0) - 'a'.charCodeAt(0)
-	}
-
-	if (char === '\0') {
-		return 15
-	}
-
-	throw new Error(`Invalid hex char "${char}"`)
-}
-
-const isNibbleCode = (code: number) => (code >= 48 && code <= 57) || code === 45 || code === 46
-
-const isHexCode = (code: number) => (code >= 48 && code <= 57) || (code >= 65 && code <= 70)
-
-/** Whether every character passes `test`, and the string is short enough to pack. */
-const isPackable = (str: string, maxLength: number, test: (code: number) => boolean) => {
-	if (str.length > maxLength) {
-		return false
-	}
-
-	for (let i = 0; i < str.length; i++) {
-		if (!test(str.charCodeAt(i))) {
-			return false
-		}
-	}
-
-	return true
+// Validated digits, uppercase hex, dash or dot.
+const packCode = (code: number) => {
+	if (code === 45) return 10
+	if (code === 46) return 11
+	return code <= 57 ? code - 48 : code - 55
 }
 
 /**
- * Writes nodes into memory that grows as needed. The memory still has bytes of earlier nodes in it, so `length` must
- * never move further than what was written. Only `pushByte` and `writeBytes` move it, after the bytes are stored.
+ * Scratch memory contains earlier nodes. Advance `length` only after storing the bytes.
  */
 class NodeWriter {
 	private length = 0
@@ -132,6 +115,17 @@ class NodeWriter {
 	/** The bytes so far. They are only valid until the memory is used again, so copy them. */
 	get written() {
 		return this.memory.subarray(0, this.length)
+	}
+
+	/** Exact oversized buffers are never reused. */
+	finish(): Buffer {
+		if (this.length > MAX_KEPT_SCRATCH_BYTES && this.length === this.memory.length) {
+			return this.memory
+		}
+
+		const encoded = Buffer.from(this.written)
+		this.release()
+		return encoded
 	}
 
 	/** Lets later nodes use the memory. Don't use the writer after this. */
@@ -193,6 +187,18 @@ class NodeWriter {
 	}
 
 	private writeStringRaw(str: string) {
+		// Skip the temporary Buffer for short ASCII strings.
+		if (str.length <= 128 && isAscii(str)) {
+			this.writeByteLength(str.length)
+			this.reserve(str.length)
+			for (let i = 0; i < str.length; i++) {
+				this.memory[this.length + i] = str.charCodeAt(i)
+			}
+
+			this.length += str.length
+			return
+		}
+
 		this.writeBytes(Buffer.from(str, 'utf-8'))
 	}
 
@@ -215,12 +221,19 @@ class NodeWriter {
 		}
 	}
 
-	private writePackedBytes(str: string, tag: number, pack: (char: string) => number) {
+	private writePackedBytes(str: string, tag: number) {
+		const size = Math.ceil(str.length / 2)
 		this.pushByte(tag)
-		this.pushByte(Math.ceil(str.length / 2) | (str.length % 2 ? 128 : 0))
+		this.pushByte(size | (str.length % 2 ? 128 : 0))
+		this.reserve(size)
+		let pos = this.length
 		for (let i = 0; i < str.length; i += 2) {
-			this.pushByte((pack(str[i]!) << 4) | pack(str[i + 1] ?? '\0'))
+			const high = packCode(str.charCodeAt(i))
+			const low = i + 1 < str.length ? packCode(str.charCodeAt(i + 1)) : 15
+			this.memory[pos++] = (high << 4) | low
 		}
+
+		this.length = pos
 	}
 
 	private writeString(str?: string) {
@@ -245,12 +258,13 @@ class NodeWriter {
 		} else if (typeof str !== 'string') {
 			// without this, a number or an object counts as an empty string that can be packed
 			throw new TypeError('Invalid node: tag must be a string')
-		} else if (isPackable(str, TAGS.PACKED_MAX, isNibbleCode)) {
-			this.writePackedBytes(str, TAGS.NIBBLE_8, packNibble)
-		} else if (isPackable(str, TAGS.PACKED_MAX, isHexCode)) {
-			this.writePackedBytes(str, TAGS.HEX_8, packHex)
+		} else if (isPackable(str, TAGS.PACKED_MAX, false)) {
+			this.writePackedBytes(str, TAGS.NIBBLE_8)
+		} else if (isPackable(str, TAGS.PACKED_MAX, true)) {
+			this.writePackedBytes(str, TAGS.HEX_8)
 		} else {
-			const decodedJid = getLosslessJid(str)
+			const sepIdx = str.indexOf('@')
+			const decodedJid = sepIdx < 0 ? undefined : getLosslessJid(str, sepIdx)
 			if (decodedJid) {
 				this.writeJid(decodedJid)
 			} else {
@@ -277,16 +291,22 @@ class NodeWriter {
 			throw new Error('Invalid node: tag cannot be undefined')
 		}
 
-		const validAttributes = Object.keys(attrs || {}).filter(k => typeof attrs[k] !== 'undefined' && attrs[k] !== null)
+		const validAttributes = Object.keys(attrs || {})
+		let count = 0
+		for (let i = 0; i < validAttributes.length; i++) {
+			const key = validAttributes[i]!
+			if (typeof attrs[key] === 'string') {
+				validAttributes[count++] = key
+			}
+		}
 
-		this.writeListStart(2 * validAttributes.length + 1 + (typeof content !== 'undefined' ? 1 : 0))
+		this.writeListStart(2 * count + 1 + (typeof content !== 'undefined' ? 1 : 0))
 		this.writeString(tag)
 
-		for (const key of validAttributes) {
-			if (typeof attrs[key] === 'string') {
-				this.writeString(key)
-				this.writeString(attrs[key])
-			}
+		for (let i = 0; i < count; i++) {
+			const key = validAttributes[i]!
+			this.writeString(key)
+			this.writeString(attrs[key])
 		}
 
 		if (typeof content === 'string') {
@@ -352,7 +372,5 @@ export const encodeBinaryNode = (
 	const writer = startWriter(opts)
 	writer.pushByte(0)
 	writer.writeNode(node)
-	const encoded = Buffer.from(writer.written)
-	writer.release()
-	return encoded
+	return writer.finish()
 }

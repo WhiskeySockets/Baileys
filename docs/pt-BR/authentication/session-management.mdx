@@ -8,9 +8,9 @@ O estado de autenticação guarda as credenciais e as chaves de criptografia de 
 | Store | Use para |
 |---|---|
 | [`useSqliteAuthState`](#sessões-em-sqlite) | A maioria das aplicações, também em produção, quando um número fica em uma máquina só |
-| [`openSqliteAuthStore`, `openPostgresAuthStore`](/pt-BR/authentication/sql-auth-store) | Mais do que algumas contas, Postgres, ou o whatsmeow como reserva |
+| [`openSqliteAuthStore`, `openPostgresAuthStore`](/pt-BR/authentication/sql-auth-store) | Várias contas, e compatibilidade com o whatsmeow. O Postgres também serve para várias máquinas |
 | [Seu próprio banco de dados](/pt-BR/authentication/custom-auth-store) | Outro banco, ou tabelas próprias |
-| [`useMultiFileAuthState`](#uma-pasta-de-arquivos) | Desenvolvimento e primeiros testes |
+| [`useMultiFileAuthState`](#uma-pasta-de-arquivos) | Obsoleto. Só para sessões que você ainda não [moveu](#mover-uma-sessão-para-outro-store) |
 
 ## Sessões em SQLite
 
@@ -73,7 +73,7 @@ Veja [Store de sessão em SQL](/pt-BR/authentication/sql-auth-store) para Postgr
 `useMultiFileAuthState` grava as credenciais e cada chave como um arquivo JSON em uma pasta, que ele cria quando necessário.
 
 <Warning>
-  Ele está obsoleto para produção. Uma conta movimentada cria milhares de arquivos pequenos, uma gravação de várias chaves não é atômica, e dois processos nunca podem compartilhar uma pasta. Nesses casos, use `useSqliteAuthState` ou o seu próprio banco.
+  Ele está obsoleto, use `useSqliteAuthState` ou o seu próprio banco. Uma conta movimentada cria milhares de arquivos pequenos, uma gravação de várias chaves não é atômica, e dois processos nunca podem compartilhar uma pasta.
 </Warning>
 
 ```typescript

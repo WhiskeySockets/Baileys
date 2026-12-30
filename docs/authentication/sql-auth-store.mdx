@@ -9,7 +9,7 @@ The tables are those of [whatsmeow](https://github.com/tulir/whatsmeow), the Wha
 
 Use it when:
 
-- you run more than a few accounts
+- you run several accounts
 - you want your sessions in Postgres, or several machines share them
 - you want whatsmeow as a fallback, or you move from one library to the other
 
@@ -46,6 +46,8 @@ process.once('SIGTERM', async () => {
 ```
 
 It uses the same drivers as `useSqliteAuthState`, and you can pass `driver` to pick one. See [SQLite sessions](/installation#sqlite-sessions). `dbPath` has to be the path of a file, not a `file:` URI. `':memory:'` works too, but keeps nothing after `close()`.
+
+If your process crashes or is killed, no finished save is lost. A power cut or a system crash can lose the last saves before it, but the database stays intact. Pass `synchronous: 'full'` if you want each save to wait until it is on the disk. That is slower.
 
 ### Postgres
 

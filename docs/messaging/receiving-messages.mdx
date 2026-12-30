@@ -38,6 +38,15 @@ type MessagesUpsert = {
 - `type: 'append'`: messages this socket sent, messages that waited while you were offline, messages about a group change, and channel posts that come as a notification. Old chats from the phone don't come here but in [`messaging-history.set`](/concepts/history-sync).
 - `requestId` is set when your phone sent the messages because Baileys asked for them, for example after a message arrived as a placeholder. These messages come in their own event.
 
+## After a reconnect
+
+The messages that waited while you were offline come in several events. Baileys hands them over while it works through them, usually every 100 ms, together with the chat updates, receipts and other changes from that time.
+
+- An `append` event can follow `receivedPendingNotifications: true`, because some messages can still be in progress when the server is done.
+- An edit, a deletion or a receipt can come in a later event than its message, just as it does while you are online. If you save messages asynchronously, finish that before you handle the change.
+- A positive `unreadCount` in `chats.update` counts new messages, not all unread messages of the chat.
+- During the first sync of a new login, Baileys holds the events back until the sync is ready. They usually come together then, unless the sync takes long.
+
 ## Find the content
 
 The content is in `msg.message`, under a field for its type, such as `conversation`, `extendedTextMessage` or `imageMessage`. WhatsApp puts some messages inside another one: disappearing messages, view-once media, documents with a caption, group statuses and others. For those, `getContentType(msg.message)` returns the wrapper, such as `ephemeralMessage`. Unwrap the message before you read it:
@@ -70,11 +79,45 @@ sock.ev.on('messages.upsert', ({ messages }) => {
 |---|---|
 | `remoteJid` | The chat: a person, a group, a channel or `status@broadcast` |
 | `participant` | Who wrote it, in groups and for Status |
-| `fromMe` | `true` when your account sent it, from this socket or another device |
+| `fromMe` | `true` when your account sent it, from this socket or another device. `device` says which |
+| `device` | The device it was sent from. `0` is the sender's phone, and linked devices, such as WhatsApp Web or this socket, have a higher number. See [`WADeviceId`](/concepts/jids#devices-in-a-jid) |
 | `id` | The ID of the message. It is unique only together with the chat, the sender and `fromMe` |
 | `remoteJidAlt`, `participantAlt` | The same chat or person with the other kind of ID, phone number or LID, if WhatsApp sent it |
 
 `msg.pushName` is the name the sender chose for themselves. See [JIDs and LIDs](/concepts/jids) to match the two kinds of ID.
+
+## Let a person take over a chat
+
+When a bot shares its account with people, it can go quiet as soon as someone answers from the phone, which is always `WADeviceId.PRIMARY`:
+
+```typescript
+import { WADeviceId } from 'baileys'
+
+const pausedChats = new Set<string>()
+
+sock.ev.on('messages.upsert', ({ messages }) => {
+  for (const msg of messages) {
+    if (msg.key.fromMe && msg.key.device === WADeviceId.PRIMARY) {
+      pausedChats.add(msg.key.remoteJid!) // someone answered on the phone
+    }
+  }
+})
+```
+
+Reactions and edits made on the phone count too. To include people who answer in WhatsApp Web, pause on every device except this socket and the WhatsApp Business Platform:
+
+```typescript
+import { jidDecode, WADeviceId, type WAMessageKey } from 'baileys'
+
+// sock.user is only known once the account is linked, so read it for each message
+const isByHand = (key: WAMessageKey) =>
+  key.fromMe &&
+  key.device !== undefined &&
+  key.device !== WADeviceId.COEXISTENCE &&
+  key.device !== jidDecode(sock.user?.id)?.device
+```
+
+`key.device` is missing for channels and bots, and when WhatsApp doesn't say, as for [old chats](/concepts/history-sync). `remoteJid` and `participant` never include it, so a person always has the same JID. `device` isn't part of the protobuf, so save it separately if you store encoded messages.
 
 ## When a message changes
 

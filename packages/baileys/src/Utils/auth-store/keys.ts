@@ -115,17 +115,18 @@ const OWN_KEYS: RowTable = {
 	columns: { value: 'text' }
 }
 
+const setOwnRow = (rows: RowChanges, jid: string, type: KeyType, id: string, value: unknown) => {
+	const isRemoved = value === null || value === undefined
+	setRow(rows, OWN_KEYS, [jid, type, id], isRemoved ? undefined : [JSON.stringify(value, BufferJSON.replacer)])
+}
+
 const setOwn = (
 	rows: RowChanges,
 	jid: string,
 	type: KeyType,
 	changes: Iterable<readonly [id: string, value: unknown]>
 ) => {
-	for (const [id, value] of changes) {
-		const isRemoved = value === null || value === undefined
-		setRow(rows, OWN_KEYS, [jid, type, id], isRemoved ? undefined : [JSON.stringify(value, BufferJSON.replacer)])
-	}
-
+	for (const [id, value] of changes) setOwnRow(rows, jid, type, id, value)
 	return rows
 }
 
@@ -207,6 +208,9 @@ const sharedTable = <T extends KeyType>(type: T, layout: Layout<T>): KeyTable<T>
 					// As if it did not exist, so that the contact is asked for a new session or key. The messages of these
 					// errors have nothing of the record in them.
 					owner.logger.warn({ type, reason: (error as Error).message }, 'ignoring a stored key that cannot be used')
+					// An empty record opens nothing either, but tells that there was a key. If it was our own, all members of the
+					// group need the new one.
+					if (type === 'sender-key') found.set(id, new Uint8Array() as SignalDataTypeMap[T])
 				}
 			}
 
@@ -214,22 +218,22 @@ const sharedTable = <T extends KeyType>(type: T, layout: Layout<T>): KeyTable<T>
 		},
 		encode: (owner, changes) => {
 			const rows: RowChanges = new Map()
-			const saved: SqlValue[][] = []
+			const saved = layout.after ? ([] as SqlValue[][]) : undefined
 			for (const [id, value] of changes) {
 				const key = layout.toKeys(id)
 				if (!key) {
-					setOwn(rows, owner.jid, type, [[id, value]])
+					setOwnRow(rows, owner.jid, type, id, value)
 					continue
 				}
 
 				const encoded = value === null ? undefined : layout.encode(value, owner)
-				setRow(rows, layout.table, [owner.jid, ...key], encoded)
+				setRow(rows, layout.table, key.length === 1 ? [owner.jid, key[0]!] : [owner.jid, ...key], encoded)
 				if (!encoded) continue
-				saved.push(key)
+				saved?.push(key)
 				if (layout.listedIn) notePhoneNumber(owner.layout, layout.listedIn, key[key.length - 1] as string)
 			}
 
-			if (!layout.after || !saved.length) return rows
+			if (!saved?.length) return rows
 			return async sql => {
 				await saveRows(sql, rows)
 				await layout.after!(sql, owner, saved)
@@ -558,16 +562,23 @@ const pairsOf = (sql: Sql, jids: string[]) => {
 	const usersOn = (server: string) =>
 		[...new Set(jids)].flatMap(jid => (jid.endsWith(`@${server}`) ? [jid.slice(0, -server.length - 1)] : []))
 	const [lids, pns] = [usersOn('lid'), usersOn('s.whatsapp.net')]
-	// most often only one of them is needed, and the database has less to plan then
-	const lists = [
-		...(lids.length || !pns.length ? [sql.among('lid', lids)] : []),
-		...(pns.length ? [sql.among('pn', pns)] : [])
-	]
+	const select = "SELECT lid || '@lid' AS lid, pn || '@s.whatsapp.net' AS pn FROM whatsmeow_lid_map WHERE "
+	if (!lids.length && !pns.length) return { text: `${select}1 = 0`, params: [] as SqlValue[] }
+	const parts: { text: string; param: SqlValue }[] = []
+	if (lids.length) {
+		const { condition, param } = sql.among('lid', lids)
+		parts.push({ text: `${select}${condition}`, param })
+	}
+
+	if (pns.length) {
+		const { condition, param } = sql.among('pn', pns)
+		parts.push({ text: `${select}${condition}`, param })
+	}
+
+	// UNION ALL keeps both the lid PK and pn unique index in use instead of an OR table scan.
 	return {
-		text:
-			"SELECT lid || '@lid' AS lid, pn || '@s.whatsapp.net' AS pn FROM whatsmeow_lid_map " +
-			`WHERE ${lists.map(({ condition }) => condition).join(' OR ')}`,
-		params: lists.map(({ param }) => param)
+		text: parts.map(({ text }) => text).join(' UNION ALL '),
+		params: parts.map(({ param }) => param)
 	}
 }
 
@@ -605,7 +616,17 @@ const TOKENS: RowTable = {
 		const removed = rows.filter(({ values }) => !values)
 		if (!removed.length) return undefined
 		const pairs = pairsOf(sql, jids(removed) as string[])
-		const saved = sql.among('their_jid', jids(rows.filter(({ values }) => values)))
+		const savedJids = jids(rows.filter(({ values }) => values))
+		if (!savedJids.length) {
+			return {
+				text:
+					'DELETE FROM whatsmeow_privacy_tokens WHERE our_jid = ? AND their_jid IN ' +
+					`(SELECT lid FROM (${pairs.text}) a UNION ALL SELECT pn FROM (${pairs.text}) b)`,
+				params: [rows[0]!.key[0]!, ...pairs.params, ...pairs.params]
+			}
+		}
+
+		const saved = sql.among('their_jid', savedJids)
 		return {
 			text:
 				'DELETE FROM whatsmeow_privacy_tokens WHERE our_jid = ? AND their_jid IN ' +
@@ -615,11 +636,89 @@ const TOKENS: RowTable = {
 	}
 }
 
+const TC_TOKEN_ONE_PAIR_SQL =
+	'SELECT 0 AS src, their_jid, token, timestamp, sender_timestamp, NULL AS own_value ' +
+	'FROM whatsmeow_privacy_tokens WHERE our_jid = ? AND (their_jid = ? OR their_jid = ?) ' +
+	'UNION ALL ' +
+	'SELECT 1 AS src, id AS their_jid, NULL, NULL, NULL, value AS own_value ' +
+	"FROM baileys_sql_keys WHERE our_jid = ? AND type = 'tctoken' AND id = ?"
+
+const TC_TOKEN_ONE_LID_SQL =
+	'SELECT 0 AS src, their_jid, token, timestamp, sender_timestamp, NULL AS own_value ' +
+	'FROM whatsmeow_privacy_tokens WHERE our_jid = ? AND ' +
+	"(their_jid = ? OR their_jid = (SELECT pn || '@s.whatsapp.net' FROM whatsmeow_lid_map WHERE lid = ?)) " +
+	'UNION ALL ' +
+	'SELECT 1 AS src, id AS their_jid, NULL, NULL, NULL, value AS own_value ' +
+	"FROM baileys_sql_keys WHERE our_jid = ? AND type = 'tctoken' AND id = ?"
+
+const TC_TOKEN_ONE_PN_SQL =
+	'SELECT 0 AS src, their_jid, token, timestamp, sender_timestamp, NULL AS own_value ' +
+	'FROM whatsmeow_privacy_tokens WHERE our_jid = ? AND ' +
+	"(their_jid = ? OR their_jid = (SELECT lid || '@lid' FROM whatsmeow_lid_map WHERE pn = ?)) " +
+	'UNION ALL ' +
+	'SELECT 1 AS src, id AS their_jid, NULL, NULL, NULL, value AS own_value ' +
+	"FROM baileys_sql_keys WHERE our_jid = ? AND type = 'tctoken' AND id = ?"
+
+const TC_TOKEN_ONE_OTHER_SQL =
+	'SELECT 0 AS src, their_jid, token, timestamp, sender_timestamp, NULL AS own_value ' +
+	'FROM whatsmeow_privacy_tokens WHERE our_jid = ? AND their_jid = ? ' +
+	'UNION ALL ' +
+	'SELECT 1 AS src, id AS their_jid, NULL, NULL, NULL, value AS own_value ' +
+	"FROM baileys_sql_keys WHERE our_jid = ? AND type = 'tctoken' AND id = ?"
+
 const tcToken: KeyTable<'tctoken'> = {
 	read: async (sql, owner, ids) => {
 		const jids = ids.filter(id => id !== TC_TOKEN_INDEX_KEY)
 		const found: Found<'tctoken'> = new Map()
-		if (jids.length) {
+		if (jids.length === 1 && sql.dialect === 'sqlite') {
+			const jid = jids[0]!
+			const ownPn = jidDecode(owner.jid)?.user
+			const ownLid = jidDecode(owner.lid)?.user
+			let rows: SqlRow[]
+			if (jid.endsWith('@lid')) {
+				const user = jid.slice(0, -4)
+				rows =
+					ownPn && ownLid && user === ownLid
+						? await sql.all(TC_TOKEN_ONE_PAIR_SQL, [owner.jid, jid, `${ownPn}@s.whatsapp.net`, owner.jid, jid])
+						: await sql.all(TC_TOKEN_ONE_LID_SQL, [owner.jid, jid, user, owner.jid, jid])
+			} else if (jid.endsWith('@s.whatsapp.net')) {
+				const user = jid.slice(0, -15)
+				rows =
+					ownPn && ownLid && user === ownPn
+						? await sql.all(TC_TOKEN_ONE_PAIR_SQL, [owner.jid, jid, `${ownLid}@lid`, owner.jid, jid])
+						: await sql.all(TC_TOKEN_ONE_PN_SQL, [owner.jid, jid, user, owner.jid, jid])
+			} else {
+				rows = await sql.all(TC_TOKEN_ONE_OTHER_SQL, [owner.jid, jid, owner.jid, jid])
+			}
+
+			if (rows.length) {
+				let row: SqlRow | undefined
+				let mine: Token | undefined
+				for (const candidate of rows) {
+					if (candidate.src === 1) {
+						mine = decodeOwn('tctoken', candidate.own_value as string)
+					} else if (
+						!row ||
+						Number(candidate.timestamp) > Number(row.timestamp) ||
+						(Number(candidate.timestamp) === Number(row.timestamp) && candidate.their_jid === jid)
+					) {
+						row = candidate
+					}
+				}
+
+				if (!row) {
+					if (mine) found.set(jid, mine)
+				} else {
+					const sent = row.sender_timestamp ?? undefined
+					const senderTimestamp = sent === undefined ? mine?.senderTimestamp : Number(sent)
+					found.set(jid, {
+						token: bytesOf(row.token),
+						timestamp: String(row.timestamp),
+						...(senderTimestamp === undefined ? {} : { senderTimestamp })
+					})
+				}
+			}
+		} else if (jids.length) {
 			const pairs = pairsOf(sql, jids)
 			const columns = 'their_jid, token, timestamp, sender_timestamp'
 			// the other JID of the account itself isn't in the table of LIDs
@@ -636,11 +735,17 @@ const tcToken: KeyTable<'tctoken'> = {
 			)
 			const others = othersIn(
 				owner,
-				rows.filter(({ lid }) => lid !== null)
+				rows.filter(({ lid }) => lid !== null && lid !== undefined)
 			)
-			const stored = new Map(rows.map(row => [row.their_jid as string, row]))
+			const stored = new Map(
+				rows.flatMap(row =>
+					row.their_jid === null || row.their_jid === undefined ? [] : [[row.their_jid as string, row]]
+				)
+			)
 			const own = new Map(
-				rows.flatMap(({ id, value }) => (id === null ? [] : [[id as string, decodeOwn('tctoken', value as string)]]))
+				rows.flatMap(({ id, value }) =>
+					id === null || id === undefined ? [] : [[id as string, decodeOwn('tctoken', value as string)]]
+				)
 			)
 			for (const id of jids) {
 				// Go gives the newer one too
@@ -653,7 +758,8 @@ const tcToken: KeyTable<'tctoken'> = {
 					continue
 				}
 
-				const senderTimestamp = row.sender_timestamp === null ? mine?.senderTimestamp : Number(row.sender_timestamp)
+				const sent = row.sender_timestamp ?? undefined
+				const senderTimestamp = sent === undefined ? mine?.senderTimestamp : Number(sent)
 				found.set(id, {
 					token: bytesOf(row.token),
 					timestamp: String(row.timestamp),
@@ -682,7 +788,7 @@ const tcToken: KeyTable<'tctoken'> = {
 		for (const [id, value] of changes) {
 			if (id === TC_TOKEN_INDEX_KEY) {
 				// only that there is one, for `listIds`
-				setOwn(rows, jid, 'tctoken', [[id, value && { token: Buffer.alloc(0) }]])
+				setOwnRow(rows, jid, 'tctoken', id, value && { token: Buffer.alloc(0) })
 				continue
 			}
 
@@ -690,7 +796,7 @@ const tcToken: KeyTable<'tctoken'> = {
 			setRow(rows, TOKENS, [jid, id], columns)
 			const other = others.get(id)
 			if (!columns && other && !changes.some(([id, value]) => id === other && value)) setRow(rows, TOKENS, [jid, other])
-			setOwn(rows, jid, 'tctoken', [[id, columns ? null : value]])
+			setOwnRow(rows, jid, 'tctoken', id, columns ? null : value)
 		}
 
 		return rows
@@ -788,12 +894,12 @@ const messageSecret: KeyTable<'message-secret'> = {
 		for (const [id, value] of changes) {
 			const parts = parseSecretId(id)
 			if (!parts) {
-				setOwn(rows, jid, 'message-secret', [[id, value]])
+				setOwnRow(rows, jid, 'message-secret', id, value)
 			} else if (value) {
 				const { secret, ...extras } = value
 				const hasExtras = Object.values(extras).some(extra => extra !== undefined)
-				setRow(rows, SECRETS, [jid, ...parts], [secret])
-				setOwn(rows, jid, 'message-secret', [[id, hasExtras ? extras : null]])
+				setRow(rows, SECRETS, [jid, parts[0], parts[1], parts[2]], [secret])
+				setOwnRow(rows, jid, 'message-secret', id, hasExtras ? extras : null)
 			} else {
 				removed.push(parts)
 			}
@@ -865,11 +971,22 @@ const lidMapping: KeyTable<'lid-mapping'> = {
 		const found: Found<'lid-mapping'> = new Map()
 		const lids = ids.flatMap(id => (id.endsWith(REVERSE) ? [id.slice(0, -REVERSE.length)] : []))
 		const pns = ids.filter(id => !id.endsWith(REVERSE))
-		const [byLid, byPn] = [sql.among('lid', lids), sql.among('pn', pns)]
-		const rows = await sql.all(`SELECT lid, pn FROM whatsmeow_lid_map WHERE ${byLid.condition} OR ${byPn.condition}`, [
-			byLid.param,
-			byPn.param
-		])
+		const parts: { text: string; param: SqlValue }[] = []
+		if (lids.length) {
+			const { condition, param } = sql.among('lid', lids)
+			parts.push({ text: `SELECT lid, pn FROM whatsmeow_lid_map WHERE ${condition}`, param })
+		}
+
+		if (pns.length) {
+			const { condition, param } = sql.among('pn', pns)
+			parts.push({ text: `SELECT lid, pn FROM whatsmeow_lid_map WHERE ${condition}`, param })
+		}
+
+		if (!parts.length) return found
+		const rows = await sql.all(
+			parts.map(({ text }) => text).join(' UNION ALL '),
+			parts.map(({ param }) => param)
+		)
 		const wanted = new Set(ids)
 		for (const { lid, pn } of rows as { lid: string; pn: string }[]) {
 			if (wanted.has(`${lid}${REVERSE}`)) found.set(`${lid}${REVERSE}`, pn)
@@ -934,14 +1051,21 @@ const lidMapping: KeyTable<'lid-mapping'> = {
 		}
 
 		// contacts that nobody has written to yet, which is what most saves have
-		if (!removedLids.length && !removedPns.length && !onlyReverse.length && pairs.size <= MAX_LIDS_AT_ONCE) {
+		if (
+			!removedLids.length &&
+			!removedPns.length &&
+			!onlyReverse.length &&
+			pairs.size > 0 &&
+			pairs.size <= MAX_LIDS_AT_ONCE
+		) {
 			save.atOnce = async (sql, id, token) => {
 				const [lids, pns] = [sql.among('lid', [...pairs.keys()]), sql.among('pn', [...paired])]
 				const [row] = await sql.all(
 					'WITH account AS (SELECT id FROM baileys_sql_accounts WHERE id = ? AND owner = ? FOR UPDATE), ' +
 						'saved AS (INSERT INTO whatsmeow_lid_map (lid, pn) SELECT new_pairs.* FROM account, ' +
 						`(VALUES ${[...pairs].map(() => '(?, ?)').join(', ')}) AS new_pairs WHERE NOT EXISTS ` +
-						`(SELECT 1 FROM whatsmeow_lid_map WHERE ${lids.condition} OR ${pns.condition}) ` +
+						`(SELECT 1 FROM whatsmeow_lid_map WHERE ${lids.condition}) AND NOT EXISTS ` +
+						`(SELECT 1 FROM whatsmeow_lid_map WHERE ${pns.condition}) ` +
 						'ON CONFLICT DO NOTHING RETURNING 1) SELECT count(*) AS count FROM saved',
 					[id, token, ...[...pairs].sort(byLid).flat(), lids.param, pns.param]
 				)

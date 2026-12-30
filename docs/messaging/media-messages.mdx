@@ -42,6 +42,8 @@ await sock.sendMessage(
 )
 ```
 
+If the image carries them, pass `qrUrl` for the URL behind its QR code and `annotations` for interactive overlays (such as tap areas on a status). Baileys forwards both as given; it does not scan the image or create annotations.
+
 ## Video
 
 `ptv: true` sends the video as a round video note:
@@ -88,9 +90,13 @@ await sock.sendMessage(
 
 Baileys reads `seconds`, `width` and `height` from the MP4 or MOV file when you leave them out, so the recipient sees the duration and the right bubble shape before the video downloads. It doesn't need `ffmpeg` for this. Values you pass are kept. If the file can't be parsed, the video is sent without them. This works for video notes too, and they keep their thumbnail.
 
+Videos accept `annotations` the same way images do.
+
 ## GIF
 
 WhatsApp doesn't support `.gif` files. Send an `.mp4` video with `gifPlayback: true`:
+
+Pass `gifAttribution` to credit the source (`1` GIPHY, `2` Tenor, `3` Klipy); without it, Baileys sends `0` (none), like WhatsApp Web. `accessibilityLabel` carries the provider's description of the GIF.
 
 <div className="wa-pictures">
   <Frame caption="GIF">
@@ -365,11 +371,11 @@ Baileys makes two previews from the picture, as WhatsApp Web does for a PDF:
 
 The picture can have up to 16 MB. If the previews can't be made within 30 seconds, the document is sent without them. To set the small one yourself, pass a JPEG in `jpegThumbnail`: a `Buffer`, a `Uint8Array` or a base64 string.
 
-`title` is the document's title. If you leave it out, Baileys uses `fileName`, like WhatsApp Web.
+`title` is the document's title. If you leave it out, Baileys uses `fileName`, like WhatsApp Web. Set `contactVcard: true` when the document is a contact card (`.vcf`).
 
 ## Sticker
 
-Stickers are `.webp` files. Baileys reads the WebP header and sets `isAnimated` for animated stickers, whether you pass a `Buffer`, a `url` or a `stream`. Pass `isAnimated` yourself to override the detection.
+Stickers are `.webp` files. Baileys stamps `stickerSentTs` on newly prepared sticker sends (forwarded stickers keep their original timestamp), and you can pass `emojis` (space-separated), `isAiSticker`, `isLottie` and `premium` when the sticker carries them. Baileys reads the WebP header and sets `isAnimated` for animated stickers, whether you pass a `Buffer`, a `url` or a `stream`. Pass `isAnimated` yourself to override the detection. For animated stickers, Baileys also computes `firstFrameSidecar` and `firstFrameLength` while encrypting, so a recipient can verify and show the first frame before the whole sticker downloads. Channel media is sent unencrypted and carries none.
 
 <div className="wa-pictures">
   <Frame caption="Sticker">

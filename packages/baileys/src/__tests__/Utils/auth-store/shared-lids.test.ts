@@ -1,9 +1,11 @@
 /** Accounts of one database share what they know about LIDs, but each has its own sessions and keys to move. */
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals'
 import { randomBytes } from 'crypto'
+import { LIDMappingStore } from '../../../Signal/lid-mapping'
 import type { SignalKeyStore } from '../../../Types'
 import { senderKeyFromGo, sessionFromGo } from '../../../Utils/auth-store/records'
-import { makeCacheableSignalKeyStore } from '../../../Utils/auth-utils'
+import { addTransactionCapability, makeCacheableSignalKeyStore } from '../../../Utils/auth-utils'
+import type { InboundDecryption } from '../../../Utils/inbound-decryption'
 import type { AuthStore } from '../../../Utils/open-auth-store'
 import { DATABASES, FIXTURE, fixtureRows, silent, type TestDatabase } from '../../TestUtils/auth-database'
 import { baileysSide, openInMemory, pair } from '../../TestUtils/signal-side'
@@ -14,6 +16,8 @@ const BOB = { pn: '222:7@s.whatsapp.net', lid: '9222:7@lid' }
 const SENDER_KEY = senderKeyFromGo(fixtureRows('whatsmeow_sender_keys')[0]!.sender_key)
 const SESSION = sessionFromGo(fixtureRows('whatsmeow_sessions')[0]!.session)
 
+/** With `inbound`, a message brought the pair. */
+type Migrate = (pn: string, lid: string, inbound?: InboundDecryption) => Promise<{ migrated: number }>
 type Side = Awaited<ReturnType<typeof openAccount>>
 
 const openAccount = async (store: AuthStore, user: string, wrap = (keys: SignalKeyStore) => keys) => {
@@ -70,6 +74,46 @@ describe.each(DATABASES)('LIDs in %s', (_, makeDatabase) => {
 		await store.close()
 		await database.drop()
 	})
+
+	it.each(['a lookup', 'a save', 'a save of what is there already'])(
+		'are not replaced by an older one in the cache after %s',
+		async action => {
+			const isSave = action === 'a save'
+			const NEW = { ...BOB, lid: '8222:7@lid' }
+			let reach!: () => void
+			let resume!: () => void
+			const reached = new Promise<void>(resolve => (reach = resolve))
+			const resumed = new Promise<void>(resolve => (resume = resolve))
+			const wait = () => {
+				reach()
+				return resumed
+			}
+
+			const alice = await openAccount(store, '111', keys => ({
+				...keys,
+				get: async (type, ids) => {
+					const found = await keys.get(type, ids)
+					if (type === 'lid-mapping' && !isSave) await wait()
+					return found
+				},
+				set: async data => {
+					await keys.set(data)
+					if (data['lid-mapping']) await wait()
+				}
+			}))
+			const other = (await openAccount(store, '444')).repository.lidMapping
+			const { lidMapping } = alice.repository
+			if (!isSave) await other.storeLIDPNMappings([BOB])
+			const work = action === 'a lookup' ? lidMapping.getLIDForPN(BOB.pn) : lidMapping.storeLIDPNMappings([BOB])
+			await reached
+			await other.storeLIDPNMappings([NEW])
+			resume()
+			await work
+			expect(await lidMapping.getLIDForPN(BOB.pn)).toBe(NEW.lid)
+			expect(await lidMapping.getPNForLID(NEW.lid)).toBe(NEW.pn)
+			expect(await lidMapping.getPNForLID(BOB.lid)).toBeNull()
+		}
+	)
 
 	// history sync, device queries and `lid-mapping.update` save them without moving anything
 	describe.each(['this account', 'another account'])('that %s saves', learner => {
@@ -361,39 +405,49 @@ describe.each(DATABASES)('LIDs in %s', (_, makeDatabase) => {
 		}
 	)
 
-	it('are saved again by a move when another account replaced them', async () => {
+	it.each([true, false])('that another account replaced are saved again only for a message (%s)', async isMessage => {
 		const [alice, dave] = [await openAccount(store, '111'), await openAccount(store, '444')]
 		const { bob } = await startChat(alice)
 		// only the move that is asked for
 		alice.raw.lidLayout!.onLid = undefined
 		await alice.repository.lidMapping.storeLIDPNMappings([BOB])
 		await dave.repository.lidMapping.storeLIDPNMappings([{ pn: BOB.pn, lid: '8222@lid' }])
-		expect(await alice.repository.migrateSession(BOB.pn, BOB.lid)).toMatchObject({ migrated: 1 })
-		expect(await alice.decrypt(BOB.lid, await bob.encrypt(ALICE, 'three'))).toBe('three')
-		expect(await dave.keys.get('lid-mapping', ['222'])).toEqual({ '222': '9222' })
+		const migrate: Migrate = alice.repository.migrateSession
+		const moved = await migrate(BOB.pn, BOB.lid, isMessage ? { isLeftToNextSocket: () => false } : undefined)
+		expect(moved).toMatchObject(isMessage ? { migrated: 1 } : { migrated: 0, skipped: 1 })
+		expect(await alice.decrypt(BOB.pn, await bob.encrypt(ALICE, 'three'))).toBe('three')
+		expect(await dave.keys.get('lid-mapping', ['222'])).toEqual({ '222': isMessage ? '9222' : '8222' })
 	})
 
-	it('that two accounts keep changing end the move, and nothing is lost', async () => {
-		let other: Side | undefined
-		let rounds = 0
-		const alice = await openAccount(store, '111', keys => ({
-			...keys,
-			set: async data => {
-				await keys.set(data)
-				if (!data['lid-mapping'] || !other) return
-				rounds++
-				await other.keys.set({ 'lid-mapping': { '222': '8222', '8222_reverse': '222' } })
-			}
-		}))
+	it.each([true, false])('that another account replaces during a move stay (for a message: %s)', async isMessage => {
+		const [alice, dave] = [await openAccount(store, '111'), await openAccount(store, '444')]
 		const { bob } = await startChat(alice)
-		other = await openAccount(store, '444')
 		alice.raw.lidLayout!.onLid = undefined
-		expect(await alice.repository.migrateSession(BOB.pn, BOB.lid)).toEqual({ migrated: 0, skipped: 1, total: 1 })
-		expect(rounds).toBe(10)
-		expect(await underPhoneNumbers(database)).toHaveLength(3)
-		other = undefined
-		await alice.repository.migrateSession(BOB.pn, BOB.lid)
-		expect(await alice.decrypt(BOB.lid, await bob.encrypt(ALICE, 'three'))).toBe('three')
+		let release!: () => void
+		const held = new Promise<void>(resolve => (release = resolve))
+		const message = alice.keys.transactWith({ records: [{ type: 'session', id: '222.7' }] }, () => held)
+		await alice.repository.lidMapping.storeLIDPNMappings([BOB])
+		const migrate: Migrate = alice.repository.migrateSession
+		const move = migrate(BOB.pn, BOB.lid, isMessage ? { isLeftToNextSocket: () => false } : undefined)
+		await new Promise(resolve => setTimeout(resolve, 20))
+		await dave.repository.lidMapping.storeLIDPNMappings([{ pn: BOB.pn, lid: '8222@lid' }])
+		release()
+		await message
+		expect(await move).toEqual({ migrated: 0, skipped: 1, total: 1 })
+		expect(await dave.keys.get('lid-mapping', ['222', '9222_reverse'])).toEqual({ '222': '8222' })
+		expect(await alice.decrypt(BOB.pn, await bob.encrypt(ALICE, 'three'))).toBe('three')
+	})
+
+	it('from the server are not saved inside a transaction of the app, but given to it', async () => {
+		const { state } = await store.account('111')
+		pair(state.creds, ALICE, '9111:5@lid')
+		const keys = addTransactionCapability(state.keys, silent, { maxCommitRetries: 1, delayBetweenTriesMs: 1 })
+		const lidMapping = new LIDMappingStore(keys, silent, async () => [{ pn: '222@s.whatsapp.net', lid: '9222@lid' }])
+		const look = () => lidMapping.getLIDForPN(BOB.pn)
+		expect(await keys.transaction(look, 'app')).toBe(BOB.lid)
+		expect(await keys.get('lid-mapping', ['222'])).toEqual({})
+		expect(await look()).toBe(BOB.lid)
+		expect(await keys.get('lid-mapping', ['222'])).toEqual({ '222': '9222' })
 	})
 
 	it('that change at every look end a message with an error', async () => {
@@ -1003,7 +1057,7 @@ if (postgres.length) {
 			const alice = await openAccount(other, '111')
 			let closing: Promise<void> | undefined
 			onStatement = async sql => {
-				if (sql.startsWith('UPDATE baileys_sql_accounts SET owner')) closing ??= store.close()
+				if (/^UPDATE baileys_sql_accounts SET .*owner = /.test(sql)) closing ??= store.close()
 			}
 
 			await expect(store.account('111')).rejects.toThrow('closed')

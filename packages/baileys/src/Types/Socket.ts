@@ -241,6 +241,14 @@ export type SocketConfig = {
 	 */
 	mediaCache?: CacheStore
 	/**
+	 * Uploads a file once and points to that upload in later messages with the same file, for up to two days, as WhatsApp
+	 * Web does. Only the location, the keys and the thumbnail of the last 32 files are kept in memory. View-once media,
+	 * channels, bots, businesses hosted by Meta, documents with a `previewImage` and your own `upload` function always
+	 * upload.
+	 * @default true
+	 */
+	reuseUploads?: boolean
+	/**
 	 * Counts how often each message was retried. Pass your own to keep the counts when you create a new socket. In memory by
 	 * default.
 	 */
@@ -300,6 +308,17 @@ export type SocketConfig = {
 	 * @default true
 	 */
 	enableRecentMessageCache: boolean
+
+	/**
+	 * Save the `messageSecret` of every message in the auth key store, so the encrypted messages that point at it (its
+	 * addons) can be decrypted later.
+	 *
+	 * With `false`, Baileys only saves the secrets of polls, events and prompts for Meta AI or another bot. That means
+	 * fewer database writes. Encrypted edits, reactions and comments on other messages then need `getMessage`.
+	 * @default true
+	 * @see https://baileys.wiki/concepts/message-delivery#message-secrets
+	 */
+	persistAllMessageSecrets?: boolean
 
 	/**
 	 * Size and reconnect retention of the in-memory cache of sent messages that
@@ -434,6 +453,8 @@ export type ReconnectContext = {
 	attempt: number
 	/** Whether the account is paired (`creds.me` is set). */
 	isLoggedIn: boolean
+	/** How long the connection was open in ms. Not set if it closed before it opened. */
+	openForMs?: number
 }
 
 /** Returns the delay in ms before reconnecting, or `false` to stay disconnected. */

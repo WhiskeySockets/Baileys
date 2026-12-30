@@ -8,9 +8,9 @@ The auth state holds the credentials and encryption keys of one linked device. S
 | Store | Use it for |
 |---|---|
 | [`useSqliteAuthState`](#sqlite-sessions) | Most apps, also in production, when a number stays on one machine |
-| [`openSqliteAuthStore`, `openPostgresAuthStore`](/authentication/sql-auth-store) | More than a few accounts, Postgres, or whatsmeow as a fallback |
+| [`openSqliteAuthStore`, `openPostgresAuthStore`](/authentication/sql-auth-store) | Several accounts, and whatsmeow compatibility. Postgres also works from several machines |
 | [Your own database](/authentication/custom-auth-store) | Another database, or tables of your own |
-| [`useMultiFileAuthState`](#a-folder-of-files) | Development and first tests |
+| [`useMultiFileAuthState`](#a-folder-of-files) | Deprecated. Only for sessions you haven't [moved](#move-a-session-to-another-store) yet |
 
 ## SQLite sessions
 
@@ -73,7 +73,7 @@ See [SQL session store](/authentication/sql-auth-store) for Postgres, for how to
 `useMultiFileAuthState` writes the credentials and every key as a JSON file in a folder, which it creates when needed.
 
 <Warning>
-  It is deprecated for production. A busy account creates thousands of small files, a write of several keys isn't atomic, and two processes must never share a folder. Use `useSqliteAuthState` or your own database there.
+  It is deprecated, use `useSqliteAuthState` or your own database instead. A busy account creates thousands of small files, a write of several keys isn't atomic, and two processes must never share a folder.
 </Warning>
 
 ```typescript

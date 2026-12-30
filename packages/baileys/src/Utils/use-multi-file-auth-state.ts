@@ -1,10 +1,10 @@
-import { Mutex } from 'async-mutex'
 import { mkdir, readdir, readFile, rename, stat, unlink, writeFile } from 'fs/promises'
 import { join } from 'path'
 import { proto } from 'protococktail'
 import type { AuthenticationCreds, AuthenticationState, SignalDataTypeMap } from '../Types'
 import { initAuthCreds } from './auth-utils'
 import { BufferJSON } from './generics'
+import { mapYielding } from './map-yielding'
 
 /**
  * Error thrown by {@link useMultiFileAuthState} when a JSON file on disk is
@@ -25,28 +25,29 @@ export class AuthFileCorruptError extends Error {
 	}
 }
 
-// One mutex per file path. The map is pruned on every release so a long-lived
-// process iterating over many distinct keys doesn't accumulate entries
-// indefinitely.
-const fileLocks = new Map<string, { mutex: Mutex; refCount: number }>()
+// One lock queue per file path. Each entry is pruned as soon as the last caller
+// waiting on that path releases, so a long-lived process does not accumulate keys.
+const fileLocks = new Map<string, Promise<void>>()
 
 const acquireFileLock = async (path: string): Promise<() => void> => {
-	let entry = fileLocks.get(path)
-	if (!entry) {
-		entry = { mutex: new Mutex(), refCount: 0 }
-		fileLocks.set(path, entry)
-	}
+	const previous = fileLocks.get(path)
+	let release!: () => void
+	const tail = new Promise<void>(resolve => {
+		release = resolve
+	})
+	fileLocks.set(path, tail)
 
-	entry.refCount++
-	const release = await entry.mutex.acquire()
+	await previous
 
+	let released = false
 	return () => {
-		release()
-		entry.refCount--
-		// Drop the entry only when the last caller leaves and the map still holds it.
-		if (entry.refCount === 0 && fileLocks.get(path) === entry) {
+		if (released) return
+		released = true
+		if (fileLocks.get(path) === tail) {
 			fileLocks.delete(path)
 		}
+
+		release()
 	}
 }
 
@@ -56,6 +57,7 @@ const acquireFileLock = async (path: string): Promise<() => void> => {
  * `${type}-${id}.json`, so listing the shorter type must skip the longer one.
  */
 const TYPES_WITH_PREFIX_COLLISIONS: readonly (keyof SignalDataTypeMap)[] = ['sender-key', 'sender-key-memory']
+const CREDS_FILES = new Set(['creds.json', 'creds.json.tmp', 'creds.json.bak'])
 
 const fixFileName = (file?: string) => file?.replace(/\//g, '__')?.replace(/\\/g, '__')?.replace(/:/g, '-')
 
@@ -293,22 +295,21 @@ export const useMultiFileAuthState = async (
 			keys: {
 				get: async (type, ids) => {
 					const data: { [_: string]: SignalDataTypeMap[typeof type] } = {}
-					await Promise.all(
-						ids.map(async id => {
-							let value: unknown = await readData(`${type}-${id}.json`)
-							if (type === 'app-state-sync-key' && value) {
-								// `fromObject` is the protobuf codec's tolerant
-								// JSON-input parser; it accepts any plain object
-								// shape and validates field types internally.
-								// eslint-disable-next-line @typescript-eslint/no-explicit-any
-								value = proto.Message.AppStateSyncKeyData.fromObject(value as any)
-							}
+					// not all at once: a process can often open only 256 files
+					await mapYielding(ids, async id => {
+						let value: unknown = await readData(`${type}-${id}.json`)
+						if (type === 'app-state-sync-key' && value) {
+							// `fromObject` is the protobuf codec's tolerant
+							// JSON-input parser; it accepts any plain object
+							// shape and validates field types internally.
+							// eslint-disable-next-line @typescript-eslint/no-explicit-any
+							value = proto.Message.AppStateSyncKeyData.fromObject(value as any)
+						}
 
-							if (value !== null && value !== undefined) {
-								data[id] = value as SignalDataTypeMap[typeof type]
-							}
-						})
-					)
+						if (value !== null && value !== undefined) {
+							data[id] = value as SignalDataTypeMap[typeof type]
+						}
+					})
 
 					return data
 				},
@@ -355,7 +356,7 @@ export const useMultiFileAuthState = async (
 					await Promise.all(
 						entries
 							.filter(
-								f => f !== 'creds.json' && (f.endsWith('.json') || f.endsWith('.json.tmp') || f.endsWith('.json.bak'))
+								f => !CREDS_FILES.has(f) && (f.endsWith('.json') || f.endsWith('.json.tmp') || f.endsWith('.json.bak'))
 							)
 							.map(f => unlinkIgnoreMissing(join(folder, f)))
 					)

@@ -42,6 +42,8 @@ await sock.sendMessage(
 )
 ```
 
+Se a imagem os carrega, passe `qrUrl` para a URL por trás do código QR dela e `annotations` para sobreposições interativas (como áreas de toque em um status). O Baileys repassa os dois como informados; ele não escaneia a imagem nem cria annotations.
+
 ## Vídeo
 
 `ptv: true` envia o vídeo como um recado de vídeo, redondo:
@@ -88,9 +90,13 @@ await sock.sendMessage(
 
 O Baileys lê `seconds`, `width` e `height` do arquivo MP4 ou MOV quando você não os informa, para que o destinatário veja a duração e o formato certo do balão antes de baixar o vídeo. Isso não precisa de `ffmpeg`. Os valores que você passar são mantidos. Se o arquivo não puder ser lido, o vídeo é enviado sem eles. Isso também vale para recados de vídeo, que mantêm a miniatura.
 
+Vídeos aceitam `annotations` da mesma forma que imagens.
+
 ## GIF
 
 O WhatsApp não aceita arquivos `.gif`. Envie um vídeo `.mp4` com `gifPlayback: true`:
+
+Passe `gifAttribution` para creditar a fonte (`1` GIPHY, `2` Tenor, `3` Klipy); sem ele, o Baileys envia `0` (nenhuma), como o WhatsApp Web. `accessibilityLabel` carrega a descrição do GIF feita pelo provedor.
 
 <div className="wa-pictures">
   <Frame caption="GIF">
@@ -365,11 +371,11 @@ O Baileys cria duas prévias a partir da imagem, como o WhatsApp Web faz com um 
 
 A imagem pode ter até 16 MB. Se não for possível criar as prévias em 30 segundos, o documento é enviado sem elas. Para definir a pequena você mesmo, passe um JPEG em `jpegThumbnail`: um `Buffer`, um `Uint8Array` ou uma string base64.
 
-`title` é o título do documento. Se você não informar, o Baileys usa `fileName`, como o WhatsApp Web.
+`title` é o título do documento. Se você não informar, o Baileys usa `fileName`, como o WhatsApp Web. Defina `contactVcard: true` quando o documento for um cartão de contato (`.vcf`).
 
 ## Figurinha
 
-Figurinhas são arquivos `.webp`. O Baileys lê o cabeçalho WebP e define `isAnimated` para figurinhas animadas, seja um `Buffer`, uma `url` ou um `stream`. Passe `isAnimated` você mesmo para substituir a detecção.
+Figurinhas são arquivos `.webp`. O Baileys carimba `stickerSentTs` em envios de figurinha recém-preparados (figurinhas encaminhadas mantêm o carimbo original), e você pode passar `emojis` (separados por espaço), `isAiSticker`, `isLottie` e `premium` quando a figurinha os carrega. O Baileys lê o cabeçalho WebP e define `isAnimated` para figurinhas animadas, seja um `Buffer`, uma `url` ou um `stream`. Passe `isAnimated` você mesmo para substituir a detecção. Para figurinhas animadas, o Baileys também calcula `firstFrameSidecar` e `firstFrameLength` durante a criptografia, para que quem recebe possa verificar e mostrar o primeiro quadro antes de baixar a figurinha inteira. A mídia de canais é enviada sem criptografia e não carrega nenhum.
 
 <div className="wa-pictures">
   <Frame caption="Figurinha">

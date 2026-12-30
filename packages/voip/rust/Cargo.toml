@@ -18,7 +18,6 @@ async-channel = "2"
 async-trait = "0.1.89"
 bytes = "1"
 futures = "0.3"
-gloo-timers = { version = "0.3", features = ["futures"] }
 js-sys = "0.3"
 log = "0.4"
 # Standard Opus for group participants and peers that send it (pure Rust; libopus does not build
@@ -35,3 +34,7 @@ getrandom03 = { package = "getrandom", version = "0.3", features = ["wasm_js"] }
 opt-level = "s"
 lto = true
 codegen-units = 1
+
+# Generated protobuf definitions are cold on the voice hot path; size-optimize them.
+[profile.release.package.waproto]
+opt-level = "z"

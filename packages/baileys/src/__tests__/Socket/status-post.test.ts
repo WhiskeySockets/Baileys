@@ -2,6 +2,7 @@ import { jest } from '@jest/globals'
 import { EventEmitter } from 'node:events'
 import P from 'pino'
 import { proto } from '../../../WAProto/index.js'
+import { makeEventBuffer } from '../../Utils/event-buffer'
 import { type BinaryNode, getBinaryNodeChild, getBinaryNodeChildren } from '../../WABinary'
 
 const ME_PN = '11111111111:1@s.whatsapp.net'
@@ -62,7 +63,7 @@ jest.unstable_mockModule('../../Socket/newsletter', () => ({
 			encryptGroupMessage
 		},
 		serverProps: {},
-		ev: new EventEmitter(),
+		ev: makeEventBuffer(P({ level: 'silent' })),
 		ws: new EventEmitter(),
 		registerSocketEndHandler,
 		registerConnectionEndHandler,
