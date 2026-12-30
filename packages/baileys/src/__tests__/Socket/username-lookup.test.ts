@@ -106,6 +106,35 @@ describe('username lookup and learning', () => {
 		await expect(sock.resolveUsername('nobody')).resolves.toBeNull()
 	})
 
+	it('resolveUsername does not cache an overlong username from the reply', async () => {
+		query.mockResolvedValue(
+			usyncResult([
+				{
+					tag: 'user',
+					attrs: { jid: LID },
+					content: [{ tag: 'contact', attrs: { type: 'in', username: 'a'.repeat(50_000) } }]
+				}
+			])
+		)
+
+		await sock.resolveUsername('john')
+		expect(sock.getKnownUsername(LID)).toBeUndefined()
+		expect(upserts).toEqual([{ id: LID }])
+	})
+
+	it('does not refill the username cache after the socket ends', async () => {
+		query.mockResolvedValue(
+			usyncResult([
+				{ tag: 'user', attrs: { jid: LID }, content: [{ tag: 'contact', attrs: { type: 'in', username: 'john' } }] }
+			])
+		)
+		for (const [cleanup] of registerSocketEndHandler.mock.calls) cleanup()
+
+		await sock.resolveUsername('john')
+		sock.learnUsernames([{ id: LID, username: 'john' }])
+		expect(sock.getKnownUsername(LID)).toBeUndefined()
+	})
+
 	it('fetchUsernames returns usernames and emits them, with null for no username', async () => {
 		query.mockResolvedValue(
 			usyncResult([

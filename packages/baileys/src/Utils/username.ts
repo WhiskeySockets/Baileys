@@ -1,10 +1,10 @@
 import type { GroupMetadata, UsernameUpdate, WAMessageKey } from '../Types'
-import { isLidUser } from '../WABinary'
+import { isHostedLidUser, isLidUser } from '../WABinary'
 
 // Rules from WAWebUsernameValidationUtils.validateUsernameLocally. The length bounds are the
 // defaults of the username_min_length and username_max_length AB props (WAWebABPropsConfigs).
 const USERNAME_MIN_LENGTH = 3
-const USERNAME_MAX_LENGTH = 35
+export const USERNAME_MAX_LENGTH = 35
 const DOMAIN_SUFFIXES = [
 	'.com',
 	'.org',
@@ -88,7 +88,7 @@ export const isUsernameKey = (key: string) => USERNAME_KEY_REGEX.test(key)
 export const normalizeUsername = (username: string) => (username.startsWith('@') ? username.slice(1) : username)
 
 const preferLid = (jid: string | null | undefined, alt: string | null | undefined) =>
-	isLidUser(alt ?? undefined) ? alt : jid
+	isLidUser(alt ?? undefined) || isHostedLidUser(alt ?? undefined) ? alt : jid
 
 /**
  * Reads the usernames in a message key.
