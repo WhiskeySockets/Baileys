@@ -232,7 +232,12 @@ describe('socket cleanup and leak prevention', () => {
 			expect(data.has('tctoken' + user)).toBe(true)
 		}
 
-		return { sock, user, data, connecting, received }
+		const reopen = () => {
+			void sock.connect().catch(() => {})
+			sock.ev.emit('connection.update', { connection: 'open' })
+		}
+
+		return { sock, user, data, connecting, received, reopen }
 	}
 
 	it.each([false, true])('drains token writes before the app can clear the store (logout: %s)', async logout => {
@@ -319,6 +324,109 @@ describe('socket cleanup and leak prevention', () => {
 			expect(data.size).toBe(0)
 		} finally {
 			release()
+			jest.useRealTimers()
+		}
+	})
+
+	it('retries an unsaved index once on reconnect and merges newer entries', async () => {
+		jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })
+		let release!: () => void
+		const gate = new Promise<void>(resolve => (release = resolve))
+		const read = jest.fn(() => gate)
+		const save = jest.fn(async () => {})
+		const { sock, user, data, reopen } = await withToken(save, read)
+		try {
+			const closing = sock.disconnect()
+			await jest.advanceTimersByTimeAsync(31_000)
+			await closing
+			expect(read).toHaveBeenCalledTimes(1)
+			expect(save).not.toHaveBeenCalled()
+
+			const other = '300000000000003@lid'
+			data.set('tctoken__index', { token: Buffer.from(JSON.stringify([other])) })
+			reopen()
+			await jest.advanceTimersByTimeAsync(4999)
+			expect(read).toHaveBeenCalledTimes(1)
+			await jest.advanceTimersByTimeAsync(1)
+			expect(save).not.toHaveBeenCalled()
+			release()
+			await new Promise(resolve => setImmediate(resolve))
+			expect(save).toHaveBeenCalledTimes(1)
+			expect(await readTcTokenIndex(sock.authState.keys)).toEqual([other, user])
+			read.mockClear()
+
+			await sock.disconnect()
+			reopen()
+			await jest.advanceTimersByTimeAsync(5001)
+			expect(read).not.toHaveBeenCalled()
+			expect(save).toHaveBeenCalledTimes(1)
+		} finally {
+			release()
+			await sock.destroy()
+			jest.useRealTimers()
+		}
+	})
+
+	it.each([false, true])(
+		'indexes a token saved after the close timeout unless logged out (logout: %s)',
+		async logout => {
+			jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })
+			let release!: () => void
+			const gate = new Promise<void>(resolve => (release = resolve))
+			const save = jest.fn(async () => {})
+			const write = jest.fn(() => gate)
+			const { sock, user, received, data, reopen } = await withToken(save, undefined, write)
+			try {
+				await new Promise(resolve => setImmediate(resolve))
+				expect(write).toHaveBeenCalledTimes(1)
+				const closing = sock.disconnect()
+				await jest.advanceTimersByTimeAsync(31_000)
+				await closing
+				if (logout) {
+					void sock.connect().catch(() => {})
+					await sock.disconnect(new Boom('logged out', { statusCode: DisconnectReason.loggedOut }))
+				}
+
+				release()
+				await received
+				expect(data.has('tctoken' + user)).toBe(true)
+				await jest.advanceTimersByTimeAsync(5001)
+				expect(save).not.toHaveBeenCalled()
+
+				reopen()
+				await jest.advanceTimersByTimeAsync(5001)
+				expect(await readTcTokenIndex(sock.authState.keys)).toEqual(logout ? [] : [user])
+				expect(save).toHaveBeenCalledTimes(logout ? 0 : 1)
+			} finally {
+				release()
+				await sock.destroy()
+				jest.useRealTimers()
+			}
+		}
+	)
+
+	it('forgets a failed index save on logout even when a retry is pending', async () => {
+		jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })
+		const save = jest.fn(async () => {
+			throw new Error('store unavailable')
+		})
+		const { sock, data, reopen } = await withToken(save)
+		try {
+			await sock.disconnect()
+			expect(save).toHaveBeenCalledTimes(1)
+			reopen()
+			await jest.advanceTimersByTimeAsync(5001)
+			expect(save).toHaveBeenCalledTimes(2)
+			await sock.disconnect()
+			reopen()
+			await sock.disconnect(new Boom('logged out', { statusCode: DisconnectReason.loggedOut }))
+			data.clear()
+			reopen()
+			await jest.advanceTimersByTimeAsync(5001)
+			expect(save).toHaveBeenCalledTimes(2)
+			expect(data.size).toBe(0)
+		} finally {
+			await sock.destroy()
 			jest.useRealTimers()
 		}
 	})

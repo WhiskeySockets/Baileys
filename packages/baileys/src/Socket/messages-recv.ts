@@ -2814,6 +2814,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 	}
 
+	let tcTokenIndexDirty = false
 	let tcTokenIndexTimer: ReturnType<typeof setTimeout> | undefined
 	let tcTokenIndexSave: Promise<void> | undefined
 	let tcTokenAbort: AbortController | undefined
@@ -2821,6 +2822,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 	async function storeIncomingTcTokens(result: BinaryNode, fallbackJid: string) {
 		if (isConnectionOver || openMessages.isDestroyed) return
+		const connection = endedConnections
 		const { signal } = (tcTokenAbort ??= new AbortController())
 		const write = storeTcTokensFromIqResult({
 			result,
@@ -2829,10 +2831,13 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			getLIDForPN,
 			signal,
 			onNewJidStored: jid => {
-				if (signal.aborted || !jid || jid === TC_TOKEN_INDEX_KEY || tcTokenKnownJids.has(jid)) return
+				// A write already in the store can finish after close timed out. Keep it for the next login
+				// only if this socket still belongs to the same account.
+				if (signal.aborted && (connection <= loggedOutConnection || openMessages.isDestroyed)) return
+				if (!jid || jid === TC_TOKEN_INDEX_KEY || tcTokenKnownJids.has(jid)) return
 				tcTokenKnownJids.add(jid)
-				clearTimeout(tcTokenIndexTimer)
-				tcTokenIndexTimer = setTimeout(flushTcTokenIndex, 5000)
+				tcTokenIndexDirty = true
+				if (!signal.aborted || sock.getStatus() === 'open') scheduleTcTokenIndexSave()
 			}
 		})
 		await trackTcTokenWrite(write)
@@ -2847,11 +2852,21 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 	}
 
+	function scheduleTcTokenIndexSave() {
+		tcTokenAbort ??= new AbortController()
+		clearTimeout(tcTokenIndexTimer)
+		tcTokenIndexTimer = setTimeout(flushTcTokenIndex, 5000)
+	}
+
 	function flushTcTokenIndex() {
 		clearTimeout(tcTokenIndexTimer)
 		tcTokenIndexTimer = undefined
 		// The transaction locks the index record, so the last save waits for earlier saves too.
 		const saving = commitTcTokenWithIndex(authState.keys, tcTokenKnownJids, undefined, tcTokenAbort?.signal)
+			.then(() => {
+				// A timed-out save can finish after a reconnect or after another JID was added.
+				if (tcTokenIndexSave === saving && !tcTokenIndexTimer) tcTokenIndexDirty = false
+			})
 			.catch(err => logger.warn({ err: describeError(err) }, 'failed to save tctoken index'))
 			.finally(() => {
 				if (tcTokenIndexSave === saving) tcTokenIndexSave = undefined
@@ -2863,6 +2878,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		const controller = tcTokenAbort
 		if (isBoom(error, DisconnectReason.loggedOut)) {
 			controller?.abort()
+			tcTokenIndexDirty = false
 			clearTimeout(tcTokenIndexTimer)
 			tcTokenIndexTimer = undefined
 			tcTokenKnownJids.clear()
@@ -4471,6 +4487,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 	ev.on('connection.update', ({ isOnline, connection }) => {
 		if (connection === 'open') {
+			if (tcTokenIndexDirty && !tcTokenIndexTimer && !tcTokenIndexSave) scheduleTcTokenIndexSave()
+
 			// What waited goes to the app while it is handled. The first sync builds chats out of history and settings, so
 			// its events stay together
 			try {
