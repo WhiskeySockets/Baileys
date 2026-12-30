@@ -110,35 +110,38 @@ export class WebSocketClient extends AbstractSocketClient {
 			return
 		}
 
-		await new Promise<void>(resolve => {
-			let settled = false
+		await new Promise<void>((resolve, reject) => {
+			const cleanup = () => {
+				clearTimeout(graceTimer)
+				socket.off('close', finish)
+			}
+
 			const finish = () => {
-				if (settled) {
+				cleanup()
+				resolve()
+			}
+
+			const tryClose = (method: 'close' | 'terminate') => {
+				try {
+					socket[method]()
+				} catch (err) {
+					cleanup()
+					reject(err)
 					return
 				}
 
-				settled = true
-				clearTimeout(graceTimer)
-				socket.off('close', finish)
-				resolve()
+				if (socket.readyState === WebSocket.CLOSED) {
+					finish()
+				}
 			}
 
 			// ws waits 30s for a peer's close frame before force-closing; on a half-open
 			// TCP connection that stalls end()/reconnect for 30s. Terminate after a short grace window.
-			const graceTimer = setTimeout(() => {
-				socket.terminate()
-				if (socket.readyState === WebSocket.CLOSED) {
-					finish()
-				}
-			}, CLOSE_GRACE_MS)
+			const graceTimer = setTimeout(() => tryClose('terminate'), CLOSE_GRACE_MS)
 			graceTimer.unref?.()
 
 			socket.once('close', finish)
-			socket.close()
-
-			if (socket.readyState === WebSocket.CLOSED) {
-				finish()
-			}
+			tryClose('close')
 		})
 
 		if (this.socket === socket) {

@@ -89,6 +89,65 @@ const raceTimeout = <T>(p: Promise<T>, ms = 300) =>
 	Promise.race([p, new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`stalled past ${ms}ms`)), ms))])
 
 describe('socket waiters and close lifecycle', () => {
+	it.each(['connecting', 'open', 'creds'] as const)('finishes login when a %s listener throws', async event => {
+		const { state, clear } = await makeSession()
+		state.creds.me = { id: '15550000001:1@s.whatsapp.net', name: 'Test' }
+		const sock = makeSocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, autoConnect: false, reconnect: false })
+		const ws = sock.ws as unknown as FakeSocketClient
+		const fail = jest.fn(() => {
+			throw new Error('private listener details')
+		})
+		sock.ev.on('connection.update', ({ connection }) => {
+			if (event !== 'creds' && connection === event) fail()
+		})
+		sock.ev.on('creds.update', ({ me }) => {
+			if (event === 'creds' && me?.lid) fail()
+		})
+		try {
+			const connected = sock.connect()
+			await new Promise(resolve => setImmediate(resolve))
+			ws.state = 'open'
+			ws.onSentNode = (_, cb) => {
+				cb?.(new Error('skip login queries'))
+				return true
+			}
+
+			ws.emit('CB:success', { tag: 'success', attrs: { lid: '9990001:1@lid' } })
+			await raceTimeout(connected)
+			expect(fail).toHaveBeenCalledTimes(1)
+		} finally {
+			await sock.destroy()
+			await clear()
+		}
+	})
+
+	it('keeps rotating QR codes when a listener throws on the timer', async () => {
+		const { state, clear } = await makeSession()
+		const sock = makeSocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, autoConnect: false, qrTimeout: 10 })
+		const ws = sock.ws as unknown as FakeSocketClient
+		ws.state = 'open'
+		let seen = 0
+		try {
+			const third = new Promise<void>(resolve => {
+				sock.ev.on('connection.update', ({ qr }) => {
+					if (!qr) return
+					if (++seen === 2) throw new Error('private QR details')
+					if (seen === 3) resolve()
+				})
+			})
+			const refs = ['one', 'two', 'three'].map(ref => ({ tag: 'ref', attrs: {}, content: Buffer.from(ref) }))
+			ws.emit('CB:iq,type:set,pair-device', {
+				tag: 'iq',
+				attrs: { id: 'pair', type: 'set' },
+				content: [{ tag: 'pair-device', attrs: {}, content: refs }]
+			})
+			await raceTimeout(third)
+		} finally {
+			await sock.destroy()
+			await clear()
+		}
+	})
+
 	it('rejects waitForSocketOpen when end() closes a connecting socket', async () => {
 		const { state, clear } = await makeSession()
 		const sock = makeSocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state })
