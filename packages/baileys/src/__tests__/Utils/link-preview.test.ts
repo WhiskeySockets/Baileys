@@ -10,8 +10,9 @@ import { deflateSync, gzipSync } from 'zlib'
 import { MEDIA_HKDF_KEY_MAPPING, MEDIA_PATH_MAP } from '../../Defaults'
 import type { WAMediaUploadFunction } from '../../Types'
 import { assertPublicHttpUrl, getUrlInfo } from '../../Utils/link-preview'
-import { generateWAMessageContent } from '../../Utils/messages'
+import { extractUrlFromText, generateWAMessageContent } from '../../Utils/messages'
 import { getMediaKeys, hkdfInfoKey } from '../../Utils/messages-media'
+import { rememberUploads } from '../../Utils/sent-uploads'
 import { pretendRuntime } from '../TestUtils/runtime'
 
 // public addresses as literals, so the tests do not depend on DNS
@@ -80,6 +81,16 @@ describe('getUrlInfo address checks', () => {
 
 	afterEach(() => {
 		jest.restoreAllMocks()
+	})
+
+	it.each(['HTTP', 'hTtPs'])('fetches a %s link using its original scheme and host', async scheme => {
+		const link = scheme + '://Example.com/Article'
+		const lookup = jest.spyOn(dns, 'lookup').mockResolvedValue([{ address: '93.184.215.14', family: 4 }] as never)
+		const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(html(''))
+		const info = await getUrlInfo(extractUrlFromText('see ' + link)!, viaFetch())
+		expect(lookup.mock.calls[0]?.[0]).toBe('example.com')
+		expect(fetchedUrls(fetchSpy)).toEqual([scheme.toLowerCase() + '://example.com/Article'])
+		expect(info?.['matched-text']).toBe(link)
 	})
 
 	it('does not fetch a host from the message text that resolves to a private address', async () => {
@@ -468,6 +479,21 @@ describe('getUrlInfo request handling', () => {
 		expect(msg.extendedTextMessage?.mediaKey).toBeTruthy()
 		expect(msg.extendedTextMessage?.thumbnailSha256).toBeTruthy()
 		expect(msg.extendedTextMessage?.thumbnailEncSha256).toBeTruthy()
+	})
+
+	it('uploads the image for each message, as the chat could be one that needs its own upload', async () => {
+		const image = await fs.readFile('Media/cat.jpeg')
+		const fetchSpy = jest.spyOn(globalThis, 'fetch')
+		let uploads = 0
+		const uploadImage = rememberUploads(async () => {
+			uploads++
+			return { mediaUrl: `https://mmg.whatsapp.net/v/${uploads}`, directPath: `/v/${uploads}` }
+		})
+		for (const directPath of ['/v/1', '/v/2']) {
+			fetchSpy.mockResolvedValueOnce(html(PUBLIC_IMAGE)).mockResolvedValueOnce(new Response(new Uint8Array(image)))
+			const info = await getUrlInfo(PUBLIC_PAGE, { ...viaFetch(), uploadImage })
+			expect(info?.highQualityThumbnail?.directPath).toBe(directPath)
+		}
 	})
 
 	it('drops highQualityThumbnail when image dimensions cannot be determined', async () => {

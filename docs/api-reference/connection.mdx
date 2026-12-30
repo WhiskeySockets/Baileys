@@ -1,0 +1,780 @@
+---
+title: "Connection methods"
+sidebarTitle: "Connection"
+description: "Connect, log in, disconnect, and check the limits of the account."
+---
+
+Guides: [Connection lifecycle](/concepts/connection), [Pairing code](/authentication/pairing-code), [Account limits](/features/account-limits)
+
+## Methods
+
+<div className="ref-index">
+
+| Method | What it does |
+| --- | --- |
+| [`requestPairingCode()`](#requestpairingcode) | Links this device with a code typed on the phone instead of a QR code. |
+| [`logout()`](#logout) | Unlinks this device from the account and closes the connection with `DisconnectReason.loggedOut`. |
+| [`connect()`](#connect) | Connects to WhatsApp. |
+| [`disconnect()`](#disconnect) | Closes the connection but keeps the socket, so [`connect()`](/api-reference/connection#connect) can open it again. |
+| [`waitForConnectionUpdate()`](#waitforconnectionupdate) | Waits for a `connection.update` that passes a check. |
+| [`getStatus()`](#getstatus) | Reads the same value as [`status`](/api-reference/connection#properties). |
+| [`destroy()`](#destroy) | Closes the connection and releases the caches and listeners for good. |
+| [`end()`](#end) | Ends the connection and destroys the socket, as in earlier releases. |
+| [`waitForSocketOpen()`](#waitforsocketopen) | Waits until the WebSocket is open. |
+| [`registerSocketEndHandler()`](#registersocketendhandler) | Runs a handler once, when the socket is released: on `end()`, `destroy()`, or any close of a socket that connects on its own. |
+| [`registerConnectionEndHandler()`](#registerconnectionendhandler) | Runs a handler every time a connection ends, before `connection: 'close'` is emitted. |
+| [`fetchAccountReachoutTimelock()`](#fetchaccountreachouttimelock) | Asks WhatsApp whether the account is restricted from starting new chats. |
+| [`fetchNewChatMessageCap()`](#fetchnewchatmessagecap) | Asks WhatsApp how many new chats the account may start in the current cycle. |
+| [`fetchNewChatThreadCap()`](#fetchnewchatthreadcap) | Asks WhatsApp how many new chats the account may start in this cycle, the way current versions of WhatsApp Web do. |
+| [`onUnexpectedError()`](#onunexpectederror) | Logs an error with the place it came from. |
+
+</div>
+
+### requestPairingCode
+
+Links this device with a code typed on the phone instead of a QR code. Wait for the first `qr` in
+`connection.update` before calling it; until then the socket isn't ready.
+
+```ts
+sock.requestPairingCode(
+  phoneNumber: string,
+  customPairingCode?: string
+): Promise<string>
+```
+
+<ResponseField name="phoneNumber" type="string" required>
+  The account's number in international format, digits only
+</ResponseField>
+
+<ResponseField name="customPairingCode" type="string">
+  Your own code, exactly 8 characters; a random one is used by default
+</ResponseField>
+
+**Returns** the 8-character code to enter under Linked devices on the phone
+
+**Throws** `Boom` when WhatsApp refuses the request, for example after too many attempts
+
+```ts Example
+let requested = false
+sock.ev.on('connection.update', async ({ qr }) => {
+  if (!qr || requested) return
+  requested = true
+  console.log('Pairing code:', await sock.requestPairingCode('15551234567'))
+})
+```
+
+<div className="ref-links">[Pairing code](/authentication/pairing-code) [Request a code](/authentication/pairing-code#request-a-code) [Choose the code yourself](/authentication/pairing-code#choose-the-code-yourself) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/connection.ts#L141)</div>
+
+### logout
+
+Unlinks this device from the account and closes the connection with
+`DisconnectReason.loggedOut`. The saved credentials stop working, so delete them afterwards.
+
+```ts
+sock.logout(msg?: string): Promise<void>
+```
+
+<ResponseField name="msg" type="string">
+  The message of the error in `lastDisconnect`; defaults to "Intentional Logout"
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/connection.ts#L119)</div>
+
+### connect
+
+Connects to WhatsApp. Sockets connect on their own unless you create them with
+`autoConnect: false`.
+
+Calling it while connecting returns the same promise, and while open it resolves at once.
+
+```ts
+sock.connect(): Promise<void>
+```
+
+**Returns** a promise that resolves once the connection is open and logged in
+
+**Throws**
+
+- the error that closed the connection, if it closes first and no reconnect follows
+- `Boom` 428 if the socket was destroyed
+
+```ts Example
+const sock = makeWASocket({ auth: state, autoConnect: false })
+const caughtUp = sock.waitForConnectionUpdate(async update => update.receivedPendingNotifications === true, 60_000)
+await sock.connect()
+await caughtUp
+```
+
+<div className="ref-links">[Wait for a state](/concepts/connection#wait-for-a-state) [Two ways to run a socket](/concepts/connection#two-ways-to-run-a-socket) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/connection.ts#L86)</div>
+
+### disconnect
+
+Closes the connection but keeps the socket, so [`connect()`](/api-reference/connection#connect)
+can open it again. Nothing reconnects until then.
+
+```ts
+sock.disconnect(error?: Error): Promise<void>
+```
+
+<ResponseField name="error" type="Error">
+  Reported in `lastDisconnect`; defaults to a `Boom` 428 "Disconnected"
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/connection.ts#L94)</div>
+
+### waitForConnectionUpdate
+
+Waits for a `connection.update` that passes a check.
+
+```ts
+sock.waitForConnectionUpdate(
+  check: (update: Partial<ConnectionState>) => Promise<boolean | undefined>,
+  timeoutMs?: number
+): Promise<void>
+```
+
+<ResponseField name="check" type="(update: Partial<ConnectionState>) => Promise<boolean | undefined>" required>
+  Called with each update; return `true` to stop waiting
+</ResponseField>
+
+<ResponseField name="timeoutMs" type="number">
+  How long to wait; no limit by default
+</ResponseField>
+
+**Throws** `Boom` 408 on a timeout, or the error that closed the connection
+
+```ts Example
+await sock.waitForConnectionUpdate(async ({ connection }) => connection === 'open')
+```
+
+<div className="ref-links">[Wait for a state](/concepts/connection#wait-for-a-state) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/connection.ts#L155)</div>
+
+### getStatus
+
+Reads the same value as [`status`](/api-reference/connection#properties).
+
+```ts
+sock.getStatus(): SocketStatus
+```
+
+**Returns** the current status
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/connection.ts#L74)</div>
+
+### destroy
+
+Closes the connection and releases the caches and listeners for good. The device stays linked,
+but this socket can't connect again.
+
+```ts
+sock.destroy(error?: Error): Promise<void>
+```
+
+<ResponseField name="error" type="Error">
+  Reported in `lastDisconnect`; defaults to a `Boom` 428 "Socket destroyed"
+</ResponseField>
+
+```ts Example
+await sock.destroy()
+```
+
+<div className="ref-links">[SQLite sessions](/authentication/session-management#sqlite-sessions) [SQLite](/authentication/sql-auth-store#sqlite) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/connection.ts#L102)</div>
+
+### end
+
+Ends the connection and destroys the socket, as in earlier releases. Prefer
+[`disconnect()`](/api-reference/connection#disconnect) to keep the socket, or
+[`destroy()`](/api-reference/connection#destroy) to release it.
+
+```ts
+sock.end(error: Error | undefined): Promise<void>
+```
+
+<ResponseField name="error" type="Error | undefined" required>
+  Reported in `lastDisconnect`; pass `undefined` for an intentional close
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/connection.ts#L111)</div>
+
+### waitForSocketOpen
+
+Waits until the WebSocket is open. This is earlier than being logged in: use
+[`waitForConnectionUpdate()`](/api-reference/connection#waitforconnectionupdate) for that.
+
+```ts
+sock.waitForSocketOpen(): Promise<void>
+```
+
+**Throws** `Boom` 428 if the WebSocket is closed or closes while waiting
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/connection.ts#L166)</div>
+
+### registerSocketEndHandler
+
+Runs a handler once, when the socket is released: on `end()`, `destroy()`, or any close of a
+socket that connects on its own.
+
+```ts
+sock.registerSocketEndHandler(handler: SocketEndHandler): void
+```
+
+<ResponseField name="handler" type="SocketEndHandler" required>
+  The clean-up to run
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/connection.ts#L174)</div>
+
+### registerConnectionEndHandler
+
+Runs a handler every time a connection ends, before `connection: 'close'` is emitted.
+
+```ts
+sock.registerConnectionEndHandler(handler: SocketEndHandler): void
+```
+
+<ResponseField name="handler" type="SocketEndHandler" required>
+  The clean-up to run
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/connection.ts#L181)</div>
+
+### fetchAccountReachoutTimelock
+
+Asks WhatsApp whether the account is restricted from starting new chats. Also emits the answer
+as `reachoutTimeLock` in `connection.update`.
+
+```ts
+sock.fetchAccountReachoutTimelock(): Promise<ReachoutTimelockState>
+```
+
+**Returns** whether a restriction is active, its kind, and when it ends
+
+```ts Example
+const lock = await sock.fetchAccountReachoutTimelock()
+if (lock.isActive) {
+  console.log('time lock active until', lock.timeEnforcementEnds)
+}
+```
+
+<div className="ref-links">[Check for a time lock](/features/account-limits#check-for-a-time-lock) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/connection.ts#L189)</div>
+
+### fetchNewChatMessageCap
+
+Asks WhatsApp how many new chats the account may start in the current cycle.
+
+```ts
+sock.fetchNewChatMessageCap(): Promise<NewChatMessageCapInfo>
+```
+
+**Returns** the quota, how much of it is used, and when the cycle ends
+
+```ts Example
+const quota = getNewChatQuota(await sock.fetchNewChatMessageCap())
+```
+
+<div className="ref-links">[Check the quota of new chats](/features/account-limits#check-the-quota-of-new-chats) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/connection.ts#L196)</div>
+
+### fetchNewChatThreadCap
+
+Asks WhatsApp how many new chats the account may start in this cycle, the way current versions of WhatsApp Web
+do. Use it to show the limit. WhatsApp doesn't apply this limit to every account, and can refuse the question.
+
+```ts
+sock.fetchNewChatThreadCap(): Promise<NewChatThreadCapInfo>
+```
+
+**Returns** the quota, how much of it is used, when the cycle ends, and the state of a subscription that raises it.
+What WhatsApp leaves empty is missing
+
+**Throws** `Boom` 502 if the answer is empty
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/connection.ts#L206)</div>
+
+### onUnexpectedError
+
+Logs an error with the place it came from. Baileys calls it for errors nobody is waiting for.
+
+```ts
+sock.onUnexpectedError(err: Error | Boom, msg: string): void
+```
+
+<ResponseField name="err" type="Error | Boom" required>
+  The error
+</ResponseField>
+
+<ResponseField name="msg" type="string" required>
+  What was being done
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/connection.ts#L214)</div>
+
+## Properties
+
+<ResponseField name="ev" type="SocketEventEmitter">
+  Everything that happens on the account: messages, connection changes, group updates and more.
+  See [`BaileysEventMap`](/api-reference/events) for the events and their payloads.
+
+  See [Events](/concepts/events).
+</ResponseField>
+
+<ResponseField name="user" type="Contact | undefined">
+  The logged-in account, or `undefined` until this device is linked.
+</ResponseField>
+
+<ResponseField name="type" type="'md'">
+  Always `'md'`, for multi-device.
+</ResponseField>
+
+<ResponseField name="ws" type="WebSocketClient">
+  The WebSocket to WhatsApp. It emits every incoming stanza under names such as `CB:iq` or
+  `CB:notification,type:picture`, for handling stanzas Baileys has no event for.
+
+  See [Extend Baileys](/advanced/custom-functionality).
+</ResponseField>
+
+<ResponseField name="authState" type="object">
+  The credentials and Signal keys in use. Save `creds` whenever `creds.update` fires.
+
+  <Expandable title="fields">
+    <ResponseField name="creds" type="AuthenticationCreds" required>
+      The account's credentials.
+    </ResponseField>
+
+    <ResponseField name="keys" type="SignalKeyStoreWithRecordTransaction" required>
+      The Signal key store, with transactions.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="status" type="SocketStatus">
+  Where the socket is in its life. See [`SocketStatus`](/api-reference/connection#socketstatus).
+</ResponseField>
+
+## Functions
+
+### getNewChatQuota()
+
+Tells how much of a limit for new chats is left, in the unit of the limit you pass.
+WhatsApp sends `-1` with the status `NONE` for an account without a limit.
+
+```ts
+function getNewChatQuota(info: NewChatMessageCapInfo, now?: Date): NewChatQuota
+```
+
+<ResponseField name="info" type="NewChatMessageCapInfo" required>
+  What `fetchNewChatMessageCap` returned, or the `message-capping.update` event
+</ResponseField>
+
+<ResponseField name="now" type="Date">
+  The time to check the cycle against. Now by default
+</ResponseField>
+
+**Returns** the state of the limit, and what is left of it
+
+```ts Example
+import { getNewChatQuota } from 'baileys'
+
+sock.ev.on('message-capping.update', info => {
+  console.log(getNewChatQuota(info))
+})
+```
+
+<div className="ref-links">[Check the quota of new chats](/features/account-limits#check-the-quota-of-new-chats) [Watch for changes](/features/account-limits#watch-for-changes) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/new-chat-quota.ts#L18)</div>
+
+## Types
+
+### DisconnectReason
+
+Status codes Baileys puts on the `Boom` error in `lastDisconnect` when the connection closes.
+
+For a `<stream:error>` from the server, Baileys follows WhatsApp Web (see `getErrorCodeFromStreamError`):
+a `<conflict type="replaced">` child is `connectionReplaced` and any other `<conflict>` is `loggedOut`,
+whatever the `code` attribute says. Otherwise a `code` attribute is passed through, except 516, which is
+reported as `loggedOut`. Without a `code`, anything else is `connectionLost`.
+
+| Name | Value | Meaning |
+| --- | --- | --- |
+| `connectionClosed` | `428` | The connection was already closed, for example by `disconnect()`, or while a query was waiting. |
+| `connectionLost` | `408` | The connection dropped and can be reopened; the credentials are still valid. Also used for a stream error without a `code` that is not a `<conflict>` (for example `<ack>` or `<xml-not-well-formed>`), where WhatsApp Web closes the socket and reconnects. |
+| `connectionReplaced` | `440` | Another client opened a session with the same credentials (`<conflict type="replaced">`, with or without a `code`). Do not reconnect. |
+| `timedOut` | `408` | A query, or the wait for the connection, took too long. The same code as `connectionLost`. |
+| `loggedOut` | `401` | The device was logged out: by `logout()`, by a `<failure reason="401">`, by a stream error with code 401 or 516, or by a `<conflict>` stream error other than `replaced`, with or without a `code` (WhatsApp Web treats those as `device_removed`). Reconnecting with the same credentials will not work; pair again. |
+| `badSession` | `500` | The server reported an internal error (a stream error or `<failure>` with code 500). Despite the name, the session is not known to be bad: WhatsApp Web reconnects with backoff and keeps the credentials. Stream errors without a `code` are no longer reported with this value. |
+| `restartRequired` | `515` | WhatsApp wants a new connection. It always asks for one right after pairing. Connect again with the same credentials. |
+| `multideviceMismatch` | `411` | WhatsApp refused the session because of a multi-device mismatch. Reconnecting doesn't help. |
+| `forbidden` | `403` | WhatsApp refused the account, for example because it is banned. Reconnecting doesn't help. |
+| `unavailableService` | `503` | WhatsApp is temporarily unavailable. Try again later. |
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/index.ts#L64)</div>
+
+### LoginFailure
+
+What WhatsApp said when it refused a login.
+
+<ResponseField name="kind" type="LoginFailureKind" required>
+  Why the login was refused.
+</ResponseField>
+
+<ResponseField name="reason" type="number" required>
+  WhatsApp's number for the reason, for example 402 for a temporary ban.
+</ResponseField>
+
+<ResponseField name="code" type="string">
+  WhatsApp's code for why the account was temporarily banned.
+</ResponseField>
+
+<ResponseField name="expiresAt" type="Date">
+  When a temporary ban ends, counted from when this arrived.
+</ResponseField>
+
+<ResponseField name="message" type="string">
+  WhatsApp's message.
+</ResponseField>
+
+<ResponseField name="url" type="string">
+  A page of WhatsApp about the problem.
+</ResponseField>
+
+<ResponseField name="noticeTitle" type="string">
+  The title of the notice WhatsApp shows the owner of the account.
+</ResponseField>
+
+<ResponseField name="noticeText" type="string">
+  The text of that notice.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/LoginFailure.ts#L23)</div>
+
+### LoginFailureKind
+
+Why WhatsApp refused a login:
+- `'logged-out'`: the device was unlinked. Pair it again
+- `'temporarily-banned'`: the account can't log in until `expiresAt`
+- `'locked'`: WhatsApp locked the account. Its owner has to unlock it in WhatsApp on the phone
+- `'banned'`: WhatsApp banned the account
+- `'client-outdated'`: the WhatsApp Web version of the socket is too old. Update Baileys or the `version` option
+- `'bad-client'`: WhatsApp doesn't accept how the client describes itself
+- `'server-error'`: a problem at WhatsApp. Trying again later can work
+- `'unknown'`: a reason Baileys doesn't know
+
+```ts
+type LoginFailureKind =
+  | 'logged-out'
+  | 'temporarily-banned'
+  | 'locked'
+  | 'banned'
+  | 'client-outdated'
+  | 'bad-client'
+  | 'server-error'
+  | 'unknown'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/LoginFailure.ts#L12)</div>
+
+### SocketEndHandler
+
+Runs when a connection or the socket ends. `error` is what ended it.
+
+```ts
+type SocketEndHandler = (error: Error | undefined) => void | Promise<void>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/connection.ts#L21)</div>
+
+### SyncState
+
+How far the socket is with catching up after it connects.
+
+| Name | Value | Meaning |
+| --- | --- | --- |
+| `Connecting` | `0` | The socket is connecting, but we haven't received pending notifications yet. |
+| `AwaitingInitialSync` | `1` | Pending notifications received. Buffering events until we decide whether to sync or not. |
+| `Syncing` | `2` | The initial app state sync (history, etc.) is in progress. Buffering continues. |
+| `Online` | `3` | Initial sync is complete, or was skipped. The socket is fully operational and events are processed in real-time. |
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L6)</div>
+
+### WAConnectionState
+
+Whether the connection is open, being made or closed.
+
+```ts
+type WAConnectionState = 'open' | 'connecting' | 'close'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L18)</div>
+
+### SocketStatus
+
+Where the socket is in its life, as returned by `sock.status`.
+- `idle`: created with `autoConnect: false` and not connected yet
+- `connecting`: a connection attempt is running
+- `open`: logged in and connected
+- `closing`: the connection is being closed
+- `reconnecting`: the connection closed and a reconnect is scheduled
+- `closed`: not connected; `connect()` starts a new connection
+- `destroyed`: released for good; it cannot connect again
+
+```ts
+type SocketStatus =
+  | 'idle'
+  | 'connecting'
+  | 'open'
+  | 'closing'
+  | 'reconnecting'
+  | 'closed'
+  | 'destroyed'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L30)</div>
+
+### DisconnectInitiator
+
+Who ended a connection: this process, the WhatsApp server, or the network/WebSocket.
+
+```ts
+type DisconnectInitiator = 'local' | 'server' | 'transport'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L33)</div>
+
+### ConnectionState
+
+The state of the connection. `connection.update` carries the parts that changed.
+
+<ResponseField name="connection" type="WAConnectionState" required>
+  Whether the connection is open, connecting or closed.
+</ResponseField>
+
+<ResponseField name="lastDisconnect" type="object">
+  The error that caused the connection to close.
+
+  <Expandable title="fields">
+    <ResponseField name="date" type="Date" required>
+      When it closed.
+    </ResponseField>
+
+    <ResponseField name="error" type="Boom | Error | undefined" required>
+      Why it closed. A `Boom` has the code in `output.statusCode`; compare it with `DisconnectReason`.
+    </ResponseField>
+
+    <ResponseField name="initiatedBy" type="DisconnectInitiator">
+      Who ended the connection. Set by sockets created with `autoConnect: false` and by `disconnect()`.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="loginFailure" type="LoginFailure">
+  Set when WhatsApp refuses the login, in an update of its own right before the one that says the connection closed.
+  It explains the numeric code of `lastDisconnect.error`.
+</ResponseField>
+
+<ResponseField name="isNewLogin" type="boolean">
+  `true` right after the device was paired. WhatsApp then closes the connection, and you connect again.
+</ResponseField>
+
+<ResponseField name="qr" type="string">
+  A new QR code to scan. Each one replaces the last.
+</ResponseField>
+
+<ResponseField name="receivedPendingNotifications" type="boolean">
+  `true` once everything that happened while you were offline has arrived.
+</ResponseField>
+
+<ResponseField name="legacy" type="object">
+  State of the old, single-device protocol. Not used anymore.
+
+  <Expandable title="fields">
+    <ResponseField name="phoneConnected" type="boolean" required>
+      Whether the phone was connected.
+    </ResponseField>
+
+    <ResponseField name="user" type="Contact">
+      The account.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="isOnline" type="boolean">
+  Whether this device shows you as online. While it does, the phone gets no notifications.
+</ResponseField>
+
+<ResponseField name="reachoutTimeLock" type="ReachoutTimelockState">
+  When you are in this state, WhatsApp prevents outgoing messages and calls.
+</ResponseField>
+
+<ResponseField name="passkeyRequired" type="boolean">
+  Set to `true` when WhatsApp asks for passkey verification during pairing
+  (`passkey_prologue_request`). Baileys cannot complete the passkey handshake yet.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L36)</div>
+
+### ReachoutTimelockState
+
+A restriction that stops the account from messaging people it hasn't chatted with.
+
+<ResponseField name="isActive" type="boolean">
+  Whether the restriction is on.
+</ResponseField>
+
+<ResponseField name="timeEnforcementEnds" type="Date">
+  When the restriction ends.
+</ResponseField>
+
+<ResponseField name="enforcementType" type="ReachoutTimelockEnforcementType">
+  Why the account was restricted.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L87)</div>
+
+### ReachoutTimelockEnforcementType
+
+Why WhatsApp restricted an account.
+
+| Name | Value | Meaning |
+| --- | --- | --- |
+| `BIZ_COMMERCE_VIOLATION_ALCOHOL` | `'BIZ_COMMERCE_VIOLATION_ALCOHOL'` | The business sells alcohol. |
+| `BIZ_COMMERCE_VIOLATION_ADULT` | `'BIZ_COMMERCE_VIOLATION_ADULT'` | The business sells adult products or services. |
+| `BIZ_COMMERCE_VIOLATION_ANIMALS` | `'BIZ_COMMERCE_VIOLATION_ANIMALS'` | The business sells animals. |
+| `BIZ_COMMERCE_VIOLATION_BODY_PARTS_FLUIDS` | `'BIZ_COMMERCE_VIOLATION_BODY_PARTS_FLUIDS'` | The business sells body parts or fluids. |
+| `BIZ_COMMERCE_VIOLATION_DATING` | `'BIZ_COMMERCE_VIOLATION_DATING'` | The business offers dating services. |
+| `BIZ_COMMERCE_VIOLATION_DIGITAL_SERVICES_PRODUCTS` | `'BIZ_COMMERCE_VIOLATION_DIGITAL_SERVICES_PRODUCTS'` | The business sells digital services or products that aren't allowed. |
+| `BIZ_COMMERCE_VIOLATION_DRUGS` | `'BIZ_COMMERCE_VIOLATION_DRUGS'` | The business sells drugs. |
+| `BIZ_COMMERCE_VIOLATION_DRUGS_ONLY_OTC` | `'BIZ_COMMERCE_VIOLATION_DRUGS_ONLY_OTC'` | The business sells over-the-counter drugs. |
+| `BIZ_COMMERCE_VIOLATION_GAMBLING` | `'BIZ_COMMERCE_VIOLATION_GAMBLING'` | The business offers gambling. |
+| `BIZ_COMMERCE_VIOLATION_HEALTHCARE` | `'BIZ_COMMERCE_VIOLATION_HEALTHCARE'` | The business sells healthcare products that aren't allowed. |
+| `BIZ_COMMERCE_VIOLATION_REAL_FAKE_CURRENCY` | `'BIZ_COMMERCE_VIOLATION_REAL_FAKE_CURRENCY'` | The business sells real, virtual or fake currency. |
+| `BIZ_COMMERCE_VIOLATION_SUPPLEMENTS` | `'BIZ_COMMERCE_VIOLATION_SUPPLEMENTS'` | The business sells supplements that aren't allowed. |
+| `BIZ_COMMERCE_VIOLATION_TOBACCO` | `'BIZ_COMMERCE_VIOLATION_TOBACCO'` | The business sells tobacco. |
+| `BIZ_COMMERCE_VIOLATION_VIOLENT_CONTENT` | `'BIZ_COMMERCE_VIOLATION_VIOLENT_CONTENT'` | The business sells violent content. |
+| `BIZ_COMMERCE_VIOLATION_WEAPONS` | `'BIZ_COMMERCE_VIOLATION_WEAPONS'` | The business sells weapons. |
+| `BIZ_QUALITY` | `'BIZ_QUALITY'` | The quality of the business's messages is too low. |
+| `DEFAULT` | `'DEFAULT'` | No specific reason. Also the value when there is no restriction. |
+| `WEB_COMPANION_ONLY` | `'WEB_COMPANION_ONLY'` | Only linked devices are restricted. The phone isn't. |
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L97)</div>
+
+### NewChatMessageCappingStatusType
+
+How close the account is to its limit of messages in new chats.
+
+| Name | Value | Meaning |
+| --- | --- | --- |
+| `NONE` | `'NONE'` | No warning. |
+| `FIRST_WARNING` | `'FIRST_WARNING'` | WhatsApp gave the first warning. |
+| `SECOND_WARNING` | `'SECOND_WARNING'` | WhatsApp gave the second warning. |
+| `CAPPED` | `'CAPPED'` | The limit is reached. New chats have to wait for the next cycle. |
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L137)</div>
+
+### NewChatMessageCappingMVStatusType
+
+The status of what WhatsApp calls the `MV` upgrade, which can raise the limit.
+
+| Name | Value | Meaning |
+| --- | --- | --- |
+| `NOT_ELIGIBLE` | `'NOT_ELIGIBLE'` | The account can't get the upgrade. |
+| `NOT_ACTIVE` | `'NOT_ACTIVE'` | The account doesn't have the upgrade. |
+| `ACTIVE` | `'ACTIVE'` | The account has the upgrade. |
+| `ACTIVE_UPGRADE_AVAILABLE` | `'ACTIVE_UPGRADE_AVAILABLE'` | The account has the upgrade, and a higher one is available. |
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L149)</div>
+
+### NewChatMessageCappingOTEStatusType
+
+Whether the account can ask WhatsApp for more messages in this cycle. WhatsApp calls it `OTE`.
+
+| Name | Value | Meaning |
+| --- | --- | --- |
+| `NOT_ELIGIBLE` | `'NOT_ELIGIBLE'` | The account can't ask for more. |
+| `ELIGIBLE` | `'ELIGIBLE'` | The account can ask for more. |
+| `ACTIVE_IN_CURRENT_CYCLE` | `'ACTIVE_IN_CURRENT_CYCLE'` | The account got more messages for this cycle. |
+| `EXHAUSTED` | `'EXHAUSTED'` | The account has used the extra messages. |
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L161)</div>
+
+### NewChatMessageCapInfo
+
+How many messages the account may send to new chats, and how many it has sent.
+The numbers come from WhatsApp unchanged and can be negative. Use `getNewChatQuota` to read them.
+
+<ResponseField name="total_quota" type="number">
+  How many messages the account may send to new chats in this cycle. `-1` with the status `NONE` means there is no limit.
+</ResponseField>
+
+<ResponseField name="used_quota" type="number">
+  How many of them it has sent.
+</ResponseField>
+
+<ResponseField name="cycle_start_timestamp" type="string">
+  When the cycle started, in Unix seconds.
+</ResponseField>
+
+<ResponseField name="cycle_end_timestamp" type="string">
+  When the cycle ends and the count starts again, in Unix seconds.
+</ResponseField>
+
+<ResponseField name="server_sent_timestamp" type="string">
+  When WhatsApp sent this, in Unix seconds.
+</ResponseField>
+
+<ResponseField name="ote_status" type="NewChatMessageCappingOTEStatusType">
+  Whether the account can ask for more messages in this cycle.
+</ResponseField>
+
+<ResponseField name="mv_status" type="NewChatMessageCappingMVStatusType">
+  The status of the `MV` upgrade.
+</ResponseField>
+
+<ResponseField name="capping_status" type="NewChatMessageCappingStatusType">
+  How close the account is to the limit.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L176)</div>
+
+### NewChatThreadCapInfo
+
+How many new chats the account may start, and how many it has started.
+
+```ts
+type NewChatThreadCapInfo = NewChatMessageCapInfo & {
+  subscription_status?: { name?: string | null; status?: string | null } | null
+}
+```
+
+<ResponseField name="subscription_status" type="{ name?: string | null; status?: string | null } | null">
+  The subscription that raises the limit, if there is one.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L196)</div>
+
+### NewChatQuota
+
+A limit for new chats, ready to use. `getNewChatQuota` returns it, and counts in the unit of the limit you pass.
+
+<ResponseField name="state" type="'unlimited' | 'limited' | 'expired' | 'unknown'" required>
+  What the numbers mean:
+  - `unlimited`: the account has no limit now.
+  - `limited`: the account has a limit. The other fields say how much is left.
+  - `expired`: the cycle is over. Fetch the limit again.
+  - `unknown`: WhatsApp did not send enough to tell.
+</ResponseField>
+
+<ResponseField name="total" type="number">
+  How much the account may use in this cycle. Only set when `state` is `limited`.
+</ResponseField>
+
+<ResponseField name="used" type="number">
+  How much it has used. Only set when `state` is `limited`.
+</ResponseField>
+
+<ResponseField name="remaining" type="number">
+  How much is left. Never below 0. Only set when `state` is `limited`.
+</ResponseField>
+
+<ResponseField name="cycleEndsAt" type="Date">
+  When the cycle ends.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L207)</div>

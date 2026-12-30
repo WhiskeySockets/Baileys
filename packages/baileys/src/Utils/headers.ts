@@ -1,9 +1,26 @@
 /** Any form of `HeadersInit` as a plain object with lower-case names, for APIs that don't take `Headers` */
 export const toHeaderRecord = (headers: HeadersInit | undefined): Record<string, string> => {
+	// The first `Headers` makes Node load all of undici, and every connection gets here, mostly without headers
+	if (headers === undefined) return {}
+
 	const entries: [string, string][] = []
 	new Headers(headers).forEach((value, name) => entries.push([name, value]))
 	return Object.fromEntries(entries)
 }
+
+/** Any other header (Authorization, Cookie, an API key) may be a credential */
+const PUBLIC_HEADERS = new Set([
+	'accept',
+	'accept-language',
+	'accept-encoding',
+	'user-agent',
+	'cache-control',
+	'pragma'
+])
+
+/** The headers that can go to any website, also unencrypted */
+export const withoutPrivateHeaders = (headers: HeadersInit | undefined) =>
+	Object.fromEntries(Object.entries(toHeaderRecord(headers)).filter(([name]) => PUBLIC_HEADERS.has(name)))
 
 const CREDENTIAL_HEADERS = ['authorization', 'cookie', 'proxy-authorization']
 

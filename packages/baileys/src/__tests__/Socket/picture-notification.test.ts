@@ -131,8 +131,16 @@ describe('picture notification', () => {
 		expect(client.updates).toEqual([{ id: CONTACT_LID, imgUrl: 'removed' }])
 	})
 
-	it('keeps using the sender when the child has no jid', async () => {
+	it('does not attribute a hash-only picture change to the sender', async () => {
 		await client.receive(picture(CONTACT_LID, { tag: 'set', attrs: { hash: 'RdSV', id: '123' } }))
+		expect(client.updates).toEqual([])
+
+		await client.receive(picture(OTHER_LID, { tag: 'delete', attrs: { hash: 'RdSV' } }))
+		expect(client.updates).toEqual([])
+	})
+
+	it('keeps using the sender when the child has neither jid nor hash', async () => {
+		await client.receive(picture(CONTACT_LID, { tag: 'set', attrs: { id: '123' } }))
 		expect(client.updates).toEqual([{ id: CONTACT_LID, imgUrl: 'changed' }])
 	})
 
@@ -152,6 +160,25 @@ describe('picture notification', () => {
 
 		await client.receive(picture(GROUP, { tag: 'set', attrs: { jid: GROUP, id: '123', author: OTHER_LID } }))
 		expect(client.upserts.map(m => m.messageStubType)).toEqual([WAMessageStubType.GROUP_CHANGE_ICON])
+	})
+
+	it.each(['set', 'delete'])('keeps the author of a group icon %s in the message key', async tag => {
+		await client.receive(
+			picture(GROUP, { tag, attrs: { jid: GROUP, ...(tag === 'set' ? { id: '123' } : {}), author: OTHER_LID } })
+		)
+		expect(
+			client.upserts.map(m => ({
+				stub: m.messageStubType,
+				participant: m.participant,
+				keyParticipant: m.key.participant
+			}))
+		).toEqual([
+			{
+				stub: WAMessageStubType.GROUP_CHANGE_ICON,
+				participant: OTHER_LID,
+				keyParticipant: OTHER_LID
+			}
+		])
 	})
 })
 

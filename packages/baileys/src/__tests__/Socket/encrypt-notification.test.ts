@@ -1,5 +1,7 @@
 import { jest } from '@jest/globals'
+import { createHash } from 'crypto'
 import { AbstractSocketClient } from '../../Socket/Client/types'
+import type { AuthenticationCreds, AuthenticationState, SignalDataTypeMap } from '../../Types'
 import type { BinaryNode } from '../../WABinary'
 
 /** In-memory socket client: never connects, records every frame the socket sends */
@@ -35,7 +37,9 @@ jest.unstable_mockModule('../../Socket/Client/index', () => ({
 const { DEFAULT_CONNECTION_CONFIG, INITIAL_PREKEY_COUNT } = await import('../../Defaults')
 const { default: makeWASocket } = await import('../../Socket')
 const { decodeBinaryNode, getBinaryNodeChild, getBinaryNodeChildren, S_WHATSAPP_NET } = await import('../../WABinary')
+const { initAuthCreds } = await import('../../Utils/auth-utils')
 const { Curve, signedKeyPair } = await import('../../Utils/crypto')
+const { encodeBigEndian } = await import('../../Utils/generics')
 const { makeSession } = await import('../TestUtils/session')
 
 /** The Noise handshake never runs, so outgoing frames are unencrypted: [intro][3-byte length][node] */
@@ -104,30 +108,49 @@ describe('encrypt notification from the server', () => {
 	describe('one-time pre-key refill', () => {
 		type Sock = ReturnType<typeof makeWASocket>
 
+		/** Keeps the keys in memory: a file for each key of a full batch takes longer than the test itself */
+		const makeState = (): AuthenticationState => {
+			const rows = new Map<string, unknown>()
+			return {
+				creds: initAuthCreds(),
+				keys: {
+					get: async <T extends keyof SignalDataTypeMap>(type: T, ids: string[]) =>
+						Object.fromEntries(
+							ids.filter(id => rows.has(`${type}/${id}`)).map(id => [id, rows.get(`${type}/${id}`)])
+						) as { [id: string]: SignalDataTypeMap[T] },
+					set: async data => {
+						for (const [type, entries] of Object.entries(data)) {
+							for (const [id, value] of Object.entries(entries)) {
+								if (value) rows.set(`${type}/${id}`, value)
+								else rows.delete(`${type}/${id}`)
+							}
+						}
+					},
+					listIds: async function* (type) {
+						for (const key of rows.keys()) if (key.startsWith(`${type}/`)) yield key.slice(type.length + 1)
+					}
+				}
+			}
+		}
+
 		const setup = async () => {
-			const session = await makeSession()
-			session.state.creds.me = { id: '1234567890:1@s.whatsapp.net', name: 'Test User' }
+			const state = makeState()
+			state.creds.me = { id: '1234567890:1@s.whatsapp.net', name: 'Test User' }
 			const sock = makeWASocket({
 				...DEFAULT_CONNECTION_CONFIG,
-				auth: session.state,
+				auth: state,
 				markOnlineOnConnect: false,
 				transactionOpts: { maxCommitRetries: 1, delayBetweenTriesMs: 1 }
 			})
 			const ws = sock.ws as unknown as FakeSocketClient
-			teardown = async () => {
-				try {
-					await sock.end(undefined)
-				} finally {
-					await session.clear()
-				}
-			}
+			teardown = () => sock.end(undefined)
 
 			const [handle] = sock.ws.listeners('CB:notification')
 			if (!handle) {
 				throw new Error('Missing notification handler')
 			}
 
-			return { sock, ws, state: session.state, handle }
+			return { sock, ws, state, handle }
 		}
 
 		const sentNodes = async (ws: FakeSocketClient) => Promise.all(ws.sent.map(decodeSentFrame))
@@ -161,9 +184,9 @@ describe('encrypt notification from the server', () => {
 		}
 
 		/** the upload runs detached from the notification, so wait for its result to land in the creds */
-		const uploadDone = async (state: { creds: { firstUnuploadedPreKeyId: number } }, firstUnuploaded: number) => {
+		const uploadDone = async ({ creds }: { creds: AuthenticationCreds }, firstUnuploaded: number) => {
 			for (const deadline = Date.now() + 10_000; Date.now() < deadline; ) {
-				if (state.creds.firstUnuploadedPreKeyId === firstUnuploaded) return
+				if (creds.firstUnuploadedPreKeyId === firstUnuploaded && !creds.pendingPreKeyUpload) return
 				await new Promise(resolve => setTimeout(resolve, 5))
 			}
 
@@ -204,8 +227,9 @@ describe('encrypt notification from the server', () => {
 			}
 
 			await state.keys.set({ 'pre-key': pending })
-			state.creds.firstUnuploadedPreKeyId = 1
-			state.creds.nextPreKeyId = 101
+			// an upload the server refused
+			const pendingPreKeyUpload = {}
+			Object.assign(state.creds, { firstUnuploadedPreKeyId: 1, nextPreKeyId: 101, pendingPreKeyUpload })
 
 			const handled = handle(encryptNotification('reuse-1', [{ tag: 'count', attrs: { value: '0' } }]))
 			const upload = await answerNext(sock, ws, isPreKeyUpload)
@@ -398,6 +422,60 @@ describe('encrypt notification from the server', () => {
 		const isDigestQuery = (node: BinaryNode) => !!getBinaryNodeChild(node, 'digest')
 		const notFound = [{ tag: 'error', attrs: { code: '404', text: 'item-not-found' } }]
 
+		it('saves that the keys matched, then only lists them, until the next upload', async () => {
+			const { sock, ws, state } = await setup()
+			const saved = jest.fn()
+			sock.ev.on('creds.update', saved)
+			const uploading = sock.uploadPreKeys()
+			const upload = await answerNext(sock, ws, isPreKeyUpload)
+			await uploading
+
+			const { signedIdentityKey, signedPreKey, registrationId } = state.creds
+			const keys = uploadedKeys(upload)
+			const hash = createHash('sha1')
+				.update(signedIdentityKey.public)
+				.update(signedPreKey.keyPair.public)
+				.update(signedPreKey.signature)
+			for (const { value } of keys) hash.update(value)
+			const digest: BinaryNode = {
+				tag: 'digest',
+				attrs: {},
+				content: [
+					{ tag: 'registration', attrs: {}, content: encodeBigEndian(registrationId) },
+					{ tag: 'identity', attrs: {}, content: signedIdentityKey.public },
+					getBinaryNodeChild(upload, 'skey')!,
+					{
+						tag: 'list',
+						attrs: {},
+						content: keys.map(({ id }) => ({ tag: 'id', attrs: {}, content: encodeBigEndian(id, 3) }))
+					},
+					{ tag: 'hash', attrs: {}, content: hash.digest() }
+				]
+			}
+			const get = jest.spyOn(state.keys, 'get')
+			const answered = new Set<string>()
+			const check = async () => {
+				saved.mockClear()
+				get.mockClear()
+				const checking = sock.digestKeyBundle()
+				const { attrs } = await answerNext(sock, ws, node => isDigestQuery(node) && !answered.has(node.attrs.id!), [
+					digest
+				])
+				answered.add(attrs.id!)
+				await checking
+				return { reads: get.mock.calls.length, saves: saved.mock.calls.length }
+			}
+
+			expect(await check()).toEqual({ reads: 1, saves: 1 })
+			expect(state.creds.lastPreKeyMatch).toMatchObject({ newestPreKeyId: INITIAL_PREKEY_COUNT })
+			expect(await check()).toEqual({ reads: 0, saves: 0 })
+
+			const again = sock.uploadPreKeys()
+			await answerNext(sock, ws, node => isPreKeyUpload(node) && node.attrs.id !== upload.attrs.id)
+			await again
+			expect(state.creds.lastPreKeyMatch).toBeUndefined()
+		})
+
 		it('repairs with a batch of its own after an upload that is already on its way', async () => {
 			const { sock, ws, state } = await setup()
 
@@ -428,7 +506,13 @@ describe('encrypt notification from the server', () => {
 			const waiting = Object.fromEntries(idsFrom(1, INITIAL_PREKEY_COUNT).map(id => [id, state.creds.noiseKey]))
 			delete waiting[5]
 			await state.keys.set({ 'pre-key': waiting })
-			Object.assign(state.creds, { nextPreKeyId: INITIAL_PREKEY_COUNT + 1, firstUnuploadedPreKeyId: 1 })
+			// an upload the server refused
+			const pendingPreKeyUpload = {}
+			Object.assign(state.creds, {
+				nextPreKeyId: INITIAL_PREKEY_COUNT + 1,
+				firstUnuploadedPreKeyId: 1,
+				pendingPreKeyUpload
+			})
 
 			const repairing = sock.digestKeyBundle()
 			await answerNext(sock, ws, isDigestQuery, notFound)
@@ -459,18 +543,11 @@ describe('encrypt notification from the server', () => {
 			await answerNext(sock, ws, isDigestQuery, notFound)
 			// the changed key is still current when the first try fails, so the repair goes on
 			const failed = await answerNext(sock, ws, isPreKeyUpload, [
-				{ tag: 'error', attrs: { code: '500', text: 'internal' } }
+				{ tag: 'error', attrs: { code: '503', text: 'internal' } }
 			])
-			// another try has the same ID, so it is found by its place
-			const uploads = async () => (await sentNodes(ws)).filter(isPreKeyUpload)
-			for (const deadline = Date.now() + 10_000; Date.now() < deadline && (await uploads()).length < 2; ) {
-				await new Promise(resolve => setTimeout(resolve, 5))
-			}
-
-			const [, upload] = await uploads()
-			await answerNext(sock, ws, isPreKeyUpload)
+			const upload = await answerNext(sock, ws, node => isPreKeyUpload(node) && node.attrs.id !== failed.attrs.id)
 			await repairing
-			for (const node of [failed, upload!]) {
+			for (const node of [failed, upload]) {
 				const id = getBinaryNodeChild(getBinaryNodeChild(node, 'skey'), 'id')!.content as Uint8Array
 				expect(Buffer.from(id).readUIntBE(0, 3)).toBe(77)
 			}
@@ -479,7 +556,7 @@ describe('encrypt notification from the server', () => {
 		})
 
 		it.each([
-			['stops the retries of a repair', [{ tag: 'error', attrs: { code: '500', text: 'internal' } }]],
+			['stops the retries of a repair', [{ tag: 'error', attrs: { code: '503', text: 'internal' } }]],
 			['does not start the wait after a repair', undefined]
 		])('%s when the signed key changed during the upload', async (_, answer) => {
 			const { sock, ws, state } = await setup()

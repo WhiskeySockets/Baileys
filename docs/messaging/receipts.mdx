@@ -1,22 +1,13 @@
 ---
 title: "Receipts and read status"
-description: "Track delivery and read status of your messages, and send read receipts."
+description: "See who got and read your messages, and tell others that you read theirs."
 ---
 
-A receipt tells the sender that a message was delivered, read or played. Baileys sends delivery receipts for you. You send read receipts yourself, and you receive both kinds as events.
-
-## Delivery receipts Baileys sends
-
-When Baileys decrypts an incoming message, it sends a delivery receipt for it. The receipt type depends on your presence:
-
-- After `sock.sendPresenceUpdate('available')`, receipts are normal delivery receipts, the same as a phone that is open.
-- Otherwise they are sent as `inactive`. This is what a linked device does when nobody is looking at it.
-
-`markOnlineOnConnect` (default `true`) sends `available` when the socket connects. See [Update presence](/messaging/message-actions#update-presence).
+A receipt says that a message was delivered, read or played. Baileys sends delivery receipts for you. You decide when to send read receipts.
 
 ## Mark messages as read
 
-`readMessages` sends read receipts for a list of message keys. The keys can be from different chats and senders. Keys with `fromMe: true` are skipped.
+Pass the keys of the messages. They can be from different chats and senders:
 
 ```typescript
 sock.ev.on('messages.upsert', async ({ messages, type }) => {
@@ -25,6 +16,8 @@ sock.ev.on('messages.upsert', async ({ messages, type }) => {
   await sock.readMessages(unread)
 })
 ```
+
+You can't mark a whole chat as read in one call, so keep the keys of unread messages. `readMessages` skips keys with `fromMe: true`. To set the unread mark of a chat instead, see [Mark a chat read or unread](/messaging/chat-management#mark-a-chat-read-or-unread).
 
 `readMessages` checks your read receipts privacy setting first. When it is set to `all`, Baileys sends `read`. Otherwise it sends `read-self`: your other devices mark the messages as read, and the sender does not see blue ticks. See [Update read receipts privacy](/features/privacy#update-read-receipts-privacy).
 
@@ -46,43 +39,7 @@ await sock.readMessages(unread, { perChat: true })
 await sock.markPlayed(voiceNote.key)
 ```
 
-## Send other receipt types
-
-`sendReceipts(keys, type)` sends one receipt type for a list of keys, grouped by chat and sender. `sendReceipt(jid, participant, messageIds, type)` sends a single receipt stanza. Pass `participant` for group messages and `undefined` for other read or played receipts. A `sender` receipt in a direct chat is the exception: Baileys sends it to `participant`, so pass the sending device's JID there.
-
-`sendReceipts` skips keys with `fromMe: true`, like `readMessages`. To send a receipt for a message from one of your own devices, such as a `sender` receipt, call `sendReceipt` directly.
-
-```typescript
-// one receipt for several messages from the same sender in a group
-await sock.sendReceipt(groupJid, senderJid, [id1, id2], 'read')
-```
-
-A receipt for a [group status](/features/broadcasts-stories#group-statuses) needs `'status'` as the fifth argument of `sendReceipt`. `sendReceipt` does not check your privacy setting, so choose between `read` and `read-self` yourself:
-
-```typescript
-const { readreceipts } = await sock.fetchPrivacySettings()
-const type = readreceipts === 'all' ? 'read' : 'read-self'
-
-await sock.sendReceipt(groupJid, msg.key.participant!, [msg.key.id!], type, 'status')
-```
-
-The `MessageReceiptType` values are:
-
-| Type | Meaning |
-|---|---|
-| `undefined` | Delivered |
-| `read` | Read, visible to the sender |
-| `read-self` | Read on this account only |
-| `played` | Voice note or video played, visible to the sender |
-| `played-self` | Voice note or video played, on this account only |
-| `inactive` | Delivered to a device nobody is using |
-| `sender` | Sent from another of your devices |
-| `hist_sync` | History sync received |
-| `peer_msg` | Message between your own devices |
-
-`readMessages` is the call you will need in most cases. The others exist for the rare cases where you need a specific stanza.
-
-## Track your sent messages
+## Follow a message you sent
 
 Receipts for messages you sent come in two events.
 
@@ -128,3 +85,43 @@ sock.ev.on('message-receipt.update', updates => {
 To keep the receipts on a stored message, call `updateMessageWithReceipt(storedMessage, receipt)`. It keeps one entry per `userJid` in `userReceipt`.
 
 Read receipts from your other devices also arrive here. For example, when you read a one-to-one chat on your phone, the messages you received in it get `status: 4` on `messages.update`.
+
+## Delivery receipts
+
+When Baileys decrypts a message, it sends a delivery receipt for it. Which one depends on your [presence](/features/presence): after `sock.sendPresenceUpdate('available')` it is a normal one, like from an open phone. Otherwise it is `inactive`, which is what a linked device sends when nobody is looking at it. `markOnlineOnConnect`, on by default, sends `available` when the socket connects.
+
+## Send other receipt types
+
+`readMessages` is the call you need in most cases. The ones below are for the rare case where you need a specific receipt.
+
+`sendReceipts(keys, type)` sends one receipt type for a list of keys, grouped by chat and sender. `sendReceipt(jid, participant, messageIds, type)` sends a single receipt stanza. Pass `participant` for group messages and `undefined` for other read or played receipts. A `sender` receipt in a direct chat is the exception: Baileys sends it to `participant`, so pass the sending device's JID there.
+
+`sendReceipts` skips keys with `fromMe: true`, like `readMessages`. To send a receipt for a message from one of your own devices, such as a `sender` receipt, call `sendReceipt` directly.
+
+```typescript
+// one receipt for several messages from the same sender in a group
+await sock.sendReceipt(groupJid, senderJid, [id1, id2], 'read')
+```
+
+A receipt for a [group status](/features/broadcasts-stories#group-statuses) needs `'status'` as the fifth argument of `sendReceipt`. `sendReceipt` does not check your privacy setting, so choose between `read` and `read-self` yourself:
+
+```typescript
+const { readreceipts } = await sock.fetchPrivacySettings()
+const type = readreceipts === 'all' ? 'read' : 'read-self'
+
+await sock.sendReceipt(groupJid, msg.key.participant!, [msg.key.id!], type, 'status')
+```
+
+The `MessageReceiptType` values are:
+
+| Type | Meaning |
+|---|---|
+| `undefined` | Delivered |
+| `read` | Read, visible to the sender |
+| `read-self` | Read on this account only |
+| `played` | Voice note or video played, visible to the sender |
+| `played-self` | Voice note or video played, on this account only |
+| `inactive` | Delivered to a device nobody is using |
+| `sender` | Sent from another of your devices |
+| `hist_sync` | History sync received |
+| `peer_msg` | Message between your own devices |

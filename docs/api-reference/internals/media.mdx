@@ -1,0 +1,984 @@
+---
+title: "Media internals"
+description: "Encrypt, upload, download and inspect files."
+boost: 0.3
+---
+
+<Note>
+  Baileys uses these itself. They can change in any release, and most apps never need them.
+</Note>
+
+## Functions
+
+<div className="ref-index">
+
+| Function | What it does |
+| --- | --- |
+| [`hkdfInfoKey()`](#hkdfinfokey) | Gives the text WhatsApp uses to make a file's keys. |
+| [`getRawMediaUploadData()`](#getrawmediauploaddata) | Saves a file to a temporary folder without encrypting it, as channels need. |
+| [`getMediaKeys()`](#getmediakeys) | Makes the keys that encrypt a file from its `mediaKey`. |
+| [`isAnimatedWebp()`](#isanimatedwebp) | Tells whether a WebP image moves. |
+| [`isAnimatedWebpFile()`](#isanimatedwebpfile) | Tells whether a WebP file moves. |
+| [`extractImageThumb()`](#extractimagethumb) | Makes a small JPEG of an image. |
+| [`encodeBase64EncodedStringForUpload()`](#encodebase64encodedstringforupload) | Makes base64 safe to use in a link. |
+| [`generateProfilePicture()`](#generateprofilepicture) | Cuts and scales an image for a profile picture. |
+| [`mediaMessageSHA256B64()`](#mediamessagesha256b64) | Gives the SHA-256 hash of a message's file. |
+| [`getAudioMimetype()`](#getaudiomimetype) | Tells what kind of audio a file is, from its first bytes. |
+| [`getAudioDuration()`](#getaudioduration) | Reads the duration in seconds of an Ogg (Opus, Vorbis, FLAC, Speex), MP4/M4A, MP3, AAC (ADTS), WAV, AMR or FLAC file from its headers, without decoding it. |
+| [`getAudioWaveform()`](#getaudiowaveform) | Makes the waveform that voice notes show. |
+| [`toReadable()`](#toreadable) | Turns bytes into a stream. |
+| [`toBuffer()`](#tobuffer) | Reads a stream to the end. |
+| [`getStream()`](#getstream) | Opens a file to send as a stream. |
+| [`generateThumbnail()`](#generatethumbnail) | Makes the small image that shows before an image or video is downloaded. |
+| [`getVideoMetadata()`](#getvideometadata) | Reads the duration & display size of an MP4/MOV video from its `moov` box, without loading the file into memory or needing ffmpeg. |
+| [`getHttpStream()`](#gethttpstream) | Downloads a link as a stream. |
+| [`encryptedStream()`](#encryptedstream) | Encrypts a file and saves the result to a temporary folder. |
+| [`getUrlFromDirectPath()`](#geturlfromdirectpath) | Makes the full link of a file. |
+| [`isWhatsAppMediaHost()`](#iswhatsappmediahost) | Tells whether a server belongs to WhatsApp, so files may be downloaded from it. |
+| [`downloadEncryptedContent()`](#downloadencryptedcontent) | Decrypts and downloads an AES256-CBC encrypted file given the keys. |
+| [`extensionForMediaMessage()`](#extensionformediamessage) | Gives the file extension for a message's file. |
+| [`uploadWithNodeHttp()`](#uploadwithnodehttp) | Uploads a file without loading it into memory. |
+| [`getWAUploadToServer()`](#getwauploadtoserver) | Makes the function that uploads files to WhatsApp. |
+| [`encryptMediaRetryRequest()`](#encryptmediaretryrequest) | Builds the stanza that asks the phone to upload a file again. |
+| [`decodeMediaRetryNode()`](#decodemediaretrynode) | Reads the phone's answer to a request to upload a file again. |
+| [`decryptMediaRetryData()`](#decryptmediaretrydata) | Decrypts the phone's answer to a request to upload a file again. |
+| [`getStatusCodeForMediaRetry()`](#getstatuscodeformediaretry) | Turns the phone's result code into an HTTP status code. |
+
+</div>
+
+### hkdfInfoKey()
+
+Gives the text WhatsApp uses to make a file's keys.
+
+```ts
+function hkdfInfoKey(
+  type:
+    | 'ppic'
+    | 'product'
+    | 'image'
+    | 'video'
+    | 'sticker'
+    | 'thumbnail-document'
+    | 'audio'
+    | 'thumbnail-image'
+    | 'biz-cover-photo'
+    | 'thumbnail-video'
+    | 'thumbnail-link'
+    | 'gif'
+    | 'md-app-state'
+    | 'md-msg-hist'
+    | 'document'
+    | 'ptt'
+    | 'product-catalog-image'
+    | 'payment-bg-image'
+    | 'ptv'
+    | 'group-history'
+    | 'sticker-pack'
+    | 'thumbnail-sticker-pack'
+    | 'chat-wallpaper-image'
+): string
+```
+
+<ResponseField name="type" type="union" required>
+  The kind of media
+
+  ```ts
+  | 'ppic'
+  | 'product'
+  | 'image'
+  | 'video'
+  | 'sticker'
+  | 'thumbnail-document'
+  | 'audio'
+  | 'thumbnail-image'
+  | 'biz-cover-photo'
+  | 'thumbnail-video'
+  | 'thumbnail-link'
+  | 'gif'
+  | 'md-app-state'
+  | 'md-msg-hist'
+  | 'document'
+  | 'ptt'
+  | 'product-catalog-image'
+  | 'payment-bg-image'
+  | 'ptv'
+  | 'group-history'
+  | 'sticker-pack'
+  | 'thumbnail-sticker-pack'
+  | 'chat-wallpaper-image'
+  ```
+</ResponseField>
+
+**Returns** the text, for example `'WhatsApp Image Keys'`
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L70)</div>
+
+### getRawMediaUploadData()
+
+Saves a file to a temporary folder without encrypting it, as channels need.
+
+```ts
+function getRawMediaUploadData(
+  media: WAMediaUpload,
+  mediaType:
+    | 'ppic'
+    | 'product'
+    | 'image'
+    | 'video'
+    | 'sticker'
+    | 'thumbnail-document'
+    | 'audio'
+    | 'thumbnail-image'
+    | 'biz-cover-photo'
+    | 'thumbnail-video'
+    | 'thumbnail-link'
+    | 'gif'
+    | 'md-app-state'
+    | 'md-msg-hist'
+    | 'document'
+    | 'ptt'
+    | 'product-catalog-image'
+    | 'payment-bg-image'
+    | 'ptv'
+    | 'group-history'
+    | 'sticker-pack'
+    | 'thumbnail-sticker-pack'
+    | 'chat-wallpaper-image',
+  logger?: ILogger
+): Promise<{ fileLength: number; filePath: string; fileSha256: NonSharedBuffer }>
+```
+
+<ResponseField name="media" type="WAMediaUpload" required>
+  The file
+</ResponseField>
+
+<ResponseField name="mediaType" type="union" required>
+  The kind of media
+
+  ```ts
+  | 'ppic'
+  | 'product'
+  | 'image'
+  | 'video'
+  | 'sticker'
+  | 'thumbnail-document'
+  | 'audio'
+  | 'thumbnail-image'
+  | 'biz-cover-photo'
+  | 'thumbnail-video'
+  | 'thumbnail-link'
+  | 'gif'
+  | 'md-app-state'
+  | 'md-msg-hist'
+  | 'document'
+  | 'ptt'
+  | 'product-catalog-image'
+  | 'payment-bg-image'
+  | 'ptv'
+  | 'group-history'
+  | 'sticker-pack'
+  | 'thumbnail-sticker-pack'
+  | 'chat-wallpaper-image'
+  ```
+</ResponseField>
+
+<ResponseField name="logger" type="ILogger">
+  Gets debug messages
+</ResponseField>
+
+**Returns** the path, hash and size. Delete the file when you are done
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L88)</div>
+
+### getMediaKeys()
+
+Makes the keys that encrypt a file from its `mediaKey`.
+
+```ts
+function getMediaKeys(
+  buffer: string | Uint8Array | undefined | null,
+  mediaType:
+    | 'ppic'
+    | 'product'
+    | 'image'
+    | 'video'
+    | 'sticker'
+    | 'thumbnail-document'
+    | 'audio'
+    | 'thumbnail-image'
+    | 'biz-cover-photo'
+    | 'thumbnail-video'
+    | 'thumbnail-link'
+    | 'gif'
+    | 'md-app-state'
+    | 'md-msg-hist'
+    | 'document'
+    | 'ptt'
+    | 'product-catalog-image'
+    | 'payment-bg-image'
+    | 'ptv'
+    | 'group-history'
+    | 'sticker-pack'
+    | 'thumbnail-sticker-pack'
+    | 'chat-wallpaper-image'
+): Promise<MediaDecryptionKeyInfo>
+```
+
+<ResponseField name="buffer" type="string | Uint8Array | undefined | null" required>
+  The media key, as bytes or base64
+</ResponseField>
+
+<ResponseField name="mediaType" type="union" required>
+  The kind of media
+
+  ```ts
+  | 'ppic'
+  | 'product'
+  | 'image'
+  | 'video'
+  | 'sticker'
+  | 'thumbnail-document'
+  | 'audio'
+  | 'thumbnail-image'
+  | 'biz-cover-photo'
+  | 'thumbnail-video'
+  | 'thumbnail-link'
+  | 'gif'
+  | 'md-app-state'
+  | 'md-msg-hist'
+  | 'document'
+  | 'ptt'
+  | 'product-catalog-image'
+  | 'payment-bg-image'
+  | 'ptv'
+  | 'group-history'
+  | 'sticker-pack'
+  | 'thumbnail-sticker-pack'
+  | 'chat-wallpaper-image'
+  ```
+</ResponseField>
+
+**Returns** the keys
+
+**Throws** `Boom` if there is no media key
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L137)</div>
+
+### isAnimatedWebp()
+
+Tells whether a WebP image moves. Checks it like WhatsApp Web (`WAWebWebp.isAnimatedWebp`).
+
+```ts
+function isAnimatedWebp(buffer: Buffer): boolean
+```
+
+<ResponseField name="buffer" type="Buffer" required>
+  The start of the image
+</ResponseField>
+
+**Returns** whether it is an animated WebP
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L212)</div>
+
+### isAnimatedWebpFile()
+
+Tells whether a WebP file moves. Reads only its start.
+
+```ts
+function isAnimatedWebpFile(filePath: string): Promise<boolean>
+```
+
+<ResponseField name="filePath" type="string" required>
+  The file
+</ResponseField>
+
+**Returns** whether it is an animated WebP
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L225)</div>
+
+### extractImageThumb()
+
+Makes a small JPEG of an image. Needs `sharp` or `jimp`.
+
+```ts
+function extractImageThumb(
+  bufferOrFilePath: string | Buffer<ArrayBufferLike> | Readable,
+  width?: number
+): Promise<{ buffer: any; original: { height: any; width: any } }>
+```
+
+<ResponseField name="bufferOrFilePath" type="string | Buffer<ArrayBufferLike> | Readable" required>
+  The image
+</ResponseField>
+
+<ResponseField name="width" type="number">
+  Its new width, in pixels
+</ResponseField>
+
+**Returns** the JPEG, and the size of the original
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L243)</div>
+
+### encodeBase64EncodedStringForUpload()
+
+Makes base64 safe to use in a link.
+
+```ts
+function encodeBase64EncodedStringForUpload(b64: string): string
+```
+
+<ResponseField name="b64" type="string" required>
+  The base64
+</ResponseField>
+
+**Returns** the text for the link
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L287)</div>
+
+### generateProfilePicture()
+
+Cuts and scales an image for a profile picture. Needs `sharp` or `jimp`.
+
+```ts
+function generateProfilePicture(
+  mediaUpload: WAMediaUpload,
+  dimensions?: { height: number; width: number }
+): Promise<{ img: Buffer<ArrayBufferLike> }>
+```
+
+<ResponseField name="mediaUpload" type="WAMediaUpload" required>
+  The image
+</ResponseField>
+
+<ResponseField name="dimensions" type="object">
+  The new size; 640×640 by default
+
+  <Expandable title="fields">
+    <ResponseField name="height" type="number" required>
+
+    </ResponseField>
+
+    <ResponseField name="width" type="number" required>
+
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+**Returns** the JPEG
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L297)</div>
+
+### mediaMessageSHA256B64()
+
+Gives the SHA-256 hash of a message's file.
+
+```ts
+function mediaMessageSHA256B64(message: proto.IMessage): string | undefined | null
+```
+
+<ResponseField name="message" type="proto.IMessage" required>
+  The content
+</ResponseField>
+
+**Returns** the hash as base64, or `undefined` if there is none
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L345)</div>
+
+### getAudioMimetype()
+
+Tells what kind of audio a file is, from its first bytes.
+
+```ts
+function getAudioMimetype(
+  filePath: string | Buffer<ArrayBufferLike>
+): Promise<string | undefined>
+```
+
+<ResponseField name="filePath" type="string | Buffer<ArrayBufferLike>" required>
+  The file, or its content
+</ResponseField>
+
+**Returns** the MIME type, or `undefined` if WhatsApp doesn't take it as audio
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L372)</div>
+
+### getAudioDuration()
+
+Reads the duration in seconds of an Ogg (Opus, Vorbis, FLAC, Speex), MP4/M4A, MP3, AAC (ADTS), WAV, AMR or FLAC file
+from its headers, without decoding it. A file path is read in place, only the parts that are needed;
+a stream is buffered, and if it runs past 64 MiB it is not read further and the result is undefined.
+Returns undefined for other formats & files whose duration can't be read.
+
+```ts
+function getAudioDuration(
+  buffer: string | Buffer<ArrayBufferLike> | Readable
+): Promise<number | undefined>
+```
+
+<ResponseField name="buffer" type="string | Buffer<ArrayBufferLike> | Readable" required>
+  The audio: its bytes, its path or a stream
+</ResponseField>
+
+**Returns** the seconds, or `undefined`
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L394)</div>
+
+### getAudioWaveform()
+
+Makes the waveform that voice notes show. Needs `audio-decode`.
+Based on https://github.com/wppconnect-team/wa-js/blob/main/src/chat/functions/prepareAudioWaveform.ts
+
+```ts
+function getAudioWaveform(
+  buffer: string | Buffer<ArrayBufferLike> | Readable,
+  logger?: ILogger
+): Promise<Uint8Array | undefined>
+```
+
+<ResponseField name="buffer" type="string | Buffer<ArrayBufferLike> | Readable" required>
+  The audio: its bytes, its path or a stream
+</ResponseField>
+
+<ResponseField name="logger" type="ILogger">
+  Gets a debug message when it fails
+</ResponseField>
+
+**Returns** 64 values from 0 to 100, or `undefined` if it failed
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L432)</div>
+
+### toReadable()
+
+Turns bytes into a stream.
+
+```ts
+function toReadable(buffer: Buffer): Readable
+```
+
+<ResponseField name="buffer" type="Buffer" required>
+  The bytes
+</ResponseField>
+
+**Returns** the stream
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L490)</div>
+
+### toBuffer()
+
+Reads a stream to the end.
+
+```ts
+function toBuffer(stream: Readable): Promise<Buffer<ArrayBuffer>>
+```
+
+<ResponseField name="stream" type="Readable" required>
+  The stream
+</ResponseField>
+
+**Returns** all of its bytes
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L503)</div>
+
+### getStream()
+
+Opens a file to send as a stream.
+
+```ts
+function getStream(
+  item: WAMediaUpload,
+  opts?: RequestInit & { maxContentLength?: number }
+): Promise<
+  | { readonly stream: Readable; readonly type: 'buffer' }
+  | { readonly stream: Readable; readonly type: 'readable' }
+  | { readonly stream: Readable; readonly type: 'remote' }
+  | { readonly stream: ReadStream; readonly type: 'file' }
+>
+```
+
+<ResponseField name="item" type="WAMediaUpload" required>
+  Its bytes, its path or link, or a stream
+</ResponseField>
+
+<ResponseField name="opts" type="RequestInit &amp; { maxContentLength?: number }">
+  Options for the request. `maxContentLength` isn't checked here
+</ResponseField>
+
+**Returns** the stream, and where it comes from in `type`
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L520)</div>
+
+### generateThumbnail()
+
+Makes the small image that shows before an image or video is downloaded. Videos need `ffmpeg`, images `sharp` or
+`jimp`.
+
+```ts
+function generateThumbnail(
+  file: string,
+  mediaType: 'image' | 'video',
+  options: { logger?: ILogger }
+): Promise<{
+  originalImageDimensions: { height: number; width: number } | undefined
+  thumbnail: string | undefined
+}>
+```
+
+<ResponseField name="file" type="string" required>
+  The path of the image or video
+</ResponseField>
+
+<ResponseField name="mediaType" type="'image' | 'video'" required>
+  Which of them it is
+</ResponseField>
+
+<ResponseField name="options" type="object" required>
+  A logger
+
+  <Expandable title="fields">
+    <ResponseField name="logger" type="ILogger">
+
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+**Returns** the JPEG as base64, and the size of the original image. For a video that failed, without a thumbnail
+
+**Throws** if the image can't be read
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L553)</div>
+
+### getVideoMetadata()
+
+Reads the duration & display size of an MP4/MOV video from its `moov` box,
+without loading the file into memory or needing ffmpeg.
+Returns undefined if the file is not an MP4/MOV or carries neither value.
+
+```ts
+function getVideoMetadata(
+  filePath: string | Buffer<ArrayBufferLike>
+): Promise<{ height?: number; seconds?: number; width?: number } | undefined>
+```
+
+<ResponseField name="filePath" type="string | Buffer<ArrayBufferLike>" required>
+  The video, or its content
+</ResponseField>
+
+**Returns** the seconds, width and height, or `undefined`
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L598)</div>
+
+### getHttpStream()
+
+Downloads a link as a stream.
+
+```ts
+function getHttpStream(
+  url: string | URL,
+  options?: RequestInit & {
+    agent?: Agent
+    isAllowedRedirect?: (url: URL) => boolean
+    isStream?: true
+    requirePartial?: boolean
+  }
+): Promise<Readable>
+```
+
+<ResponseField name="url" type="string | URL" required>
+  The link
+</ResponseField>
+
+<ResponseField name="options" type="intersection">
+  Options for the request. `maxContentLength` isn't checked here
+
+  ```ts
+  RequestInit & {
+    agent?: Agent
+    isAllowedRedirect?: (url: URL) => boolean
+    isStream?: true
+    requirePartial?: boolean
+  }
+  ```
+
+  <Expandable title="fields">
+    <ResponseField name="agent" type="Agent">
+      Node http/https Agent (e.g. SocksProxyAgent). Uses node:http(s) since native fetch only accepts undici dispatchers.
+    </ResponseField>
+
+    <ResponseField name="isAllowedRedirect" type="(url: URL) => boolean">
+      When set, redirects are followed only to URLs this accepts; others throw
+    </ResponseField>
+
+    <ResponseField name="isStream" type="true">
+
+    </ResponseField>
+
+    <ResponseField name="requirePartial" type="boolean">
+      Throw unless the server answers with only the bytes the `Range` header asks for
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+**Returns** the stream
+
+**Throws** `Boom` with the status code if the server answers with an error
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L746)</div>
+
+### encryptedStream()
+
+Encrypts a file and saves the result to a temporary folder.
+
+```ts
+function encryptedStream(
+  media: WAMediaUpload,
+  mediaType:
+    | 'ppic'
+    | 'product'
+    | 'image'
+    | 'video'
+    | 'sticker'
+    | 'thumbnail-document'
+    | 'audio'
+    | 'thumbnail-image'
+    | 'biz-cover-photo'
+    | 'thumbnail-video'
+    | 'thumbnail-link'
+    | 'gif'
+    | 'md-app-state'
+    | 'md-msg-hist'
+    | 'document'
+    | 'ptt'
+    | 'product-catalog-image'
+    | 'payment-bg-image'
+    | 'ptv'
+    | 'group-history'
+    | 'sticker-pack'
+    | 'thumbnail-sticker-pack'
+    | 'chat-wallpaper-image',
+  options?: EncryptedStreamOptions
+): Promise<{
+  encFilePath: string
+  fileEncSha256: NonSharedBuffer
+  fileLength: number
+  fileSha256: NonSharedBuffer
+  firstFrameLength: number | undefined
+  firstFrameSidecar: Buffer<ArrayBufferLike> | undefined
+  mac: Buffer<ArrayBuffer>
+  mediaKey: Buffer<ArrayBuffer>
+  originalFilePath: string | undefined
+  scanLengths: number[] | undefined
+  scansSidecar: Buffer<ArrayBufferLike> | undefined
+  streamingSidecar: Buffer<ArrayBuffer> | undefined
+}>
+```
+
+<ResponseField name="media" type="WAMediaUpload" required>
+  The file
+</ResponseField>
+
+<ResponseField name="mediaType" type="union" required>
+  The kind of media
+
+  ```ts
+  | 'ppic'
+  | 'product'
+  | 'image'
+  | 'video'
+  | 'sticker'
+  | 'thumbnail-document'
+  | 'audio'
+  | 'thumbnail-image'
+  | 'biz-cover-photo'
+  | 'thumbnail-video'
+  | 'thumbnail-link'
+  | 'gif'
+  | 'md-app-state'
+  | 'md-msg-hist'
+  | 'document'
+  | 'ptt'
+  | 'product-catalog-image'
+  | 'payment-bg-image'
+  | 'ptv'
+  | 'group-history'
+  | 'sticker-pack'
+  | 'thumbnail-sticker-pack'
+  | 'chat-wallpaper-image'
+  ```
+</ResponseField>
+
+<ResponseField name="options" type="EncryptedStreamOptions">
+  A logger, a media key to use, and whether to keep the original file
+</ResponseField>
+
+**Returns** the path of the encrypted file, its keys, hashes and size. Delete the file when you are done
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L822)</div>
+
+### getUrlFromDirectPath()
+
+Makes the full link of a file.
+
+```ts
+function getUrlFromDirectPath(directPath: string, host?: string): string
+```
+
+<ResponseField name="directPath" type="string" required>
+  `directPath` of the media
+</ResponseField>
+
+<ResponseField name="host" type="string">
+  The server
+</ResponseField>
+
+**Returns** the link
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1025)</div>
+
+### isWhatsAppMediaHost()
+
+Tells whether a server belongs to WhatsApp, so files may be downloaded from it.
+
+```ts
+function isWhatsAppMediaHost(host: string): boolean
+```
+
+<ResponseField name="host" type="string" required>
+  The server's name
+</ResponseField>
+
+**Returns** whether it is WhatsApp's
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1060)</div>
+
+### downloadEncryptedContent()
+
+Decrypts and downloads an AES256-CBC encrypted file given the keys.
+The file is the ciphertext followed by a 10 byte MAC.
+
+When the whole file is downloaded and `macKey` is given, the MAC is checked and the
+stream errors if it does not match. Decrypted bytes are streamed as they arrive, so
+a consumer reading the stream must treat its data as untrusted until the stream ends
+without an error. Range downloads (`startByte`/`endByte`) cannot check the MAC.
+
+```ts
+function downloadEncryptedContent(
+  downloadUrl: string,
+  keys: MediaDecryptionKeyInfo,
+  opts?: MediaDownloadOptions
+): Promise<Transform>
+```
+
+<ResponseField name="downloadUrl" type="string" required>
+  The link of the encrypted file
+</ResponseField>
+
+<ResponseField name="keys" type="MediaDecryptionKeyInfo" required>
+  The keys from [`getMediaKeys`](/api-reference/internals/media#getmediakeys)
+</ResponseField>
+
+<ResponseField name="opts" type="MediaDownloadOptions">
+  Which part to download, and how
+</ResponseField>
+
+**Returns** the decrypted file as a stream
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1206)</div>
+
+### extensionForMediaMessage()
+
+Gives the file extension for a message's file.
+
+```ts
+function extensionForMediaMessage(message: proto.IMessage): string
+```
+
+<ResponseField name="message" type="proto.IMessage" required>
+  The content
+</ResponseField>
+
+**Returns** the extension: `'.jpeg'` for locations and products, otherwise the end of the MIME type without a dot,
+for example `'mp4'`
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1335)</div>
+
+### uploadWithNodeHttp()
+
+Uploads a file without loading it into memory. Works on Node.js and Bun.
+
+```ts
+function uploadWithNodeHttp(
+  params: UploadParams,
+  redirectCount?: number
+): Promise<MediaUploadResult | undefined>
+```
+
+<ResponseField name="params" type="UploadParams" required>
+  The file, and where to upload it
+</ResponseField>
+
+<ResponseField name="redirectCount" type="number">
+  How many redirects were already followed
+</ResponseField>
+
+**Returns** WhatsApp's answer
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1392)</div>
+
+### getWAUploadToServer()
+
+Makes the function that uploads files to WhatsApp.
+
+```ts
+function getWAUploadToServer(
+  config: SocketConfig,
+  refreshMediaConn: (force: boolean) => Promise<MediaConnInfo>
+): WAMediaUploadFunction
+```
+
+<ResponseField name="config" type="SocketConfig" required>
+  The socket's config
+</ResponseField>
+
+<ResponseField name="refreshMediaConn" type="(force: boolean) => Promise<MediaConnInfo>" required>
+  Gets permission to upload, again if asked to
+</ResponseField>
+
+**Returns** the function
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1588)</div>
+
+### encryptMediaRetryRequest()
+
+Builds the stanza that asks the phone to upload a file again.
+
+```ts
+function encryptMediaRetryRequest(
+  key: WAMessageKey,
+  mediaKey: string | Uint8Array,
+  meId: string
+): BinaryNode
+```
+
+<ResponseField name="key" type="WAMessageKey" required>
+  The message
+</ResponseField>
+
+<ResponseField name="mediaKey" type="string | Uint8Array" required>
+  The media key
+</ResponseField>
+
+<ResponseField name="meId" type="string" required>
+  Your own JID
+</ResponseField>
+
+**Returns** the stanza
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1696)</div>
+
+### decodeMediaRetryNode()
+
+Reads the phone's answer to a request to upload a file again.
+
+```ts
+function decodeMediaRetryNode(node: BinaryNode): {
+  error?: Boom<any>
+  key: WAMessageKey
+  media?: { ciphertext: Uint8Array; iv: Uint8Array }
+}
+```
+
+<ResponseField name="node" type="BinaryNode" required>
+  The stanza
+</ResponseField>
+
+**Returns** the message, with the encrypted answer or an error
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1744)</div>
+
+### decryptMediaRetryData()
+
+Decrypts the phone's answer to a request to upload a file again.
+
+```ts
+function decryptMediaRetryData(
+  media: { ciphertext: Uint8Array; iv: Uint8Array },
+  mediaKey: string | Uint8Array,
+  msgId: string
+): proto.MediaRetryNotification
+```
+
+<ResponseField name="media" type="object" required>
+  The encrypted answer
+
+  <Expandable title="fields">
+    <ResponseField name="ciphertext" type="Uint8Array" required>
+
+    </ResponseField>
+
+    <ResponseField name="iv" type="Uint8Array" required>
+
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="mediaKey" type="string | Uint8Array" required>
+  The media key
+</ResponseField>
+
+<ResponseField name="msgId" type="string" required>
+  The message's ID
+</ResponseField>
+
+**Returns** the answer, with the file's new path
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1785)</div>
+
+### getStatusCodeForMediaRetry()
+
+Turns the phone's result code into an HTTP status code.
+
+```ts
+function getStatusCodeForMediaRetry(code: number): 200 | 404 | 412 | 418
+```
+
+<ResponseField name="code" type="number" required>
+  The result
+</ResponseField>
+
+**Returns** the status code
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1801)</div>
+
+## Types
+
+### UploadParams
+
+What [`uploadWithNodeHttp`](/api-reference/internals/media#uploadwithnodehttp) uploads, and where.
+
+<ResponseField name="url" type="string" required>
+  Where to upload to.
+</ResponseField>
+
+<ResponseField name="filePath" type="string" required>
+  The file.
+</ResponseField>
+
+<ResponseField name="headers" type="Record<string, string>" required>
+  The headers of the request.
+</ResponseField>
+
+<ResponseField name="timeoutMs" type="number">
+  How long nothing may happen before the upload fails, in milliseconds. 60 seconds by default.
+</ResponseField>
+
+<ResponseField name="agent" type="Agent">
+  The proxy to use.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1367)</div>
+
+## Constants
+
+| Name | Value | Meaning |
+| --- | --- | --- |
+| `DEF_MEDIA_HOST` | `'mmg.whatsapp.net'` | The server files are downloaded from. |

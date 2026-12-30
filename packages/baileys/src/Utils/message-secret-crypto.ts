@@ -336,8 +336,73 @@ export const wasmMessageSecretCrypto: MessageSecretCrypto | undefined = hasBridg
 	? makeWasmMessageSecretCrypto(bridgeExports)
 	: undefined
 
+const MAX_BUN_HKDF_INFO_BYTES = 1024
+const SURROGATE_RE = /[\ud800-\udfff]/
+const KNOWN_USE_CASES = new Set<AddonUseCase>([
+	'Poll Vote',
+	'Enc Reaction',
+	'Enc Comment',
+	'Event Response',
+	'Event Edit',
+	'Poll Edit',
+	'Poll Add Option',
+	'Message Edit'
+])
+
+const isAttached = (v: Uint8Array) => v instanceof Uint8Array && !(v.buffer as { detached?: boolean }).detached
+const isSecret = (v: Uint8Array) => isAttached(v) && v.length === MESSAGE_SECRET_LENGTH
+const isIv = (v: Uint8Array) => isAttached(v) && v.length === GCM_IV_LENGTH
+
+const isInfo = (...parts: string[]) => {
+	let bytes = 0
+	for (const p of parts) {
+		if (typeof p !== 'string' || SURROGATE_RE.test(p)) return false
+		if ((bytes += Buffer.byteLength(p)) > MAX_BUN_HKDF_INFO_BYTES) return false
+	}
+
+	return true
+}
+
+const isAddon = (id: string, p: AddonJidPair | undefined, u: AddonUseCase) =>
+	!!p && KNOWN_USE_CASES.has(u) && isInfo(id, p.originalSender, p.addonSender, u)
+const isBot = (c: BotMessageCandidate | undefined) => !!c && isInfo(c.msgId, c.targetSender, c.botJid)
+// `every` skips the holes of an array, `from` turns them into `undefined`
+const isEvery = <T>(items: T[], check: (item: T | undefined) => boolean) =>
+	Array.isArray(items) && items.length > 0 && Array.from(items).every(check)
+const pick = (ordinary: boolean, wasm: MessageSecretCrypto) => (ordinary ? nodeMessageSecretCrypto : wasm)
+
+const makeBunMessageSecretCrypto = (wasm: MessageSecretCrypto): MessageSecretCrypto => ({
+	deriveAddonKey: (s, id, orig, sender, u) =>
+		pick(isSecret(s) && KNOWN_USE_CASES.has(u) && isInfo(id, orig, sender, u), wasm).deriveAddonKey(
+			s,
+			id,
+			orig,
+			sender,
+			u
+		),
+	encryptAddon: (pt, s, iv, id, p, u) =>
+		pick(isAttached(pt) && isSecret(s) && isIv(iv) && isAddon(id, p, u), wasm).encryptAddon(pt, s, iv, id, p, u),
+	decryptAddon: (ct, iv, s, id, cs, u) =>
+		pick(
+			isAttached(ct) && ct.length >= GCM_TAG_LENGTH && isIv(iv) && isSecret(s) && isEvery(cs, p => isAddon(id, p, u)),
+			wasm
+		).decryptAddon(ct, iv, s, id, cs, u),
+	deriveBotMessageKey: (s, c) => pick(isSecret(s) && isBot(c), wasm).deriveBotMessageKey(s, c),
+	encryptBotMessage: (pt, s, iv, c) =>
+		pick(isAttached(pt) && isSecret(s) && isIv(iv) && isBot(c), wasm).encryptBotMessage(pt, s, iv, c),
+	decryptBotMessage: (ct, iv, s, cs) =>
+		pick(
+			isAttached(ct) && ct.length >= GCM_TAG_LENGTH && isIv(iv) && isSecret(s) && isEvery(cs, isBot),
+			wasm
+		).decryptBotMessage(ct, iv, s, cs)
+})
+
 /**
- * The implementation in use: the one in Rust, or the one for Node.js if the installed `baileys-core` doesn't have
- * it.
+ * The implementation in use: `node:crypto` on Bun for ordinary inputs (otherwise
+ * Rust), and Rust on other runtimes (or `node:crypto` if the installed
+ * `baileys-core` doesn't have it).
  */
-export const messageSecretCrypto: MessageSecretCrypto = wasmMessageSecretCrypto ?? nodeMessageSecretCrypto
+export const messageSecretCrypto: MessageSecretCrypto =
+	process.versions.bun && wasmMessageSecretCrypto
+		? makeBunMessageSecretCrypto(wasmMessageSecretCrypto)
+		: (wasmMessageSecretCrypto ?? nodeMessageSecretCrypto)

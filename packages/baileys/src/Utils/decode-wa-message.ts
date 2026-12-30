@@ -16,13 +16,18 @@ import {
 	isJidStatusBroadcast,
 	isLidUser,
 	isPnUser,
-	jidNormalizedUser
+	jidDecode,
+	jidNormalizedUser,
+	WADeviceId
 	//	transferDevice
 } from '../WABinary'
 import { isBotJid } from './bot-message'
+import { describeError } from './describe-error'
 import { unpadRandomMax16 } from './generics'
 import { hasGroupStatusWrapper, isGroupStatusStanza } from './group-status'
+import { type InboundDecryption, inboundDecryptions } from './inbound-decryption'
 import type { ILogger } from './logger'
+import { hasContent } from './message-fields'
 import { RetryReason } from './message-retry-manager'
 
 /**
@@ -55,9 +60,12 @@ const storeMappingFromEnvelope = async (
 		try {
 			await repository.lidMapping.storeLIDPNMappings([{ lid: senderAlt, pn: sender }])
 			await repository.migrateSession(sender, senderAlt)
-			logger.debug({ sender, senderAlt }, 'Stored LID mapping from envelope')
+			logger.debug(
+				{ pnServer: jidDecode(sender)?.server, lidServer: jidDecode(senderAlt)?.server },
+				'Stored LID mapping from envelope'
+			)
 		} catch (error) {
-			logger.warn({ sender, senderAlt, error }, 'Failed to store LID mapping')
+			logger.warn({ error: describeError(error) }, 'Failed to store LID mapping')
 		}
 	}
 }
@@ -197,6 +205,15 @@ export const unwrapDeviceSentMessage = (msg: proto.IMessage): proto.IMessage => 
 	return inner
 }
 
+/** WhatsApp writes the phone, device 0, without a device number. Channels and bots have no devices. */
+const getSenderDevice = (author: string) => {
+	if (isJidNewsletter(author) || isBotJid(author)) {
+		return undefined
+	}
+
+	return jidDecode(author)?.device ?? WADeviceId.PRIMARY
+}
+
 /**
  * Reads who sent a message, where, and when. Doesn't decrypt it.
  *
@@ -227,14 +244,18 @@ export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: strin
 
 	const addressingContext = extractAddressingContext(stanza)
 
-	const isMe = (jid: string) => areJidsSameUser(jid, meId)
-	const isMeLid = (jid: string) => areJidsSameUser(jid, meLid)
+	// A phone number and a LID can have the same digits.
+	const isMe = (jid: string) =>
+		isLidUser(jid) || isHostedLidUser(jid) ? !!meLid && areJidsSameUser(jid, meLid) : areJidsSameUser(jid, meId)
 
 	const metaAttrs = getBinaryNodeChild(stanza, 'meta')?.attrs
 	const targetChatJid = metaAttrs?.target_chat_jid_lid || metaAttrs?.target_chat_jid
+	const fromIsMetaAI = isJidMetaAI(from)
 	const isInlinePnBotReply =
-		!isJidMetaAI(from) && isBotJid(from) && Boolean(getBinaryNodeChild(stanza, 'bot')) && Boolean(targetChatJid)
+		!fromIsMetaAI && isBotJid(from) && Boolean(getBinaryNodeChild(stanza, 'bot')) && Boolean(targetChatJid)
 
+	const fromIsStatusBroadcast = isJidStatusBroadcast(from)
+	const fromIsBroadcast = isJidBroadcast(from)
 	if (isInlinePnBotReply && targetChatJid) {
 		// Inline legacy PN bot reply in a 1:1 chat (WAWebHandleMsgParser): route to target_chat_jid_lid / target_chat_jid
 		msgType = 'chat'
@@ -242,32 +263,22 @@ export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: strin
 		participant = from
 		author = from
 	} else if (isPnUser(from) || isLidUser(from) || isHostedLidUser(from) || isHostedPnUser(from)) {
+		fromMe = isMe(from)
 		// A stanza from someone else can name a bot as recipient (Meta AI trigger
 		// messages); our own devices' copies of what we sent a bot belong to the bot's chat.
-		if (recipient && (!isJidMetaAI(recipient) || isMe(from) || isMeLid(from))) {
-			if (!isMe(from) && !isMeLid(from)) {
+		if (recipient && (!isJidMetaAI(recipient) || fromMe)) {
+			if (!fromMe) {
 				throw new Boom('receipient present, but msg not from me', { data: stanza })
-			}
-
-			if (isMe(from) || isMeLid(from)) {
-				fromMe = true
 			}
 
 			chatId = recipient
 		} else {
-			// Peer-routed self stanzas (history sync, app-state sync, etc.) arrive
-			// with `from` set to our own device but no `recipient` attribute —
-			// still mark as fromMe so self-only protocolMessage handlers run.
-			if (isMe(from) || isMeLid(from)) {
-				fromMe = true
-			}
-
 			chatId = from
 		}
 
 		msgType = 'chat'
 		author = from
-	} else if (isJidMetaAI(from)) {
+	} else if (fromIsMetaAI) {
 		msgType = 'chat'
 		if (targetChatJid) {
 			// Inline bot reply in a 1:1 chat (WAWebHandleMsgParser): route to target_chat_jid_lid / target_chat_jid with bot as participant
@@ -283,20 +294,18 @@ export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: strin
 			throw new Boom('No participant in group message')
 		}
 
-		if (isMe(participant) || isMeLid(participant)) {
-			fromMe = true
-		}
+		fromMe = isMe(participant)
 
 		msgType = 'group'
 		author = participant
 		chatId = from
-	} else if (isJidBroadcast(from)) {
+	} else if (fromIsBroadcast) {
 		if (!participant) {
 			throw new Boom('No participant in group message')
 		}
 
-		const isParticipantMe = isMe(participant) || isMeLid(participant)
-		if (isJidStatusBroadcast(from)) {
+		const isParticipantMe = isMe(participant)
+		if (fromIsStatusBroadcast) {
 			msgType = isParticipantMe ? 'direct_peer_status' : 'other_status'
 		} else {
 			msgType = isParticipantMe ? 'peer_broadcast' : 'other_broadcast'
@@ -310,50 +319,42 @@ export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: strin
 		chatId = from
 		author = from
 
-		if (isMe(from) || isMeLid(from)) {
-			fromMe = true
-		}
+		fromMe = isMe(from)
 	} else {
 		throw new Boom('Unknown message type', { data: stanza })
 	}
 
 	const pushname = stanza?.attrs?.notify
+	const chatIsGroup = isJidGroup(chatId)
+	const chatIsBroadcast = isJidBroadcast(chatId)
+	const hasDirectAlt = !chatIsGroup && !chatIsBroadcast && !isJidMetaAI(chatId) && !fromIsMetaAI && !isInlinePnBotReply
 
 	const key: WAMessageKey = {
 		remoteJid: chatId,
 		// a bot has no PN/LID alternate or username; never map our own or bot attrs onto the chat
-		remoteJidAlt:
-			!isJidGroup(chatId) &&
-			!isJidBroadcast(chatId) &&
-			!isJidMetaAI(chatId) &&
-			!isJidMetaAI(from) &&
-			!isInlinePnBotReply
-				? fromMe && recipient && chatId === recipient
-					? addressingContext.recipientAlt
-					: addressingContext.senderAlt
-				: undefined,
+		remoteJidAlt: hasDirectAlt
+			? fromMe && recipient && chatId === recipient
+				? addressingContext.recipientAlt
+				: addressingContext.senderAlt
+			: undefined,
 		// Incoming 1:1 messages carry the sender's username in `username`, while peer-sent `fromMe`
 		// messages carry the recipient's username in `peer_recipient_username` / `recipient_username`
 		// (WAWebHandleMsgParser, WAWebHandleMsgProcess, WAWebLearnUsernamesFromIncomingMsg).
-		remoteJidUsername:
-			!isJidGroup(chatId) &&
-			!isJidBroadcast(chatId) &&
-			!isJidMetaAI(chatId) &&
-			!isJidMetaAI(from) &&
-			!isInlinePnBotReply
-				? fromMe
-					? stanza.attrs.peer_recipient_username || stanza.attrs.recipient_username
-					: stanza.attrs.username || stanza.attrs.peer_recipient_username || stanza.attrs.recipient_username
-				: undefined,
+		remoteJidUsername: hasDirectAlt
+			? fromMe
+				? stanza.attrs.peer_recipient_username || stanza.attrs.recipient_username
+				: stanza.attrs.username || stanza.attrs.peer_recipient_username || stanza.attrs.recipient_username
+			: undefined,
 		fromMe,
 		id: msgId,
 		participant,
-		participantAlt: isJidGroup(chatId) || isJidBroadcast(chatId) ? addressingContext.senderAlt : undefined,
+		participantAlt: chatIsGroup || chatIsBroadcast ? addressingContext.senderAlt : undefined,
 		participantUsername: stanza.attrs.participant
 			? stanza.attrs.participant_username ||
 				(isJidStatusBroadcast(chatId) && !fromMe ? stanza.attrs.username : undefined)
 			: undefined,
 		addressingMode: addressingContext.addressingMode,
+		device: getSenderDevice(author),
 		...(msgType === 'newsletter' && stanza.attrs.server_id ? { server_id: stanza.attrs.server_id } : {})
 	}
 
@@ -362,16 +363,16 @@ export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: strin
 		category: stanza.attrs.category,
 		messageTimestamp: +stanza.attrs.t!,
 		pushName: pushname,
-		statusKind: isJidStatusBroadcast(from)
+		statusKind: fromIsStatusBroadcast
 			? 'personal'
 			: stanza.tag === 'status'
-				? isJidGroup(from)
+				? msgType === 'group'
 					? 'group'
-					: isJidNewsletter(from)
+					: msgType === 'newsletter'
 						? 'channel'
 						: undefined
 				: undefined,
-		broadcast: isJidBroadcast(from)
+		broadcast: fromIsBroadcast
 	}
 
 	if (isGroupStatusStanza(stanza)) {
@@ -406,6 +407,7 @@ function assertStatusSessionSupport(repository: SignalRepositoryWithLIDStore, sc
  * @param repository - the Signal repository, `sock.signalRepository`
  * @param logger - gets errors
  * @param statusSessionMode - the `statusSessionMode` of the config
+ * @param inbound - lets the decryption stop when the socket is destroyed; `decrypt()` then throws
  * @returns the message, and `decrypt()`, which fills in its content. If that fails, the message gets the stub type
  * `CIPHERTEXT` instead
  */
@@ -415,8 +417,20 @@ export const decryptMessageNode = (
 	meLid: string,
 	repository: SignalRepositoryWithLIDStore,
 	logger: ILogger,
-	statusSessionMode: 0 | 1 | 2 | 3 = 1
+	statusSessionMode: 0 | 1 | 2 | 3 = 1,
+	inbound?: InboundDecryption
 ) => {
+	/** The options belong to this message only during the call: an app may use the same object again. */
+	const open = async <T extends object>(options: T, call: (options: T) => Promise<Uint8Array>) => {
+		if (!inbound) return call(options)
+		inboundDecryptions.set(options, inbound)
+		try {
+			return await call(options)
+		} finally {
+			inboundDecryptions.delete(options)
+		}
+	}
+
 	const { fullMessage, author, sender, msgType } = decodeMessageNode(stanza, meId, meLid)
 	let firstFailure: { reason: RetryReason | undefined } | undefined
 	return {
@@ -427,6 +441,7 @@ export const decryptMessageNode = (
 		getRetryReason: () => firstFailure?.reason,
 		async decrypt() {
 			let decryptables = 0
+			let isGroupPartRead = false
 			if (Array.isArray(stanza.content)) {
 				for (const { tag, attrs, content } of stanza.content) {
 					if (tag === 'verified_name' && content instanceof Uint8Array) {
@@ -472,22 +487,26 @@ export const decryptMessageNode = (
 
 						switch (e2eType) {
 							case 'skmsg':
-								msgBuffer = await repository.decryptGroupMessage({
-									group: sender,
-									authorJid: author,
-									msg: content
-								})
+								msgBuffer = await open({ group: sender, authorJid: author, msg: content }, options =>
+									repository.decryptGroupMessage(options)
+								)
 								break
 							case 'pkmsg':
-							case 'msg':
-								assertStatusSessionSupport(repository, getStatusSessionScope(stanza, statusSessionMode))
-								msgBuffer = await repository.decryptMessage({
-									jid: decryptionJid,
-									type: e2eType,
-									ciphertext: content,
-									sessionScope: getStatusSessionScope(stanza, statusSessionMode)
-								})
+							case 'msg': {
+								const sessionScope = getStatusSessionScope(stanza, statusSessionMode)
+								assertStatusSessionSupport(repository, sessionScope)
+								msgBuffer = await open(
+									{
+										jid: decryptionJid,
+										type: e2eType,
+										ciphertext: content,
+										sessionScope
+									},
+									options => repository.decryptMessage(options)
+								)
 								break
+							}
+
 							case 'plaintext':
 								msgBuffer = content
 								break
@@ -511,7 +530,10 @@ export const decryptMessageNode = (
 									item: msg.senderKeyDistributionMessage
 								})
 							} catch (err) {
-								logger.error({ key: fullMessage.key, err }, 'failed to process sender key distribution message')
+								logger.error(
+									{ key: fullMessage.key, err: describeError(err) },
+									'failed to process sender key distribution message'
+								)
 							}
 						}
 
@@ -520,10 +542,15 @@ export const decryptMessageNode = (
 						} else {
 							fullMessage.message = msg
 						}
+
+						if (e2eType === 'skmsg') {
+							isGroupPartRead = hasContent(msg)
+						}
 					} catch (err: unknown) {
+						if (inbound?.isStopped) throw err
 						const errorContext = {
 							key: fullMessage.key,
-							err,
+							err: describeError(err),
 							messageType: tag === 'plaintext' ? 'plaintext' : attrs.type,
 							sender,
 							author,
@@ -545,6 +572,13 @@ export const decryptMessageNode = (
 
 			if (msgType === 'group' && hasGroupStatusWrapper(fullMessage.message)) {
 				fullMessage.isGroupStatus = true
+			}
+
+			// Every failure was a part that had been used before, so the message is complete. Decided after all parts,
+			// because each failure replaces the stub of the one before.
+			if (isGroupPartRead && !firstFailure) {
+				delete fullMessage.messageStubType
+				delete fullMessage.messageStubParameters
 			}
 
 			// if nothing was found to decrypt

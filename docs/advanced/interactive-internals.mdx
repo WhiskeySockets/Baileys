@@ -1,0 +1,124 @@
+---
+title: "Interactive message internals"
+description: "How Baileys names, wraps and patches buttons, lists and forms for each WhatsApp app."
+---
+
+You don't need this page to send [buttons and lists](/messaging/interactive-messages). It is for other native flows, for choosing the format yourself, and for finding out why an app doesn't show a message.
+
+## Other native flows
+
+For any other native flow, such as `booking_confirmation` or `galaxy_message`, pass the button name and its parameters yourself. [Native flow names](#native-flow-names) lists the flows WhatsApp Web knows and what each needs to render.
+
+```typescript
+const button = { name: 'review_and_pay', buttonParamsJson: JSON.stringify(params) }
+// or
+const sameButton = { name: 'review_and_pay', params }
+```
+
+The typed `single_select` and `send_location` buttons still work, but iPhone and WhatsApp Web don't show them. Prefer [Lists](/messaging/interactive-messages#lists) for a menu. To ask for a location, write it in a text message: [`requestLocation`](/messaging/sending-messages#location) doesn't show everywhere either.
+
+## The name of the flow
+
+Phones compare the buttons with a name outside the encrypted message. Baileys sends most buttons under the name `mixed`. Android drops a message that starts with `payment_info`, `review_and_pay`, `payment_reminder`, `payment_status` or `payment_method` under that name, so Baileys uses the name of the flow for these [payment buttons](/messaging/payment-buttons). This also applies when you pass the parameters yourself. Set `nativeFlow.bizMode` to choose the name yourself:
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'Your order',
+		nativeFlow: {
+			bizMode: 'merchant',
+			buttons: [{ name: 'review_and_pay', params }]
+		}
+	}
+})
+```
+
+| `bizMode` | The name in the stanza | WhatsApp Web uses it for |
+|---|---|---|
+| `'compat'` | `mixed` | Every other set of buttons |
+| `'merchant'` | An attribute, such as `<biz native_flow_name="order_details">` | Orders, order status, payment status and payment methods |
+| `'interactive'` | A nested `<native_flow>` node with the name of the flow | Pix codes, Pix keys and payment requests |
+
+The name comes from the first button, so put the payment button first. With `'merchant'` or `'interactive'`, `sendMessage` throws a `Boom` error with status 400 if the first button has no known flow, or if the buttons can't be in one message. With a named flow, phones don't get the automatic changes for [copy-code buttons](/messaging/interactive-messages#copy-code-buttons). If you set `'merchant'` or `'interactive'` yourself, linked devices don't get them either. An explicit `copyButtonFormat` still applies. `'offer'` turns the copy button into a card, so `sendMessage` also throws if that button comes first, because it would name the flow. WhatsApp can refuse a named flow that the account may not use, so set `bizMode` only if the default doesn't work for you.
+
+The message itself does not say which `bizMode` you chose. Baileys remembers it while the sent message is in its cache for retries. A retry that takes the message from your `getMessage` uses the default name for its first button.
+
+## Native flow names
+
+These are the button names WhatsApp Web maps to a flow, with the flow WhatsApp Web works out from each one and the condition WhatsApp Web checks before it renders the message. A flow marked "first only" can be the first button, but not a later one.
+
+| Button name | Flow | WhatsApp Web renders it when |
+|---|---|---|
+| `quick_reply` | `quick_reply` | Always |
+| `cta_url`, `cta_call`, `cta_copy` | same as the button | Always |
+| `cta_catalog`, `catalog_message` | same as the button | Always |
+| `galaxy_message` | `galaxy_message` | The client supports the flow |
+| `review_and_pay` | `order_details` | The parameters hold an order (first only) |
+| `payment_info` | `payment_info` | The parameters hold an order (first only) |
+| `review_order`, `order_status` | `order_status` | The parameters hold an order status |
+| `payment_status`, `payment_method` | same as the button | The parameters hold a payment status (first only) |
+| `payment_reminder` | `payment_reminder` | The parameters hold a payment reminder |
+| `booking_confirmation`, `booking_status` | `booking_confirmation` | The parameters hold a booking |
+| `payment_request` | `payment_request` | The parameters hold a payment request |
+| `offer_payment_account` | `offer_payment_account` | Pix key offers are turned on and the parameters hold one (first only) |
+| `br_payment_state` | `br_payment_state` | Brazil payment updates are turned on (first only) |
+| `open_webview` | `message_with_link` | Link messages are turned on and the button has parameters (first only) |
+| `message_with_link_status` | `message_with_link_status` | Link messages are turned on (first only) |
+| `api_signup` | `api_signup` | The parameters hold a signup prompt |
+| `inapp_signup` | `inapp_signup` | In-app signup is turned on and the parameters hold a confirmation |
+| `cta_app` | `cta_app` | App buttons are turned on |
+| `form_message` | `form_message` | Forms are not switched off and the parameters hold a form |
+| `call_permission_request` | `call_permission_request` | Call permission requests are turned on (first only) |
+
+WhatsApp Web maps no flow for other names:
+
+- `single_select` and `send_location` are not mapped on WhatsApp Web (asks the user to open the phone) and do not render on iPhone.
+- `address_message` is a real flow: WhatsApp Web reads an `address_message` reply, but does not map the button to a flow and asks the user to open the phone.
+- `cta_reminder` and `cta_cancel_reminder` do not appear in the WhatsApp Web client; WhatsApp Web asks the user to open the phone.
+- `menu_options` and `a2ui_reply_action` are flow names WhatsApp Web knows, but no button maps to them and WhatsApp Web never renders them.
+
+## Copy-code formats
+
+No single form of a copy-code button works everywhere. Recent consumer Android clients drop incoming 1:1 text-only `cta_copy` `interactiveMessage` payloads from non-enterprise senders (including WhatsApp Business app accounts), and iPhone hides unwrapped `cta_copy` `interactiveMessage` payloads altogether. WhatsApp Web, on the other hand, drops `<biz>` metadata when unwrapping `documentWithCaptionMessage` and does not render `limited_time_offer` cards in chat bubbles.
+
+By default (`copyButtonFormat: 'auto'`), Baileys resolves this automatically in 1:1 chats by patching each recipient device in the fan-out (phones are left out if the message has a [named flow](#the-name-of-the-flow)) under `<native_flow v="9" name="mixed"/>`:
+
+- **Primary phones** (recipient and your own primary phone): a text-only `cta_copy` message goes out as a native `limited_time_offer` copy card (no media header required, renders and copies natively on consumer Android, Business Android and iPhone); a `cta_copy` message with header media (`image`, `video` or `document`) goes out wrapped in `documentWithCaptionMessage`.
+- **Linked devices** (such as WhatsApp Web and Windows): receive the unwrapped `interactiveMessage` with `cta_copy`, so one-click copying works for both normal and Business accounts.
+
+You can override the automatic per-device strategy with `nativeFlow.copyButtonFormat`:
+
+- `'auto'` (default): per-device patching in 1:1 chats (`limited_time_offer` for text-only phones, `documentWithCaptionMessage` for media-header phones, unwrapped `cta_copy` for Web); unwrapped `interactiveMessage` in groups.
+- `'offer'`: sends a text-only `cta_copy` as a `limited_time_offer` copy card to every device (renders and copies on consumer Android, Business Android, iPhone and Mac; WhatsApp Web does not render offer cards).
+- `'wrapped'`: wraps the `interactiveMessage` in `documentWithCaptionMessage` for every device. This renders and copies on iPhone, WhatsApp for Mac, Business Android and (with header media) consumer Android, but WhatsApp Web cannot load wrapped native flow messages.
+- `'interactive'`: sends the unwrapped `interactiveMessage` untouched to every device (for verified Enterprise accounts or Web-only targets).
+
+## Wire details
+
+`sendMessage` adds the `<biz>` node WhatsApp expects next to these messages, and decides it in one place, `getBizNodeForMessage`. Without it, WhatsApp Web drops lists and ignores native flow buttons:
+
+- native flow, carousel and `replyButtons`: `<biz><interactive type="native_flow" v="1"><native_flow v="9" name="mixed"/></interactive></biz>`
+- a [form](/messaging/forms), native flow with `bizMode: 'interactive'`, and by default when the first button is `payment_info`, `review_and_pay`, `payment_reminder`, `payment_status` or `payment_method`: the same nested nodes, with the name of the flow and without `v` on `<native_flow>`
+- native flow with `bizMode: 'merchant'`: only `<biz native_flow_name="…"/>`
+- list: `<biz><list type="product_list" v="2"/></biz>` without hosting attributes, for single-select lists too. Baileys 7.2.4 still sent `single_select`. The server does not deliver a list sent with `type="single_select"` (and returns error 405 from Business accounts).
+
+The `<native_flow>` name on an `interactiveMessage` is `mixed` unless it is a form, the message starts with one of those five buttons, or you set [`bizMode`](#the-name-of-the-flow). WhatsApp Web accepts `mixed` for any set of buttons and still checks each flow from the buttons themselves, and the server accepts `mixed` from both normal and Business accounts. With the name `mixed`, the `<native_flow>` node also carries `v="9"`, without which recipients accept the message and show no buttons.
+
+In default `'auto'` mode, 1:1 sends and 1:1 retry resends run `patchInteractiveMessageForDevice` per device under the same `<native_flow v="9" name="mixed"/>` stanza: primary phones (`device === 0`) receive a text-only `cta_copy` as an offer button (`limited_time_offer`, or wrapped in `documentWithCaptionMessage` when header media is attached), while linked devices (`device > 0`, e.g. WhatsApp Web, which does not render offer buttons natively in chat bubbles) receive an unwrapped `interactiveMessage` with a native `cta_copy` or `cta_url` button. Whenever the linked-device copy carries a `cta_copy` button, Baileys strips `limited_time_offer` from `messageParamsJson` (preserving any other keys) so linked devices receive a plain `interactiveMessage` without mixing an offer card and `cta_copy`; link-only offers and offers paired with `quick_reply` keep the offer card and fall back to `cta_url` or body text so no code or URL is lost. When both `copyCode` and `url` are set on `limitedTimeOffer`, `url` is ignored (phones and linked devices both prioritize `copyCode`). With a [named flow](#the-name-of-the-flow), the stanza carries that name instead of `mixed` and phones get the message unchanged. Custom `patchMessageBeforeSending` hooks that return a per-recipient array override this automatic patching.
+
+Baileys always sends carousels unwrapped, because a wrapped carousel doesn't show its cards on iPhone.
+
+Baileys never adds the hosting attributes (`actual_actors`, `host_storage`, `privacy_mode_ts`) or `<quality_control>`. WhatsApp Web adds those attributes only when the recipient is a business hosted by Meta, and recipients display a Meta-hosted business notice when they are present.
+
+Native flow replies carry `native_flow_name` on the `<enc>` node. Baileys sets `messageVersion: 1` on native flow and carousel payloads, because WhatsApp Web shows nothing without it.
+
+If you build the proto yourself and send it with `relayMessage`, add the node with `getBizNodeForMessage`:
+
+```typescript
+import { getBizNodeForMessage } from 'baileys'
+
+const bizNode = getBizNodeForMessage(content)
+await sock.relayMessage(jid, content, {
+	additionalNodes: bizNode ? [bizNode] : []
+})
+```
