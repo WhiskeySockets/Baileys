@@ -363,7 +363,7 @@ describe('the next message of an open session', () => {
 		expect(await decrypt(bob.store(), a, message)).toEqual(text('m'))
 	})
 
-	it('steps newly injected pendingPreKey sessions identically to the snapshot path', async () => {
+	short('steps newly injected pendingPreKey sessions identically to the snapshot path', async () => {
 		for (const withOneTime of [true, false]) {
 			const alice = new Party('alice')
 			const bob = new Party('bob')
@@ -408,7 +408,7 @@ describe('the next message of an open session', () => {
 		}
 	})
 
-	it('steps an unanswered session without a one-time pre-key, straight from the codec and after JSON', async () => {
+	short('steps an unanswered session without a one-time pre-key, straight from the codec and after JSON', async () => {
 		const alice = new Party('alice')
 		const bob = new Party('bob')
 		await processPreKeyBundle(alice.store(), b, { ...bob.bundle(), preKey: undefined })
@@ -437,7 +437,7 @@ describe('the next message of an open session', () => {
 		expect(step(alice, b, true, text('m'), row)).toBeUndefined()
 	})
 
-	it('accepts cross-realm Uint8Array/Buffer and leaves non-Uint8Array views to the full operation', async () => {
+	short('accepts cross-realm Uint8Array/Buffer and leaves non-Uint8Array views to the full operation', async () => {
 		const vm = await import('node:vm')
 		const { alice, bob } = await pair()
 		const row = rowOf(alice, b)
