@@ -117,18 +117,21 @@ const asBuffer = (data: Uint8Array) => Buffer.from(data.buffer, data.byteOffset,
 
 type OnNoiseFrame = (frame: Uint8Array | BinaryNode) => void
 
+const sessionClosed = () => new Boom('Noise session closed', { statusCode: 400 })
+const noiseError = (error: unknown) => (error instanceof Error ? error : new Error(String(error)))
+
 const runNoise = <T>(operation: () => T): T => {
 	try {
 		return operation()
 	} catch (error) {
-		throw error instanceof Error ? error : new Error(String(error))
+		throw noiseError(error)
 	}
 }
 
 type Session = NoiseSession & { finishInitWithKeys?: () => Uint8Array }
 
 const requireSession = (session: Session | undefined) => {
-	if (!session) throw new Boom('Noise session closed', { statusCode: 400 })
+	if (!session) throw sessionClosed()
 	return session
 }
 
@@ -273,7 +276,7 @@ export const makeNoiseHandler = ({
 
 			if (!handshake) {
 				if (isFinished) handshakeFinished()
-				throw new Boom('Noise session closed', { statusCode: 400 })
+				throw sessionClosed()
 			}
 
 			const { privateKey, certificateRoot } = handshake
@@ -306,10 +309,17 @@ export const makeNoiseHandler = ({
 			waitingForClientFinish = true
 			return encryptedKey
 		},
-		encodeFrame: (data: Buffer | Uint8Array) =>
-			transport
-				? transport.encodeFrame(data)
-				: runNoise(() => Buffer.from(requireSession(session).encodeFrameRaw(data))),
+		encodeFrame: (data: Buffer | Uint8Array) => {
+			if (transport) return transport.encodeFrame(data)
+			if (!session) throw sessionClosed()
+
+			// Avoid allocating a runNoise callback for every outgoing frame on the WASM transport.
+			try {
+				return Buffer.from(session.encodeFrameRaw(data))
+			} catch (error) {
+				throw noiseError(error)
+			}
+		},
 		/**
 		 * @param onFrame - Callback with the signature `(frame: Uint8Array | BinaryNode) => void`.
 		 * It receives raw bytes during the handshake and a decoded {@link BinaryNode} in transport mode.
