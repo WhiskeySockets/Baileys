@@ -1,0 +1,54 @@
+---
+title: "Abra um pull request"
+description: "O que escrever, o que cada verificação pede e como uma mudança é revisada e mesclada."
+---
+
+Abra o pull request para o `master`. Mantenha um assunto só, para que o revisor possa dizer sim a tudo.
+
+## Antes de fazer push
+
+```bash
+pnpm lint
+pnpm test
+pnpm --filter baileys docs:coverage   # public things have a comment
+pnpm --filter baileys docs:guides     # public things are in a guide
+pnpm --filter baileys docs:examples   # examples in the guides compile
+```
+
+O [`AGENTS.md`](https://github.com/WhiskeySockets/Baileys/blob/master/AGENTS.md#commits-and-prs) tem o formato dos commits e dos títulos, e o que não pode entrar em um commit.
+
+## Escreva o texto
+
+Um revisor muitas vezes não consegue reproduzir o que o WhatsApp faz, então o texto, em inglês, precisa mostrar:
+
+- O que estava errado ou faltando, e o que acontece agora. Para uma opção nova, um exemplo curto.
+- [Como você conferiu](/pt-BR/contribute/whatsapp-web): o módulo ou o trace, e a revisão do WhatsApp Web.
+- O que quem já usa o Baileys vai notar. Se a resposta é nada, diga isso.
+- Tudo que mexe com chaves, sessões, decifragem ou dados privados em logs. Diga isso com clareza.
+- Se você usou IA, em uma linha. A [política de IA](https://github.com/WhiskeySockets/Baileys/blob/master/CODE_OF_CONDUCT.md#ai-policy) tem as regras.
+
+Vincule a issue com `Fixes #123`, para que ela feche com o merge.
+
+## O que as verificações pedem
+
+| Verificação | O que faz | Se falhar |
+|---|---|---|
+| **check-lint** | Tipos, estilo de código e as três verificações da documentação | Rode os mesmos comandos acima. O `pnpm lint:fix` corrige o formato. |
+| **run-tests** | Todos os testes unitários | `pnpm --filter baileys test --testPathPatterns <file>` |
+| **build** | Compila os pacotes | `pnpm build` |
+| **api-gate** | Compara a API pública com releases anteriores | [Preserve a API pública](/pt-BR/contribute/tests#preserve-a-api-pública) |
+| **Bun** | Roda os testes no Bun | `pnpm --filter baileys test:bun` |
+| **matrix**, **rollback** | Abre sessões salvas com versões antigas e novas | [Mudanças nas sessões salvas](/pt-BR/contribute/tests#mudanças-nas-sessões-salvas) |
+| **Compare with the base** | Mede a velocidade. Um resultado mais lento não falha. | Abra _Details_ e depois _Summary_ |
+
+Mudanças no core ou nas chamadas também compilam esses pacotes. Na primeira contribuição, um mantenedor precisa iniciar as verificações.
+
+## Revisão e merge
+
+O CodeRabbit comenta as mudanças primeiro. Corrija o que está certo e responda ao que não está, com o motivo. Depois um mantenedor revisa.
+
+- Faça push de novos commits em vez de reescrever os antigos, para que os revisores vejam o que é novo.
+- Se o `master` andou e há conflitos, faça merge dele no seu branch.
+- Outras pessoas podem testar o seu branch. Um comentário com `Tested and working ✅` e o que elas tentaram ajuda.
+
+Depois do merge, a sua mudança faz parte da [próxima release](/pt-BR/contribute/releases).

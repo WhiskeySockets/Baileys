@@ -2,7 +2,7 @@ import type { LRUCache } from 'lru-cache'
 import type { proto } from 'protococktail'
 import type { RecentMessageCacheOptions } from '../Types/Socket'
 import { isJidGroup } from '../WABinary'
-import { makeBoundedLRU } from './bounded-lru'
+import { makeBoundedLRU, OnDemandLRU } from './bounded-lru'
 import type { ILogger } from './logger'
 
 /**
@@ -168,20 +168,20 @@ export class MessageRetryManager {
 	private cleared = false
 	private recentMessagesMap: LRUCache<string, RecentMessage>
 	private messageKeyIndex = new Map<string, string>()
-	private sessionRecreateHistory = makeBoundedLRU<string, number>(10_000, {
+	private sessionRecreateHistory = new OnDemandLRU<string, number>(10_000, {
 		// Bound the cache. Without a limit, a server that targets us with a
 		// stream of unique-jid identity changes could grow this map without
 		// bound. A full cache takes a few MB, an empty one next to nothing.
 		ttl: RECREATE_SESSION_TIMEOUT * 2,
 		ttlAutopurge: true
 	})
-	private retryCounters = makeBoundedLRU<string, number>(10_000, {
+	private retryCounters = new OnDemandLRU<string, number>(10_000, {
 		// Bound the cache (see sessionRecreateHistory above).
 		ttl: 15 * 60 * 1000,
 		ttlAutopurge: true,
 		updateAgeOnGet: true
 	}) // 15 minutes TTL
-	private baseKeys = makeBoundedLRU<string, Uint8Array>(1024, {
+	private baseKeys = new OnDemandLRU<string, Uint8Array>(1024, {
 		ttl: 15 * 60 * 1000,
 		ttlAutopurge: true
 	})
@@ -189,7 +189,7 @@ export class MessageRetryManager {
 	 * Chat and message IDs of messages sent as group status addons. Kept separately so retries can still
 	 * carry `is_group_status` after the cached payload is evicted.
 	 */
-	private groupStatusIds = makeBoundedLRU<string, true>(1024, {
+	private groupStatusIds = new OnDemandLRU<string, true>(1024, {
 		ttl: 15 * 60 * 1000,
 		ttlAutopurge: true
 	})

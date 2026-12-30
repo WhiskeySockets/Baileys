@@ -137,6 +137,22 @@ describe('payment buttons', () => {
 		expect(params.order.items[0]).toMatchObject({ name: 'Mug', quantity: 2, retailer_id: expect.any(String) })
 	})
 
+	it('marks items as custom, so WhatsApp Web does not wait for a catalog product', () => {
+		const items = [
+			{ name: 'Mug', amount: 2000, quantity: 2 },
+			{ id: 'SKU-01', name: 'Cap', amount: 1000, quantity: 1 }
+		]
+		const { params } = pay([{ type: 'pix_key', ...pix }], { order: { items } })
+		expect(params.order.items).toEqual([
+			expect.objectContaining({
+				retailer_id: expect.stringMatching(/^custom-item-/),
+				isCustomItem: true,
+				isQuantitySet: true
+			}),
+			expect.objectContaining({ retailer_id: 'SKU-01', isCustomItem: true, isQuantitySet: true })
+		])
+	})
+
 	it('updates an order', () => {
 		expect(
 			build({

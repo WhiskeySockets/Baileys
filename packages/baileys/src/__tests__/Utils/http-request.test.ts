@@ -172,6 +172,24 @@ describe('httpFetch', () => {
 			expect(dispatcher.requests).toMatchObject([{ origin: 'https://target.invalid', path: '/a?b=c', method: 'GET' }])
 		})
 
+		it.each([
+			['a redirect', 302, 'ok'],
+			['an answer without a body', 304, '']
+		])('survives %s that breaks off', async (_, statusCode, text) => {
+			const answer = new Readable({ read() {} })
+			const dispatcher = {
+				dispatch: () => true,
+				request: async ({ path }: { path: string }) =>
+					path === '/end'
+						? { statusCode: 200, headers: {}, body: Readable.from([Buffer.from('ok')]) }
+						: { statusCode, headers: { location: '/end' }, body: answer }
+			}
+			const response = await httpFetch('https://target.invalid/', { dispatcher })
+			expect(await response.text()).toBe(text)
+			// without a listener this throws, and in an app nothing could catch it
+			expect(() => answer.emit('error', new Error('broken off'))).not.toThrow()
+		})
+
 		it('refuses a dispatcher that cannot send anything instead of skipping the proxy', async () => {
 			const fetchSpy = forbidFetch()
 			await expect(httpFetch('https://target.invalid/', { dispatcher: {} })).rejects.toThrow('skip your proxy')

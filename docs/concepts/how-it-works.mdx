@@ -1,0 +1,84 @@
+---
+title: "How Baileys works"
+description: "Linked devices, encryption, IDs, events and stored data, explained before you need them."
+---
+
+Baileys does what WhatsApp Web does, without the browser. A few ideas explain almost everything you meet in these docs.
+
+## A linked device
+
+Baileys joins your account as a linked device, next to your phone. You link it once with a [QR code](/authentication/qr-code) or a [pairing code](/authentication/pairing-code), and it appears in the phone's **Linked devices** list. From then on it connects to WhatsApp by itself and gets messages directly, not through the phone.
+
+The phone still matters for three things. It sends the [chat history](/concepts/history-sync) after linking, it shares the keys that decrypt your [synced settings](/concepts/app-state), and it can [resend a message](/concepts/message-delivery#ask-your-phone-for-a-missing-message) that never reached Baileys.
+
+## The connection
+
+`makeWASocket` opens a WebSocket to WhatsApp, sets up an encrypted channel with the Noise protocol and logs in with your saved credentials. After that, both sides exchange small binary messages called nodes or stanzas. A chat message, a receipt and a group change are each a node.
+
+You rarely see them. Baileys turns incoming nodes into events, and its methods into outgoing nodes. If WhatsApp has something Baileys doesn't cover yet, you can [work with the nodes yourself](/advanced/custom-functionality).
+
+The connection drops now and then. That is normal, and [Baileys can reconnect by itself](/concepts/connection).
+
+## Keys and sessions
+
+Messages are end-to-end encrypted with the Signal protocol, for each device and not for each person. Baileys has its own identity key, and an encryption session with every device it writes to or hears from. In a group, it also has a sender key that the members' devices share.
+
+These keys change with every message. That is why the [saved session](/authentication/session-management) is more than a login token: it holds the credentials and all of these keys. If you lose some of them, or two processes use the same ones, messages stop decrypting. [Delivery and retries](/concepts/message-delivery) shows what Baileys does then.
+
+## Two IDs per person
+
+Everything has an ID, called a JID: people, groups, channels and Status. A person has two. One is made from the phone number (`@s.whatsapp.net`), the other is a LID (`@lid`) that hides the number. WhatsApp uses LIDs more and more, above all in groups. Save the LID, and look up the phone number only when you need it. See [JIDs and LIDs](/concepts/jids).
+
+## Events, not storage
+
+Baileys tells you what happens through [events](/concepts/events): a new message, a receipt, a changed group. It stores only the session. Chats, messages and contacts are yours to keep, in [any storage you like](/concepts/data-store).
+
+This matters for more than your own app. To resend an old message or count the votes of a poll, Baileys needs the original and asks you for it.
+
+## What people see
+
+You send a description of a message, and each app draws it in its own way. Android, iPhone and WhatsApp Web don't show every message type, and some only show it from certain accounts. Where it matters, the guides say what each app does. [Interactive messages](/messaging/interactive-messages#where-each-type-renders) has the most differences.
+
+## The socket
+
+Everything you can do is a method of the socket that `makeWASocket` returns. Your editor shows the description, parameters and errors of each one. The type `WASocket` is made of these parts:
+
+| Type | What is in it |
+|---|---|
+| `WASocketConnection` | Connecting, logging in and events |
+| `WASocketMessages` | Messages, receipts, media and history |
+| `WASocketChats` | Chat settings, presence and looking people up |
+| `WASocketGroups` | Groups |
+| `WASocketCommunities` | Communities |
+| `WASocketNewsletters` | Channels |
+| `WASocketAccount` | Your profile, username and privacy |
+| `WASocketBusiness` | Catalog, labels, quick replies and chat assignments |
+| `WASocketCalls` | Call links and incoming calls |
+| `WASocketAdvanced` | Raw stanzas, encryption sessions, app state and caches |
+
+Import the types to pass the socket to your own functions:
+
+```typescript
+import type { WASocket, WASocketGroups } from 'baileys'
+
+// the whole socket
+function register(sock: WASocket) {
+    sock.ev.on('messages.upsert', ({ messages }) => console.log(messages.length))
+}
+
+// only the methods this function uses, so a test can pass a small fake
+async function greet(sock: Pick<WASocket, 'sendMessage'>, jid: string) {
+    await sock.sendMessage(jid, { text: 'Hello!' })
+}
+
+// every group method
+async function rename(groups: WASocketGroups, jid: string) {
+    await groups.groupUpdateSubject(jid, 'New name')
+}
+```
+
+## Related
+
+- [Events](/concepts/events): listen to what happens
+- [Socket options](/concepts/socket-config): everything you can pass to `makeWASocket`
+- [Find your way in the code](/contribute/codebase): the same ideas in the source

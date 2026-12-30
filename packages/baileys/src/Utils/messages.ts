@@ -37,8 +37,12 @@ import type {
 } from '../Types'
 import { WAMessageStatus, WAProto } from '../Types'
 import {
+	isHostedLidUser,
+	isHostedPnUser,
+	isJidBot,
 	isJidBroadcast,
 	isJidGroup,
+	isJidMetaAI,
 	isJidNewsletter,
 	isJidStatusBroadcast,
 	isLidUser,
@@ -77,6 +81,7 @@ import {
 } from './messages-media'
 import { registerNewsletterMediaHandle } from './newsletter-media'
 import { needsMessageSecret } from './reporting-utils'
+import { getSentUploads, type SentUpload } from './sent-uploads'
 import { getStatusAudienceMetadata } from './status-audience'
 import { prepareStickerPackMessage } from './sticker-pack'
 import { canCarryStickerSound, readStickerSound, wrapSoundSticker } from './sticker-sound'
@@ -96,9 +101,19 @@ type MediaUploadData = {
 	ptv?: boolean
 	seconds?: number
 	gifPlayback?: boolean
+	gifAttribution?: proto.Message.VideoMessage.Attribution
+	accessibilityLabel?: string
+	annotations?: proto.IInteractiveAnnotation[]
+	qrUrl?: string
 	fileName?: string
 	title?: string
+	contactVcard?: boolean
 	jpegThumbnail?: string | Uint8Array
+	thumbnailDirectPath?: string
+	thumbnailSha256?: Uint8Array
+	thumbnailEncSha256?: Uint8Array
+	thumbnailWidth?: number
+	thumbnailHeight?: number
 	pageCount?: number
 	mimetype?: string
 	width?: number
@@ -106,7 +121,36 @@ type MediaUploadData = {
 	waveform?: Uint8Array
 	backgroundArgb?: number
 	isAnimated?: boolean
+	emojis?: string
+	isAiSticker?: boolean
+	isLottie?: boolean
+	premium?: number
+	stickerSentTs?: number
+	viewOnce?: boolean
 }
+
+/** What was read from a file; a field stays empty if it was not needed or could not be read */
+type MediaDetails = {
+	mimetype?: string
+	thumbnail?: string
+	imageSize?: { width: number; height: number }
+	seconds?: number
+	video?: Awaited<ReturnType<typeof getVideoMetadata>>
+	waveform?: Uint8Array
+	isAnimated?: boolean
+}
+
+/** Each message gets bytes of its own, so an app that changes them in one doesn't change a remembered upload */
+const copyBytes = <T extends object>(fields: T) =>
+	Object.fromEntries(
+		Object.entries(fields).map(([name, value]) => [
+			name,
+			ArrayBuffer.isView(value) ? Buffer.from(value as Uint8Array) : value
+		])
+	) as T
+
+/** A larger Buffer is encrypted in slices, so that it blocks nothing else; hashing it at once would */
+const MAX_HASHED_AT_ONCE = 1024 * 1024
 
 const MIMETYPE_MAP: { [T in MediaType]?: string } = {
 	image: 'image/jpeg',
@@ -126,7 +170,16 @@ const CACHED_MESSAGE_FIELDS = [
 	'viewOnce',
 	'ptt',
 	'gifPlayback',
-	'backgroundArgb'
+	'backgroundArgb',
+	'qrUrl',
+	'gifAttribution',
+	'accessibilityLabel',
+	'emojis',
+	'isAiSticker',
+	'isLottie',
+	'premium',
+	'contactVcard',
+	'stickerSentTs'
 ]
 
 /** Tells the pictures of a document apart in the media cache, as the same document can be sent with another one */
@@ -206,7 +259,7 @@ const isValidWaveform = (waveform: MediaUploadData['waveform']) => {
  * @returns the message content with the uploaded media
  */
 export const prepareWAMessageMedia = async (
-	message: AnyMediaMessageContent,
+	message: AnyMediaMessageContent & { viewOnce?: boolean },
 	options: MessageContentGenerationOptions
 ) => {
 	const logger = options.logger
@@ -249,11 +302,28 @@ export const prepareWAMessageMedia = async (
 		uploadData.mimetype = MIMETYPE_MAP.audio
 	}
 
+	const isViewOnce = uploadData.viewOnce === true
+	const callerThumbnail = typeof uploadData.jpegThumbnail !== 'undefined'
+	if (isViewOnce) {
+		// WA Web sends no thumbnail with view-once media; one would preview
+		// the content before the recipient opens it
+		delete uploadData.jpegThumbnail
+		delete uploadData.thumbnailDirectPath
+		delete uploadData.thumbnailSha256
+		delete uploadData.thumbnailEncSha256
+		delete uploadData.thumbnailWidth
+		delete uploadData.thumbnailHeight
+	}
+
 	// a voice note always goes out as Ogg Opus; other audio gets the type of the file
 	const requiresAudioMimetype = mediaType === 'audio' && !uploadData.mimetype && !uploadData.ptt
 	// a copy, as the app may use its Buffer again before the preview is read
 	const documentPreview =
-		mediaType === 'document' ? (Buffer.isBuffer(previewImage) ? Buffer.from(previewImage) : previewImage) : undefined
+		mediaType === 'document' && !isViewOnce
+			? Buffer.isBuffer(previewImage)
+				? Buffer.from(previewImage)
+				: previewImage
+			: undefined
 	const cacheKind = requiresAudioMimetype
 		? 'audio-detected'
 		: convertsVoiceNote
@@ -272,7 +342,11 @@ export const prepareWAMessageMedia = async (
 		!!uploadData.media.url &&
 		!!options.mediaCache &&
 		// kept apart, as an entry of the other kind can hold a mimetype set by the caller, other bytes or no preview
-		cacheKind + ':' + (documentPreview ? previewIdOf(documentPreview) + ':' : '') + uploadData.media.url.toString()
+		cacheKind +
+			(isViewOnce ? '-viewonce' : '') +
+			':' +
+			(documentPreview ? previewIdOf(documentPreview) + ':' : '') +
+			uploadData.media.url.toString()
 
 	if (mediaType === 'document') {
 		if (!uploadData.fileName) {
@@ -294,6 +368,15 @@ export const prepareWAMessageMedia = async (
 		}
 	}
 
+	if (mediaType === 'video' && uploadData.gifPlayback && typeof uploadData.gifAttribution === 'undefined') {
+		uploadData.gifAttribution = proto.Message.VideoMessage.Attribution.NONE
+	}
+
+	// set before the cache is read: the timestamp belongs to this send, not to the uploaded file
+	if (mediaType === 'sticker') {
+		uploadData.stickerSentTs = Date.now()
+	}
+
 	if (!uploadData.mimetype) {
 		uploadData.mimetype = MIMETYPE_MAP[mediaType]
 	}
@@ -303,38 +386,89 @@ export const prepareWAMessageMedia = async (
 		uploadData.backgroundArgb = assertColor(options.backgroundColor!)
 	}
 
-	if (cacheableKey) {
-		const mediaBuff = await options.mediaCache!.get<Buffer>(cacheableKey)
-		if (mediaBuff) {
-			logger?.debug({ cacheableKey }, 'got media cache hit')
-
-			const obj = proto.Message.decode(mediaBuff)
-			// a video note is cached as `ptvMessage`
-			const cached = (obj.ptvMessage ?? obj[`${mediaType}Message` as keyof proto.Message]) as Record<string, unknown>
-			if (requiresAudioMimetype) {
-				// the cached message has the type read from the file
-				delete uploadData.mimetype
-			}
-
-			if (!isValidWaveform(uploadData.waveform) && isValidWaveform(cached.waveform as Uint8Array | undefined)) {
-				// the cached one was made from the audio, or is one that WhatsApp accepts
-				delete uploadData.waveform
-			}
-
-			// these belong to the message that uploaded the file, not to the file
-			for (const field of CACHED_MESSAGE_FIELDS) {
-				delete cached[field]
-			}
-
-			Object.assign(cached, { ...uploadData, media: undefined })
-			if (mediaType === 'video') {
-				delete obj.videoMessage
-				delete obj.ptvMessage
-				obj[uploadData.ptv ? 'ptvMessage' : 'videoMessage'] = cached as proto.Message.IVideoMessage
-			}
-
-			return obj
+	// the cache is an optimisation; a broken store must not fail the send, and
+	// the key can carry a signed URL, so it is never logged
+	const readCachedMedia = async (): Promise<proto.Message | undefined> => {
+		if (!cacheableKey) {
+			return undefined
 		}
+
+		let mediaBuff: Buffer | undefined
+		try {
+			mediaBuff = await options.mediaCache!.get<Buffer>(cacheableKey)
+		} catch (err) {
+			logger?.warn({ err: err instanceof Error ? err.message : 'unknown error' }, 'failed to read media cache')
+		}
+
+		if (!mediaBuff) {
+			return undefined
+		}
+
+		let obj: proto.Message
+		try {
+			obj = proto.Message.decode(mediaBuff)
+		} catch (err) {
+			logger?.warn(
+				{ err: err instanceof Error ? err.message : 'unknown error' },
+				'media cache entry is unreadable, re-uploading'
+			)
+			return undefined
+		}
+
+		// a video note is cached as `ptvMessage`
+		const cached = (obj.ptvMessage ?? obj[`${mediaType}Message` as keyof proto.Message]) as
+			| Record<string, unknown>
+			| undefined
+		const timestamp = toNumber(cached?.mediaKeyTimestamp as Long | number | undefined)
+		// WA Web only reuses an upload while its media key is at most two
+		// days old; past that the direct path may already be gone
+		const age = unixTimestampSeconds() - timestamp
+		if (!cached?.directPath || timestamp <= 0 || age < 0 || age > 2 * 24 * 60 * 60) {
+			// left in place: deleting could fail the send, or remove a fresh
+			// entry another sender just wrote; the re-upload overwrites it
+			logger?.debug('media cache entry expired, re-uploading')
+			return undefined
+		}
+
+		logger?.debug('got media cache hit')
+		if (requiresAudioMimetype) {
+			// the cached message has the type read from the file
+			delete uploadData.mimetype
+		}
+
+		if (!isValidWaveform(uploadData.waveform) && isValidWaveform(cached.waveform as Uint8Array | undefined)) {
+			// the cached one was made from the audio, or is one that WhatsApp accepts
+			delete uploadData.waveform
+		}
+
+		// these belong to the message that uploaded the file, not to the file
+		for (const field of CACHED_MESSAGE_FIELDS) {
+			delete cached[field]
+		}
+
+		if (isViewOnce) {
+			delete cached.jpegThumbnail
+			delete cached.thumbnailDirectPath
+			delete cached.thumbnailSha256
+			delete cached.thumbnailEncSha256
+			delete cached.thumbnailWidth
+			delete cached.thumbnailHeight
+		}
+
+		Object.assign(cached, { ...uploadData, media: undefined })
+		if (mediaType === 'video') {
+			delete obj.videoMessage
+			delete obj.ptvMessage
+			obj[uploadData.ptv ? 'ptvMessage' : 'videoMessage'] = cached as proto.Message.IVideoMessage
+		}
+
+		return obj
+	}
+
+	// A Buffer must be copied before the caller can change it at the first await.
+	const cachedMedia = cacheableKey && (await readCachedMedia())
+	if (cachedMedia) {
+		return cachedMedia
 	}
 
 	if (isVoiceNote) {
@@ -346,15 +480,19 @@ export const prepareWAMessageMedia = async (
 	}
 
 	const requiresDurationComputation = mediaType === 'audio' && typeof uploadData.seconds === 'undefined'
-	const requiresThumbnailComputation =
-		(mediaType === 'image' || mediaType === 'video') && typeof uploadData['jpegThumbnail'] === 'undefined'
+	// a view-once thumbnail is dropped, so generating one is only worth it
+	// for image dimensions; video dimensions come from the metadata below,
+	// and with the dimensions already known the original is not staged
+	const requiresThumbnailComputation = isViewOnce
+		? mediaType === 'image' && (typeof uploadData.width === 'undefined' || typeof uploadData.height === 'undefined')
+		: (mediaType === 'image' || mediaType === 'video') && !callerThumbnail
 	const requiresWaveformProcessing = isVoiceNote && !isValidWaveform(uploadData.waveform)
-	// without these the recipient sees no duration & a guessed bubble shape until the video downloads
+	// without these the recipient sees no duration & a guessed bubble shape until the video downloads;
+	// dimensions are only read as a pair, so one caller dimension with a duration needs no staging
 	const requiresVideoMetadata =
 		mediaType === 'video' &&
 		(typeof uploadData.seconds === 'undefined' ||
-			typeof uploadData.width === 'undefined' ||
-			typeof uploadData.height === 'undefined')
+			(typeof uploadData.width === 'undefined' && typeof uploadData.height === 'undefined'))
 	// WA Web sets isAnimated from the file (WAWebStickerUtils); callers rarely know to pass it
 	let requiresAnimationDetection = mediaType === 'sticker' && typeof uploadData.isAnimated === 'undefined'
 	if (requiresAnimationDetection && Buffer.isBuffer(uploadData.media)) {
@@ -362,77 +500,86 @@ export const prepareWAMessageMedia = async (
 		requiresAnimationDetection = false
 	}
 
-	/** Fills in what the receiving client needs to render the media and the caller left out */
-	const addMediaMetadata = async (source: string | Buffer) => {
+	/** Reads what the receiving client needs to render the media and the caller left out */
+	const readMediaDetails = async (source: string | Buffer) => {
+		const details: MediaDetails = {}
 		try {
 			if (requiresAudioMimetype) {
 				// on its own, so a failure doesn't cost the duration as well
-				const detected = await getAudioMimetype(source).catch(err => {
+				details.mimetype = await getAudioMimetype(source).catch(err => {
 					logger?.warn({ err }, 'failed to read audio mimetype')
 					return undefined
 				})
-				uploadData.mimetype = detected ?? uploadData.mimetype
-				logger?.debug({ mimetype: uploadData.mimetype }, 'read audio mimetype')
+				logger?.debug({ mimetype: details.mimetype }, 'read audio mimetype')
 			}
 
 			if (requiresThumbnailComputation) {
-				let thumbnail: string | undefined
-				let originalImageDimensions: { width: number; height: number } | undefined
 				if (Buffer.isBuffer(source) && mediaType === 'image') {
 					const { buffer, original } = await extractImageThumb(source)
-					thumbnail = buffer.toString('base64')
+					details.thumbnail = buffer.toString('base64')
 					if (original.width && original.height) {
-						originalImageDimensions = { width: original.width, height: original.height }
+						details.imageSize = { width: original.width, height: original.height }
 					}
 				} else {
-					;({ thumbnail, originalImageDimensions } = await generateThumbnail(
+					const { thumbnail, originalImageDimensions } = await generateThumbnail(
 						source as string,
 						mediaType as 'image' | 'video',
 						options
-					))
-				}
-
-				uploadData.jpegThumbnail = thumbnail
-				if (originalImageDimensions) {
-					uploadData.width ??= originalImageDimensions.width
-					uploadData.height ??= originalImageDimensions.height
-					logger?.debug('set dimensions')
+					)
+					details.thumbnail = thumbnail
+					details.imageSize = originalImageDimensions
 				}
 
 				logger?.debug('generated thumbnail')
 			}
 
 			if (requiresDurationComputation) {
-				uploadData.seconds = await getAudioDuration(source)
+				details.seconds = await getAudioDuration(source)
 				logger?.debug('computed audio duration')
 			}
 
 			if (requiresVideoMetadata) {
-				const metadata = await getVideoMetadata(source)
-				if (metadata) {
-					uploadData.seconds ??= metadata.seconds
-					// keep caller-provided dimensions together rather than mixing them with the file's
-					if (typeof uploadData.width === 'undefined' && typeof uploadData.height === 'undefined') {
-						uploadData.width = metadata.width
-						uploadData.height = metadata.height
-					}
-
-					logger?.debug({ metadata }, 'read video metadata')
-				}
+				details.video = await getVideoMetadata(source)
+				logger?.debug({ metadata: details.video }, 'read video metadata')
 			}
 
 			if (requiresWaveformProcessing) {
-				uploadData.waveform = (await getAudioWaveform(source, logger)) ?? uploadData.waveform
+				details.waveform = await getAudioWaveform(source, logger)
 				logger?.debug('processed waveform')
 			}
 
 			if (requiresAnimationDetection) {
-				uploadData.isAnimated = Buffer.isBuffer(source) ? isAnimatedWebp(source) : await isAnimatedWebpFile(source)
-				logger?.debug({ isAnimated: uploadData.isAnimated }, 'detected sticker animation')
+				details.isAnimated = Buffer.isBuffer(source) ? isAnimatedWebp(source) : await isAnimatedWebpFile(source)
+				logger?.debug({ isAnimated: details.isAnimated }, 'detected sticker animation')
 			}
 		} catch (error) {
 			logger?.warn({ trace: (error as any).stack }, 'failed to obtain extra info')
 		}
+
+		return details
+	}
+
+	/** Fills in the details, where the caller gave nothing */
+	const addMediaDetails = ({ mimetype, thumbnail, imageSize, seconds, video, waveform, isAnimated }: MediaDetails) => {
+		uploadData.mimetype = mimetype ?? uploadData.mimetype
+		if (requiresThumbnailComputation && !isViewOnce) {
+			uploadData.jpegThumbnail = thumbnail
+		}
+
+		if (imageSize) {
+			uploadData.width ??= imageSize.width
+			uploadData.height ??= imageSize.height
+		}
+
+		uploadData.seconds ??= seconds ?? video?.seconds
+		// keep caller-provided dimensions together rather than mixing them with the file's
+		if (video && typeof uploadData.width === 'undefined' && typeof uploadData.height === 'undefined') {
+			uploadData.width = video.width
+			uploadData.height = video.height
+		}
+
+		uploadData.waveform = waveform ?? uploadData.waveform
+		uploadData.isAnimated ??= isAnimated
 	}
 
 	if (isNewsletter) {
@@ -451,7 +598,7 @@ export const prepareWAMessageMedia = async (
 		}
 
 		// channel media is sent unencrypted, so the uploaded file is the original
-		const metadata = addMediaMetadata(filePath)
+		const details = readMediaDetails(filePath)
 		let upload: Awaited<ReturnType<WAMediaUploadFunction>>
 		try {
 			upload = await options.upload(filePath, {
@@ -461,8 +608,8 @@ export const prepareWAMessageMedia = async (
 				newsletter: true
 			})
 		} finally {
-			// addMediaMetadata never rejects; let it finish reading the file before it is removed
-			await metadata
+			// readMediaDetails never rejects; let it finish reading the file before it is removed
+			addMediaDetails(await details)
 			await fs.unlink(filePath).catch(err => logger?.warn({ err }, 'failed to remove temporary newsletter media'))
 		}
 
@@ -481,7 +628,7 @@ export const prepareWAMessageMedia = async (
 				fileSha256,
 				fileLength,
 				// channel previews load this server-generated thumbnail (WAWebGenerateImageMessageProto)
-				...(thumbnailDirectPath && thumbnailSha256
+				...(!isViewOnce && thumbnailDirectPath && thumbnailSha256
 					? { thumbnailDirectPath, thumbnailSha256: Buffer.from(thumbnailSha256, 'base64') }
 					: {}),
 				...uploadData,
@@ -492,10 +639,6 @@ export const prepareWAMessageMedia = async (
 		if (uploadData.ptv) {
 			obj.ptvMessage = obj.videoMessage
 			delete obj.videoMessage
-		}
-
-		if (obj.stickerMessage) {
-			obj.stickerMessage.stickerSentTs = Date.now()
 		}
 
 		if (handle) {
@@ -520,53 +663,101 @@ export const prepareWAMessageMedia = async (
 	const mediaIsBuffer = Buffer.isBuffer(uploadData.media)
 	const needsOriginalFileOnDisk =
 		requiresOriginalForSomeProcessing && (!mediaIsBuffer || (requiresThumbnailComputation && mediaType === 'video'))
-	// the details are read during the upload, when the app may already use its Buffer again
+	// Like WA Web, which sends a file it has uploaded to other chats without uploading it again, but not to
+	// bots and hosted businesses (WAWebMediaFastForwardUtils). Without a jid, as for a link preview, it could be one
+	const needsOwnUpload =
+		!options.jid || [isJidMetaAI, isJidBot, isHostedPnUser, isHostedLidUser].some(is => is(options.jid))
+	const { viewOnce } = message as { viewOnce?: boolean }
+	// a preview is encrypted with the key of its own message
+	const sentUploads = documentPreview || viewOnce || needsOwnUpload ? undefined : getSentUploads(options.upload)
+	const hashesFirst =
+		!!sentUploads &&
+		mediaIsBuffer &&
+		!needsOriginalFileOnDisk &&
+		(uploadData.media as Buffer).length <= MAX_HASHED_AT_ONCE
+	// the details are read during the upload, when the app may already use its Buffer again,
+	// and the hash must be of the bytes that are encrypted
 	const mediaCopy =
-		mediaIsBuffer && requiresOriginalForSomeProcessing && !needsOriginalFileOnDisk
+		mediaIsBuffer && !needsOriginalFileOnDisk && (requiresOriginalForSomeProcessing || hashesFirst)
 			? Buffer.from(uploadData.media as Buffer)
 			: undefined
 	const encryptionMediaType = options.mediaTypeOverride || mediaType
 	// some overrides, like `ptt`, only change the encryption keys and have no upload path of their own
 	const uploadMediaType = MEDIA_PATH_MAP[encryptionMediaType] ? encryptionMediaType : mediaType
-	const {
-		mediaKey,
-		encFilePath,
-		originalFilePath,
-		fileEncSha256,
-		fileSha256,
-		fileLength,
-		streamingSidecar,
-		firstFrameSidecar,
-		firstFrameLength,
-		scansSidecar,
-		scanLengths
-	} = await encryptedStream(mediaCopy ?? uploadData.media, encryptionMediaType, {
-		logger,
-		isPrivateCopy: !!mediaCopy,
-		saveOriginalFileIfRequired: needsOriginalFileOnDisk,
-		opts: options.options
-	})
 
-	const fileEncSha256B64 = fileEncSha256.toString('base64')
-	const metadataSource = originalFilePath ?? mediaCopy
-	const metadata = metadataSource ? addMediaMetadata(metadataSource) : Promise.resolve()
-	const previewUpload = documentPreview && startDocumentPreview(documentPreview, mediaKey, options)
-	const { mediaUrl, directPath } = await (async () => {
-		const result = await options.upload(encFilePath, {
-			fileEncSha256B64,
-			mediaType: uploadMediaType,
-			timeoutMs: options.mediaUploadTimeoutMs
+	let finishUpload: ((sent?: SentUpload<MediaDetails>) => void) | undefined
+	/** The upload of the same file for an earlier message. If there is none, this one is announced as such. */
+	const findSentUpload = async (hash: Buffer) => {
+		const id = [
+			hash.toString('base64'),
+			encryptionMediaType,
+			uploadMediaType,
+			// a message that needs other details can't use the ones of an earlier message
+			requiresAudioMimetype,
+			requiresThumbnailComputation,
+			requiresDurationComputation,
+			requiresVideoMetadata,
+			requiresWaveformProcessing,
+			requiresAnimationDetection
+		].join()
+		const running = sentUploads!.find<MediaDetails>(id, options.mediaUploadTimeoutMs)
+		// nothing may run between finding none and announcing this one
+		const sent = running && (await running)
+		if (!sent) {
+			finishUpload = sentUploads!.start(id)
+		}
+
+		return sent
+	}
+
+	let previewUpload: ReturnType<typeof startDocumentPreview> | undefined
+	const encryptAndUpload = async (knownHash?: Buffer<ArrayBuffer>): Promise<SentUpload<MediaDetails>> => {
+		const encrypted = await encryptedStream(mediaCopy ?? uploadData.media, encryptionMediaType, {
+			logger,
+			isPrivateCopy: !!mediaCopy,
+			fileSha256: knownHash,
+			saveOriginalFileIfRequired: needsOriginalFileOnDisk,
+			opts: options.options
 		})
-		logger?.debug({ mediaType: uploadMediaType, cacheableKey }, 'uploaded media')
-		return result
-	})()
-		.catch(error => {
+		const { mediaKey, encFilePath, originalFilePath, fileEncSha256, fileSha256, fileLength } = encrypted
+		let details: Promise<MediaDetails> | undefined
+		try {
+			// only now is the hash of a stream, a URL or a large Buffer known
+			const sent = sentUploads && !knownHash ? await findSentUpload(fileSha256) : undefined
+			if (sent) {
+				logger?.debug({ mediaType: uploadMediaType }, 'file was uploaded for an earlier message')
+				return sent
+			}
+
+			const detailsSource = originalFilePath ?? mediaCopy
+			details = detailsSource ? readMediaDetails(detailsSource) : Promise.resolve({})
+			previewUpload = documentPreview && startDocumentPreview(documentPreview, mediaKey, options)
+			const { mediaUrl, directPath } = await options.upload(encFilePath, {
+				fileEncSha256B64: fileEncSha256.toString('base64'),
+				mediaType: uploadMediaType,
+				timeoutMs: options.mediaUploadTimeoutMs
+			})
+			logger?.debug({ mediaType: uploadMediaType }, 'uploaded media')
+			const { streamingSidecar, firstFrameSidecar, firstFrameLength, scansSidecar, scanLengths } = encrypted
+			const file = {
+				url: mediaUrl,
+				directPath,
+				mediaKey,
+				fileEncSha256,
+				fileSha256,
+				fileLength,
+				...(streamingSidecar ? { streamingSidecar } : {}),
+				...(firstFrameSidecar ? { firstFrameSidecar, firstFrameLength } : {}),
+				...(scansSidecar ? { scansSidecar, scanLengths } : {}),
+				mediaKeyTimestamp: unixTimestampSeconds()
+			}
+			return { file, details: await details }
+		} catch (error) {
 			previewUpload?.cancel()
 			throw error
-		})
-		.finally(async () => {
-			// addMediaMetadata never rejects; let it finish reading the original before it is removed
-			await metadata
+		} finally {
+			// readMediaDetails never rejects; let it finish reading the original before it is removed
+			await details
 			// each on its own, so a failure doesn't leave the other file behind
 			await Promise.all(
 				[encFilePath, originalFilePath].map(
@@ -574,23 +765,29 @@ export const prepareWAMessageMedia = async (
 				)
 			)
 			logger?.debug('removed tmp files')
-		})
+		}
+	}
 
-	const preview = previewUpload && (await previewUpload.result)
+	const hash = hashesFirst ? sha256(mediaCopy!) : undefined
+	let sent = hash && (await findSentUpload(hash))
+	if (!sent) {
+		try {
+			sent = await encryptAndUpload(hash)
+		} catch (error) {
+			finishUpload?.()
+			throw error
+		}
+
+		finishUpload?.(sent)
+	}
+
+	addMediaDetails(copyBytes(sent.details))
+	const preview = await previewUpload?.result
 	const obj = WAProto.Message.fromObject({
 		[`${mediaType}Message`]: MessageTypeProto[mediaType as keyof typeof MessageTypeProto].fromObject({
-			url: mediaUrl,
-			directPath,
-			mediaKey,
-			fileEncSha256,
-			fileSha256,
-			fileLength,
-			...(streamingSidecar ? { streamingSidecar } : {}),
-			mediaKeyTimestamp: unixTimestampSeconds(),
+			...copyBytes(sent.file),
 			...preview,
 			...uploadData,
-			...(firstFrameSidecar ? { firstFrameSidecar, firstFrameLength } : {}),
-			...(scansSidecar ? { scansSidecar, scanLengths } : {}),
 			media: undefined
 		})
 	})
@@ -602,12 +799,28 @@ export const prepareWAMessageMedia = async (
 
 	// without its preview, the next message with this document must try again
 	if (cacheableKey && !documentPreview === !preview) {
-		logger?.debug({ cacheableKey }, 'set cache')
+		logger?.debug('set cache')
 		// a thumbnail the caller set belongs to this message, not to the document
 		const cached = obj.documentMessage
 			? { documentMessage: { ...obj.documentMessage, jpegThumbnail: preview?.jpegThumbnail } }
 			: obj
-		await options.mediaCache!.set(cacheableKey, WAProto.Message.encode(cached).finish())
+		// the upload already succeeded; failing to cache it must not fail the send
+		try {
+			// per-message fields stay out of the entry itself, so an older
+			// reader sharing the cache cannot pass them to a later message
+			const cachedObj = WAProto.Message.decode(WAProto.Message.encode(cached).finish())
+			const key = getContentType(cachedObj)
+			const payload = key && cachedObj[key]
+			if (payload && typeof payload === 'object') {
+				for (const field of CACHED_MESSAGE_FIELDS) {
+					delete (payload as Record<string, unknown>)[field]
+				}
+			}
+
+			await options.mediaCache!.set(cacheableKey, WAProto.Message.encode(cachedObj).finish())
+		} catch (err) {
+			logger?.warn({ err: err instanceof Error ? err.message : 'unknown error' }, 'failed to write media cache')
+		}
 	}
 
 	return obj
@@ -895,6 +1108,7 @@ export const generateWAMessageContent = async (
 	options: MessageContentGenerationOptions
 ) => {
 	let m: WAMessageContent = {}
+	const isViewOnce = hasOptionalProperty(message, 'viewOnce') && !!message.viewOnce
 	const prepareInteractiveMedia: InteractiveMediaPreparer = media => prepareWAMessageMedia(media, options)
 	// a raw buttonsMessage is dropped by WA Web and not rendered by the phone apps, only its copy button form is
 	if ((message as { buttonsMessage?: unknown }).buttonsMessage) {
@@ -1275,7 +1489,7 @@ export const generateWAMessageContent = async (
 		m = await prepareWAMessageMedia(message, options)
 	}
 
-	if (hasOptionalProperty(message, 'viewOnce') && !!message.viewOnce) {
+	if (isViewOnce) {
 		m = { viewOnceMessage: { message: m } }
 	}
 
@@ -2035,7 +2249,7 @@ const REUPLOAD_REQUIRED_STATUS = [410, 404]
  * @param ctx - lets Baileys ask the phone for a file that is gone from the server
  * @returns the file
  * @throws `Boom` 400 if the message has no content, or 500 if its content has no file
- * @see https://baileys.wiki/messaging/media-messages
+ * @see https://baileys.wiki/messaging/downloading-media
  */
 export const downloadMediaMessage = async <Type extends 'buffer' | 'stream'>(
 	message: WAMessage,

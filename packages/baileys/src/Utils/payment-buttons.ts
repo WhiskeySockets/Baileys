@@ -18,6 +18,9 @@ const makeReferenceId = () =>
 		.toString(36)
 		.toUpperCase()
 
+// WhatsApp Web looks every other item up in the sender's catalog, and the order never finishes loading if it isn't there
+const customItem = { isCustomItem: true, isQuantitySet: true }
+
 const toAmount = (value: PaymentAmount, field: string) => {
 	if (!Number.isSafeInteger(value) || value < 0) {
 		throw invalid(`${field} must be a whole number of hundredths, for example 4990 for 49.90`)
@@ -158,10 +161,11 @@ const buildOrder = (order: PaymentOrder) => {
 		params: {
 			status: order.status ?? 'pending',
 			items: order.items.map(item => ({
-				retailer_id: item.id ?? makeReferenceId(),
+				retailer_id: item.id ?? `custom-item-${makeReferenceId()}`,
 				name: item.name,
 				amount: toAmount(item.amount, 'item.amount'),
-				quantity: item.quantity
+				quantity: item.quantity,
+				...customItem
 			})),
 			subtotal: toAmount(subtotal, 'order.subtotal'),
 			tax: toOptionalAmount(order.tax, 'order.tax'),

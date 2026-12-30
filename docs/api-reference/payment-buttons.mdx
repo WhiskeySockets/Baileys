@@ -1,0 +1,469 @@
+---
+title: "Payment buttons"
+description: "Pix, boleto and the other payment buttons."
+---
+
+Guides: [Pix, boleto and other payment buttons](/messaging/payment-buttons)
+
+## Functions
+
+### makePixCode()
+
+Makes a static Pix code (copia e cola) from a Pix key, like WhatsApp does (WAWebPixCodeUtils.getPixStaticCode).
+People can paste it in their bank app, or scan it as a QR code.
+
+```ts
+function makePixCode(options: PixCodeOptions): string
+```
+
+<ResponseField name="options" type="PixCodeOptions" required>
+  The key, the name of its owner and the amount
+</ResponseField>
+
+**Returns** the code
+
+**Throws** `Boom` 400 if a value doesn't fit in a Pix code
+
+```ts Example
+import { makePixCode } from 'baileys'
+
+const code = makePixCode({ name: 'Loja Azul', key: 'pix@example.com', total: 4990, referenceId: 'ORDER1042' })
+await sock.sendMessage(jid, { text: `Pix copia e cola:\n\n${code}` })
+```
+
+<div className="ref-links">[Make a Pix code](/messaging/payment-buttons#make-a-pix-code) [Start with a regular button](/messaging/payment-buttons#start-with-a-regular-button) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/payment-buttons.ts#L70)</div>
+
+## Types
+
+### PaymentAmount
+
+An amount of money in hundredths of the currency, as a whole number: `4990` is R$ 49.90 or US$ 49.90.
+
+```ts
+type PaymentAmount = number
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Payment.ts#L4)</div>
+
+### PixKeyType
+
+The kind of a Pix key. `EVP` is a random key.
+
+```ts
+type PixKeyType = 'PHONE' | 'EMAIL' | 'CPF' | 'CNPJ' | 'EVP'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Payment.ts#L7)</div>
+
+### PixKey
+
+A Pix key and the name of its owner.
+
+<ResponseField name="name" type="string" required>
+  The name people see next to the key.
+</ResponseField>
+
+<ResponseField name="key" type="string" required>
+  The key. Write a phone number with its country code, as in `+5511999999999`.
+</ResponseField>
+
+<ResponseField name="keyType" type="PixKeyType" required>
+  The kind of key.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Payment.ts#L10)</div>
+
+### PaymentAccountIdentifier
+
+Another number that belongs to a [`PaymentAccount`](/api-reference/payment-buttons#paymentaccount), such as a branch code.
+
+<ResponseField name="type" type="PaymentAccountIdentifierType" required>
+  The kind of number, for example `branch_code`.
+</ResponseField>
+
+<ResponseField name="value" type="string" required>
+  The number.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Payment.ts#L20)</div>
+
+### PaymentAccountIdentifierType
+
+The kinds of account numbers WhatsApp has a label for. It shows any other kind under its own name.
+
+```ts
+type PaymentAccountIdentifierType =
+  | 'account_number'
+  | 'branch_code'
+  | 'cbu'
+  | 'cci'
+  | 'clabe'
+  | 'cvu'
+  | 'document_id'
+  | 'email'
+  | 'fpsid'
+  | 'iban'
+  | 'id_account_number'
+  | 'national_id'
+  | 'phone_number'
+  | 'qris'
+  | 'ruc'
+  | 'rut'
+  | (string & {})
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Payment.ts#L28)</div>
+
+### PaymentAccount
+
+An account people can pay into: a bank account, a digital wallet, mobile money or a QR code.
+
+<ResponseField name="accountType" type="'bank_account' | 'digital_wallet' | 'mobile_money' | 'qr_code'" required>
+  The kind of account.
+</ResponseField>
+
+<ResponseField name="identifierType" type="PaymentAccountIdentifierType" required>
+  The kind of number in `value`, for example `clabe` or `iban`.
+</ResponseField>
+
+<ResponseField name="value" type="string" required>
+  The number people copy.
+</ResponseField>
+
+<ResponseField name="institution" type="string" required>
+  The bank or the wallet.
+</ResponseField>
+
+<ResponseField name="beneficiary" type="string" required>
+  The owner of the account.
+</ResponseField>
+
+<ResponseField name="additionalIdentifiers" type="PaymentAccountIdentifier[]">
+  Other numbers a payment needs.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Payment.ts#L48)</div>
+
+### PaymentMethod
+
+A way to pay an order.
+
+```ts
+type PaymentMethod =
+  | ({ type: 'pix_key' } & PixKey)
+  | ({ code: string; type: 'pix_code' } & PixKey)
+  | { digitableLine: string; type: 'boleto' }
+  | { type: 'payment_link'; url: string }
+  | { credentialId: string; lastFourDigits: string; type: 'saved_card' }
+  | ({ type: 'account' } & PaymentAccount)
+```
+
+<ResponseField name="code" type="string">
+  The Pix code.
+</ResponseField>
+
+<ResponseField name="digitableLine" type="string">
+  The number people type or paste to pay (linha digitável).
+</ResponseField>
+
+<ResponseField name="url" type="string">
+  The link to the page.
+</ResponseField>
+
+<ResponseField name="credentialId" type="string">
+  Your ID for the card.
+</ResponseField>
+
+<ResponseField name="lastFourDigits" type="string">
+  The last four digits of the card.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Payment.ts#L64)</div>
+
+### OrderStatus
+
+The state of an order.
+
+```ts
+type OrderStatus =
+  | 'pending'
+  | 'processing'
+  | 'partially_shipped'
+  | 'shipped'
+  | 'completed'
+  | 'canceled'
+  | 'payment_requested'
+  | 'preparing_to_ship'
+  | 'delivered'
+  | 'confirmed'
+  | 'delayed'
+  | 'out_for_delivery'
+  | 'failed'
+  | 'refunded'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Payment.ts#L97)</div>
+
+### OrderPaymentStatus
+
+The state of a payment. `captured` means paid.
+
+```ts
+type OrderPaymentStatus = 'pending' | 'captured' | 'failed'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Payment.ts#L114)</div>
+
+### PaymentOrderItem
+
+A product or service in an order.
+
+<ResponseField name="name" type="string" required>
+  The name people see.
+</ResponseField>
+
+<ResponseField name="amount" type="PaymentAmount" required>
+  The price of one.
+</ResponseField>
+
+<ResponseField name="quantity" type="number" required>
+  How many, as a whole number from 1.
+</ResponseField>
+
+<ResponseField name="id" type="string">
+  Your ID for the item. Baileys makes one if you leave it out.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Payment.ts#L117)</div>
+
+### PaymentOrder
+
+What someone pays for.
+
+<ResponseField name="items" type="PaymentOrderItem[]" required>
+  The items.
+</ResponseField>
+
+<ResponseField name="subtotal" type="PaymentAmount">
+  The price of all items. By default, Baileys adds them up.
+</ResponseField>
+
+<ResponseField name="tax" type="PaymentAmount">
+  Tax.
+</ResponseField>
+
+<ResponseField name="shipping" type="PaymentAmount">
+  Shipping.
+</ResponseField>
+
+<ResponseField name="discount" type="PaymentAmount">
+  What to take off the price.
+</ResponseField>
+
+<ResponseField name="status" type="OrderStatus">
+  Defaults to `pending`.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Payment.ts#L129)</div>
+
+### PixKeyButton
+
+Shows a Pix key with a button that copies it.
+
+```ts
+type PixKeyButton = { note?: string; referenceId?: string; type: 'pix_key' } & PixKey
+```
+
+<ResponseField name="note" type="string">
+  A note to show with the key.
+</ResponseField>
+
+<ResponseField name="referenceId" type="string">
+  Your ID for this request. Baileys makes one if you leave it out.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Payment.ts#L145)</div>
+
+### ReviewAndPayButton
+
+Asks for a payment, with or without the items it is for.
+
+<ResponseField name="type" type="'review_and_pay'" required>
+
+</ResponseField>
+
+<ResponseField name="methods" type="PaymentMethod[]" required>
+  The ways to pay. WhatsApp picks which to show first.
+</ResponseField>
+
+<ResponseField name="currency" type="string" required>
+  The currency, for example `BRL`. Pix and boleto take only `BRL`.
+</ResponseField>
+
+<ResponseField name="total" type="PaymentAmount">
+  The amount to pay. Needed without `order`; with it, Baileys works it out if you leave it out.
+</ResponseField>
+
+<ResponseField name="order" type="PaymentOrder">
+  What the payment is for. Leave it out to ask for an amount only.
+</ResponseField>
+
+<ResponseField name="referenceId" type="string">
+  Your ID for the order. Use the same one in `order_status`. Baileys makes one if you leave it out.
+</ResponseField>
+
+<ResponseField name="goods" type="'physical-goods' | 'digital-goods'">
+  Defaults to `physical-goods`.
+</ResponseField>
+
+<ResponseField name="note" type="string">
+  A note to show with the request.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Payment.ts#L154)</div>
+
+### OrderStatusButton
+
+Updates an order you sent with `review_and_pay`.
+
+<ResponseField name="type" type="'order_status'" required>
+
+</ResponseField>
+
+<ResponseField name="referenceId" type="string" required>
+  The `referenceId` of the order.
+</ResponseField>
+
+<ResponseField name="status" type="OrderStatus" required>
+  The new state of the order.
+</ResponseField>
+
+<ResponseField name="description" type="string">
+  What changed, in a few words.
+</ResponseField>
+
+<ResponseField name="payment" type="object">
+  The state of the payment.
+
+  <Expandable title="fields">
+    <ResponseField name="status" type="OrderPaymentStatus" required>
+      The new state.
+    </ResponseField>
+
+    <ResponseField name="timestamp" type="Date">
+      When it changed. Defaults to now.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Payment.ts#L173)</div>
+
+### PaymentRequestButton
+
+A button that pays in one way: it copies a code or a number, or opens a link. Android shows only the text
+until WhatsApp turns payment requests on for the recipient. A `cta_copy` or `cta_url` button does not depend on this.
+
+<ResponseField name="type" type="'payment_request'" required>
+
+</ResponseField>
+
+<ResponseField name="text" type="string" required>
+  The text on the button.
+</ResponseField>
+
+<ResponseField name="method" type="PaymentMethod" required>
+  The way to pay. For `pix_key`, Baileys makes the Pix code from the key and `total`.
+</ResponseField>
+
+<ResponseField name="total" type="PaymentAmount">
+  The amount to pay. Needed for `saved_card`. Without it, a Pix code lets people type the amount.
+</ResponseField>
+
+<ResponseField name="currency" type="string">
+  The currency of `total`. Defaults to `BRL`, the only one for Pix and boleto.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Payment.ts#L194)</div>
+
+### PixCodeOptions
+
+What a static Pix code holds.
+
+```ts
+type PixCodeOptions = Pick<PixKey, 'name' | 'key'> & {
+  referenceId?: string
+  total?: PaymentAmount
+}
+```
+
+<ResponseField name="referenceId" type="string">
+  Your ID for the payment: up to 25 letters and digits. Your bank may show it with the payment.
+</ResponseField>
+
+<ResponseField name="total" type="PaymentAmount">
+  The amount. Without it, people type the amount themselves.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Payment.ts#L207)</div>
+
+### PaymentReminderButton
+
+Reminds someone of a payment, with a button that opens a page. Not every account sees the title, the amount
+and the date, so write them in `body` too.
+
+<ResponseField name="type" type="'payment_reminder'" required>
+
+</ResponseField>
+
+<ResponseField name="url" type="string" required>
+  The page the button opens.
+</ResponseField>
+
+<ResponseField name="text" type="string">
+  The text on the button.
+</ResponseField>
+
+<ResponseField name="title" type="string">
+  The title of the card.
+</ResponseField>
+
+<ResponseField name="amountDue" type="string">
+  The amount as people should read it, for example `R$ 49,90`.
+</ResponseField>
+
+<ResponseField name="amountDueLabel" type="string">
+  The label of the amount.
+</ResponseField>
+
+<ResponseField name="dueDate" type="string">
+  The date as people should read it.
+</ResponseField>
+
+<ResponseField name="dueDateLabel" type="string">
+  The label of the date.
+</ResponseField>
+
+<ResponseField name="account" type="string">
+  The account the payment is for.
+</ResponseField>
+
+<ResponseField name="overdue" type="boolean">
+  Whether the date has passed.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Payment.ts#L218)</div>
+
+### PaymentButton
+
+The payment buttons of an interactive message.
+
+```ts
+type PaymentButton =
+  | PixKeyButton
+  | ReviewAndPayButton
+  | OrderStatusButton
+  | PaymentRequestButton
+  | PaymentReminderButton
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Payment.ts#L241)</div>

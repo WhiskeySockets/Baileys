@@ -1,26 +1,28 @@
 ---
-title: "Referência de VoIP"
-description: "Encontre classes, funções e tipos exportados pelo baileys-voip."
+title: "Referência do baileys-voip"
+sidebarTitle: "baileys-voip"
+description: "Todos os métodos, eventos e tipos do pacote de chamadas."
 ---
 
-Consulte os símbolos exportados por `baileys-voip` na [referência em inglês](/voip-reference/overview). Use o menu lateral para navegar por categoria ou busque um símbolo pelo nome. O `baileys-voip` adiciona chamadas de voz e vídeo a um socket da Baileys: fazer e atender chamadas, chamadas em grupo e links de chamada, e players de áudio e vídeo. A referência acompanha o código TypeScript de `packages/voip` na branch `master`.
+<Note>
+As páginas da referência são geradas a partir do código e estão em inglês.
+</Note>
 
-## Como ler as páginas
+É a sua primeira vez com chamadas? Comece pela [visão geral das chamadas](/pt-BR/calls/overview). Ela tem os passos de instalação e um primeiro exemplo.
 
-Cada página gerada documenta um símbolo exportado. Os links nas assinaturas levam a outros tipos documentados. Os tipos que o `baileys-voip` usa da `baileys` levam à página correspondente na [referência da API](/pt-BR/api-reference/overview). Tipos sem uma página de referência aparecem como código sem link. O link **Defined in** leva à declaração no GitHub.
+| Você quer | Página |
+| --- | --- |
+| Fazer, atender e entrar em chamadas | [Call manager](/voip-reference/call-manager) |
+| Acompanhar, silenciar ou encerrar uma chamada | [Call](/voip-reference/call) |
+| Ver quem está em uma chamada em grupo e cuidar da sala de espera | [Group calls](/voip-reference/group-calls) |
+| Tocar áudio em uma chamada | [Audio](/voip-reference/audio) |
+| Enviar vídeo | [Video](/voip-reference/video) |
+| Gravar o que os outros falam e mostram | [Receiving](/voip-reference/receiving) |
 
-Os membros marcados como `@internal` no código-fonte, como os construtores de `CallManager` e `Call`, ficam de fora. Para criar um gerenciador de chamadas, use `createCallManager`.
+Tudo começa em `createCallManager(sock)`. Ele entrega objetos `Call` e `IncomingCall`; você nunca os cria.
 
-## Como a referência é gerada
+[All names](/api-reference/names) lista tudo o que o pacote exporta.
 
-O TypeDoc lê o código TypeScript do pacote e gera as páginas dos símbolos, na mesma execução que gera a [referência da API](/pt-BR/api-reference/overview). O workflow da documentação atualiza as duas quando alterações relevantes chegam à branch `master`. Para gerar as referências localmente, execute o comando a seguir em `docs/`.
+## Se algo estiver errado aqui
 
-```bash
-node scripts/sync-api-reference.mjs
-```
-
-A sincronização pula esta seção quando o código-fonte não tem `packages/voip`, por exemplo quando você passa uma tag antiga com `--ref`. Cada sincronização grava a origem em `docs/scripts/voip-reference-source.json`: uma sincronização com `--ref` registra a ref e o commit dela, e uma sincronização a partir do seu checkout (o padrão, usado também pelo workflow da documentação) registra `workspace` sem commit, já que o código pode ter alterações não commitadas.
-
-## Documentação ausente ou incorreta
-
-Se você não encontrar um símbolo do `baileys-voip` aqui, confira se o pacote o exporta em `packages/voip/src/index.ts`. Corrija as descrições dos símbolos no [repositório da Baileys](https://github.com/WhiskeySockets/Baileys), onde o TypeDoc lê os comentários do código-fonte.
+Estas páginas vêm dos comentários no código. [Trabalhar na documentação](/pt-BR/contribute/documentation) explica como corrigi-las.

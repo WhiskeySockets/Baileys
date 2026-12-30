@@ -191,7 +191,7 @@ const newCode = await sock.communityRevokeInvite(communityJid)
 
 `communityAcceptInvite` também retorna o JID quando um administrador ainda precisa aprovar você, então isso não prova que você já é membro.
 
-Como nos grupos, passe só o código, não o link `https://chat.whatsapp.com/`. Para mensagens de convite enviadas em uma conversa, use `communityAcceptInviteV4(senderJidOrKey, inviteMessage)` e `communityRevokeInviteV4(communityJid, invitedJid)`. Elas funcionam como as [versões de grupo](/pt-BR/features/groups#entrar-via-groupinvitemessage).
+Como nos grupos, passe só o código, não o link `https://chat.whatsapp.com/`. Para mensagens de convite enviadas em uma conversa, use `communityAcceptInviteV4(senderJidOrKey, inviteMessage)` e `communityRevokeInviteV4(communityJid, invitedJid)`. Elas funcionam como as [versões de grupo](/pt-BR/features/group-invites#responder-a-um-cartão-de-convite).
 
 ## Configurações
 
@@ -237,6 +237,6 @@ await sock.communityLeave(communityJid)
 
 ## Enviar para uma comunidade
 
-Envie mensagens com `sendMessage` e o JID do grupo de avisos da comunidade ou de um grupo vinculado. Ao enviar uma enquete para um grupo de avisos, defina `toAnnouncementGroup: true`. Veja [Enquete](/pt-BR/messaging/sending-messages#enquete).
+Envie mensagens com `sendMessage` e o JID do grupo de avisos da comunidade ou de um grupo vinculado. Ao enviar uma enquete para um grupo de avisos, defina `toAnnouncementGroup: true`. Veja [Enquete](/pt-BR/messaging/polls-and-events#enviar-uma-enquete).
 
 Os eventos de comunidades são os eventos de grupo: `groups.upsert`, `groups.update`, `group-participants.update` e `group.join-request`. Uma mudança de dono também chega em `community.owner.update`. Veja [Eventos](/pt-BR/concepts/events).

@@ -3,8 +3,9 @@ import { jest } from '@jest/globals'
 import P from 'pino'
 import { AbstractSocketClient } from '../../Socket/Client/types'
 import { deviceCacheKey } from '../../Socket/device-cache'
-import type { CacheStore, GroupMetadata, SignalKeyStore } from '../../Types'
+import type { CacheStore, GroupMetadata, SignalDataSet, SignalKeyStore } from '../../Types'
 import { WAMessageAddressingMode } from '../../Types'
+import type { ILogger } from '../../Utils/logger'
 import {
 	type BinaryNode,
 	decodeBinaryNode,
@@ -125,6 +126,7 @@ const setup = async (options?: {
 	failList?: boolean
 	/** makes writes of the store fail while it returns true */
 	failWrites?: () => boolean
+	logger?: ILogger
 }) => {
 	const creds = {
 		...initAuthCreds(),
@@ -151,7 +153,8 @@ const setup = async (options?: {
 			) as never
 		},
 		set: async data => {
-			if (options?.failWrites?.()) throw new Error('store is down')
+			if (options?.failWrites?.())
+				throw Object.assign(new Error('store is down'), { command: 'what it was told to save' })
 			for (const [type, entries] of Object.entries(data)) {
 				setCalls.push({ type, ids: Object.keys(entries) })
 				for (const [id, value] of Object.entries(entries)) {
@@ -212,7 +215,7 @@ const setup = async (options?: {
 
 	const sock = makeSocket({
 		...DEFAULT_CONNECTION_CONFIG,
-		logger: P({ level: 'silent' }),
+		logger: options?.logger ?? P({ level: 'silent' }),
 		markOnlineOnConnect: false,
 		userDevicesCache,
 		transactionOpts: { maxCommitRetries: 2, delayBetweenTriesMs: 1 },
@@ -316,7 +319,103 @@ const setup = async (options?: {
 	}
 }
 
+/** the sender key in a message for one device, which has random padding */
+const distributedKey = (bytes: Uint8Array) => {
+	const message = proto.Message.decode(unpadRandomMax16(bytes))
+	const distribution = message.senderKeyDistributionMessage!.axolotlSenderKeyDistributionMessage!
+	// the first byte is the version
+	const { id, iteration, chainKey, signingKey } = proto.SenderKeyDistributionMessage.decode(distribution.subarray(1))
+	return { id, iteration, chainKey: Buffer.from(chainKey!), signingKey: Buffer.from(signingKey!) }
+}
+
 describe('group sender key rotation (#2297)', () => {
+	it('gives everyone the new key when our stored one is damaged', async () => {
+		const client = await setup()
+		try {
+			await client.sock.relayMessage(GROUP_A, { conversation: 'msg 1' }, { messageId: 'A1' })
+			const [oldKey] = client.skdmsSent
+			const holders = Object.freeze(client.rows.get(`sender-key-memory/${GROUP_A}`))
+			const saved: SignalDataSet[] = []
+			const save = client.keys.set
+			client.keys.set = async data => {
+				saved.push(data)
+				await save(data)
+			}
+
+			client.skdmsSent.length = 0
+			const [senderKeyId] = client.senderKeyIdsForGroup(GROUP_A)
+			client.rows.set(senderKeyId!, Buffer.from('{"trunc'))
+
+			await client.sock.relayMessage(GROUP_A, { conversation: 'msg 2' }, { messageId: 'A2' })
+			expect(client.skdmsSent.map(({ jid }) => jid).sort()).toEqual([ALICE_LID, BOB_LID])
+			expect(holders).toEqual({ [ALICE_LID]: true, [BOB_LID]: true })
+			const replacements = saved.filter(data => data['sender-key'])
+			expect(replacements).toHaveLength(1)
+			expect(replacements[0]?.['sender-key-memory']).toEqual({ [GROUP_A]: null })
+			const [forAlice, forBob] = client.skdmsSent.map(({ bytes }) => distributedKey(bytes))
+			expect(forAlice).toEqual(forBob)
+			expect(forAlice!.signingKey).not.toEqual(distributedKey(oldKey!.bytes).signingKey)
+			expect(client.rows.get(`sender-key-memory/${GROUP_A}`)).toEqual({ [ALICE_LID]: true, [BOB_LID]: true })
+
+			client.skdmsSent.length = 0
+			await client.sock.relayMessage(GROUP_A, { conversation: 'msg 3' }, { messageId: 'A3' })
+			expect(client.skdmsSent).toEqual([])
+		} finally {
+			await client.end()
+		}
+	})
+
+	it('defers replacement during a single-device resend until the next group message', async () => {
+		const client = await setup()
+		try {
+			await client.sock.relayMessage(GROUP_A, { conversation: 'msg 1' }, { messageId: 'A1' })
+			const [senderKeyId] = client.senderKeyIdsForGroup(GROUP_A)
+			client.rows.set(senderKeyId!, Buffer.from('{"trunc'))
+			client.skdmsSent.length = 0
+			await client.sock.relayMessage(
+				GROUP_A,
+				{ conversation: 'msg 1' },
+				{ messageId: 'A1', participant: { jid: ALICE_LID, count: 1 } }
+			)
+			// they may have left the group since, and nothing would remember that they have the new key
+			expect(client.skdmsSent.map(({ jid }) => jid)).toEqual([ALICE_LID])
+			expect(client.rows.get(senderKeyId!)).toEqual(Buffer.from('{"trunc'))
+			const resent = proto.Message.decode(unpadRandomMax16(client.skdmsSent[0]!.bytes))
+			expect(resent.conversation).toBe('msg 1')
+			expect(resent.senderKeyDistributionMessage).toBeFalsy()
+
+			client.skdmsSent.length = 0
+			await client.sock.relayMessage(GROUP_A, { conversation: 'msg 2' }, { messageId: 'A2' })
+			expect(client.skdmsSent.map(({ jid }) => jid).sort()).toEqual([ALICE_LID, BOB_LID])
+		} finally {
+			await client.end()
+		}
+	})
+
+	it('sends nothing and keeps the holders when saving a replacement fails', async () => {
+		let fail = false
+		const client = await setup({ failWrites: () => fail })
+		try {
+			const send = (messageId: string) => client.sock.relayMessage(GROUP_A, { conversation: messageId }, { messageId })
+			await send('A1')
+			const [id] = client.senderKeyIdsForGroup(GROUP_A)
+			const damaged = Buffer.from('{"trunc')
+			client.rows.set(id!, damaged)
+			client.skdmsSent.length = 0
+			fail = true
+			await expect(send('A2')).rejects.toThrow('store is down')
+			expect(client.rows.get(id!)).toBe(damaged)
+			expect(client.rows.get(`sender-key-memory/${GROUP_A}`)).toEqual({ [ALICE_LID]: true, [BOB_LID]: true })
+			expect(client.skdmsSent).toEqual([])
+			expect((await client.sentMessages()).map(node => node.attrs.id)).toEqual(['A1'])
+			fail = false
+			await send('A3')
+			expect(client.skdmsSent.map(({ jid }) => jid).sort()).toEqual([ALICE_LID, BOB_LID])
+		} finally {
+			await client.end()
+		}
+	})
+
 	it('rotates group sender key and clears sender-key-memory on primary identity change even without a 1:1 session, leaving other groups untouched', async () => {
 		const client = await setup()
 		try {
@@ -648,12 +747,22 @@ describe('group sender key rotation (#2297)', () => {
 
 	it('still finds the group after the store failed to save a rotation', async () => {
 		let failWrites = false
-		const client = await setup({ failWrites: () => failWrites })
+		const lines: string[] = []
+		const logger = P({ level: 'trace' }, { write: line => void lines.push(line) })
+		const client = await setup({ failWrites: () => failWrites, logger })
 		try {
 			await client.sock.relayMessage(GROUP_A, { conversation: 'before' }, { messageId: 'FW1' })
 			failWrites = true
 			await client.sock.groupSenderKeys.rotateForUser([ALICE_LID])
+			await client.receiveNotification({
+				tag: 'notification',
+				attrs: { id: 'fw-1', from: GROUP_A, type: 'w:gp2', participant: ALICE_LID, t: '1700000000' },
+				content: [{ tag: 'leave', attrs: {} }]
+			})
 			expect(client.rows.get(`sender-key-memory/${GROUP_A}`)).toBeDefined()
+			const warnings = lines.map(line => JSON.parse(line)).filter(({ msg }) => /replace our group sender key/.test(msg))
+			expect(warnings.map(({ err }) => err.message)).toEqual(['store is down', 'store is down'])
+			expect(lines.join()).not.toContain('what it was told to save')
 
 			failWrites = false
 			await client.sock.groupSenderKeys.rotateForUser([ALICE_LID])

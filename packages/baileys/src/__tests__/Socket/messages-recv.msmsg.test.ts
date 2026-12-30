@@ -2,8 +2,8 @@ import { Boom } from '@hapi/boom'
 import { jest } from '@jest/globals'
 import { readFileSync } from 'fs'
 import { dirname, join } from 'path'
-import type { proto } from 'protococktail'
 import { fileURLToPath } from 'url'
+import { proto } from '../../../WAProto/index.js'
 import { AbstractSocketClient } from '../../Socket/Client/types'
 import { DisconnectReason, type WAMessage, type WAMessageKey } from '../../Types'
 import type { BinaryNode } from '../../WABinary'
@@ -28,6 +28,11 @@ class FakeSocketClient extends AbstractSocketClient {
 	}
 	connect() {}
 	close() {}
+	/** the server accepts the connection and answers the handshake */
+	open() {
+		this.emit('open')
+		this.emit('frame', proto.HandshakeMessage.encode({ serverHello: {} }).finish())
+	}
 	send(data: Uint8Array | string, cb?: (err?: Error) => void) {
 		this.sent.push(typeof data === 'string' ? Buffer.from(data) : data)
 		if (this.unfinished) this.unfinished.push(err => cb?.(err))
@@ -39,6 +44,16 @@ class FakeSocketClient extends AbstractSocketClient {
 jest.unstable_mockModule('../../Socket/Client/index', () => ({
 	AbstractSocketClient,
 	WebSocketClient: FakeSocketClient
+}))
+jest.unstable_mockModule('../../Utils/noise-handler', () => ({
+	verifyNoiseCertificateChain: () => {},
+	makeNoiseHandler: () => ({
+		encodeFrame: (data: Uint8Array) => data,
+		encrypt: (data: Uint8Array) => data,
+		processHandshake: () => new Uint8Array(),
+		finishInit: async () => {},
+		decodeFrame: async () => {}
+	})
 }))
 
 const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
@@ -139,7 +154,7 @@ describe('Meta AI msmsg replies', () => {
 		const seen = watch(sock)
 		try {
 			await settle(20)
-			ws.emit('open')
+			ws.open()
 			await settle(20)
 			const writes: Array<(err?: Error) => void> = (ws.unfinished = [])
 			ws.emit('CB:message', botReply())
@@ -162,7 +177,7 @@ describe('Meta AI msmsg replies', () => {
 		const seen = watch(sock)
 		try {
 			await settle(20)
-			ws.emit('open')
+			ws.open()
 			await settle(20)
 			ws.connected = false
 			ws.emit('CB:message', botReply())
