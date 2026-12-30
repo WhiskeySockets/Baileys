@@ -34,6 +34,34 @@ const copy = (value: unknown, path = '', upload = false): unknown => {
 	)
 }
 
+/**
+ * protobufjs doesn't read base64url, and only it knows which fields hold bytes. It keeps a String object in those
+ * and makes text of it elsewhere. An enum name such as `MESSAGE_EDIT` looks like base64url too.
+ */
+const decodeBase64Url = (source: Fields) => {
+	const found: { holder: Fields; key: string; text: string; path: string[] }[] = []
+	const search = (holder: Fields, path: string[]) => {
+		for (const [key, value] of Object.entries(holder)) {
+			if (key === 'upload' || value instanceof Uint8Array) continue
+			if (typeof value === 'string' && /[-_]/.test(value) && isBase64(value)) {
+				found.push({ holder, key, text: value, path: [...path, key] })
+			} else if (value && typeof value === 'object') {
+				search(value as Fields, [...path, key])
+			}
+		}
+	}
+
+	search(source, [])
+	if (!found.length) return
+
+	for (const { holder, key, text } of found) holder[key] = Object(text)
+	const probe: unknown = proto.Message.fromObject(source)
+	for (const { holder, key, text, path } of found) {
+		const converted = path.reduce((value, name) => (value as Fields | undefined)?.[name], probe)
+		holder[key] = converted === holder[key] ? Buffer.from(text, 'base64') : text
+	}
+}
+
 const isUpload = (value: unknown): value is WAMediaUpload => {
 	if (Buffer.isBuffer(value)) return true
 	if (!value || typeof value !== 'object' || Object.keys(value).length !== 1) return false
@@ -109,10 +137,14 @@ const uploadMedia = async (
 	previewImage: WAMediaUpload | undefined,
 	prepare: PrepareMedia
 ) => {
-	// A thumbnail would show view-once media before it is opened.
-	const fields = Object.fromEntries(
-		Object.entries(child).filter(([name]) => !fileFields.has(name) && !(viewOnce && name === 'jpegThumbnail'))
-	)
+	const fields = Object.fromEntries(Object.entries(child).filter(([name]) => !fileFields.has(name)))
+	if (viewOnce) {
+		// A thumbnail would show the media before it is opened.
+		delete fields.jpegThumbnail
+		// The wrapper wins over a flag that says otherwise.
+		delete fields.viewOnce
+	}
+
 	// A sticker's sound and other message-specific fields must stay out of the URL cache.
 	const options = Object.fromEntries(Object.entries(fields).filter(([name]) => preparationFields.has(name)))
 	// The image size is read while making the thumbnail. Keep the caller's thumbnail afterwards.
@@ -165,6 +197,7 @@ export const parseRawMessage = (raw: RawMessage, prepare: PrepareMedia, prepareT
 	let message: proto.Message
 	try {
 		source = copy(raw) as Fields
+		decodeBase64Url(source)
 		message = proto.Message.fromObject(source)
 	} catch (err) {
 		if (err instanceof Boom) throw err

@@ -233,6 +233,46 @@ describe('raw messages', () => {
 		}
 	})
 
+	it('decodes base64url in byte fields only', async () => {
+		const bytes = Buffer.from([251, 255, 1, 2])
+		const text = bytes.toString('base64url')
+		expect(text).toBe('-_8BAg')
+		const raw = {
+			imageMessage: { mediaKey: text, caption: text, contextInfo: { stanzaId: text, mentionedJid: [text] } },
+			protocolMessage: { type: 'MESSAGE_EDIT', timestampMs: '-5', key: { id: text } },
+			interactiveMessage: { carouselMessage: { cards: [{ header: { title: text, jpegThumbnail: text } }] } },
+			messageHistoryBundle: { mediaKey: '-_8BAg==' },
+			pollUpdateMessage: { vote: { encPayload: text } },
+			messageContextInfo: {
+				messageSecret: text,
+				botMetadata: { verificationMetadata: { proofs: [{ certificateChain: [text, 'YWJj'] }] } }
+			}
+		}
+		const before = structuredClone(raw)
+		const sent = await build(raw as RawMessage)
+		const card = sent.interactiveMessage?.carouselMessage?.cards?.[0]?.header
+		for (const value of [
+			sent.imageMessage?.mediaKey,
+			card?.jpegThumbnail,
+			sent.messageHistoryBundle?.mediaKey,
+			sent.pollUpdateMessage?.vote?.encPayload,
+			sent.messageContextInfo?.messageSecret
+		]) {
+			expect(value).toEqual(bytes)
+		}
+
+		const [proof] = sent.messageContextInfo?.botMetadata?.verificationMetadata?.proofs ?? []
+		expect(proof?.certificateChain).toEqual([bytes, Buffer.from('abc')])
+		expect(card?.title).toBe(text)
+		expect(sent.imageMessage).toMatchObject({ caption: text, contextInfo: { stanzaId: text, mentionedJid: [text] } })
+		expect(sent.protocolMessage).toMatchObject({
+			type: proto.Message.ProtocolMessage.Type.MESSAGE_EDIT,
+			key: { id: text }
+		})
+		expect(Number(sent.protocolMessage?.timestampMs)).toBe(-5)
+		expect(raw).toEqual(before)
+	})
+
 	it('accepts numbers as text and enum names whose value is 0', async () => {
 		const { protocolMessage } = await build({ protocolMessage: { type: 'REVOKE', key: { id: 'a' } } })
 		expect(protocolMessage?.type).toBe(proto.Message.ProtocolMessage.Type.REVOKE)
@@ -300,6 +340,19 @@ describe('raw messages', () => {
 				expect(read).not.toHaveBeenCalled()
 			}
 		})
+
+		it.each(['viewOnceMessage', 'viewOnceMessageV2', 'viewOnceMessageV2Extension'] as const)(
+			'stays view-once inside %s when the flag says otherwise',
+			async wrapper => {
+				for (const viewOnce of [false, null]) {
+					const raw = { [wrapper]: { message: { imageMessage: { upload: file, viewOnce } } } }
+					expect(open(await build(raw)).viewOnce).toBe(true)
+				}
+
+				const { imageMessage } = await build({ imageMessage: { upload: file, viewOnce: false } })
+				expect(imageMessage?.viewOnce).toBe(false)
+			}
+		)
 
 		it('makes no thumbnail for a file that WhatsApp has already', async () => {
 			const jpegThumbnail = {
