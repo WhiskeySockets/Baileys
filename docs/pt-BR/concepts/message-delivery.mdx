@@ -240,6 +240,16 @@ O Baileys apaga um registro quando o WhatsApp Web perderia o segredo. O WhatsApp
 
 Os demais registros ficam enquanto existir o estado de autenticação. O whatsmeow os mantém até o dispositivo ser removido. Cada registro ocupa cerca de 100 bytes num store baseado em JSON. Com o `useMultiFileAuthState`, cada registro é um arquivo pequeno separado, mais um motivo para usar um store com banco de dados em produção.
 
+### Guardar menos segredos
+
+Use `persistAllMessageSecrets: false` para guardar só os segredos de enquetes, eventos e perguntas à Meta AI ou a outro bot. São as mensagens que costumam receber respostas cifradas. Numa conta movimentada, isso evita uma gravação no banco de dados para quase toda mensagem.
+
+Os outros segredos não entram nesse armazenamento nem na lista que ele tem em memória. As mensagens que você enviou por último continuam inteiras em memória, para que o Baileys possa enviá-las de novo. Esse é um cache separado, veja [`recentMessageCache`](#recentmessagecache). Os segredos guardados antes de você mudar a opção continuam no armazenamento e ainda funcionam.
+
+Para decifrar uma edição, reação ou comentário cifrado numa das outras mensagens, o Baileys consulta o seu `getMessage`. Retorne a mensagem completa, com o `messageContextInfo`. Sem isso, você não recebe essas edições, reações e comentários em formato legível. Para enviar um comentário numa dessas mensagens, o segredo também é necessário: retorne a mensagem no `getMessage` ou passe `comment.messageSecret`.
+
+### Chats apagados
+
 Apagar os registros de um chat limpo ou apagado exige `listIds` no seu key store, como nos stores incluídos. Sem ele o Baileys só consegue descartar os registros que ainda tem em memória. Quando um chat é limpo mas as mensagens favoritas ficam, o Baileys mantém todos os segredos desse chat, porque não sabe quais mensagens são favoritas.
 
 <Warning>

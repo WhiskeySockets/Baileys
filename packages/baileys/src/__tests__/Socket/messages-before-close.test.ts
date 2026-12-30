@@ -1675,3 +1675,231 @@ it('a message handed to a socket that never connected is still read', async () =
 		await clear()
 	}
 })
+
+describe('held sender lookup across reconnects', () => {
+	it.each([
+		['without a lookup on the new connection', {}],
+		['with the same sender on the new connection', { sender_pn: '15550000002@s.whatsapp.net' }]
+	])('does not block a replacement connection %s or send a stale nack on failure', async (_, newAttrs) => {
+		const { sock, ws, answersTo, finishDecryption, teardown, seen, decrypted } = await setup({ autoConnect: false })
+		let fail!: () => void
+		const held = new Promise<never>((_, reject) => (fail = () => reject(new Error('read failed'))))
+		const read = jest.spyOn(sock.signalRepository.lidMapping, 'getLIDForPN').mockReturnValueOnce(held)
+		try {
+			finishDecryption()
+			ws.emit('CB:message', textMessage('OLD', { sender_pn: '15550000002@s.whatsapp.net' }))
+			await until(() => read.mock.calls.length > 0)
+			await sock.disconnect()
+			sock.connect().catch(() => {})
+			await until(() => ws.frames >= 2)
+			await sleep(10)
+			ws.emit('CB:message', textMessage('NEW', newAttrs))
+			await until(() => decrypted.includes('NEW'))
+			await sleep(20)
+			sock.ev.flush()
+			expect(seen).toEqual(['close', 'NEW'])
+			expect(decrypted).toEqual(['NEW'])
+			expect(answersTo('NEW')).toEqual(['receipt'])
+
+			fail()
+			await sleep(30)
+			sock.ev.flush()
+			expect(answersTo('OLD')).toEqual([])
+			expect(answersTo('NEW')).toEqual(['receipt'])
+		} finally {
+			fail()
+			await teardown()
+		}
+	})
+
+	it.each([
+		['getLIDForPN', 'the last connection'],
+		['migrateSession', 'the last connection'],
+		['saving the LID', 'the last connection'],
+		['getLIDForPN', 'a connection before a logout'],
+		['migrateSession', 'a connection before a logout'],
+		['saving the LID', 'a connection before a logout']
+	] as const)('keeps the newer LID of a sender when %s of %s ends late', async (name, from) => {
+		const { sock, ws, answersTo, finishDecryption, teardown, decrypted } = await setup({ autoConnect: false })
+		const pn = '15550000002@s.whatsapp.net'
+		const { lidMapping } = sock.signalRepository
+		let resume!: () => void
+		const held = new Promise<void>(resolve => (resume = resolve))
+		let isHeld = false
+		const holdOnce = async () => {
+			if (isHeld) return
+			isHeld = true
+			await held
+		}
+
+		if (name === 'getLIDForPN') {
+			const lookUp = lidMapping.getLIDForPN.bind(lidMapping)
+			lidMapping.getLIDForPN = async (...args) => {
+				if (isHeld) return lookUp(...args)
+				await holdOnce()
+				return null
+			}
+		} else if (name === 'saving the LID') {
+			const { keys } = sock.authState
+			const read = keys.get.bind(keys)
+			keys.get = async (type, ids) => {
+				const rows = await read(type, ids)
+				// only a save reads both directions
+				if (type === 'lid-mapping' && ids.some(id => id.endsWith('_reverse')) && ids.length > 1) await holdOnce()
+				return rows
+			}
+		} else {
+			const { migrateSession } = sock.signalRepository
+			sock.signalRepository.migrateSession = async (...args) => {
+				await holdOnce()
+				return migrateSession(...args)
+			}
+		}
+
+		try {
+			finishDecryption()
+			ws.emit('CB:message', textMessage('OLD', { sender_pn: pn }))
+			await until(() => isHeld)
+			await sock.disconnect()
+			sock.connect().catch(() => {})
+			await until(() => ws.frames >= 2)
+			await sleep(10)
+			if (from === 'a connection before a logout') {
+				await sock.logout()
+				sock.connect().catch(() => {})
+				await sleep(20)
+			}
+
+			ws.emit('CB:message', textMessage('NEW', { from: '9990003@lid', sender_pn: pn }))
+			await until(() => decrypted.includes('NEW'))
+			expect(await lidMapping.getLIDForPN(pn)).toBe('9990003@lid')
+
+			resume()
+			await sleep(50)
+			expect(await lidMapping.getLIDForPN(pn)).toBe('9990003@lid')
+			expect(decrypted).toEqual(['NEW'])
+			expect(answersTo('OLD')).toEqual([])
+		} finally {
+			resume()
+			await teardown()
+		}
+	})
+
+	it('keeps the newer LID whichever store read of the old message ends late', async () => {
+		const pn = '15550000002@s.whatsapp.net'
+		const held: string[] = []
+		for (let index = 0; ; index++) {
+			const { sock, ws, finishDecryption, teardown, decrypted } = await setup({ autoConnect: false })
+			const { keys } = sock.authState
+			const read = keys.get.bind(keys)
+			let resume!: () => void
+			const paused = new Promise<void>(resolve => (resume = resolve))
+			let reads = 0
+			let isHeld = false
+			keys.get = async (type, ids) => {
+				const rows = await read(type, ids)
+				if (reads++ === index) {
+					isHeld = true
+					held.push(type)
+					await paused
+				}
+
+				return rows
+			}
+
+			try {
+				finishDecryption()
+				ws.emit('CB:message', textMessage('OLD', { sender_pn: pn }))
+				await until(() => isHeld || decrypted.includes('OLD'))
+				// the message no longer reads anything before its turn
+				if (decrypted.includes('OLD')) break
+				await sock.disconnect()
+				sock.connect().catch(() => {})
+				await until(() => ws.frames >= 2)
+				ws.emit('CB:message', textMessage('NEW', { from: '9990003@lid', sender_pn: pn }))
+				await sleep(20)
+				resume()
+				await until(() => decrypted.includes('NEW'))
+				await sleep(20)
+				expect(await sock.signalRepository.lidMapping.getLIDForPN(pn)).toBe('9990003@lid')
+				expect(decrypted).toEqual(['NEW'])
+			} finally {
+				resume()
+				await teardown()
+			}
+		}
+
+		// the lookup, the move of the session and the save
+		expect(new Set(held)).toEqual(new Set(['lid-mapping', 'device-list', 'session']))
+		expect(held.filter(type => type === 'lid-mapping').length).toBeGreaterThan(1)
+	}, 20_000)
+
+	it('hands over a kept channel post before a post of the new connection', async () => {
+		const { sock, ws, seen, finishDecryption, teardown } = await setup({ autoConnect: false })
+		let resume!: () => void
+		const held = new Promise<null>(resolve => (resume = () => resolve(null)))
+		const read = jest.spyOn(sock.signalRepository.lidMapping, 'getLIDForPN').mockReturnValueOnce(held)
+		const post = (id: string) =>
+			ws.emit('CB:message', {
+				tag: 'message',
+				attrs: {
+					id,
+					offline: '0',
+					from: '120363000000000001@newsletter',
+					type: 'text',
+					t: '1700000000',
+					server_id: id
+				},
+				content: [
+					{ tag: 'plaintext', attrs: {}, content: proto.Message.encode({ conversation: `text of ${id}` }).finish() }
+				]
+			})
+		const texts: (string | null | undefined)[] = []
+		sock.ev.on('messages.upsert', ({ messages }) => texts.push(...messages.map(m => m.message?.conversation)))
+		try {
+			finishDecryption()
+			ws.emit('CB:message', textMessage('OLD', { offline: '0', sender_pn: '15550000002@s.whatsapp.net' }))
+			await until(() => read.mock.calls.length > 0)
+			post('100')
+			await sock.disconnect()
+			sock.connect().catch(() => {})
+			await until(() => ws.frames >= 2)
+			await sleep(10)
+			post('101')
+			await until(() => {
+				sock.ev.flush()
+				return seen.length >= 3
+			})
+			expect(seen).toEqual(['close', '100', '101'])
+			expect(texts).toEqual(['text of 100', 'text of 101'])
+		} finally {
+			resume()
+			await teardown()
+		}
+	})
+
+	it('does not hold up the offline messages of the new connection', async () => {
+		const { sock, ws, finishDecryption, teardown, decrypted } = await setup({ autoConnect: false })
+		let resume!: () => void
+		const held = new Promise<null>(resolve => (resume = () => resolve(null)))
+		const read = jest.spyOn(sock.signalRepository.lidMapping, 'getLIDForPN').mockReturnValueOnce(held)
+		try {
+			finishDecryption()
+			ws.emit('CB:message', textMessage('OLD', { offline: '0', sender_pn: '15550000002@s.whatsapp.net' }))
+			await until(() => read.mock.calls.length > 0)
+			await sock.disconnect()
+			sock.connect().catch(() => {})
+			await until(() => ws.frames >= 2)
+			await sleep(10)
+			ws.emit('CB:message', textMessage('NEW', { offline: '0' }))
+			ws.emit('CB:message', textMessage('LIVE'))
+			await until(() => decrypted.length === 2)
+			resume()
+			await sleep(50)
+			expect(decrypted).toEqual(['NEW', 'LIVE'])
+		} finally {
+			resume()
+			await teardown()
+		}
+	})
+})

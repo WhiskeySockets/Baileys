@@ -89,6 +89,7 @@ import {
 	prepareMessageForBot
 } from '../Utils/bot-message'
 import { makeBoundedLRU, OnDemandLRU } from '../Utils/bounded-lru'
+import { getChatKey } from '../Utils/chat-order'
 import { buildChatReport, readReportedJid } from '../Utils/chat-report'
 import { describeError } from '../Utils/describe-error'
 import {
@@ -3361,11 +3362,11 @@ export const makeMessagesSocket = (
 						// Keyed-mutex variant. The upsert is a
 						// per-chat operation (appends to that chat's
 						// history projection), so we acquire under the
-						// outgoing chat's remoteJid — same key the
+						// key of the outgoing chat — same key the
 						// inbound receive path uses, ensuring upsertMessage
 						// ordering stays consistent with any concurrent
 						// inbound message for the same chat.
-						messageMutex.mutex(fullMsg.key.remoteJid ?? '__no-chat__', () => upsertMessage(fullMsg, 'append')),
+						messageMutex.mutex(getChatKey(fullMsg.key.remoteJid), () => upsertMessage(fullMsg, 'append')),
 					logger,
 					{ op: 'emitOwnEvents.upsertMessage', msgId: fullMsg.key.id }
 				)
