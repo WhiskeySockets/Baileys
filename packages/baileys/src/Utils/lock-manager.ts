@@ -1,3 +1,4 @@
+import { LiveMap } from './live-map'
 import { makeMultiKeyMutex } from './make-mutex'
 
 /**
@@ -50,11 +51,31 @@ export type LockManager = {
 export const makeLockManager = (): LockManager => {
 	const km = makeMultiKeyMutex()
 
+	// Track in-flight keys for `isLocked` (a thin counter, not load-bearing).
+	const heldCounts = new LiveMap<string, number>()
+	const noteHeld = (key: string) => heldCounts.set(key, (heldCounts.get(key) ?? 0) + 1)
+	const noteReleased = (key: string) => {
+		const next = (heldCounts.get(key) ?? 1) - 1
+		if (next <= 0) heldCounts.delete(key)
+		else heldCounts.set(key, next)
+	}
+
+	const withSingleLock = <T>(key: string, work: () => Promise<T> | T): Promise<T> => {
+		return km.mutex(key, async () => {
+			noteHeld(key)
+			try {
+				return await work()
+			} finally {
+				noteReleased(key)
+			}
+		})
+	}
+
 	return {
-		withLock: (ref, work) => km.mutex(refKey(ref), work),
+		withLock: (ref, work) => withSingleLock(refKey(ref), work),
 		withLocks<T>(refs: readonly LockRef[], work: () => Promise<T> | T, { later = false } = {}): Promise<T> {
 			if (refs.length === 0) return Promise.resolve().then(work)
-			if (refs.length === 1) return km.mutex(refKey(refs[0]!), work)
+			if (refs.length === 1) return withSingleLock(refKey(refs[0]!), work)
 
 			// One lock inside the other takes several promises for each. When nobody holds or waits for any of them,
 			// taking all at once has the same result — and needs neither deduplication nor sorting because all keys
@@ -62,9 +83,11 @@ export const makeLockManager = (): LockManager => {
 			if (!later && refs.length > 1) {
 				const rawKeys = new Array<string>(refs.length)
 				let allFree = true
+				let distinct = false
 				for (let i = 0; i < refs.length; i++) {
 					const key = refKey(refs[i]!)
 					rawKeys[i] = key
+					if (key !== rawKeys[0]) distinct = true
 					if (!km.isFree(key)) {
 						allFree = false
 						break
@@ -72,7 +95,15 @@ export const makeLockManager = (): LockManager => {
 				}
 
 				if (allFree) {
-					return km.withFreeKeys(rawKeys, work)
+					if (!distinct) return withSingleLock(rawKeys[0]!, work)
+					return km.withFreeKeys(rawKeys, async () => {
+						rawKeys.forEach(noteHeld)
+						try {
+							return await work()
+						} finally {
+							rawKeys.forEach(noteReleased)
+						}
+					})
 				}
 			}
 
@@ -86,13 +117,13 @@ export const makeLockManager = (): LockManager => {
 			// is the natural shape over `runExclusive`-style mutexes.
 			const acquire = (i: number): Promise<T> => {
 				const key = keys[i]!
-				return km.mutex(key, i === keys.length - 1 ? work : () => acquire(i + 1))
+				return withSingleLock(key, i === keys.length - 1 ? work : () => acquire(i + 1))
 			}
 
 			return acquire(0)
 		},
 		isLocked(ref: LockRef): boolean {
-			return !km.isFree(refKey(ref))
+			return heldCounts.has(refKey(ref))
 		},
 		isFree: ref => km.isFree(refKey(ref))
 	}

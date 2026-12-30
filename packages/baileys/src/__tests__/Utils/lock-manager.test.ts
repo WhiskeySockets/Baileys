@@ -21,6 +21,22 @@ describe('makeLockManager', () => {
 		await legacy.withLock(ref, () => expect(legacy.isLocked(ref)).toBe(true))
 	})
 
+	it('defers duplicate refs to one lock and reports only held locks', async () => {
+		const locks = makeLockManager()
+		const ref = { namespace: 'session', id: 'alice' }
+		let started = false
+		const pending = locks.withLocks([ref, { ...ref }], () => {
+			started = true
+			expect(locks.isLocked(ref)).toBe(true)
+		})
+		expect(started).toBe(false)
+		expect(locks.isLocked(ref)).toBe(false)
+		expect(locks.isFree?.(ref)).toBe(false)
+		await pending
+		expect(started).toBe(true)
+		expect(locks.isLocked(ref)).toBe(false)
+	})
+
 	it('serializes work on the same ref', async () => {
 		const locks = makeLockManager()
 		let active = 0
