@@ -8,7 +8,7 @@ import { decodeBinaryNode } from '../WABinary'
 import { Curve } from './crypto'
 import type { ILogger } from './logger'
 import { makeMutex } from './make-mutex'
-import { RELEASE_NOISE_SESSION } from './noise-session-cleanup'
+import { CLOSE_NOISE } from './noise-session-cleanup'
 import { asBytes, FrameCodec, NodeNoiseTransport, shouldUseNodeNoiseTransport } from './noise-transport'
 import { nativeX25519SharedKey, toX25519PrivateKey, toX25519PublicKey } from './x25519-native'
 
@@ -326,11 +326,12 @@ export const makeNoiseHandler = ({
 			})
 	}
 
-	// A listener can close the socket mid-chunk. Release after all decodes already in the queue.
-	return Object.defineProperty(handler, RELEASE_NOISE_SESSION, {
-		value: () => {
+	// Drain the current chunk and queued frames first. End handlers can still need the writer.
+	return Object.defineProperty(handler, CLOSE_NOISE, {
+		value: (phase: 'drain' | 'release') => {
 			if (!session && !transport) return
 			return runExclusive(() => {
+				if (phase === 'drain') return
 				const current = session
 				session = undefined
 				transport = undefined

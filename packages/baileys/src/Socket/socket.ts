@@ -68,7 +68,7 @@ import type { ILogger } from '../Utils/logger'
 import { parseLoginFailure } from '../Utils/login-failure'
 import { makeMutex } from '../Utils/make-mutex'
 import { watchSessions } from '../Utils/member-pairs'
-import { releaseNoiseSession } from '../Utils/noise-session-cleanup'
+import { drainNoiseFrames, releaseNoiseSession } from '../Utils/noise-session-cleanup'
 import {
 	getPreKeyUploadWait,
 	makePreKeyDigestCheck,
@@ -932,9 +932,7 @@ export const makeSocket = (config: SocketConfig) => {
 	// the media_conn host belongs to one connection
 	connectionEndHandlers.push(() => {
 		mediaConn = undefined
-		return releaseNoiseSession(noise)
 	})
-	socketEndHandlers.push(() => releaseNoiseSession(noise))
 
 	/** log & process any unexpected errors */
 	const onUnexpectedError = (err: Error | Boom, msg: string) => {
@@ -1409,7 +1407,6 @@ export const makeSocket = (config: SocketConfig) => {
 
 		if (status !== 'idle') {
 			// every connection after the first needs its own handshake keys
-			void releaseNoiseSession(noise)
 			;({ publicKey: ephemeralPublicKey, handler: noise } = makeConnectionNoise())
 		}
 
@@ -1459,6 +1456,7 @@ export const makeSocket = (config: SocketConfig) => {
 			return false
 		}
 
+		const closingNoise = noise
 		closed = true
 		cancelDeliveryWait?.()
 		cancelDeliveryWait = undefined
@@ -1481,13 +1479,18 @@ export const makeSocket = (config: SocketConfig) => {
 				await ws.close()
 			} catch {}
 
+			await drainNoiseFrames(closingNoise)
 			await runHandlers(connectionEndHandlers, error, logger)
 			const pending = destroying && receiverFor(creds, ev)?.finish()
 			if (pending) await pending
 
 			releaseBufferedEvents()
+			// If ws.close() failed, a close listener can still send. Destruction also has socket end handlers.
+			const writable = ws.isOpen
+			if (!destroying && !writable) await releaseNoiseSession(closingNoise)
 			status = 'closed'
 			reportClose(ev, logger, error, initiatedBy)
+			if (!destroying && writable) await releaseNoiseSession(closingNoise)
 		} finally {
 			closingPromise = undefined
 			finishClosing()
@@ -1657,6 +1660,7 @@ export const makeSocket = (config: SocketConfig) => {
 		settleConnect(reason)
 		signalRepository.close?.()
 		await runHandlers(socketEndHandlers, reason, logger)
+		await releaseNoiseSession(noise)
 		ev.removeAllListeners('connection.update')
 		ev.destroy()
 	}
@@ -1707,6 +1711,7 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 
 		if (hadConnection) {
+			await drainNoiseFrames(noise)
 			await runHandlers(connectionEndHandlers, error, logger)
 		}
 
@@ -1715,10 +1720,13 @@ export const makeSocket = (config: SocketConfig) => {
 		await runHandlers(socketEndHandlers, error, logger)
 
 		releaseBufferedEvents()
+		const writable = ws.isOpen
+		if (!writable) await releaseNoiseSession(noise)
 		status = 'destroyed'
 		settleConnect(error ?? new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed }))
 
 		if (hadConnection) reportClose(ev, logger, error)
+		if (writable) await releaseNoiseSession(noise)
 
 		ev.removeAllListeners('connection.update')
 		ev.destroy()
