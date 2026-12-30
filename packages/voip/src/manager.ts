@@ -45,6 +45,20 @@ export interface JoinCallLinkOptions extends CallMediaOptions {
 	media?: CallMedia
 }
 
+/** How long a failed `startVoiceChat()` waits for its hangup before it reports the error. */
+const HANGUP_WAIT_MS = 500
+
+/** Resolves once `work` settles, or after `ms`. A later failure of `work` is ignored. */
+const settledWithin = async (work: Promise<unknown>, ms: number): Promise<void> => {
+	let timer: ReturnType<typeof setTimeout> | undefined
+	const settled = work.then(
+		() => {},
+		() => {}
+	)
+	await Promise.race([settled, new Promise<void>(resolve => (timer = setTimeout(resolve, ms)))])
+	clearTimeout(timer)
+}
+
 export interface VoiceChatRingOptions {
 	/** How long to wait for someone to ring you from the voice chat. Defaults to 60 seconds. */
 	timeoutMs?: number
@@ -386,7 +400,9 @@ export class CallManager extends EventEmitter {
 			return call
 		} catch (error) {
 			const reason = controller.signal.aborted ? controller.signal.reason : error
-			await call?.hangup().catch(() => {})
+			// A caller can start again right after the error, so wait for the hangup, but not for a stalled connection.
+			// Until it is through, `chats` still holds the call.
+			if (call) await settledWithin(call.hangup(), HANGUP_WAIT_MS)
 			throw reason
 		} finally {
 			this.starting.delete(groupJid)

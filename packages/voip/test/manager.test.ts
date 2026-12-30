@@ -578,6 +578,25 @@ test('startVoiceChat with timeoutMs hangs up and rejects when nobody joins', asy
 	assert.equal(manager.getVoiceChat(chatGroup), undefined)
 })
 
+test('startVoiceChat reports the time limit while its hangup is stalled, and keeps the chat until it is through', async () => {
+	const { manager, engine } = setup()
+	let release!: () => void
+	const stalled = new Promise<void>(resolve => (release = resolve))
+	const starting = manager.startVoiceChat(chatGroup, ['1234@lid'], { timeoutMs: 10 })
+	await flush()
+	engine.created[0]!.terminate = async () => {
+		await stalled
+		return 'notified'
+	}
+
+	await assert.rejects(starting, { name: 'TimeoutError' })
+	await assert.rejects(manager.startVoiceChat(chatGroup, ['1234@lid']), /already running/)
+	release()
+	await flush()
+	assert.equal(manager.getVoiceChat(chatGroup), undefined)
+	await manager.startVoiceChat(chatGroup, ['1234@lid'])
+})
+
 test('startVoiceChat with a signal hangs up and rejects with its reason when aborted', async () => {
 	const { manager, engine } = setup()
 	const controller = new AbortController()
