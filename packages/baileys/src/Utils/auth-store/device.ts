@@ -32,7 +32,8 @@ const UPDATE_DEVICE =
 /** Credentials with a linked phone. After a pairing code was requested, `me` alone says nothing. */
 export const isPaired = (creds: AuthenticationCreds) => !!creds.me?.id && !!creds.account
 
-const bytesOf = (value: unknown) => Buffer.from(value as Uint8Array)
+/** Drivers return bytes as a `Buffer`, another view, an `ArrayBuffer` or a plain array. */
+export const bytesOf = (value: unknown) => Buffer.from(value as Uint8Array)
 
 /** The base point of Curve25519. A shared key with it is the public key. */
 const BASE_POINT = Buffer.from([9, ...Buffer.alloc(31)])
@@ -156,7 +157,8 @@ export const catchUp = async (sql: Sql, creds: AuthenticationCreds, jid: string,
 	for (const row of rows) {
 		const src = Number(row.src)
 		if (src === 0) {
-			if (row.val !== null) highestId = Number(row.val)
+			// a driver can also give `undefined` for NULL
+			highestId = Number(row.val ?? 0)
 		} else if (src === 1) {
 			keyIds.push(bytesOf(row.bytes).toString('base64'))
 		} else {
@@ -173,7 +175,7 @@ export const deviceMatches = (row: SqlRow, values: SqlValue[]): boolean => {
 		const actual = row[COLUMNS[i]!]
 		const expected = values[i]
 		if (expected instanceof Uint8Array) {
-			if (!(actual instanceof Uint8Array) || !bytesOf(actual).equals(expected)) return false
+			if (!actual || !bytesOf(actual).equals(expected)) return false
 		} else if (typeof expected === 'number') {
 			if (actual === null || actual === undefined || Number(actual) !== expected) return false
 		} else if ((actual ?? null) !== expected) {
@@ -252,7 +254,7 @@ export const saveDevice = async (sql: Sql, { jid, identity, values }: DeviceRow,
 			// or the account would go with the device
 			await sql.run('UPDATE baileys_sql_accounts SET jid = NULL WHERE id = ?', [accountId])
 			await deleteDevice(sql, jid)
-		} else if (before.id !== null && before.id !== accountId) {
+		} else if ((before.id ?? accountId) !== accountId) {
 			throw new Error('This device is already in the database, under another account ID')
 		}
 	}

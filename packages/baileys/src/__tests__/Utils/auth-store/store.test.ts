@@ -732,6 +732,66 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 		})
 	})
 
+	it('open with a Postgres driver that gives `undefined` for NULL, and bytes as an `ArrayBuffer`', async () => {
+		if (current.database.dialect !== 'postgres') return
+		const { Pool } = (await import('pg')).default
+		const pool = new Pool({ connectionString: current.database.address })
+		const valueOf = (name: string, value: unknown) => {
+			if (value === null) return undefined
+			return name === 'bytes' ? new Uint8Array(value as Uint8Array).buffer : value
+		}
+
+		const store = await openPostgresAuthStore({
+			pool: {
+				connect: async () => {
+					const client = await pool.connect()
+					return {
+						query: async (sql, values) => {
+							const { rows } = await client.query(sql, values)
+							return {
+								rows: (rows ?? []).map(row =>
+									Object.fromEntries(Object.entries(row).map(([name, value]) => [name, valueOf(name, value)]))
+								)
+							}
+						},
+						release: error => client.release(error)
+					}
+				}
+			},
+			logger: silent
+		})
+		try {
+			// no pre-key is saved, so the database has no highest ID
+			const { state, close } = await openPaired(store)
+			await state.keys.set({ 'app-state-sync-key': { AAAAAAAB: { keyData: randomBytes(32) } } })
+			await state.keys.set({ tctoken: { '555@lid': { token: randomBytes(8), timestamp: '5' } } })
+			// or it would only give what is in memory
+			await close()
+			let save = async () => {}
+
+			for (const readOnly of [true, false]) {
+				const { creds } = (await (await open()).account('alice', { readOnly: true })).state
+				const { state: found, saveCreds } = await store.account('alice', { readOnly })
+				save = saveCreds
+				expect(found.creds.nextPreKeyId).toBe(1)
+				expect(found.creds.firstUnuploadedPreKeyId).toBe(1)
+				expect(found.creds.myAppStateKeyId).toBe('AAAAAAAB')
+				expect(found.creds).toEqual(creds)
+				const { '555@lid': token } = await found.keys.get('tctoken', ['555@lid'])
+				expect(token).toEqual({ token: expect.any(Buffer), timestamp: '5' })
+			}
+
+			// the device is there, but belongs to no account
+			await current.database.query('UPDATE baileys_sql_accounts SET jid = NULL')
+			await save()
+			await store.account('new')
+			expect(await store.listAccounts()).toStrictEqual([{ id: 'alice', jid: JID }, { id: 'new' }])
+		} finally {
+			await store.close()
+			await pool.end()
+		}
+	})
+
 	it('updates the device only when one of its columns changes', async () => {
 		const account = await openPaired(await open())
 		const version = async () => {

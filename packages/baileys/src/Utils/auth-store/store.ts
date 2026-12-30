@@ -21,6 +21,7 @@ import {
 	addDevice,
 	addressOf,
 	applyCatchUp,
+	bytesOf,
 	catchUp,
 	credsFromDevice,
 	decodeCreds,
@@ -151,10 +152,10 @@ const loadPostgresOpenReads = async (sql: Sql, jid: string) => {
 		const src = Number(row.src)
 		if (src === 0) {
 			if (row.jid) device = row
-			if (row.val !== null) highestId = Number(row.val)
+			// a driver can also give `undefined` for NULL
+			highestId = Number(row.val ?? 0)
 		} else if (src === 1) {
-			const bytes = row.bytes as Uint8Array
-			keyIds.push(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64'))
+			keyIds.push(bytesOf(row.bytes).toString('base64'))
 		} else if (src === 2) {
 			hasVersion = true
 		} else if (src === 3) {
@@ -1049,7 +1050,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 					)
 				)
 			)
-			return (rows as { id: string; jid: string | null }[]).map(({ id, jid }) => (jid === null ? { id } : { id, jid }))
+			return (rows as { id: string; jid?: string | null }[]).map(({ id, jid }) => (jid ? { id, jid } : { id }))
 		},
 		deleteAccount: async id => {
 			assertAccountId(id)
