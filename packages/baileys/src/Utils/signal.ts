@@ -1,3 +1,4 @@
+import * as core from 'baileys-core'
 import { isSignalError } from 'libsignal'
 import { INITIAL_PREKEY_COUNT, KEY_BUNDLE_TYPE } from '../Defaults'
 import type { SignalRepositoryWithLIDStore } from '../Types'
@@ -26,6 +27,7 @@ import {
 import type { DeviceListData, ParsedDeviceInfo, USyncQueryResultList } from '../WAUSync'
 import { Curve, generateSignalPubKey } from './crypto'
 import { encodeBigEndian } from './generics'
+import { hasNativeX25519KeyPair } from './x25519-native'
 
 function chunk<T>(array: T[], size: number): T[][] {
 	const chunks: T[][] = []
@@ -67,6 +69,56 @@ export const getPreKeys = async ({ get }: SignalKeyStore, min: number, limit: nu
 	return get('pre-key', idList)
 }
 
+const { _generatePreKeyBatch: makeBatch, __wasmSimdActive: wasmSimdActive } = core as typeof core & {
+	_generatePreKeyBatch?: (count: number, out?: Uint8Array) => Uint8Array
+	__wasmSimdActive?: boolean
+}
+const SIMD_BATCH_MIN_KEYS = 28
+
+// Each key half gets its own 32-byte backing buffer so public.buffer never shares
+// memory with private key bytes and retaining one key never pins another.
+let batchScratch: Uint8Array | undefined
+
+const fillBatchPreKeys = (
+	batch: (count: number, out?: Uint8Array) => Uint8Array,
+	out: { [id: number]: KeyPair },
+	startId: number,
+	count: number
+) => {
+	const needed = count * 64
+	let scratch: Uint8Array | undefined
+	if (batch.length >= 2) {
+		if (batchScratch?.byteLength !== needed) {
+			batchScratch = new Uint8Array(needed)
+		}
+
+		scratch = batchScratch
+	}
+
+	let bytes: Uint8Array | undefined
+	try {
+		bytes = scratch ? batch(count, scratch) : batch(count)
+		if (bytes.byteLength !== needed) {
+			throw new Error('Unexpected pre-key batch size')
+		}
+
+		let id = startId
+		for (let pos = 0; pos < needed; pos += 64) {
+			const priv = Buffer.allocUnsafeSlow(32)
+			const pub = Buffer.allocUnsafeSlow(32)
+			priv.set(bytes.subarray(pos, pos + 32))
+			pub.set(bytes.subarray(pos + 32, pos + 64))
+			out[id++] = {
+				private: priv,
+				public: pub
+			}
+		}
+	} finally {
+		bytes?.fill(0)
+		if (scratch !== bytes) scratch?.fill(0)
+	}
+}
+
 /**
  * Works out which pre-keys to upload and makes the missing ones. Doesn't save them.
  *
@@ -80,8 +132,22 @@ export const generateOrGetPreKeys = (creds: AuthenticationCreds, range: number) 
 	const lastPreKeyId = creds.nextPreKeyId + remaining - 1
 	const newPreKeys: { [id: number]: KeyPair } = {}
 	if (remaining > 0) {
-		for (let i = creds.nextPreKeyId; i <= lastPreKeyId; i++) {
-			newPreKeys[i] = Curve.generateKeyPair()
+		// Use the SIMD batch when available; on runtimes with native X25519 keygen,
+		// require active WASM SIMD and at least 28 keys so small or non-SIMD calls stay native.
+		const useBatch =
+			typeof makeBatch === 'function' &&
+			(hasNativeX25519KeyPair ? wasmSimdActive === true && remaining >= SIMD_BATCH_MIN_KEYS : remaining >= 2)
+		if (useBatch) {
+			try {
+				fillBatchPreKeys(makeBatch, newPreKeys, creds.nextPreKeyId, remaining)
+			} catch (err) {
+				for (const pair of Object.values(newPreKeys)) pair.private.fill(0)
+				throw err
+			}
+		} else {
+			for (let id = creds.nextPreKeyId; id <= lastPreKeyId; id++) {
+				newPreKeys[id] = Curve.generateKeyPair()
+			}
 		}
 	}
 
@@ -386,6 +452,29 @@ export const getNextPreKeys = async (
 	return { update, preKeys: { ...stored, ...newPreKeys } }
 }
 
+const buildPreKeyList = (preKeys: { [id: string]: KeyPair }, keyIds: string[]): BinaryNode[] => {
+	const count = keyIds.length
+	const idBuf = Buffer.allocUnsafe(count * 3)
+	const list = new Array<BinaryNode>(count)
+	for (let i = 0; i < count; i++) {
+		const id = Number(keyIds[i])
+		const off = i * 3
+		idBuf[off] = (id >>> 16) & 0xff
+		idBuf[off + 1] = (id >>> 8) & 0xff
+		idBuf[off + 2] = id & 0xff
+		list[i] = {
+			tag: 'key',
+			attrs: {},
+			content: [
+				{ tag: 'id', attrs: {}, content: idBuf.subarray(off, off + 3) },
+				{ tag: 'value', attrs: {}, content: preKeys[id]!.public }
+			]
+		}
+	}
+
+	return list
+}
+
 /**
  * Builds the stanza that uploads pre-keys.
  *
@@ -403,7 +492,8 @@ export const getNextPreKeysNode = async (state: AuthenticationState, count: numb
 	// new keys on the server have to be compared with the saved ones again
 	const allocUpdate: Partial<AuthenticationCreds> = { nextPreKeyId: update.nextPreKeyId, lastPreKeyMatch: undefined }
 	// when IDs were skipped, an upload that fails must not go back to them: another process has those keys
-	const firstPreKeyId = Number(Object.keys(preKeys)[0])
+	const keyIds = Object.keys(preKeys)
+	const firstPreKeyId = Number(keyIds[0])
 	if (firstPreKeyId > creds.firstUnuploadedPreKeyId) allocUpdate.firstUnuploadedPreKeyId = firstPreKeyId
 	const commitUpdate: Partial<AuthenticationCreds> = { firstUnuploadedPreKeyId: update.firstUnuploadedPreKeyId }
 
@@ -418,7 +508,7 @@ export const getNextPreKeysNode = async (state: AuthenticationState, count: numb
 			{ tag: 'registration', attrs: {}, content: encodeBigEndian(creds.registrationId) },
 			{ tag: 'type', attrs: {}, content: KEY_BUNDLE_TYPE },
 			{ tag: 'identity', attrs: {}, content: creds.signedIdentityKey.public },
-			{ tag: 'list', attrs: {}, content: Object.keys(preKeys).map(k => xmppPreKey(preKeys[+k]!, +k)) },
+			{ tag: 'list', attrs: {}, content: buildPreKeyList(preKeys, keyIds) },
 			xmppSignedPreKey(creds.signedPreKey)
 		]
 	}

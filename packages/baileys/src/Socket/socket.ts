@@ -424,7 +424,10 @@ export const makeSocket = (config: SocketConfig) => {
 
 		let result: BinaryNode
 		try {
-			;[result] = await Promise.all([wait, sendNode(node)])
+			const sent = sendNode(node)
+			// Release large request stanzas (e.g. 812-key uploads) while waiting for the reply.
+			node = undefined as unknown as BinaryNode
+			;[result] = await Promise.all([wait, sent])
 		} catch (err) {
 			controller.abort()
 			// the id is free again only once the waiter has cleaned up
@@ -1151,7 +1154,7 @@ export const makeSocket = (config: SocketConfig) => {
 		const makeAndSend = async () => {
 			for (let retryCount = 0; ; retryCount++) {
 				assertCurrent()
-				const { node, commitUpdate } = await makeNode()
+				let prepared: Awaited<ReturnType<typeof makeNode>> | undefined = await makeNode()
 				// the next login makes its own check
 				if (!ws.isOpen) {
 					throw new Boom('socket closed mid-upload, deferring to reconnect', {
@@ -1168,15 +1171,19 @@ export const makeSocket = (config: SocketConfig) => {
 				// upload makes new ones. A retry receipt can have moved the ID further in the meantime.
 				const sentAt = unixTimestampSeconds()
 				const sentUpdate = {
-					firstUnuploadedPreKeyId: Math.max(firstUnuploadedPreKeyId, commitUpdate.firstUnuploadedPreKeyId!),
+					firstUnuploadedPreKeyId: Math.max(firstUnuploadedPreKeyId, prepared.commitUpdate.firstUnuploadedPreKeyId!),
 					pendingPreKeyUpload: { since: (pendingPreKeyUpload && pendingPreKeyUpload.since) || sentAt, sentAt }
 				}
 				ev.emit('creds.update', sentUpdate)
 				try {
-					const content = (node.content as BinaryNode[]).map(child =>
-						child.tag === 'skey' ? xmppSignedPreKey(signedPreKey) : child
-					)
-					await query({ ...node, content })
+					const uploadPending = query({
+						...prepared.node,
+						content: (prepared.node.content as BinaryNode[]).map(child =>
+							child.tag === 'skey' ? xmppSignedPreKey(signedPreKey) : child
+						)
+					})
+					prepared = undefined
+					await uploadPending
 					logger.info({ count }, 'uploaded pre-keys successfully')
 					// a newer upload is still waiting for its own confirmation
 					if (preKeyUpload === upload) {

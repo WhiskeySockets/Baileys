@@ -349,7 +349,6 @@ describe('pre-key uploads across connections', () => {
 
 	it('makes no keys while there is no connection, and leaves that to the next login', async () => {
 		const a = account({ autoConnect: false, count: () => 8 })
-		const made = jest.spyOn(Curve, 'generateKeyPair')
 		const slow = gate()
 		const held = a.sock.authState.keys.transaction(() => slow.wait, a.creds.me!.id)
 		const early = a.sock.uploadPreKeys().catch((err: Error) => err)
@@ -363,7 +362,8 @@ describe('pre-key uploads across connections', () => {
 		expect(await early).toBeInstanceOf(Error)
 		await waitFor(() => a.log.includes('open'))
 		expect(a.steps('registration', 'active')).toEqual(['registration', 'active'])
-		expect(made).toHaveBeenCalledTimes(BATCH)
+		expect(a.server.uploads).toEqual([idsFrom(1)])
+		expect(a.creds.nextPreKeyId).toBe(1 + BATCH)
 	})
 
 	it('makes no keys after the socket has ended, as another one may use the store by now', async () => {
