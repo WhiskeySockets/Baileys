@@ -233,6 +233,14 @@ function cacheKeys(store: SignalKeyStore, logger?: ILogger, _cache?: CacheStore,
 		for (const type in data) {
 			if (hasLidLayout && isSharedKeyType(type)) continue
 			const records: { [id: string]: unknown } = data[type as keyof SignalDataTypeMap]!
+			if (type === 'pre-key' && records) {
+				updated += builtIn.setPreKeys(
+					records as Record<string, SignalDataTypeMap['pre-key'] | null | undefined>,
+					outdated.size ? isOutdated : undefined
+				)
+				continue
+			}
+
 			for (const id in records) {
 				const key = getUniqueId(type, id)
 				if (isOutdated(key)) continue
@@ -485,45 +493,58 @@ function cacheKeys(store: SignalKeyStore, logger?: ILogger, _cache?: CacheStore,
 /** How long a key store call may take before it is logged */
 const STORE_CALL_WARN_MS = 30_000
 
+type StoreCall = { op: 'get' | 'set'; types: string[]; startedAt: number }
+
 /**
- * Logs a warning once about each store call that hasn't finished after `STORE_CALL_WARN_MS`. It only reports: the
- * call, and whoever waits for its records, keep waiting. All calls share one timer, which stops when none is running
- * or all running ones were reported.
+ * Every store call in flight across all sockets. Sharing one timer means a short-lived socket
+ * does not leave a 5-second `setInterval` alive after it closes.
+ * The logger is the value here, not a field of the call: V8 allocates about 440 bytes more for each call with it.
  */
-const createStoreWatchdog = (logger: ILogger) => {
-	type StoreCall = { op: 'get' | 'set'; types: string[]; startedAt: number }
-	const running = new Set<StoreCall>()
-	let timer: ReturnType<typeof setInterval> | undefined
+const runningStoreCalls = new Map<StoreCall, ILogger>()
+let storeWatchdogTimer: ReturnType<typeof setInterval> | undefined
+let storeWatchdogSetInterval: typeof setInterval | undefined
 
-	const sweep = () => {
-		const now = performance.now()
-		for (const call of running) {
-			const elapsedMs = Math.round(now - call.startedAt)
-			if (elapsedMs < STORE_CALL_WARN_MS) continue
+const sweepStoreCalls = () => {
+	const now = performance.now()
+	for (const [call, logger] of runningStoreCalls) {
+		const elapsedMs = Math.round(now - call.startedAt)
+		if (elapsedMs < STORE_CALL_WARN_MS) continue
 
-			running.delete(call)
-			logger.warn({ op: call.op, types: call.types, elapsedMs }, 'key store call has not finished')
-		}
-
-		if (!running.size) {
-			clearInterval(timer)
-			timer = undefined
-		}
+		runningStoreCalls.delete(call)
+		logger.warn({ op: call.op, types: call.types, elapsedMs }, 'key store call has not finished')
 	}
 
-	return async <T>(op: StoreCall['op'], types: string[], result: T | Promise<T>): Promise<T> => {
-		const call: StoreCall = { op, types, startedAt: performance.now() }
-		running.add(call)
-		if (!timer) {
-			timer = runOutsideContext(() => setInterval(sweep, STORE_CALL_WARN_MS / 6))
-			timer.unref?.()
-		}
+	if (!runningStoreCalls.size) {
+		clearInterval(storeWatchdogTimer)
+		storeWatchdogTimer = undefined
+		storeWatchdogSetInterval = undefined
+	}
+}
 
-		try {
-			return await result
-		} finally {
-			running.delete(call)
-		}
+/**
+ * Logs a warning once about each store call that hasn't finished after `STORE_CALL_WARN_MS`. It only reports: the
+ * call, and whoever waits for its records, keep waiting. All stores share one timer, which stops when none is running
+ * or all running ones were reported.
+ */
+const watchStoreCall = async <T>(
+	logger: ILogger,
+	op: StoreCall['op'],
+	types: string[],
+	result: T | Promise<T>
+): Promise<T> => {
+	const call: StoreCall = { op, types, startedAt: performance.now() }
+	runningStoreCalls.set(call, logger)
+	if (!storeWatchdogTimer || storeWatchdogSetInterval !== setInterval) {
+		if (storeWatchdogTimer) clearInterval(storeWatchdogTimer)
+		storeWatchdogSetInterval = setInterval
+		storeWatchdogTimer = runOutsideContext(() => setInterval(sweepStoreCalls, STORE_CALL_WARN_MS / 6))
+		storeWatchdogTimer.unref?.()
+	}
+
+	try {
+		return await result
+	} finally {
+		runningStoreCalls.delete(call)
 	}
 }
 
@@ -554,10 +575,10 @@ export const addTransactionCapability = (
 	}
 	let transactionLocks: ReturnType<typeof makeLockManager> | undefined
 	const locks = () => (transactionLocks ??= makeLockManager())
-	const watch = createStoreWatchdog(logger)
 	// 0 means without a retry. Without a single try the changes would be lost, and nobody would hear of it.
 	const commitAttempts = maxCommitRetries >= 1 ? Math.ceil(maxCommitRetries) : 1
-	const readStore: SignalKeyStore['get'] = async (type, ids) => watch('get', [type], state.get(type, ids))
+	const readStore: SignalKeyStore['get'] = async (type, ids) =>
+		watchStoreCall(logger, 'get', [type], state.get(type, ids))
 	const preKeyManager = new PreKeyManager({ get: readStore, set: data => state.set(data) }, logger)
 	/**
 	 * The locks of each `transactWith` and plain `set` that waits or runs right now. Every message adds and removes some, so
@@ -604,7 +625,7 @@ export const addTransactionCapability = (
 
 		logger.trace('committing transaction')
 		// Not awaited here, as this runs for every message and one async function around the save is enough.
-		return retryCommit(types.length, () => watch('set', types, state.set(mutations)))
+		return retryCommit(types.length, () => watchStoreCall(logger, 'set', types, state.set(mutations)))
 	}
 
 	async function retryCommit<T>(mutationCount: number, commit: () => Promise<T>): Promise<T | undefined> {
@@ -723,7 +744,7 @@ export const addTransactionCapability = (
 					}
 
 					if (hasAny) {
-						await watch('set', Object.keys(data), state.set(data))
+						await watchStoreCall(logger, 'set', Object.keys(data), state.set(data))
 					}
 				})
 				try {

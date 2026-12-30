@@ -11,6 +11,8 @@ export type OfflineNodeProcessorDeps = {
 	isWsOpen: () => boolean
 	onUnexpectedError: (error: Error, msg: string) => void
 	yieldToEventLoop: () => Promise<void>
+	/** Used when a batch ran entirely in the microtasks of the previous check phase */
+	yieldAgain?: () => Promise<void>
 	/** Called when no node waits any more */
 	onEmpty?: () => void
 }
@@ -50,6 +52,7 @@ export function makeOfflineNodeProcessor(
 
 		const promise = async () => {
 			let processedInBatch = 0
+			let inCheck = false
 			let turnStartedAt = performance.now()
 
 			try {
@@ -75,7 +78,16 @@ export function makeOfflineNodeProcessor(
 					// This prevents blocking the event loop for too long when there are many offline nodes
 					if (processedInBatch >= batchSize || performance.now() - turnStartedAt >= MAX_TURN_MS) {
 						processedInBatch = 0
-						await deps.yieldToEventLoop()
+						await (inCheck && deps.yieldAgain ? deps.yieldAgain() : deps.yieldToEventLoop())
+						// A store read can resume in poll. A nextTick scheduled from this promise
+						// runs when its microtasks drain, before any later I/O callback.
+						if (deps.yieldAgain) {
+							inCheck = true
+							process.nextTick(() => {
+								inCheck = false
+							})
+						}
+
 						turnStartedAt = performance.now()
 					}
 				}
