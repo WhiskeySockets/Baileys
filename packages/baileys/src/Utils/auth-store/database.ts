@@ -286,6 +286,7 @@ export const openPostgresDatabase = (pool: PostgresPool, logger: ILogger): SqlDa
 	// is lost, `pg` reports it in between, and the next query fails.
 	const onAcquire = (client: PostgresClient) => {
 		const ignore = () => {}
+
 		client.on?.('error', ignore)
 		process.nextTick(() => client.removeListener?.('error', ignore))
 	}
