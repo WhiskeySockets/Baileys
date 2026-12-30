@@ -1,4 +1,6 @@
 import { jest } from '@jest/globals'
+import { stat } from 'fs'
+import { nextTurn } from '../../Utils/map-yielding'
 import { makeOfflineNodeProcessor, type MessageType } from '../../Utils/offline-node-processor'
 import { type BinaryNode } from '../../WABinary'
 
@@ -291,6 +293,94 @@ describe('makeOfflineNodeProcessor', () => {
 			await new Promise(r => setTimeout(r, 10))
 			expect(handler).toHaveBeenCalledTimes(3)
 			expect(yieldCalls).toBe(1)
+		})
+
+		it('waits a full turn again when a later batch resumes from a store read', async () => {
+			jest.restoreAllMocks()
+			let handled = 0
+			const turns: string[] = []
+			const handler = async () => {
+				if (++handled === 4) {
+					await new Promise<void>((resolve, reject) => {
+						stat(process.execPath, err => (err ? reject(err) : resolve()))
+					})
+				}
+			}
+
+			await new Promise<void>(resolve => {
+				const processor = makeOfflineNodeProcessor(
+					new Map([['message', handler]]),
+					{
+						isWsOpen: () => true,
+						onUnexpectedError: mockOnUnexpectedError,
+						yieldToEventLoop: async () => {
+							turns.push('full')
+							await nextTurn()
+						},
+						yieldAgain: async () => {
+							turns.push('short')
+							await new Promise<void>(r => setImmediate(r))
+						},
+						onEmpty: resolve
+					},
+					2
+				)
+				for (let i = 0; i < 7; i++) processor.enqueue('message', makeNode(String(i)))
+			})
+			expect(turns).toEqual(['full', 'full', 'short'])
+		})
+
+		it('uses yieldAgain after the first yield and still lets due timers run after a poll callback', async () => {
+			jest.restoreAllMocks()
+			let firstYields = 0
+			let laterYields = 0
+			let timerRanOnFirst = false
+			let timerRanOnSecond = false
+			let handled = 0
+
+			await new Promise<void>(resolve => {
+				stat(process.execPath, () => {
+					const handler = async () => {
+						handled++
+						if (handled === 3) {
+							setTimeout(() => (timerRanOnFirst = true), 1)
+							const until = performance.now() + 5
+							while (performance.now() < until);
+						} else if (handled === 6) {
+							setTimeout(() => (timerRanOnSecond = true), 1)
+							const until = performance.now() + 5
+							while (performance.now() < until);
+						}
+					}
+
+					const processor = makeOfflineNodeProcessor(
+						new Map([['message', handler]]),
+						{
+							isWsOpen: () => true,
+							onUnexpectedError: mockOnUnexpectedError,
+							yieldToEventLoop: async () => {
+								firstYields++
+								await nextTurn()
+							},
+							yieldAgain: async () => {
+								laterYields++
+								await new Promise<void>(r => setImmediate(r))
+							},
+							onEmpty: () => resolve()
+						},
+						3
+					)
+
+					for (let i = 1; i <= 7; i++) {
+						processor.enqueue('message', makeNode(`msg-${i}`))
+					}
+				})
+			})
+
+			expect(firstYields).toBe(1)
+			expect(laterYields).toBe(1)
+			expect(timerRanOnFirst).toBe(true)
+			expect(timerRanOnSecond).toBe(true)
 		})
 	})
 

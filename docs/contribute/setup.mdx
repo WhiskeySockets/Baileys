@@ -36,9 +36,9 @@ pnpm example --use-pairing-code      # link with a code instead
 pnpm example --do-reply              # also answer other people
 ```
 
-Send `!help` from the linked phone to see its commands. It writes every event to `wa-logs.txt`, which helps when you want to see what WhatsApp sends.
+Send `!help` from the linked phone to see its commands. Run it with `LOG_LEVEL=trace` when you want to see what WhatsApp sends.
 
-Use a test number. The session is saved in `packages/baileys/baileys_auth_info`. Git ignores it. Never commit or share it, because it gives full access to the account.
+Use a test number. The session is saved in `packages/baileys/baileys_auth_info.db`. Git ignores it and the files next to it. Never commit or share them, or a log at `trace` level, because they can give full access to the account.
 
 ## Use your copy in your own app
 

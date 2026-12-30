@@ -89,11 +89,21 @@ export class WebSocketClient extends AbstractSocketClient {
 		// 'unexpected-response' is deliberately not forwarded: ws only aborts the handshake
 		// (and emits 'error' + 'close') when nothing listens to it, so re-emitting it would
 		// leave a non-101 upgrade stuck in CONNECTING forever
-		const events = ['close', 'error', 'upgrade', 'message', 'open', 'ping', 'pong']
+		const socket = this.socket
+		const events = ['error', 'upgrade', 'message', 'open', 'ping', 'pong']
 
 		for (const event of events) {
-			this.socket?.on(event, (...args: any[]) => this.emit(event, ...args))
+			socket.on(event, (...args: unknown[]) => this.emit(event, ...args))
 		}
+
+		// After the underlying WebSocket closes (remotely or locally), forward 'close' first
+		// and then detach all forwarding listeners so the closed socket does not retain them.
+		socket.on('close', (...args: unknown[]) => {
+			this.emit('close', ...args)
+			if (socket.readyState === WebSocket.CLOSED) {
+				socket.removeAllListeners()
+			}
+		})
 	}
 
 	async close() {
@@ -103,6 +113,7 @@ export class WebSocketClient extends AbstractSocketClient {
 		}
 
 		if (socket.readyState === WebSocket.CLOSED) {
+			socket.removeAllListeners()
 			if (this.socket === socket) {
 				this.socket = null
 			}
@@ -110,37 +121,50 @@ export class WebSocketClient extends AbstractSocketClient {
 			return
 		}
 
-		await new Promise<void>(resolve => {
-			let settled = false
+		await new Promise<void>((resolve, reject) => {
+			const cleanup = () => {
+				clearTimeout(graceTimer)
+				socket.off('close', finish)
+			}
+
 			const finish = () => {
-				if (settled) {
+				cleanup()
+				resolve()
+			}
+
+			const tryClose = (method: 'close' | 'terminate') => {
+				try {
+					socket[method]()
+				} catch (err) {
+					cleanup()
+					reject(err)
+					// without this the connection stays open, and the next one can't start
+					if (method === 'close') {
+						try {
+							socket.terminate()
+						} catch {
+							// the caller already gets the first error
+						}
+					}
+
 					return
 				}
 
-				settled = true
-				clearTimeout(graceTimer)
-				socket.off('close', finish)
-				resolve()
+				if (socket.readyState === WebSocket.CLOSED) {
+					finish()
+				}
 			}
 
 			// ws waits 30s for a peer's close frame before force-closing; on a half-open
 			// TCP connection that stalls end()/reconnect for 30s. Terminate after a short grace window.
-			const graceTimer = setTimeout(() => {
-				socket.terminate()
-				if (socket.readyState === WebSocket.CLOSED) {
-					finish()
-				}
-			}, CLOSE_GRACE_MS)
+			const graceTimer = setTimeout(() => tryClose('terminate'), CLOSE_GRACE_MS)
 			graceTimer.unref?.()
 
 			socket.once('close', finish)
-			socket.close()
-
-			if (socket.readyState === WebSocket.CLOSED) {
-				finish()
-			}
+			tryClose('close')
 		})
 
+		socket.removeAllListeners()
 		if (this.socket === socket) {
 			this.socket = null
 		}

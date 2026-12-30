@@ -1,13 +1,8 @@
 import { Boom } from '@hapi/boom'
-import {
-	type AppStateBatch,
-	expandAppStateKeys,
-	generateContentMac,
-	processAppStatePatch,
-	processAppStateSnapshot
-} from 'baileys-core'
+import { type AppStateBatch, generateContentMac, processAppStatePatch, processAppStateSnapshot } from 'baileys-core'
 import { proto } from 'protococktail'
 import { type ChatMutation, DisconnectReason, type LTHashState, type SignalKeyStore, type WAPatchName } from '../Types'
+import { expandAppStateValueMacKey } from './app-state-native'
 import { type ChatMutationMap, downloadExternalPatch, LTHashMismatchError } from './chat-utils'
 import { toNumber } from './generics'
 import { decodeSyncActionData } from './group-history-toggle'
@@ -226,13 +221,7 @@ export const applyAppStatePage = async (
 	const valueMacKeyOf = (bytes: Uint8Array) => {
 		let key = valueMacKeys.get(bytes)
 		if (!key) {
-			const expanded = expandAppStateKeys(bytes)
-			try {
-				key = Buffer.from(expanded.valueMacKey)
-			} finally {
-				expanded.free()
-			}
-
+			key = expandAppStateValueMacKey(bytes)
 			valueMacKeys.set(bytes, key)
 		}
 

@@ -84,6 +84,59 @@ export class SignalKeyCache {
 		startExpiring(this)
 	}
 
+	/**
+	 * Writes a batch of `pre-key` entries with one timestamp read, one expiry
+	 * registration, and cached page lookups across consecutive numeric IDs.
+	 */
+	setPreKeys(entries: Record<string, KeyPair | null | undefined>, isOutdated?: (key: string) => boolean): number {
+		const expiresAt = performance.now() + this.ttlMs
+		let updated = 0
+		let anyPaged = false
+		let lastIndex = -1
+		let lastPage: Page | undefined
+		for (const idStr in entries) {
+			if (isOutdated?.(PRE_KEY + idStr)) continue
+			const value = entries[idStr]
+			if (value === null || value === undefined) {
+				this.del(PRE_KEY + idStr)
+				updated += 1
+				continue
+			}
+
+			const id = Number(idStr)
+			if (!Number.isSafeInteger(id) || id < 0 || String(id) !== idStr || !isRawPair(value)) {
+				const key = PRE_KEY + idStr
+				this.del(key)
+				this.records.set(key, value)
+				updated += 1
+				continue
+			}
+
+			if (this.records.size) this.records.del(PRE_KEY + idStr)
+			this.pages ??= new Map()
+			const index = Math.floor(id / PAGE_SIZE)
+			let page = index === lastIndex ? lastPage : this.pages.get(index)
+			if (!page) {
+				page = { pairs: new Uint8Array(PAGE_SIZE * PAIR_BYTES), expiresAt: new Float64Array(PAGE_SIZE), count: 0 }
+				this.pages.set(index, page)
+			}
+
+			lastIndex = index
+			lastPage = page
+
+			const slot = id % PAGE_SIZE
+			if (!page.expiresAt[slot]) page.count++
+			page.pairs.set(value.public, slot * PAIR_BYTES)
+			page.pairs.set(value.private, slot * PAIR_BYTES + 32)
+			page.expiresAt[slot] = expiresAt
+			anyPaged = true
+			updated += 1
+		}
+
+		if (anyPaged) startExpiring(this)
+		return updated
+	}
+
 	del(key: string) {
 		this.records.del(key)
 		const id = toPreKeyId(key)

@@ -114,6 +114,15 @@ Para pedir o número de telefone de alguém, ou compartilhar o seu, envie um [pe
 
 Uma conta tem vários dispositivos, e alguns JIDs indicam um deles: `5511999999999:2@s.whatsapp.net` ou `123456789012345:3@lid`. A parte antes do `:` é a pessoa, o número depois é o dispositivo.
 
+Dois números têm sempre o mesmo significado, e `WADeviceId` dá nome a eles:
+
+| Constante | Número | Dispositivo |
+|---|---|---|
+| `WADeviceId.PRIMARY` | `0` | O celular. Um JID sem número de dispositivo também é ele |
+| `WADeviceId.COEXISTENCE` | `99` | A Plataforma do WhatsApp Business, quando a empresa a usa junto com o app WhatsApp Business |
+
+Qualquer outro número é um dispositivo conectado, como o WhatsApp Web ou o seu socket. [`msg.key.device`](/pt-BR/messaging/receiving-messages#deixar-uma-pessoa-assumir-a-conversa) diz qual deles enviou uma mensagem.
+
 ## Comparar e ler JIDs
 
 <Warning>

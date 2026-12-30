@@ -1,5 +1,11 @@
 import { jest } from '@jest/globals'
-import { expandAppStateKeys } from 'baileys-core'
+import {
+	expandAppStateKeys,
+	generateContentMac,
+	generateIndexMac,
+	generatePatchMac,
+	generateSnapshotMac
+} from 'baileys-core'
 import { randomBytes } from 'crypto'
 import { proto } from 'protococktail'
 import type { LTHashState, WAPatchName } from '../../Types'
@@ -197,5 +203,90 @@ describe('decodeSyncdSnapshot resilience', () => {
 		expect(call[1]).toMatch(/LTHash verification failed/)
 		// The valid record should still have been processed into the mutation map.
 		expect(Object.keys(mutationMap).length).toBe(1)
+	})
+})
+
+describe('encodeSyncdPatch MAC parity with baileys-core', () => {
+	const expectPlainUint8Array32 = (bytes: Uint8Array) => {
+		expect(bytes.constructor).toBe(Uint8Array)
+		expect(Buffer.isBuffer(bytes)).toBe(false)
+		expect(bytes.byteLength).toBe(32)
+		expect(bytes.byteOffset).toBe(0)
+		expect(bytes.buffer.byteLength).toBe(32)
+	}
+
+	it('produces plain 32-byte Uint8Array value, index, snapshot, and patch MACs identical to baileys-core', async () => {
+		const initial = newLTHashState()
+		const index = ['mute', '1234567890@s.whatsapp.net']
+		const { patch, state } = await encodeSyncdPatch(
+			{
+				type: NAME,
+				index,
+				syncAction: { muteAction: { muted: true } },
+				apiVersion: 2,
+				operation: proto.SyncdMutation.SyncdOperation.SET
+			},
+			MY_KEY_ID,
+			initial,
+			getAppStateSyncKey
+		)
+		const record = patch.mutations![0]!.record!
+		const storedValueMac = Object.values(state.indexValueMap)[0]!.valueMac
+		expectPlainUint8Array32(storedValueMac)
+		expectPlainUint8Array32(record.index!.blob!)
+		expectPlainUint8Array32(patch.snapshotMac!)
+		expectPlainUint8Array32(patch.patchMac!)
+
+		const keys = expandAppStateKeys(APP_STATE_KEY.keyData!)
+		try {
+			const blob = Buffer.from(record.value!.blob!)
+			const encValue = blob.subarray(0, -32)
+			const valueMac = blob.subarray(-32)
+			const keyIdBytes = Buffer.from(MY_KEY_ID, 'base64')
+
+			expect(valueMac).toEqual(Buffer.from(generateContentMac(1, encValue, keyIdBytes, keys.valueMacKey)))
+			expect(Buffer.from(record.index!.blob!)).toEqual(
+				Buffer.from(generateIndexMac(Buffer.from(JSON.stringify(index)), keys.indexKey))
+			)
+			const expectedSnapshotMac = Buffer.from(
+				generateSnapshotMac(state.hash, BigInt(state.version), NAME, keys.snapshotMacKey)
+			)
+			expect(Buffer.from(patch.snapshotMac!)).toEqual(expectedSnapshotMac)
+			expect(Buffer.from(patch.patchMac!)).toEqual(
+				Buffer.from(generatePatchMac(expectedSnapshotMac, [valueMac], BigInt(state.version), NAME, keys.patchMacKey))
+			)
+		} finally {
+			keys.free()
+		}
+	})
+
+	it('falls back to baileys-core for negative patch versions instead of throwing RangeError', async () => {
+		const initial = { ...newLTHashState(), version: -2 }
+		const { patch, state } = await encodeSyncdPatch(
+			{
+				type: NAME,
+				index: ['mute', '1234567890@s.whatsapp.net'],
+				syncAction: { muteAction: { muted: true } },
+				apiVersion: 2,
+				operation: proto.SyncdMutation.SyncdOperation.SET
+			},
+			MY_KEY_ID,
+			initial,
+			getAppStateSyncKey
+		)
+		const keys = expandAppStateKeys(APP_STATE_KEY.keyData!)
+		try {
+			expect(state.version).toBe(-1)
+			const expectedSnapshotMac = Buffer.from(
+				generateSnapshotMac(state.hash, BigInt(state.version), NAME, keys.snapshotMacKey)
+			)
+			expect(Buffer.from(patch.snapshotMac!)).toEqual(expectedSnapshotMac)
+			const valueMac = Buffer.from(patch.mutations![0]!.record!.value!.blob!).subarray(-32)
+			expect(Buffer.from(patch.patchMac!)).toEqual(
+				Buffer.from(generatePatchMac(expectedSnapshotMac, [valueMac], BigInt(state.version), NAME, keys.patchMacKey))
+			)
+		} finally {
+			keys.free()
+		}
 	})
 })
