@@ -242,10 +242,7 @@ describe.each(DRIVERS)('useSqliteAuthState on a locked database (%s)', driver =>
 	}, 60_000)
 
 	it('reads a record after the writes that wait for it, and others at once', async () => {
-		const [store, second] = [
-			await useSqliteAuthState({ dbPath, driver }),
-			await useSqliteAuthState({ dbPath, driver })
-		]
+		const [store, second] = [await useSqliteAuthState({ dbPath, driver }), await useSqliteAuthState({ dbPath, driver })]
 		const { keys } = store.state
 		await keys.set({ session: { a: bytes(1), b: bytes(1), c: bytes(1) }, 'device-list': { a: ['0'] } })
 		const unlock = await lock()

@@ -15,6 +15,7 @@ import type {
 	ParticipantAction,
 	ParticipantUpdateResult,
 	SocketConfig,
+	UsernameUpdate,
 	WAMessageKey
 } from '../Types'
 import { QueryIds, WAMessageAddressingMode, WAMessageStubType, XWAPaths } from '../Types'
@@ -50,6 +51,25 @@ export const addLIDMapping = (pairs: LIDMapping[], a?: string, b?: string) => {
 		pairs.push({ lid: b, pn: a })
 	}
 }
+
+const NO_USERNAMES: UsernameUpdate[] = []
+
+/** usernames on `<participant>` and `<requested_user>` nodes, keyed by the LID when the node gives one, like message keys */
+export const getParticipantUsernames = (nodes: BinaryNode[], includeRequestor = false): UsernameUpdate[] => {
+	let updates: UsernameUpdate[] | undefined
+	for (const { attrs } of nodes) {
+		const username = attrs.participant_username || attrs.username
+		if (username) (updates ??= []).push({ id: isLidJid(attrs.lid) ? attrs.lid : attrs.jid, username })
+		if (includeRequestor && attrs.requestor_username) {
+			;(updates ??= []).push({ id: attrs.requestor || attrs.jid, username: attrs.requestor_username })
+		}
+	}
+
+	return updates ?? NO_USERNAMES
+}
+
+/** usernames of the people asking to join a group and of whoever asked for them (WAWebGroupMembershipApprovalRequestWrites) */
+export const getJoinRequestUsernames = (nodes: BinaryNode[]): UsernameUpdate[] => getParticipantUsernames(nodes, true)
 
 /** Extract LID-PN mappings carried on group metadata (mirrors WAWebLidMappingUsernameLearnUtils). */
 export const collectGroupMetadataLidMappings = (metadata: GroupMetadata): LIDMapping[] => {
@@ -320,7 +340,9 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 	const groupRequestParticipantsList = async (jid: string) => {
 		const result = await groupQuery(jid, 'get', [{ tag: 'membership_approval_requests', attrs: {} }])
 		const node = getBinaryNodeChild(result, 'membership_approval_requests')
-		return getBinaryNodeChildren(node, 'membership_approval_request').map(v => v.attrs)
+		const participants = getBinaryNodeChildren(node, 'membership_approval_request')
+		learnUsernames(getJoinRequestUsernames(participants))
+		return participants.map(v => v.attrs)
 	}
 
 	const updateGroupProperty = async (jid: string, update: Record<string, unknown>) => {
@@ -466,7 +488,7 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 					...(attrs.username ? { username: attrs.username } : {})
 				}
 			})
-			learnUsernames(updates.map(({ jid, username }) => ({ id: jid, username })))
+			learnUsernames(getParticipantUsernames(affected))
 			return updates
 		},
 		groupRequestParticipantsUpdate: async (jid: string, participants: string[], action: 'approve' | 'reject') => {
@@ -489,6 +511,7 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 			const node = getBinaryNodeChild(result, 'membership_requests_action')
 			const nodeAction = getBinaryNodeChild(node, action)
 			const participantsAffected = getBinaryNodeChildren(nodeAction, 'participant')
+			learnUsernames(getParticipantUsernames(participantsAffected))
 			return participantsAffected.map(p => {
 				return { status: p.attrs.error || '200', jid: p.attrs.jid }
 			})
@@ -510,6 +533,7 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 			])
 			const node = getBinaryNodeChild(result, action)
 			const participantsAffected = getBinaryNodeChildren(node, 'participant')
+			learnUsernames(getParticipantUsernames(participantsAffected))
 			// in LID groups `jid` is the participant's LID; WASmaxInGroupsPhoneNumberMixin reads the
 			// PN from `phone_number` on every add/remove/promote/demote result
 			const lidMappings: LIDMapping[] = []
@@ -588,7 +612,7 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 			const revokeNode = getBinaryNodeChild(result, 'revoke')
 			const participants = getBinaryNodeChildren(revokeNode, 'participant')
 			if (participants.length) {
-				learnUsernames(participants.map(({ attrs }) => ({ id: attrs.jid, username: attrs.username })))
+				learnUsernames(getParticipantUsernames(participants))
 				return participants.every(p => !p.attrs.error)
 			}
 
