@@ -15,7 +15,10 @@ const copy = (value: unknown, upload = false): unknown => {
 	if (value instanceof Uint8Array) return upload ? value : Buffer.from(value)
 	if (Array.isArray(value)) return value.map(item => copy(item))
 	if ('type' in value && value.type === 'Buffer' && 'data' in value && Object.keys(value).length === 2) {
-		return Array.isArray(value.data) ? Buffer.from(value.data) : BufferJSON.reviver('', value)
+		if (!Array.isArray(value.data)) return BufferJSON.reviver('', value)
+		// Buffer.from turns anything that isn't a byte into one
+		if (!value.data.every(byte => Number.isInteger(byte) && byte >= 0 && byte <= 255)) throw new Error('invalid bytes')
+		return Buffer.from(value.data)
 	}
 
 	if (upload) return value

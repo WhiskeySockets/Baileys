@@ -176,7 +176,9 @@ describe('raw messages', () => {
 		[{ imageMessage: { fileLength: { low: -1, high: -1 } } }, 'imageMessage.fileLength'],
 		[{ imageMessage: { fileLength: { low: 34, high: 0, unsigned: 'no' } } }, 'imageMessage.fileLength.unsigned'],
 		[{ imageMessage: { fileLength: { low: 34, high: 0, unsigned: true, typo: 1 } } }, 'imageMessage.fileLength.typo'],
-		[{ imageMessage: { scanLengths: [1, 'oops'] } }, 'imageMessage.scanLengths[1]']
+		[{ imageMessage: { scanLengths: [1, 'oops'] } }, 'imageMessage.scanLengths[1]'],
+		[{ imageMessage: { upload: file, jpegThumbnail: { type: 'Buffer', data: ['oops'] } } }, 'Invalid raw message'],
+		[{ imageMessage: { upload: file, jpegThumbnail: { type: 'Buffer', data: [1, 256] } } }, 'Invalid raw message']
 	] as const)('rejects invalid input %j', async (raw, reason) => {
 		await expect(build(raw as RawMessage)).rejects.toMatchObject({
 			message: expect.stringContaining(reason),
