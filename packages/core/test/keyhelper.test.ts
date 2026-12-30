@@ -80,6 +80,9 @@ describe("keyhelper", () => {
   it("writes into the given buffer only if it has the size of the batch", () => {
     const right = new Uint8Array(128);
     expect(_generatePreKeyBatch(2, right)).toBe(right);
+    const [first, firstPub, second, secondPub] = [0, 32, 64, 96].map(start => right.subarray(start, start + 32));
+    expect(calculateAgreement(firstPub!, second!)).toEqual(calculateAgreement(secondPub!, first!));
+    expect(firstPub).not.toEqual(secondPub);
     right.fill(0);
     expect(_generatePreKeyBatch(0, new Uint8Array(64))).toHaveLength(0);
   });
