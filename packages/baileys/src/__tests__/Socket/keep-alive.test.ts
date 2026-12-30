@@ -338,6 +338,9 @@ const useClock = () => {
 	const arrivals = new Set<{ at: number; read: () => void }>()
 	let now = Date.now()
 	const start = now
+	const realPerformanceNow = performance.now
+	const performanceStart = performance.now()
+	performance.now = () => performanceStart + (now - start)
 	class ClockDate extends Date {
 		constructor(value?: number | string | Date) {
 			super(value ?? now)
@@ -408,7 +411,10 @@ const useClock = () => {
 			now = end
 		},
 		realSleep: (ms: number) => new Promise(resolve => real.setTimeout(resolve, ms)),
-		restore: () => void Object.assign(globalThis, real)
+		restore: () => {
+			Object.assign(globalThis, real)
+			performance.now = realPerformanceNow
+		}
 	}
 }
 
