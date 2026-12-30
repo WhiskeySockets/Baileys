@@ -3,7 +3,7 @@ import { afterTransaction, runOutsideContext, sealedTransaction } from '../Utils
 import { LiveMap } from '../Utils/live-map'
 import type { ILogger } from '../Utils/logger'
 import { type MappingTransaction, mappingTransactions, type Member, memberInsert } from '../Utils/member-pairs'
-import { TtlCache } from '../Utils/ttl-cache'
+import { startExpiring, stopExpiring, type SweepBudget, TtlCache } from '../Utils/ttl-cache'
 import {
 	isHostedLidUser,
 	isHostedPnUser,
@@ -42,6 +42,8 @@ type SavedPairs = {
 	byLid: Map<string, string>
 	/** the transaction whose end the pairs wait for */
 	staged?: MappingTransaction
+	/** rows this staged save planned to delete, mapped to their owner so a failed commit records them per contact */
+	deletions?: Map<string, string>
 	/** at least one pair in this save was superseded by an overlapping save */
 	hasSuperseded?: boolean
 }
@@ -67,9 +69,15 @@ const changesRow = ({ staged }: SavedPairs, pnUser: string | undefined, lidUser:
 	return (pnUser !== undefined && pnUser in rows) || (lidUser !== undefined && `${lidUser}_reverse` in rows)
 }
 
-const hasSavedUser = (saves: Iterable<SavedPairs>, pnUser: string, lidUser: string) => {
+const hasSavedUser = (saves: Iterable<SavedPairs>, pnUser: string | undefined, lidUser: string | undefined) => {
 	for (const save of saves) {
-		if (save.byPn.has(pnUser) || save.byLid.has(lidUser) || changesRow(save, pnUser, lidUser)) return true
+		if (
+			(pnUser !== undefined && save.byPn.has(pnUser)) ||
+			(lidUser !== undefined && save.byLid.has(lidUser)) ||
+			changesRow(save, pnUser, lidUser)
+		) {
+			return true
+		}
 	}
 
 	return false
@@ -96,11 +104,260 @@ const overlapsSaves = (
 	return only ? hasSavedUser(saves, only.pnUser, only.lidUser) : hasOverlappingSave(saves, byPn, byLid)
 }
 
+/**
+ * Maximum number of PN↔LID pairs held in memory per socket. Chosen from measurements at 20k / 50k / 100k contacts
+ * to avoid LRU thrashing on accounts with 20k–50k contacts while bounding 100k+ accounts cleanly.
+ */
+const MAX_CACHED_PAIRS = 50_000
+const MAPPING_TTL_SECONDS = 3 * 24 * 60 * 60 // 3 days
+
+type PairNode = {
+	pn: string
+	lid: string
+	pnExp: number
+	lidExp: number
+	prev?: PairNode
+	next?: PairNode
+}
+
+/**
+ * Bidirectional PN↔LID LRU+TTL cache with one shared node per pair.
+ * Both PN and LID lookups refresh recency in O(1), eviction removes both directions together in O(1) without
+ * scanning Map tombstones, and each direction keeps its own 3-day expiry timestamp.
+ */
+class LIDPairCache {
+	private byPn: Map<string, PairNode> | undefined
+	private byLid: Map<string, PairNode> | undefined
+	private head: PairNode | undefined
+	private tail: PairNode | undefined
+	private count = 0
+	private readonly ttlMs: number
+
+	constructor(
+		ttlSeconds: number,
+		public max: number
+	) {
+		this.ttlMs = ttlSeconds * 1000
+	}
+
+	get size() {
+		return this.count
+	}
+
+	getLid(pnUser: string): string | undefined {
+		const node = this.byPn?.get(pnUser)
+		if (!node) return undefined
+		const now = performance.now()
+		if (node.pnExp > now) {
+			node.pnExp = Math.ceil(now + this.ttlMs)
+			this.moveToHead(node)
+			return node.lid
+		}
+
+		if (this.byPn!.get(pnUser) === node) this.byPn!.delete(pnUser)
+		node.pnExp = 0
+		if (node.lidExp <= now) this.removeNode(node)
+		this.releaseIfEmpty()
+		return undefined
+	}
+
+	getPn(lidUser: string): string | undefined {
+		const node = this.byLid?.get(lidUser)
+		if (!node) return undefined
+		const now = performance.now()
+		if (node.lidExp > now) {
+			node.lidExp = Math.ceil(now + this.ttlMs)
+			this.moveToHead(node)
+			return node.pn
+		}
+
+		if (this.byLid!.get(lidUser) === node) this.byLid!.delete(lidUser)
+		node.lidExp = 0
+		if (node.pnExp <= now) this.removeNode(node)
+		this.releaseIfEmpty()
+		return undefined
+	}
+
+	setPair(pnUser: string, lidUser: string) {
+		const byPn = (this.byPn ??= new Map())
+		const byLid = (this.byLid ??= new Map())
+		const exp = Math.ceil(performance.now() + this.ttlMs)
+
+		const pnNode = byPn.get(pnUser)
+		const lidNode = byLid.get(lidUser)
+		if (pnNode && pnNode === lidNode) {
+			pnNode.pnExp = exp
+			pnNode.lidExp = exp
+			this.moveToHead(pnNode)
+			startExpiring(this)
+			return
+		}
+
+		if (pnNode) this.removeNode(pnNode)
+		if (lidNode && lidNode !== pnNode) this.removeNode(lidNode)
+
+		if (this.max > 0 && this.count >= this.max && this.tail) {
+			// Reuse the least-recently-used tail node in O(1): removes both directions together without truthiness checks.
+			const victim = this.tail
+			if (byPn.get(victim.pn) === victim) byPn.delete(victim.pn)
+			if (byLid.get(victim.lid) === victim) byLid.delete(victim.lid)
+			this.unlink(victim)
+			victim.pn = pnUser
+			victim.lid = lidUser
+			victim.pnExp = exp
+			victim.lidExp = exp
+			this.prepend(victim)
+			byPn.set(pnUser, victim)
+			byLid.set(lidUser, victim)
+		} else {
+			const node: PairNode = { pn: pnUser, lid: lidUser, pnExp: exp, lidExp: exp }
+			byPn.set(pnUser, node)
+			byLid.set(lidUser, node)
+			this.count++
+			this.prepend(node)
+		}
+
+		startExpiring(this)
+	}
+
+	deleteByPn(pnUser: string) {
+		const node = this.byPn?.get(pnUser)
+		if (!node) return
+		this.removeNode(node)
+		this.releaseIfEmpty()
+	}
+
+	deleteByLid(lidUser: string) {
+		const node = this.byLid?.get(lidUser)
+		if (!node) return
+		this.removeNode(node)
+		this.releaseIfEmpty()
+	}
+
+	flushAll() {
+		this.byPn?.clear()
+		this.byLid?.clear()
+		this.byPn = undefined
+		this.byLid = undefined
+		this.head = undefined
+		this.tail = undefined
+		this.count = 0
+		stopExpiring(this)
+	}
+
+	close() {
+		this.flushAll()
+	}
+
+	expire(now: number, budget: SweepBudget = { remaining: 2_000 }): Generator<void> | void {
+		const byPn = this.byPn
+		const byLid = this.byLid
+		if (!byPn && !byLid) return
+		const total = (byPn?.size ?? 0) + (byLid?.size ?? 0)
+		if (total <= budget.remaining) {
+			byPn?.forEach(node => this.expireNode(node, now))
+			byLid?.forEach(node => {
+				if (!node.pnExp) this.expireNode(node, now)
+			})
+			budget.remaining -= total
+			this.releaseIfEmpty()
+			return
+		}
+
+		return this.expireChunked(now, budget)
+	}
+
+	private *expireChunked(now: number, budget: SweepBudget): Generator<void> {
+		// Walk the lookup Maps rather than the LRU list: reads move nodes in the list without
+		// re-inserting into the Maps, so a sweep always terminates even under heavy reading.
+		const byPn = this.byPn
+		if (byPn) {
+			for (const node of byPn.values()) {
+				this.expireNode(node, now)
+				if (--budget.remaining <= 0) {
+					yield
+					if (this.byPn !== byPn) return
+				}
+			}
+		}
+
+		const byLid = this.byLid
+		if (byLid) {
+			for (const node of byLid.values()) {
+				if (!node.pnExp) this.expireNode(node, now)
+				if (--budget.remaining <= 0) {
+					yield
+					if (this.byLid !== byLid) return
+				}
+			}
+		}
+
+		this.releaseIfEmpty()
+	}
+
+	private expireNode(node: PairNode, now: number) {
+		const pnDead = node.pnExp <= now
+		const lidDead = node.lidExp <= now
+		if (pnDead && lidDead) {
+			this.removeNode(node)
+			return
+		}
+
+		if (pnDead && node.pnExp > 0) {
+			// Drop only the expired direction's lookup entry; keep `node.pn` intact so live LID lookups still hit.
+			if (this.byPn?.get(node.pn) === node) this.byPn.delete(node.pn)
+			node.pnExp = 0
+		} else if (lidDead && node.lidExp > 0) {
+			if (this.byLid?.get(node.lid) === node) this.byLid.delete(node.lid)
+			node.lidExp = 0
+		}
+	}
+
+	private removeNode(node: PairNode) {
+		if (this.byPn?.get(node.pn) === node) this.byPn.delete(node.pn)
+		if (this.byLid?.get(node.lid) === node) this.byLid.delete(node.lid)
+		node.pnExp = 0
+		node.lidExp = 0
+		this.unlink(node)
+		this.count--
+	}
+
+	private prepend(node: PairNode) {
+		node.prev = undefined
+		node.next = this.head
+		if (this.head) this.head.prev = node
+		else this.tail = node
+		this.head = node
+	}
+
+	private unlink(node: PairNode) {
+		const { prev, next } = node
+		if (prev) prev.next = next
+		else this.head = next
+		if (next) next.prev = prev
+		else this.tail = prev
+		node.prev = undefined
+		node.next = undefined
+	}
+
+	private moveToHead(node: PairNode) {
+		if (this.head === node) return
+		this.unlink(node)
+		this.prepend(node)
+	}
+
+	private releaseIfEmpty() {
+		if (this.count > 0) return
+		this.byPn = undefined
+		this.byLid = undefined
+		this.head = undefined
+		this.tail = undefined
+		stopExpiring(this)
+	}
+}
+
 export class LIDMappingStore {
-	private readonly mappingCache = new TtlCache<string>({
-		stdTTL: 3 * 24 * 60 * 60, // 3 days
-		updateAgeOnGet: true
-	})
+	private readonly mappingCache = new LIDPairCache(MAPPING_TTL_SECONDS, MAX_CACHED_PAIRS)
 	private readonly keys: SignalKeyStoreWithTransaction
 	private readonly logger: ILogger
 
@@ -118,8 +375,12 @@ export class LIDMappingStore {
 	private readonly reads = new Set<SavedPairs[]>()
 	/** for each read or save that still runs: the pairs that the key store said were saved since, maybe by another account */
 	private readonly reported?: Set<Member[]>
-	/** true once any save has failed and left a `failed:` marker in `mappingCache` */
-	private hasFailed = false
+	/**
+	 * PN users whose last store write failed, mapped to every LID whose reverse row may have been left behind
+	 * (both new and displaced LIDs across repeated failures). Kept in a separate lazy TtlCache with the same 3-day
+	 * TTL as pairs so failed-save markers are never evicted by LRU while needed, yet still expire after 3 days.
+	 */
+	private failedSaves?: TtlCache<Set<string>>
 
 	constructor(
 		keys: SignalKeyStoreWithTransaction,
@@ -149,56 +410,112 @@ export class LIDMappingStore {
 	}
 
 	/** Reads rows, and remembers the pairs in them that no save has changed in the meantime. */
-	private async readPairs(ids: string[], reverse: boolean) {
+	private async readPairs(ids: string[], reverse: boolean): Promise<Record<string, string | null | undefined>> {
 		const savesSince = this.startRead()
 		const reports = this.reported ? this.watchReports() : undefined
+		let reread: string[] | undefined
+		let stored: Record<string, string | null | undefined>
+		let out: Record<string, string | null | undefined>
 		try {
-			const stored = await this.keys.get('lid-mapping', ids)
+			stored = await this.keys.get('lid-mapping', ids)
+			out = stored
 			const hasOverlap = savesSince.length > 0
 			const hasReports = !!reports && reports.length > 0
-			for (const id of ids) {
-				const value = stored[id]
-				if (!value || typeof value !== 'string') continue
-				const pnUser = reverse ? value : id
-				const lidUser = reverse ? id.slice(0, -'_reverse'.length) : value
-				if (hasOverlap && hasSavedUser(savesSince, pnUser, lidUser)) continue
-				if (hasReports && isReplaced(reports, pnUser, lidUser)) continue
-				this.cachePair(pnUser, lidUser)
+			const applyOverlap = (id: string, cached: string | undefined) => {
+				if (cached !== undefined) {
+					if (out === stored) out = { ...stored }
+					out[id] = cached
+				} else {
+					;(reread ??= []).push(id)
+				}
 			}
 
-			return stored
+			for (const id of ids) {
+				const value = stored[id]
+				if (!value || typeof value !== 'string') {
+					const reqPn = reverse ? undefined : id
+					const reqLid = reverse ? id.slice(0, -'_reverse'.length) : undefined
+					if (hasOverlap && hasSavedUser(savesSince, reqPn, reqLid)) {
+						applyOverlap(id, reverse ? this.mappingCache.getPn(reqLid!) : this.mappingCache.getLid(reqPn!))
+					}
+
+					continue
+				}
+
+				const pnUser = reverse ? value : id
+				const lidUser = reverse ? id.slice(0, -'_reverse'.length) : value
+				if (
+					(hasOverlap && hasSavedUser(savesSince, pnUser, lidUser)) ||
+					(hasReports && isReplaced(reports, pnUser, lidUser))
+				) {
+					// A save touched this contact while our read was in flight. Snapshot the newer cached value
+					// into a copy so later evictions in this loop can't drop it, or re-read if already evicted.
+					applyOverlap(id, reverse ? this.mappingCache.getPn(lidUser) : this.mappingCache.getLid(pnUser))
+					continue
+				}
+
+				this.cachePair(pnUser, lidUser)
+			}
 		} finally {
 			if (reports) this.reported!.delete(reports)
 			this.reads.delete(savesSince)
 		}
+
+		if (reread?.length) {
+			const fresh = await this.keys.get('lid-mapping', reread)
+			for (const id of reread) {
+				const value = fresh[id]
+				if (value && typeof value === 'string') {
+					if (out === stored) out = { ...stored }
+					out[id] = value
+				}
+			}
+		}
+
+		return out
 	}
 
-	/** Drops an entry together with the other direction, as half a pair would stay when the contact changes later. */
-	private uncacheKey(key: string) {
-		const other = this.mappingCache.get(key)
-		if (other === undefined) return
-		this.mappingCache.del(key)
-		if (other) this.mappingCache.del(key.startsWith('pn:') ? `lid:${other}` : `pn:${other}`)
+	private getFailedSaves() {
+		return (this.failedSaves ??= new TtlCache<Set<string>>({ stdTTL: MAPPING_TTL_SECONDS }))
+	}
+
+	private recordFailedLid(pnUser: string, lidUser: string) {
+		const failedCache = this.getFailedSaves()
+		const existing = failedCache.get(pnUser)
+		if (existing) {
+			existing.add(lidUser)
+			failedCache.set(pnUser, existing)
+		} else {
+			failedCache.set(pnUser, new Set([lidUser]))
+		}
+	}
+
+	private recordFailedBatch(deletions: Map<string, string> | undefined, writes: Pair[]) {
+		for (const [key, expected] of deletions ?? []) {
+			if (key.endsWith('_reverse')) this.recordFailedLid(expected, key.slice(0, -'_reverse'.length))
+			else this.recordFailedLid(key, expected)
+		}
+
+		for (const { pnUser, lidUser } of writes) this.recordFailedLid(pnUser, lidUser)
+	}
+
+	/** Drops a PN entry together with the other direction, as half a pair would stay when the contact changes later. */
+	private uncachePn(pnUser: string) {
+		this.mappingCache.deleteByPn(pnUser)
+	}
+
+	private uncacheLid(lidUser: string) {
+		this.mappingCache.deleteByLid(lidUser)
 	}
 
 	private uncachePair(pnUser: string, lidUser: string) {
 		if (!this.mappingCache.size) return
-		this.uncacheKey(`pn:${pnUser}`)
-		this.uncacheKey(`lid:${lidUser}`)
+		this.mappingCache.deleteByPn(pnUser)
+		this.mappingCache.deleteByLid(lidUser)
 	}
 
 	private cachePair(pnUser: string, lidUser: string) {
-		const pnKey = `pn:${pnUser}`
-		const lidKey = `lid:${lidUser}`
-		if (this.mappingCache.size) {
-			const oldLid = this.mappingCache.get(pnKey)
-			if (oldLid && oldLid !== lidUser) this.mappingCache.del(`lid:${oldLid}`)
-			const oldPn = this.mappingCache.get(lidKey)
-			if (oldPn && oldPn !== pnUser) this.mappingCache.del(`pn:${oldPn}`)
-		}
-
-		this.mappingCache.set(pnKey, lidUser)
-		this.mappingCache.set(lidKey, pnUser)
+		this.mappingCache.setPair(pnUser, lidUser)
 	}
 
 	private startSave(pairs: SavedPairs, ownRead: SavedPairs[]) {
@@ -265,12 +582,14 @@ export class LIDMappingStore {
 		let insert = options?.fresh ? memberInsert(this.keys) : undefined
 		// What this transaction saved counts for it, not what others saved in the meantime.
 		const staged = this.saving.size ? mappingTransactions.get(this.keys)?.()?.mutations['lid-mapping'] : undefined
+		const hasCache = this.mappingCache.size > 0
+		const failedSaves = this.failedSaves
 		for (const pair of byPn.values()) {
 			const { pnUser, lidUser } = pair
-			if (this.mappingCache.size) {
-				const lid = this.mappingCache.get(`pn:${pnUser}`)
-				const pn = this.mappingCache.get(`lid:${lidUser}`)
-				const failed = this.hasFailed ? this.mappingCache.get(`failed:${pnUser}`) : undefined
+			const failed = failedSaves?.size ? failedSaves.get(pnUser) : undefined
+			if (hasCache || failed) {
+				const lid = hasCache ? this.mappingCache.getLid(pnUser) : undefined
+				const pn = hasCache ? this.mappingCache.getPn(lidUser) : undefined
 				const isStaged = staged && (pnUser in staged || `${lidUser}_reverse` in staged)
 				if (!isStaged && lid === lidUser && pn === pnUser && !failed) continue
 				if (lid || pn || failed) insert = undefined
@@ -299,7 +618,8 @@ export class LIDMappingStore {
 				if (!known) this.saving.delete(saved)
 			}
 
-			let cacheEvictions: Set<string> | undefined
+			let evictPn: Set<string> | undefined
+			let evictLid: Set<string> | undefined
 			if (known) {
 				writes = pending
 			} else {
@@ -324,38 +644,44 @@ export class LIDMappingStore {
 					writes = []
 					deletions?.clear()
 					const hasCache = this.mappingCache.size > 0
+					const failedCache = this.failedSaves
 					for (const pair of pending) {
 						const { pnUser, lidUser } = pair
 						const savedLid = stored[pnUser]
 						const savedPn = stored[`${lidUser}_reverse`]
-						const cachedLid = hasCache ? this.mappingCache.get(`pn:${pnUser}`) : undefined
-						const cachedPn = hasCache ? this.mappingCache.get(`lid:${lidUser}`) : undefined
-						const failed = this.hasFailed ? this.mappingCache.get(`failed:${pnUser}`) : undefined
+						const cachedLid = hasCache ? this.mappingCache.getLid(pnUser) : undefined
+						const cachedPn = hasCache ? this.mappingCache.getPn(lidUser) : undefined
+						const failed = failedCache?.size ? failedCache.get(pnUser) : undefined
 
 						// A failed write may have left the cache and store pointing to different users.
-						if (failed && failed !== lidUser) (deletions ??= new Map()).set(`${failed}_reverse`, pnUser)
+						if (failed) {
+							for (const failedLid of failed) {
+								if (failedLid !== lidUser) (deletions ??= new Map()).set(`${failedLid}_reverse`, pnUser)
+							}
+						}
+
 						let stale = false
 						if (cachedLid && cachedLid !== lidUser) {
 							;(deletions ??= new Map()).set(`${cachedLid}_reverse`, pnUser)
-							;(cacheEvictions ??= new Set()).add(`lid:${cachedLid}`)
+							;(evictLid ??= new Set()).add(cachedLid)
 							stale = true
 						}
 
 						if (savedLid && savedLid !== lidUser) {
 							;(deletions ??= new Map()).set(`${savedLid}_reverse`, pnUser)
-							;(cacheEvictions ??= new Set()).add(`lid:${savedLid}`)
+							;(evictLid ??= new Set()).add(savedLid)
 							stale = true
 						}
 
 						if (cachedPn && cachedPn !== pnUser) {
 							;(deletions ??= new Map()).set(cachedPn, lidUser)
-							;(cacheEvictions ??= new Set()).add(`pn:${cachedPn}`)
+							;(evictPn ??= new Set()).add(cachedPn)
 							stale = true
 						}
 
 						if (savedPn && savedPn !== pnUser) {
 							;(deletions ??= new Map()).set(savedPn, lidUser)
-							;(cacheEvictions ??= new Set()).add(`pn:${savedPn}`)
+							;(evictPn ??= new Set()).add(savedPn)
 							stale = true
 						}
 
@@ -364,8 +690,7 @@ export class LIDMappingStore {
 						if (!stale && isSaved && !failed) {
 							const isOutdated = savesSince.length > 0 && hasSavedUser(savesSince, pnUser, lidUser)
 							if (!inTransaction && !isOutdated && !(reports?.length && isReplaced(reports, pnUser, lidUser))) {
-								this.mappingCache.set(`pn:${pnUser}`, lidUser)
-								this.mappingCache.set(`lid:${lidUser}`, pnUser)
+								this.mappingCache.setPair(pnUser, lidUser)
 							}
 
 							continue
@@ -421,20 +746,17 @@ export class LIDMappingStore {
 						if (tx) {
 							// too late, the transaction no longer takes writes
 							if (tx.sealed) return
-							if (cacheEvictions) for (const key of cacheEvictions) this.uncacheKey(key)
-							this.publishAfter(tx, writes, savesSince, options?.emit)
+							if (evictPn) for (const pn of evictPn) this.uncachePn(pn)
+							if (evictLid) for (const lid of evictLid) this.uncacheLid(lid)
+							this.publishAfter(tx, writes, savesSince, options?.emit, deletions)
 						} else this.startSave(saved, savesSince)
 
 						await this.keys.set({ 'lid-mapping': batchData })
 					}, 'lid-mapping')
 				} catch (err) {
-					this.hasFailed = true
-					// A lookup may drop the cached LID of a contact that lost its row, but the next save must remove the other row.
-					const displaced = [...(deletions ?? [])].filter(
-						([key]) => !key.endsWith('_reverse') && !this.mappingCache.get(`failed:${key}`)
-					)
-					for (const [pnUser, lidUser] of displaced) this.mappingCache.set(`failed:${pnUser}`, lidUser)
-					for (const { pnUser, lidUser } of writes) this.mappingCache.set(`failed:${pnUser}`, lidUser)
+					// Record every LID whose reverse row may have been left behind (both displaced and new)
+					// so eviction before retry cannot strand an old reverse row.
+					this.recordFailedBatch(deletions, writes)
 					throw err
 				}
 
@@ -442,7 +764,8 @@ export class LIDMappingStore {
 			}
 
 			// The other direction may belong to a save of another contact, which `overlapsSaves` doesn't see.
-			if (cacheEvictions) for (const key of cacheEvictions) this.uncacheKey(key)
+			if (evictPn) for (const pn of evictPn) this.uncachePn(pn)
+			if (evictLid) for (const lid of evictLid) this.uncacheLid(lid)
 
 			if (tx) return
 		} finally {
@@ -455,7 +778,13 @@ export class LIDMappingStore {
 	}
 
 	/** Registered before the write, as the transaction may end while the write returns. */
-	private publishAfter(tx: MappingTransaction, writes: Pair[], ownRead: SavedPairs[], emit?: boolean) {
+	private publishAfter(
+		tx: MappingTransaction,
+		writes: Pair[],
+		ownRead: SavedPairs[],
+		emit?: boolean,
+		deletions?: Map<string, string>
+	) {
 		const staged = (this.stagedPairs ??= new WeakMap())
 		let saved = staged.get(tx)
 		if (!saved) {
@@ -463,12 +792,23 @@ export class LIDMappingStore {
 			;(tx.onEnd ??= []).push((committed, saveFailed) => this.endStaged(tx, saved!, committed, saveFailed))
 		}
 
+		if (deletions?.size) {
+			const merged = (saved.deletions ??= new Map())
+			for (const [key, expected] of deletions) merged.set(key, expected)
+		}
+
 		// The transaction can read its own rows. Other callers must still see the committed pair.
 		for (const pair of writes) {
 			this.uncachePair(pair.pnUser, pair.lidUser)
 			pair.emit = emit
 			const previous = saved.byPn.get(pair.pnUser)
-			if (previous && saved.byLid.get(previous.lidUser) === pair.pnUser) saved.byLid.delete(previous.lidUser)
+			if (previous && saved.byLid.get(previous.lidUser) === pair.pnUser) {
+				saved.byLid.delete(previous.lidUser)
+				if (previous.lidUser !== pair.lidUser) {
+					;(saved.deletions ??= new Map()).set(`${previous.lidUser}_reverse`, pair.pnUser)
+				}
+			}
+
 			saved.byPn.set(pair.pnUser, pair)
 			saved.byLid.set(pair.lidUser, pair.pnUser)
 		}
@@ -486,7 +826,8 @@ export class LIDMappingStore {
 			// Saves that ran side by side in it can leave a row of a pair that it replaced again.
 			const user = lidUser === undefined ? saved.byPn.get(id)?.lidUser : saved.byLid.get(lidUser)
 			if (rows[id] !== null && rows[id] === user) continue
-			this.uncacheKey(lidUser === undefined ? `pn:${id}` : `lid:${lidUser}`)
+			if (lidUser === undefined) this.uncachePn(id)
+			else this.uncacheLid(lidUser)
 			if (this.saving.size) {
 				if (lidUser === undefined) this.supersede(id, undefined, false)
 				else this.supersede(undefined, lidUser, false)
@@ -500,12 +841,8 @@ export class LIDMappingStore {
 		}
 
 		if (committed) return this.publish(final, undefined, saved.hasSuperseded)
-		this.hasFailed = true
-		for (const { pnUser, lidUser } of final) {
-			// Nobody knows what was saved.
-			this.uncachePair(pnUser, lidUser)
-			this.mappingCache.set(`failed:${pnUser}`, lidUser)
-		}
+		for (const { pnUser, lidUser } of final) this.uncachePair(pnUser, lidUser)
+		this.recordFailedBatch(saved.deletions, final)
 	}
 
 	private markSuperseded(
@@ -567,7 +904,7 @@ export class LIDMappingStore {
 
 		const hasReports = !!reports && reports.length > 0
 		for (const { pnUser, lidUser } of writes) {
-			if (this.hasFailed) this.mappingCache.del(`failed:${pnUser}`)
+			this.failedSaves?.del(pnUser)
 			// The pair of another account may have been saved after this one, so the next lookup asks the store.
 			if (hasReports && isReplaced(reports, pnUser, lidUser)) this.uncachePair(pnUser, lidUser)
 			else this.cachePair(pnUser, lidUser)
@@ -681,7 +1018,7 @@ export class LIDMappingStore {
 			if (!decoded) continue
 
 			const pnUser = decoded.user
-			const cached = staged && pnUser in staged ? staged[pnUser] : this.mappingCache.get(`pn:${pnUser}`)
+			const cached = staged && pnUser in staged ? staged[pnUser] : this.mappingCache.getLid(pnUser)
 			if (cached && typeof cached === 'string') {
 				const pair = this.resolveLIDPair(pn, decoded, cached)
 				if (!pair) {
@@ -702,7 +1039,7 @@ export class LIDMappingStore {
 			// The transaction has its own cache. Its rows can be uncommitted or older than a later save.
 			const stored = inTransaction ? await this.keys.get('lid-mapping', pnUsers) : await this.readPairs(pnUsers, false)
 			for (const { pn, pnUser, decoded } of pending) {
-				const cached = (!inTransaction && this.mappingCache.get(`pn:${pnUser}`)) || stored[pnUser]
+				const cached = (!inTransaction && this.mappingCache.getLid(pnUser)) || stored[pnUser]
 				if (cached && typeof cached === 'string') {
 					const pair = this.resolveLIDPair(pn, decoded, cached)
 					if (!pair) {
@@ -820,9 +1157,7 @@ export class LIDMappingStore {
 
 			const lidUser = decoded.user
 			const cached =
-				staged && `${lidUser}_reverse` in staged
-					? staged[`${lidUser}_reverse`]
-					: this.mappingCache.get(`lid:${lidUser}`)
+				staged && `${lidUser}_reverse` in staged ? staged[`${lidUser}_reverse`] : this.mappingCache.getPn(lidUser)
 			if (cached && typeof cached === 'string') {
 				const pair = this.resolvePNPair(lid, decoded, cached)
 				if (lids.length === 1) return [pair]
@@ -843,7 +1178,7 @@ export class LIDMappingStore {
 				: await this.readPairs(reverseKeys, true)
 
 			for (const { lid, lidUser, decoded } of pending) {
-				const pnUser = (!inTransaction && this.mappingCache.get(`lid:${lidUser}`)) || stored[`${lidUser}_reverse`]
+				const pnUser = (!inTransaction && this.mappingCache.getPn(lidUser)) || stored[`${lidUser}_reverse`]
 				if (pnUser && typeof pnUser === 'string') {
 					const pair = this.resolvePNPair(lid, decoded, pnUser)
 					if (lids.length === 1) return [pair]
@@ -864,6 +1199,8 @@ export class LIDMappingStore {
 	 */
 	close(): void {
 		this.mappingCache.close()
+		this.failedSaves?.close()
+		this.failedSaves = undefined
 	}
 }
 
@@ -882,7 +1219,7 @@ export const storesMemberPairs = (store: LIDMappingStore) =>
  */
 export const forgetLidPair = (store: LIDMappingStore, pnUser: string, lidUser: string): void => {
 	store['uncachePair'](pnUser, lidUser)
-	store['mappingCache'].del(`failed:${pnUser}`)
+	store['failedSaves']?.del(pnUser)
 }
 
 /**
@@ -896,8 +1233,8 @@ export const keepOnlyLidPair = (store: LIDMappingStore, pnUser: string, lidUser:
 	}
 
 	const cache = store['mappingCache']
-	const lid = cache.get(`pn:${pnUser}`)
-	const pn = cache.get(`lid:${lidUser}`)
+	const lid = cache.getLid(pnUser)
+	const pn = cache.getPn(lidUser)
 	if (lid !== undefined && lid !== lidUser) forgetLidPair(store, pnUser, lid)
 	if (pn !== undefined && pn !== pnUser) forgetLidPair(store, pn, lidUser)
 }
