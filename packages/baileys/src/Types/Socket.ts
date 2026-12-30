@@ -451,7 +451,8 @@ export type ReconnectContext = {
 	initiatedBy: DisconnectInitiator
 	/**
 	 * 1 for the first reconnect after `connect()` was called or a connection opened. A connection that ended before its
-	 * login was complete doesn't start the count again, even if it opened: WhatsApp still has to answer one request then.
+	 * `active` request settled doesn't start the count again, even if it opened; once `active` settles (answered,
+	 * refused, or timed out) while the connection is still open, the count restarts.
 	 */
 	attempt: number
 	/** Whether the account is paired (`creds.me` is set). */
