@@ -18,13 +18,13 @@ export type StepResult =
 
 const SIGNAL_VERSION_BYTE = 0x33
 const SIGNAL_MAC_SIZE = 8
-const KEY_TYPE = 0x05
+export const KEY_TYPE = 0x05
 const MAX_SKIPPED = 2000
 const MAX_MESSAGE_SIZE = 16 * 1024 * 1024
 
 const MESSAGE_KEY_LABEL = Uint8Array.of(0x01)
 const CHAIN_KEY_LABEL = Uint8Array.of(0x02)
-const ZERO_SALT_32 = new Uint8Array(32)
+export const ZERO_SALT_32 = new Uint8Array(32)
 const WHISPER_MESSAGE_KEYS_INFO = Uint8Array.from([
 	87, 104, 105, 115, 112, 101, 114, 77, 101, 115, 115, 97, 103, 101, 75, 101, 121, 115
 ])
@@ -33,24 +33,23 @@ const WHISPER_RATCHET_INFO = Uint8Array.from([87, 104, 105, 115, 112, 101, 114, 
 const X25519_PKCS8_PREFIX = Uint8Array.from([
 	0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x04, 0x22, 0x04, 0x20
 ])
-const X25519_SPKI_PREFIX = Uint8Array.from([0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x03, 0x21, 0x00])
+export const X25519_SPKI_PREFIX = Uint8Array.from([
+	0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x03, 0x21, 0x00
+])
 
 type Base64Uint8Array = Uint8ArrayConstructor & {
 	fromBase64?: (input: string, options?: { alphabet?: 'base64' | 'base64url' }) => Uint8Array
 }
 
-type CryptoOps = Pick<
+export type X25519CryptoOps = Pick<
 	typeof nodeCrypto,
-	| 'createCipheriv'
-	| 'createDecipheriv'
-	| 'createHmac'
-	| 'createPrivateKey'
-	| 'createPublicKey'
-	| 'diffieHellman'
-	| 'generateKeyPairSync'
-	| 'hkdfSync'
-	| 'timingSafeEqual'
+	'createPrivateKey' | 'createPublicKey' | 'diffieHellman' | 'generateKeyPairSync' | 'hkdfSync'
 >
+
+type CryptoOps = X25519CryptoOps &
+	Pick<typeof nodeCrypto, 'createCipheriv' | 'createDecipheriv' | 'createHmac' | 'timingSafeEqual'>
+
+const BASE64URL_32_RE = /^[A-Za-z0-9_-]{43}$/
 
 const decodeBase64 = (
 	input: string,
@@ -58,24 +57,31 @@ const decodeBase64 = (
 	alphabet: 'base64' | 'base64url' = 'base64'
 ): Uint8Array | undefined => {
 	const fromBase64 = (Uint8Array as Base64Uint8Array).fromBase64
-	if (typeof fromBase64 !== 'function') return undefined
-	try {
-		const out = alphabet === 'base64url' ? fromBase64(input, { alphabet: 'base64url' }) : fromBase64(input)
-		if (out.length === expectedLen) return out
-		out.fill(0)
-		return undefined
-	} catch {
-		return undefined
+	if (typeof fromBase64 === 'function') {
+		try {
+			const out = alphabet === 'base64url' ? fromBase64(input, { alphabet: 'base64url' }) : fromBase64(input)
+			if (out.length === expectedLen) return out
+			out.fill(0)
+			return undefined
+		} catch {
+			return undefined
+		}
 	}
+
+	if (alphabet !== 'base64url' || expectedLen !== 32 || !BASE64URL_32_RE.test(input)) return undefined
+	const out = new Uint8Array(32)
+	if (Buffer.from(out.buffer, out.byteOffset, 32).write(input, 'base64url') === 32) return out
+	out.fill(0)
+	return undefined
 }
 
-/** Base64 without touching `bytes.buffer`, which in JSC materializes a lasting ArrayBuffer on small Uint8Arrays. */
+/** Base64 without touching `bytes.buffer` on JSC or copying into Buffer's pool on Node. */
 export const toBase64 = (bytes: Uint8Array): string =>
 	Buffer.isBuffer(bytes)
 		? bytes.toString('base64')
 		: typeof (bytes as Uint8Array & { toBase64?: () => string }).toBase64 === 'function'
 			? (bytes as Uint8Array & { toBase64: () => string }).toBase64()
-			: Buffer.from(bytes).toString('base64')
+			: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64')
 
 export const hasNodeCrypto = (): boolean =>
 	typeof (Uint8Array as Base64Uint8Array).fromBase64 === 'function' &&
@@ -89,7 +95,7 @@ export const hasNodeCrypto = (): boolean =>
 	typeof nodeCrypto.hkdfSync === 'function' &&
 	typeof nodeCrypto.timingSafeEqual === 'function'
 
-const createX25519PrivateKey = (priv32: Uint8Array, crypto: CryptoOps): nodeCrypto.KeyObject => {
+export const createX25519PrivateKey = (priv32: Uint8Array, crypto: X25519CryptoOps): nodeCrypto.KeyObject => {
 	const der = new Uint8Array(48)
 	der.set(X25519_PKCS8_PREFIX, 0)
 	der.set(priv32, 16)
@@ -104,7 +110,7 @@ const createX25519PrivateKey = (priv32: Uint8Array, crypto: CryptoOps): nodeCryp
 	}
 }
 
-const createX25519PublicKey = (pub33: Uint8Array, crypto: CryptoOps): nodeCrypto.KeyObject => {
+export const createX25519PublicKey = (pub33: Uint8Array, crypto: X25519CryptoOps): nodeCrypto.KeyObject => {
 	const der = new Uint8Array(44)
 	der.set(X25519_SPKI_PREFIX, 0)
 	der.set(pub33.subarray(1, 33), 12)
@@ -115,10 +121,10 @@ const createX25519PublicKey = (pub33: Uint8Array, crypto: CryptoOps): nodeCrypto
 	})
 }
 
-const dhAgreement = (
+export const dhAgreement = (
 	privateKey: nodeCrypto.KeyObject,
 	publicKey: nodeCrypto.KeyObject,
-	crypto: CryptoOps
+	crypto: X25519CryptoOps
 ): Uint8Array => {
 	const raw = crypto.diffieHellman({ privateKey, publicKey })
 	try {
@@ -135,7 +141,7 @@ const dhAgreement = (
 	}
 }
 
-const generateRatchetKeyPair = (crypto: CryptoOps) => {
+export const generateRatchetKeyPair = (crypto: X25519CryptoOps) => {
 	const { privateKey } = crypto.generateKeyPairSync('x25519')
 	const jwk = privateKey.export({ format: 'jwk' })
 	if (typeof jwk.d !== 'string' || typeof jwk.x !== 'string') throw new Error('missing jwk coordinates')
@@ -146,17 +152,20 @@ const generateRatchetKeyPair = (crypto: CryptoOps) => {
 		throw new Error('invalid jwk key length')
 	}
 
+	priv[0]! &= 248
+	priv[31]! &= 127
+	priv[31]! |= 64
 	const pub = new Uint8Array(33)
 	pub[0] = KEY_TYPE
 	pub.set(rawPub, 1)
 	return { pub, priv, privateKey }
 }
 
-const calculateRatchet = (
+export const calculateRatchet = (
 	rootKey: Uint8Array,
 	privateKey: nodeCrypto.KeyObject,
 	theirPublicKey: nodeCrypto.KeyObject,
-	crypto: CryptoOps
+	crypto: X25519CryptoOps
 ): { rootKey: Uint8Array; chainKey: Uint8Array } => {
 	const shared = dhAgreement(privateKey, theirPublicKey, crypto)
 	try {
@@ -192,7 +201,7 @@ const advanceChainKey = (chainKey: Uint8Array, crypto: CryptoOps): { nextChainKe
 	}
 }
 
-const normalizeIdentity33 = (key: Uint8Array): Uint8Array | undefined => {
+export const normalizeIdentity33 = (key: Uint8Array): Uint8Array | undefined => {
 	if (key.length === 33 && key[0] === KEY_TYPE) return key
 	if (key.length === 32) {
 		const out = new Uint8Array(33)
@@ -204,9 +213,10 @@ const normalizeIdentity33 = (key: Uint8Array): Uint8Array | undefined => {
 	return undefined
 }
 
-const varintSize = (v: number): number => (v < 0x80 ? 1 : v < 0x4000 ? 2 : v < 0x200000 ? 3 : v < 0x10000000 ? 4 : 5)
+export const varintSize = (v: number): number =>
+	v < 0x80 ? 1 : v < 0x4000 ? 2 : v < 0x200000 ? 3 : v < 0x10000000 ? 4 : 5
 
-const writeVarint = (out: Uint8Array, off: number, value: number): number => {
+export const writeVarint = (out: Uint8Array, off: number, value: number): number => {
 	let v = value >>> 0
 	while (v >= 0x80) {
 		out[off++] = (v & 0x7f) | 0x80

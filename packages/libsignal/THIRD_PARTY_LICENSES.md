@@ -8,9 +8,10 @@ This package incorporates code adapted from the following third-party open-sourc
 - Commit: `f2eb31a59f47ae4dd4c88a98f8442d5a7bc8c328`
 - Source files adapted:
   - `src/signal/session/SignalRatchet.ts`
+  - `src/signal/session/SessionBuilder.ts`
   - `src/crypto/curves/X25519.ts`
   - `src/crypto/core/primitives.ts`
-- Used in: `src/session-ratchet.ts`
+- Used in: `src/session-ratchet.ts`, `src/session-bundle.ts`
 
 ```text
 MIT License
