@@ -634,7 +634,8 @@ const tcToken: KeyTable<'tctoken'> = {
 					continue
 				}
 
-				const senderTimestamp = row.sender_timestamp === null ? mine?.senderTimestamp : Number(row.sender_timestamp)
+				const sent = row.sender_timestamp ?? undefined
+				const senderTimestamp = sent === undefined ? mine?.senderTimestamp : Number(sent)
 				found.set(id, {
 					token: bytesOf(row.token),
 					timestamp: String(row.timestamp),
