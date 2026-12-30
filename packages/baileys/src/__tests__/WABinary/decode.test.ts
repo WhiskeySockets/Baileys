@@ -1,5 +1,5 @@
 import { DOUBLE_BYTE_TOKENS, SINGLE_BYTE_TOKENS, TAGS } from '../../WABinary/constants'
-import { decodeDecompressedBinaryNode } from '../../WABinary/decode'
+import { decodeBinaryNode, decodeDecompressedBinaryNode } from '../../WABinary/decode'
 
 const opts = { DOUBLE_BYTE_TOKENS, SINGLE_BYTE_TOKENS, TAGS }
 
@@ -93,5 +93,67 @@ describe('NIBBLE_8 strings', () => {
 
 	it('still rejects nibble values that have no character', () => {
 		expect(() => decodeAttr([1, 13])).toThrow('invalid nibble: 13')
+	})
+})
+
+describe('decoder state', () => {
+	it('keeps the caller’s position when a token lookup throws', () => {
+		const tokens = [...SINGLE_BYTE_TOKENS]
+		Object.defineProperty(tokens, 1, {
+			get() {
+				throw new Error('token lookup failed')
+			}
+		})
+		const cursor = { index: 1 }
+		const frame = Buffer.from([0, TAGS.LIST_8, 1, 1])
+		expect(() => decodeDecompressedBinaryNode(frame, { ...opts, SINGLE_BYTE_TOKENS: tokens }, cursor)).toThrow(
+			'token lookup failed'
+		)
+		expect(cursor.index).toBe(frame.length)
+	})
+
+	it('does not wrap offsets beyond the end of the frame', () => {
+		const cursor = { index: 2 ** 32 }
+		expect(() => decode([TAGS.LIST_8, 1, 1], cursor)).toThrow('end of stream')
+		expect(cursor.index).toBe(2 ** 32)
+	})
+
+	it('reports the first invalid nibble before a later missing byte', () => {
+		const cursor = { index: 0 }
+		const bytes = [TAGS.LIST_8, 2, 1, TAGS.NIBBLE_8, 0x82, 0x1e]
+		expect(() => decode(bytes, cursor)).toThrow('invalid nibble: 14')
+		expect(cursor.index).toBe(bytes.length)
+	})
+
+	it('keeps binary content as a view of the original frame', () => {
+		const frame = Buffer.from([0, TAGS.LIST_8, 2, 1, TAGS.BINARY_8, 2, 7, 8])
+		const { content } = decodeDecompressedBinaryNode(frame, opts, { index: 1 })
+		frame[6] = 9
+		expect(content).toEqual(Buffer.from([9, 8]))
+	})
+
+	it('preserves a packed string when an index setter decodes another node', () => {
+		let pos = 0
+		const cursor = {
+			get index() {
+				return pos
+			},
+			set index(value: number) {
+				pos = value
+				if (pos === 7) {
+					decode([TAGS.LIST_8, 2, 1, TAGS.HEX_8, 2, 0xab, 0xcd])
+				}
+			}
+		}
+		const bytes = [TAGS.LIST_8, 2, 1, TAGS.NIBBLE_8, 2, 0x12, 0x34]
+		expect(decode(bytes, cursor).content).toBe('1234')
+		expect(pos).toBe(bytes.length)
+	})
+
+	it('defers parsing an uncompressed frame until after the current call', async () => {
+		const frame = Buffer.from([0, TAGS.LIST_8, 1, 1])
+		const pending = decodeBinaryNode(frame)
+		frame[3] = 2
+		expect((await pending).tag).toBe(SINGLE_BYTE_TOKENS[2])
 	})
 })

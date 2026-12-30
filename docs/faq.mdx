@@ -21,9 +21,9 @@ No. Baileys only works as a linked device, like WhatsApp Web. A [pairing code](/
 
 ## Running it
 
-### Should I use `useMultiFileAuthState` in production?
+### Should I use `useMultiFileAuthState`?
 
-No. It writes thousands of small files, which is fine for development and small bots. Use [`useSqliteAuthState`](/authentication/session-management#sqlite-sessions) or [your own database](/authentication/custom-auth-store).
+No, it is deprecated: it writes thousands of small files, and a crash can leave a change half saved. Use [`useSqliteAuthState`](/authentication/session-management#sqlite-sessions) for a simple bot, and [`openSqliteAuthStore`](/authentication/sql-auth-store) for several accounts or whatsmeow compatibility. [Your own database](/authentication/custom-auth-store) works too.
 
 ### Should I run Baileys myself in production?
 

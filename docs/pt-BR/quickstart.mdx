@@ -30,15 +30,17 @@ Em poucos minutos você tem um bot na sua própria conta do WhatsApp que respond
     ```
 
     </CodeGroup>
+
+    O bot salva a sessão em SQLite, que já vem com o Bun e com o Node.js 22.13 ou posterior (no Node.js 23, a partir do 23.4). Em outras versões, instale também o [`better-sqlite3`](/pt-BR/installation#sessões-em-sqlite).
   </Step>
   <Step title="Escreva o bot">
     Salve isto como `bot.mts`:
 
     ```typescript bot.mts
-    import makeWASocket, { isLidUser, isPnUser, normalizeMessageContent, useMultiFileAuthState } from 'baileys'
+    import makeWASocket, { isLidUser, isPnUser, normalizeMessageContent, useSqliteAuthState } from 'baileys'
     import qrcode from 'qrcode-terminal'
 
-    const { state, saveCreds } = await useMultiFileAuthState('auth')
+    const { state, saveCreds } = await useSqliteAuthState({ dbPath: './session.db' })
     const sock = makeWASocket({ auth: state, autoConnect: false })
 
     sock.ev.on('creds.update', saveCreds)
@@ -82,14 +84,14 @@ Em poucos minutos você tem um bot na sua própria conta do WhatsApp que respond
 Pare o bot com `Ctrl+C` e inicie de novo: ele conecta sem um novo QR code.
 
 <Warning>
-  A pasta `auth` agora guarda a sua sessão. Quem tiver essa pasta pode ler e enviar mensagens como você. Adicione-a ao `.gitignore` e nunca a compartilhe.
+  O arquivo `session.db` agora guarda a sua sessão. Quem tiver esse arquivo pode ler e enviar mensagens como você. Adicione `session.db*` ao `.gitignore`, porque o SQLite guarda as mudanças recentes em arquivos ao lado dele, e nunca os compartilhe.
 </Warning>
 
 ## O que o código faz
 
-**Ele salva a sessão.** `useMultiFileAuthState` lê e grava a pasta `auth`. As chaves mudam enquanto você usa a conta, então `saveCreds` roda a cada `creds.update`. Uma pasta serve para um primeiro bot. Para um de verdade, use [SQLite](/pt-BR/authentication/session-management#sessões-em-sqlite).
+**Ele salva a sessão.** `useSqliteAuthState` guarda as credenciais e as chaves em `session.db`. Ele salva as chaves sozinho. As credenciais também mudam, então `saveCreds` roda a cada `creds.update`. Veja [Sessões](/pt-BR/authentication/session-management).
 
-**Ele mantém um único socket.** Com `autoConnect: false`, nada acontece até `sock.connect()`, então os seus listeners estão prontos antes do primeiro evento. `connect()` resolve quando você está logado, mesmo que tenha precisado escanear um código antes. Depois disso, o socket reconecta sozinho. Ele só para quando isso não resolve, por exemplo porque você removeu o dispositivo conectado no celular. Nesse caso, apague `auth` e vincule de novo. Veja [Ciclo de vida da conexão](/pt-BR/concepts/connection).
+**Ele mantém um único socket.** Com `autoConnect: false`, nada acontece até `sock.connect()`, então os seus listeners estão prontos antes do primeiro evento. `connect()` resolve quando você está logado, mesmo que tenha precisado escanear um código antes. Depois disso, o socket reconecta sozinho. Ele só para quando isso não resolve, por exemplo porque você removeu o dispositivo conectado no celular. Nesse caso, apague `session.db` e os arquivos ao lado dele, e vincule de novo. Veja [Ciclo de vida da conexão](/pt-BR/concepts/connection).
 
 **Ele escolhe as mensagens que responde.** `messages.upsert` traz tudo o que chega, então o bot ignora:
 
