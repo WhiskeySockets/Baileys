@@ -8,6 +8,20 @@ export const toHeaderRecord = (headers: HeadersInit | undefined): Record<string,
 	return Object.fromEntries(entries)
 }
 
+/** Any other header (Authorization, Cookie, an API key) may be a credential */
+const PUBLIC_HEADERS = new Set([
+	'accept',
+	'accept-language',
+	'accept-encoding',
+	'user-agent',
+	'cache-control',
+	'pragma'
+])
+
+/** The headers that can go to any website, also unencrypted */
+export const withoutPrivateHeaders = (headers: HeadersInit | undefined) =>
+	Object.fromEntries(Object.entries(toHeaderRecord(headers)).filter(([name]) => PUBLIC_HEADERS.has(name)))
+
 const CREDENTIAL_HEADERS = ['authorization', 'cookie', 'proxy-authorization']
 
 /** The headers for a request to `to` that `from` led to: credentials stay with the origin they were given for */

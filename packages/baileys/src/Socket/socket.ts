@@ -71,6 +71,7 @@ import { parseLoginFailure } from '../Utils/login-failure'
 import { makeMutex } from '../Utils/make-mutex'
 import { onRollback, watchSessions } from '../Utils/member-pairs'
 import { drainNoiseFrames, releaseNoiseSession } from '../Utils/noise-session-cleanup'
+import { preKeyAllocation } from '../Utils/pre-key-manager'
 import {
 	getPreKeyUploadWait,
 	makePreKeyDigestCheck,
@@ -1126,32 +1127,56 @@ export const makeSocket = (config: SocketConfig) => {
 
 		const runOutside = captureContext()
 		const reportCreds = (update: Partial<AuthenticationCreds>) => runOutside(() => ev.emit('creds.update', update))
-		const makeNode = () =>
-			keys.transaction(async () => {
-				logger.debug({ requestedCount: count }, 'generating pre-keys with requested count')
-				// In this transaction, so no other allocation can put `nextPreKeyId` back. The node is made from the live
-				// `creds`, as the signed key can change while the keys are made.
-				assertCurrent()
-				if (isRepair) {
-					const { nextPreKeyId, firstUnuploadedPreKeyId: first } = creds
-					const waiting = nextPreKeyId - first >= count ? await getPreKeys(keys, first, first + count) : {}
-					assertCurrent()
-					// a batch with a missing key can't be sent again, so the repair starts at a random ID like the others
-					const firstUnuploadedPreKeyId = Object.keys(waiting).length === count ? first : nextPreKeyId
-					reportCreds(reserveRepairPreKeyIds({ ...creds, firstUnuploadedPreKeyId }, count))
-				}
+		const makeNode = (onTaken: () => void) =>
+			keys.transaction(
+				preKeyAllocation(
+					{
+						assertNeeded: assertCurrent,
+						onTaken: () => {
+							onTaken()
+							// the other socket uploads the keys at these IDs
+							reportCreds({ firstUnuploadedPreKeyId: creds.nextPreKeyId })
+						}
+					},
+					async () => {
+						logger.debug({ requestedCount: count }, 'generating pre-keys with requested count')
+						// In this transaction, so no other allocation can put `nextPreKeyId` back. The node is made from the live
+						// `creds`, as the signed key can change while the keys are made.
+						assertCurrent()
+						if (isRepair) {
+							const { nextPreKeyId, firstUnuploadedPreKeyId: first } = creds
+							const waiting = nextPreKeyId - first >= count ? await getPreKeys(keys, first, first + count) : {}
+							assertCurrent()
+							// a batch with a missing key can't be sent again, so the repair starts at a random ID like the others
+							const firstUnuploadedPreKeyId = Object.keys(waiting).length === count ? first : nextPreKeyId
+							reportCreds(reserveRepairPreKeyIds({ ...creds, firstUnuploadedPreKeyId }, count))
+						}
 
-				const generated = await getNextPreKeysNode({ creds, keys }, count)
-				assertCurrent()
-				// right away, so another allocation never gets the same IDs
-				reportCreds(generated.allocUpdate)
-				return generated
-			}, creds?.me?.id || 'upload-pre-keys')
+						const generated = await getNextPreKeysNode({ creds, keys }, count)
+						assertCurrent()
+						// right away, so another allocation never gets the same IDs
+						reportCreds(generated.allocUpdate)
+						return generated
+					}
+				),
+				creds?.me?.id || 'upload-pre-keys'
+			)
 
 		const makeAndSend = async () => {
 			for (let retryCount = 0; ; retryCount++) {
 				assertCurrent()
-				const { node, commitUpdate } = await makeNode()
+				let isTaken = false
+				let generated: Awaited<ReturnType<typeof makeNode>>
+				try {
+					generated = await makeNode(() => {
+						isTaken = true
+					})
+				} catch (err) {
+					if (!isTaken || retryCount >= 3 || upload.timedOut) throw err
+					continue
+				}
+
+				const { node, commitUpdate } = generated
 				// the next login makes its own check
 				if (!ws.isOpen) {
 					throw new Boom('socket closed mid-upload, deferring to reconnect', {
@@ -2222,6 +2247,8 @@ export const makeSocket = (config: SocketConfig) => {
 	// login complete
 	ws.on('CB:success', async (node: BinaryNode) => {
 		const generation = connectionGeneration
+		const onLoginStepFailed = (err: unknown) => logger.warn({ err }, 'failed to send initial passive iq')
+		let activeSettled: Promise<unknown> = Promise.resolve()
 		try {
 			updateServerTimeOffset(node)
 			// WAWebHandleSuccess refreshes the media hosts alongside the passive tasks. Nothing waits for them here:
@@ -2236,9 +2263,11 @@ export const makeSocket = (config: SocketConfig) => {
 				uploadPreKeysToServerIfRequired().then(resolve, reject)
 			}).catch((err: unknown) => logger.warn({ err }, 'pre-key check is still running, opening without it'))
 			if (generation !== connectionGeneration) return
-			await sendPassiveIq('active')
+			// WAWebPassiveModeManager doesn't wait for the answer either. The request is written before `open` is emitted,
+			// so whatever an app sends then goes out after it.
+			activeSettled = sendPassiveIq('active').catch(onLoginStepFailed)
 		} catch (err) {
-			logger.warn({ err }, 'failed to send initial passive iq')
+			onLoginStepFailed(err)
 		}
 
 		logger.info('opened connection to WA')
@@ -2262,7 +2291,12 @@ export const makeSocket = (config: SocketConfig) => {
 		if (currentConnection() !== generation) return
 
 		status = 'open'
-		reconnectAttempt = 0
+		// Not at `open`: if the server drops every connection right after the login, the reconnect delays must still grow.
+		// Set up before the event, as a listener can throw. Check `currentConnection()` so a drop that aborts `active`
+		// before the next `startConnection()` cannot reset `reconnectAttempt`.
+		void activeSettled.then(() => {
+			if (currentConnection() === generation) reconnectAttempt = 0
+		})
 		// An application listener can throw before the remaining login work runs.
 		void sendUnifiedSession()
 		try {

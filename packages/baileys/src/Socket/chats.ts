@@ -95,6 +95,7 @@ import processMessage from '../Utils/process-message'
 import { makeSmallNodeCache } from '../Utils/small-node-cache'
 import { buildTcTokenFromJid, readTcToken } from '../Utils/tc-token-utils'
 import { normalizeUserJid } from '../Utils/user-jid'
+import { USERNAME_MAX_LENGTH } from '../Utils/username'
 import {
 	areJidsSameUser,
 	assertNodeErrorFree,
@@ -108,6 +109,7 @@ import {
 	isLidUser,
 	isPnUser,
 	jidDecode,
+	jidEncode,
 	jidNormalizedUser,
 	OFFICIAL_BIZ_JID,
 	PSA_WID,
@@ -152,6 +154,36 @@ const SERVER_PROP_KEYS = new Set([
 
 /** `history` is set if the app was asked about a history notification: its chunk, or `false` if the app doesn't want it */
 type InboundUpsert = [msg: WAMessage, type: MessageUpsertType, history?: HistoryChunk | false]
+
+/** hosted devices belong to the plain user, as message keys and WA Web have it (WAWebWidFactory.asUserWidOrThrow) */
+const usernameOwner = (jid: string) => {
+	const id = jidNormalizedUser(jid)
+	if (isHostedLidUser(id)) {
+		const user = jidDecode(id)?.user
+		return user ? jidEncode(user, 'lid') : ''
+	}
+
+	if (isHostedPnUser(id)) {
+		const user = jidDecode(id)?.user
+		return user ? jidEncode(user, 's.whatsapp.net') : ''
+	}
+
+	return id
+}
+
+/** normalises a learned username if it is a non-empty string within the length limit; anything else is ignored */
+const parseLearnedUsername = (value: unknown): string | undefined => {
+	if (typeof value !== 'string') return undefined
+	const start = value.startsWith('@') ? 1 : 0
+	const len = value.length - start
+	if (!len || len > USERNAME_MAX_LENGTH) return undefined
+	return start ? value.slice(1) : value
+}
+
+const parseServerTimestamp = (t: number | string | undefined) => {
+	const n = t === undefined || t === '' ? NaN : Number(t)
+	return Number.isSafeInteger(n) && n > 0 ? n : undefined
+}
 
 export const makeChatsSocket = (config: SocketConfig) => {
 	const {
@@ -785,7 +817,14 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	 * already in flight, so their older answer cannot overwrite it.
 	 * @internal
 	 */
-	const applySyncedOwnUsername = (username: string | null) => usernameMutex.mutex(() => updateMeUsername(username))
+	const applySyncedOwnUsername = (username: string | null, timestamp?: number | string) => {
+		const ts = parseServerTimestamp(timestamp)
+		return usernameMutex.mutex(() => {
+			const meLid = authState.creds.me?.lid ? usernameOwner(authState.creds.me.lid) : ''
+			if (meLid && isStaleUsername(meLid, ts)) return
+			updateMeUsername(username)
+		})
+	}
 
 	const fetchUsername = async (): Promise<UsernameInfo> => {
 		try {
@@ -895,33 +934,66 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		await sendSetUsernameKey({})
 	}
 
-	// last username emitted per user, so a username repeated on every message is emitted once
+	let usernamesEnded = false
+	// last username the app was told per user (empty once removed), allocated on first entry and released on socket end
 	const knownUsernames = new OnDemandLRU<string, string>(5_000)
+	// server timestamps (seconds) of explicit username changes/removals by LID
+	const explicitUsernameChanges = new OnDemandLRU<string, number>(1_000)
+
+	const isStaleUsername = (id: string, ts: number | undefined) =>
+		!!ts && isLidUser(id) && ts < (explicitUsernameChanges.get(id) ?? 0)
+
+	const cacheUsername = (id: string, value: string, explicitAt?: number) => {
+		if (usernamesEnded) return
+		knownUsernames.set(id, value)
+		if (explicitAt !== undefined && isLidUser(id)) {
+			explicitUsernameChanges.set(id, explicitAt)
+		}
+	}
 
 	/** emit `contacts.update` for usernames learned from WhatsApp, the way WA Web updates its contact records */
-	const learnUsernames = (updates: UsernameUpdate[]) => {
-		const contacts: { id: string; username: string | undefined }[] = []
+	const learnUsernames = (
+		updates: (UsernameUpdate & { timestamp?: number })[],
+		timestamp?: number | string,
+		explicit?: boolean
+	) => {
+		const ts = parseServerTimestamp(timestamp)
+		let contacts: { id: string; username: string | undefined }[] | undefined
 		for (const update of updates) {
-			if (!update.id || update.username === undefined || update.username === '') continue
+			if (!update.id) continue
 
-			const id = jidNormalizedUser(update.id)
-			const username = update.username === null ? null : normalizeUsername(update.username)
-			if (!id || shouldIgnoreJid(id) || knownUsernames.get(id) === (username ?? '')) continue
+			const username = update.username === null ? null : parseLearnedUsername(update.username)
+			if (username === undefined) continue
 
-			knownUsernames.set(id, username ?? '')
+			const id = usernameOwner(update.id)
+			if (!id || shouldIgnoreJid(id)) continue
+
+			const value = username ?? ''
+			const explicitAt = explicit ? ts : undefined
+			if (knownUsernames.get(id) === value) {
+				if (explicitAt && isLidUser(id) && explicitAt > (explicitUsernameChanges.peek(id) ?? 0)) {
+					cacheUsername(id, value, explicitAt)
+				}
+
+				continue
+			}
+
+			if (isStaleUsername(id, update.timestamp ?? ts)) continue
+
+			cacheUsername(id, value, explicitAt)
 			// a removed username is sent as an explicit `undefined`, which Object.assign and spreads apply
-			contacts.push({ id, username: username ?? undefined })
+			;(contacts ??= []).push({ id, username: username ?? undefined })
 		}
 
-		if (contacts.length) {
-			ev.emit('contacts.update', contacts)
-		}
+		if (contacts) ev.emit('contacts.update', contacts)
 	}
 
 	/** the username of a user (without `@`), if it is known */
 	const getKnownUsername = (jid: string): string | undefined => {
-		const id = jidNormalizedUser(jid)
 		const { me } = authState.creds
+		if (!knownUsernames.size && !me?.username) return undefined
+
+		const id = usernameOwner(jid)
 		// setUsername and removeUsername only change the credentials
 		if (me?.lid && id === jidNormalizedUser(me.lid)) {
 			return me.username ? normalizeUsername(me.username) : undefined
@@ -994,10 +1066,11 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			return { keyRequired: true }
 		}
 
-		const lid = jidNormalizedUser(list[0]!.attrs.jid)
-		const resolved = contact.attrs.username ? normalizeUsername(contact.attrs.username) : username
-		knownUsernames.set(lid, resolved)
-		ev.emit('contacts.upsert', [{ id: lid, username: resolved }])
+		const lid = usernameOwner(list[0]!.attrs.jid)
+		const learned = parseLearnedUsername(contact.attrs.username || username)
+		if (lid && learned) cacheUsername(lid, learned)
+		const resolved = learned ?? (contact.attrs.username ? normalizeUsername(contact.attrs.username) : username)
+		ev.emit('contacts.upsert', [{ id: lid, ...(learned ? { username: learned } : {}) }])
 		return { lid, username: resolved }
 	}
 
@@ -1013,7 +1086,12 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 		const items = getBinaryNodeChildren(getBinaryNodeChild(result, 'list'), 'item')
 		// blocked accounts can carry their username (WASmaxInBlocklistsUsernameMixin)
-		learnUsernames(items.map(({ attrs }) => ({ id: attrs.jid, username: attrs.username })))
+		let usernames: UsernameUpdate[] | undefined
+		for (const { attrs } of items) {
+			if (attrs.username) (usernames ??= []).push({ id: attrs.jid, username: attrs.username })
+		}
+
+		if (usernames) learnUsernames(usernames)
 		const blocklist = items.map(n => n.attrs.jid)
 		// the IQ returns the whole list, so WA Web replaces its stored blocklist with it
 		ev.emit('blocklist.set', { blocklist: blocklist.filter((jid): jid is string => !!jid) })
@@ -2622,6 +2700,10 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		if (processedMessageCache.close) {
 			processedMessageCache.close()
 		}
+
+		usernamesEnded = true
+		knownUsernames.clear()
+		explicitUsernameChanges.clear()
 	})
 
 	// an app that uses this layer or one above it can read, copy and set `user`; only `makeWASocket` makes it live again

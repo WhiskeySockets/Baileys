@@ -68,6 +68,7 @@ import { bytesField, readFields, varintField } from '../Utils/proto-wire'
 import {
 	isHostedLidUser,
 	isHostedPnUser,
+	isJidGroup,
 	isLidUser,
 	isPnUser,
 	jidDecode,
@@ -355,12 +356,19 @@ async function encryptForGroup(
 	options: SignalOptions
 ) {
 	let senderKeyReplaced = false
+	const forgetHolders = async () => {
+		await keys.set({ 'sender-key-memory': { [group]: null } })
+		senderKeyReplaced = true
+	}
+
 	const encrypted = await groupEncrypt(store, group, jidToSignalProtocolAddress(meId), data, {
 		...options,
-		// This runs inside the sender key transaction. Its one save must invalidate the old holders too.
-		onSenderKeyReplaced: async () => {
-			await keys.set({ 'sender-key-memory': { [group]: null } })
-			senderKeyReplaced = true
+		// Invalidate stale holders in the same transaction that saves the new sender key.
+		onSenderKeyReplaced: forgetHolders,
+		onSenderKeyCreated: async () => {
+			if (!isJidGroup(group)) return
+			const holders = await keys.get('sender-key-memory', [group])
+			if (holders[group]) await forgetHolders()
 		}
 	})
 	return senderKeyReplaced ? { ...encrypted, senderKeyReplaced } : encrypted
