@@ -21,6 +21,7 @@ pub mod noise_session;
 pub mod protocol_address;
 pub mod sender_key_name;
 pub mod session_record;
+mod session_step;
 pub mod snapshot_api;
 pub mod snapshot_store;
 #[cfg(feature = "sticker")]

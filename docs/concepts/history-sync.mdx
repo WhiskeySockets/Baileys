@@ -135,13 +135,15 @@ Other types send no status. The event comes before the chunk is downloaded, so w
 
 ## When a part is missing
 
-The history arrives in parts. If the connection breaks while Baileys downloads one of the first parts (`INITIAL_BOOTSTRAP`), it tries twice more. It doesn't try again after a timeout, or for other parts. When a part still can't be downloaded or read, `messaging-history.error` tells you which one, and nothing from it is imported.
+The history arrives in parts. If the connection breaks while Baileys downloads one of the first parts (`INITIAL_BOOTSTRAP`), it tries twice more. It doesn't try again right away after a timeout, or for other parts. When a part still can't be downloaded or read, `messaging-history.error` tells you which one, and nothing from it is imported.
 
 ```typescript
 sock.ev.on('messaging-history.error', ({ syncType, chunkOrder, attempts }) => {
   console.log('missing history chunk', syncType, chunkOrder, 'after', attempts, 'attempts')
 })
 ```
+
+A part that failed, or that was not finished when the connection ended or your app stopped, is tried again after the next logins, up to three times in total. The part then arrives as usual in `messaging-history.set`, and can come twice. For this, Baileys keeps the unfinished parts in `pendingHistoryMessages` in the credentials, so save them on every `creds.update`.
 
 For history you asked for, `peerDataRequestSessionId` is the ID of the request when the phone includes it. `retriable` is `true` when it looks like a temporary network problem. Baileys doesn't ask the phone for the part again. To get older messages of one chat, use `fetchMessageHistory`.
 

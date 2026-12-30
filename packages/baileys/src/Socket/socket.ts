@@ -59,8 +59,9 @@ import {
 	unixTimestampSeconds,
 	xmppSignedPreKey
 } from '../Utils'
-import { afterTransaction, captureContext, sealedTransaction } from '../Utils/async-context'
+import { afterTransaction, captureContext, outsideTransactions, sealedTransaction } from '../Utils/async-context'
 import { describeError } from '../Utils/describe-error'
+import { makeEventBufferWith } from '../Utils/event-buffer'
 import { flushEvents } from '../Utils/flush-events'
 import { receiverFor, waitForDelivery } from '../Utils/inbound-decryption'
 import { LiveMap } from '../Utils/live-map'
@@ -869,11 +870,18 @@ export const makeSocket = (config: SocketConfig) => {
 		return []
 	}
 
-	const ev = makeEventBuffer(logger)
+	// This store refuses messages inside its transactions. An event can come from one, and the listener of an app goes on
+	// after it is over. With other stores, what a listener changes at once has always been a part of the transaction.
+	const ev = authState.keys.lidLayout
+		? makeEventBufferWith(logger, run => outsideTransactions(keys, run))
+		: makeEventBuffer(logger)
 
 	const { creds } = authState
+	// Some stores can tell when another socket or process has opened the account. One may say so at once, while this socket
+	// is still being made.
+	const ownKeys = authState.keys.claim?.(error => queueMicrotask(() => void end(error))) ?? authState.keys
 	// add transaction capability
-	const keys = addTransactionCapability(authState.keys, logger, transactionOpts)
+	const keys = addTransactionCapability(ownKeys, logger, transactionOpts)
 	const learnLIDMappings = afterTransaction(keys, savePairs)
 	// tells the pairs the store reports as saved from the ones others emit, which still have to be saved
 	const savedLidMappings = new WeakSet<LIDMapping>()

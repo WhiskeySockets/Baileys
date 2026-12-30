@@ -2,7 +2,7 @@ import type { LIDMapping, SignalKeyStoreWithTransaction } from '../Types'
 import { afterTransaction, runOutsideContext, sealedTransaction } from '../Utils/async-context'
 import { LiveMap } from '../Utils/live-map'
 import type { ILogger } from '../Utils/logger'
-import { type MappingTransaction, mappingTransactions, memberInsert } from '../Utils/member-pairs'
+import { type MappingTransaction, mappingTransactions, type Member, memberInsert } from '../Utils/member-pairs'
 import { TtlCache } from '../Utils/ttl-cache'
 import {
 	isHostedLidUser,
@@ -55,6 +55,10 @@ const sharesUser = (a: ReadonlyMap<string, unknown>, b: ReadonlyMap<string, unkn
 
 	return false
 }
+
+/** Whether one of the reported pairs gives one side of this pair to another contact. */
+const isReplaced = (reports: Member[] | undefined, pnUser: string, lidUser: string) =>
+	!!reports?.some(other => (other.pnUser === pnUser) !== (other.lidUser === lidUser))
 
 /** A transaction also changes rows of contacts that are not in its pairs: it removes the ones that a pair replaces. */
 const changesRow = ({ staged }: SavedPairs, pnUser: string | undefined, lidUser: string | undefined) => {
@@ -112,6 +116,8 @@ export class LIDMappingStore {
 	private stagedPairs?: WeakMap<MappingTransaction, SavedPairs>
 	/** for each read that is still in use: the saves that may have changed the store since it began */
 	private readonly reads = new Set<SavedPairs[]>()
+	/** for each read or save that still runs: the pairs that the key store said were saved since, maybe by another account */
+	private readonly reported?: Set<Member[]>
 	/** true once any save has failed and left a `failed:` marker in `mappingCache` */
 	private hasFailed = false
 
@@ -125,6 +131,7 @@ export class LIDMappingStore {
 		this.pnToLIDFunc = pnToLIDFunc
 		this.onMappingUpdate = onMappingUpdate
 		this.logger = logger
+		if (keys.lidLayout) this.reported = new Set()
 	}
 
 	/** Call it before reading, and `reads.delete` when what was read isn't needed any more. */
@@ -134,23 +141,34 @@ export class LIDMappingStore {
 		return savesSince
 	}
 
+	/** Call it before reading or saving, and `reported.delete` afterwards. Only a store with `lidLayout` reports pairs. */
+	private watchReports() {
+		const reports: Member[] = []
+		this.reported!.add(reports)
+		return reports
+	}
+
 	/** Reads rows, and remembers the pairs in them that no save has changed in the meantime. */
 	private async readPairs(ids: string[], reverse: boolean) {
 		const savesSince = this.startRead()
+		const reports = this.reported ? this.watchReports() : undefined
 		try {
 			const stored = await this.keys.get('lid-mapping', ids)
 			const hasOverlap = savesSince.length > 0
+			const hasReports = !!reports && reports.length > 0
 			for (const id of ids) {
 				const value = stored[id]
 				if (!value || typeof value !== 'string') continue
 				const pnUser = reverse ? value : id
 				const lidUser = reverse ? id.slice(0, -'_reverse'.length) : value
 				if (hasOverlap && hasSavedUser(savesSince, pnUser, lidUser)) continue
+				if (hasReports && isReplaced(reports, pnUser, lidUser)) continue
 				this.cachePair(pnUser, lidUser)
 			}
 
 			return stored
 		} finally {
+			if (reports) this.reported!.delete(reports)
 			this.reads.delete(savesSince)
 		}
 	}
@@ -192,9 +210,19 @@ export class LIDMappingStore {
 
 	async storeLIDPNMappings(
 		pairs: LIDMapping[],
-		options?: { emit?: boolean; moveSessions?: (pairs: LIDMapping[]) => Promise<boolean>; fresh?: boolean }
+		options?: {
+			emit?: boolean
+			moveSessions?: (pairs: LIDMapping[]) => Promise<boolean>
+			fresh?: boolean
+			/** throws if nobody waits for the pairs any more */
+			checkConnection?: () => void
+		}
 	): Promise<void> {
 		if (pairs.length === 0) return
+		// The pairs would be used from here on, even if the transaction fails. Then nobody else would find the sessions.
+		if (this.reported && this.keys.isInTransaction()) {
+			throw new Error('With this auth store, LIDs cannot be saved inside a key store transaction')
+		}
 
 		// Resolve conflicts before skipping cache hits. The last pair wins per PN and per LID.
 		const byPn = new Map<string, Pair>()
@@ -256,6 +284,7 @@ export class LIDMappingStore {
 		const only = pending.length === 1 ? pending[0] : undefined
 		const saved: SavedPairs = { byPn, byLid }
 		const savesSince = this.startRead()
+		const reports = this.reported ? this.watchReports() : undefined
 
 		let writes: Pair[] = []
 		let known: Set<string> | undefined
@@ -277,6 +306,7 @@ export class LIDMappingStore {
 				const readKeys: string[] = []
 				for (const { pnUser, lidUser } of pending) readKeys.push(pnUser, `${lidUser}_reverse`)
 				let stored = await this.keys.get('lid-mapping', readKeys)
+				options?.checkConnection?.()
 				// A save started before rollback must not open a new transaction with the old snapshot.
 				if (sealedTransaction(this.keys)) return
 				// A session move immediately saves its pair. Re-read in that rare case
@@ -332,7 +362,8 @@ export class LIDMappingStore {
 						// A crash can leave only one direction in stores that save record by record, so both must be there.
 						const isSaved = savedLid === lidUser && savedPn === pnUser
 						if (!stale && isSaved && !failed) {
-							if (!inTransaction && !(savesSince.length && hasSavedUser(savesSince, pnUser, lidUser))) {
+							const isOutdated = savesSince.length > 0 && hasSavedUser(savesSince, pnUser, lidUser)
+							if (!inTransaction && !isOutdated && !(reports?.length && isReplaced(reports, pnUser, lidUser))) {
 								this.mappingCache.set(`pn:${pnUser}`, lidUser)
 								this.mappingCache.set(`lid:${lidUser}`, pnUser)
 							}
@@ -350,6 +381,7 @@ export class LIDMappingStore {
 					if (!writes.length) return
 				}
 
+				let stopped: { error: unknown } | undefined
 				try {
 					await this.keys.transaction(async () => {
 						// Only one save has this lock. If another one changed these contacts since the read, read them again.
@@ -365,6 +397,17 @@ export class LIDMappingStore {
 							const verify = await this.keys.get('lid-mapping', [...deletions.keys()])
 							for (const [key, expected] of deletions) {
 								if (verify[key] === expected) batchData[key] = null
+							}
+						}
+
+						// The lock and the reads may have waited past the end of the socket. That is no failed save, so the
+						// transaction ends normally.
+						if (options?.checkConnection) {
+							try {
+								options.checkConnection()
+							} catch (error) {
+								stopped = { error }
+								return
 							}
 						}
 
@@ -394,6 +437,8 @@ export class LIDMappingStore {
 					for (const { pnUser, lidUser } of writes) this.mappingCache.set(`failed:${pnUser}`, lidUser)
 					throw err
 				}
+
+				if (stopped) throw stopped.error
 			}
 
 			// The other direction may belong to a save of another contact, which `overlapsSaves` doesn't see.
@@ -403,9 +448,10 @@ export class LIDMappingStore {
 		} finally {
 			this.saving.delete(saved)
 			this.reads.delete(savesSince)
+			if (reports) this.reported!.delete(reports)
 		}
 
-		this.publish(writes, known, saved.hasSuperseded, options?.emit)
+		this.publish(writes, known, saved.hasSuperseded, options?.emit, reports)
 	}
 
 	/** Registered before the write, as the transaction may end while the write returns. */
@@ -491,7 +537,7 @@ export class LIDMappingStore {
 		}
 	}
 
-	private publish(saved: Pair[], known?: Set<string>, hasSuperseded?: boolean, emit?: boolean) {
+	private publish(saved: Pair[], known?: Set<string>, hasSuperseded?: boolean, emit?: boolean, reports?: Member[]) {
 		let writes: Pair[]
 		if (hasSuperseded) {
 			writes = []
@@ -519,9 +565,12 @@ export class LIDMappingStore {
 			}
 		}
 
+		const hasReports = !!reports && reports.length > 0
 		for (const { pnUser, lidUser } of writes) {
-			this.cachePair(pnUser, lidUser)
 			if (this.hasFailed) this.mappingCache.del(`failed:${pnUser}`)
+			// The pair of another account may have been saved after this one, so the next lookup asks the store.
+			if (hasReports && isReplaced(reports, pnUser, lidUser)) this.uncachePair(pnUser, lidUser)
+			else this.cachePair(pnUser, lidUser)
 		}
 
 		if (this.onMappingUpdate && emit !== false) {
@@ -687,7 +736,9 @@ export class LIDMappingStore {
 				const result = await this.pnToLIDFunc?.(usyncPns)
 				if (result && result.length > 0) {
 					// The server response can arrive after the transaction that started the lookup.
-					await afterTransaction(this.keys, () => this.storeLIDPNMappings(result))()
+					// A store with `lidLayout` takes no LIDs inside one that is still open. The answer is right without that.
+					const canSave = !this.keys.lidLayout || !inTransaction || !!sealedTransaction(this.keys)
+					if (canSave) await afterTransaction(this.keys, () => this.storeLIDPNMappings(result))()
 					for (const pair of result) {
 						const pnDecoded = jidDecode(pair.pn)
 						const pnUser = pnDecoded?.user
@@ -821,3 +872,32 @@ const storeMappings = LIDMappingStore.prototype.storeLIDPNMappings
 const readMappings = LIDMappingStore.prototype.getLIDsForPNs
 export const storesMemberPairs = (store: LIDMappingStore) =>
 	store.storeLIDPNMappings === storeMappings && store.getLIDsForPNs === readMappings
+
+/**
+ * Drops a pair from the cache of a mapping store, so that the key store is asked for it again.
+ *
+ * Not a method: apps can make a signal repository of their own, and its mapping store would lack it.
+ *
+ * @internal
+ */
+export const forgetLidPair = (store: LIDMappingStore, pnUser: string, lidUser: string): void => {
+	store['uncachePair'](pnUser, lidUser)
+	store['mappingCache'].del(`failed:${pnUser}`)
+}
+
+/**
+ * Drops what the cache of a mapping store says against a pair that was saved, maybe by another account.
+ *
+ * @internal
+ */
+export const keepOnlyLidPair = (store: LIDMappingStore, pnUser: string, lidUser: string): void => {
+	if (store['reported']) {
+		for (const reports of store['reported']) reports.push({ pnUser, lidUser })
+	}
+
+	const cache = store['mappingCache']
+	const lid = cache.get(`pn:${pnUser}`)
+	const pn = cache.get(`lid:${lidUser}`)
+	if (lid !== undefined && lid !== lidUser) forgetLidPair(store, pnUser, lid)
+	if (pn !== undefined && pn !== pnUser) forgetLidPair(store, pn, lidUser)
+}

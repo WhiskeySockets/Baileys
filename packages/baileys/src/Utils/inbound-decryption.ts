@@ -222,28 +222,30 @@ export const waitForDelivery = (creds: object, ev: object, connect: () => void) 
 	return cancel
 }
 
+const stop = () => new Error('The socket was destroyed before the message was decrypted')
+
+/** Throws if the message is left to the next socket. */
+export const stopIfLeft = (inbound: InboundDecryption) => {
+	if (inbound.hasUsedKey) return
+	inbound.isStopped ||= inbound.isLeftToNextSocket()
+	if (inbound.isStopped) throw stop()
+}
+
 /**
  * The store for one received message, which stops its decryption when the socket is destroyed. A read may have waited
  * past that, so each one is followed by a check. Nothing else may use this store.
  */
 export const stopWhenDestroyed = (store: SignalStore, inbound: InboundDecryption): SignalStore => {
-	const stop = () => new Error('The socket was destroyed before the message was decrypted')
-	const stopIfLeft = () => {
-		if (inbound.hasUsedKey) return
-		inbound.isStopped ||= inbound.isLeftToNextSocket()
-		if (inbound.isStopped) throw stop()
-	}
-
 	return {
 		...store,
 		loadSession: async id => {
 			const session = await store.loadSession(id)
-			stopIfLeft()
+			stopIfLeft(inbound)
 			return session
 		},
 		loadSenderKey: async id => {
 			const key = await store.loadSenderKey(id)
-			stopIfLeft()
+			stopIfLeft(inbound)
 			return key
 		},
 		// Stopping is no failure: the transaction ends normally, and saves what others put into it.
@@ -259,7 +261,7 @@ export const stopWhenDestroyed = (store: SignalStore, inbound: InboundDecryption
 			return done.result
 		},
 		commit: async writes => {
-			stopIfLeft()
+			stopIfLeft(inbound)
 			inbound.hasUsedKey = true
 			return store.commit(writes)
 		}

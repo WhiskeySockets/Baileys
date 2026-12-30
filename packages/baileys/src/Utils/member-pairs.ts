@@ -25,6 +25,9 @@ export const memberInsert = (keys: SignalKeyStore) => {
 /** Runs work, and gives the users whose sessions a transaction may have changed in the meantime. */
 type SessionWatch = (work: () => Promise<void>) => Promise<Set<string>>
 
+/** The records of transactions that move sessions to a LID. A watch leaves them out, as nothing stays under the number. */
+export const sessionMoves = new WeakSet<readonly object[]>()
+
 const sessionWatches = new WeakMap<SignalKeyStore, SessionWatch>()
 
 export const withSessionWatch = (keys: SignalKeyStore, watch: SessionWatch) => void sessionWatches.set(keys, watch)
