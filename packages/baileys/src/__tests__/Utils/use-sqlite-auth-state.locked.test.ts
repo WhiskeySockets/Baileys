@@ -276,7 +276,7 @@ describe.each(DRIVERS)('useSqliteAuthState on a locked database (%s)', driver =>
 		const write = store.state.keys.set({ session: { a: bytes(1) } })
 		const read = store.state.keys.get('session', ['a'])
 		store.close()
-		await expect(read).rejects.toThrow(/closed|not open/i)
+		await expect(read).rejects.toThrow(/closed|not open|finalized/i)
 		await write
 	})
 
@@ -316,8 +316,12 @@ describe.each(DRIVERS)('useSqliteAuthState on a locked database (%s)', driver =>
 		const Database = (await sqliteDriverLoaders[driver]()) as new (path: string) => NodeSqliteDatabase
 		const db = new Database(dbPath)
 		cleanups.push(() => {
-			if (isBun) (db as unknown as BunSqliteDatabase).close(true)
-			else db.close()
+			try {
+				if (isBun) (db as unknown as BunSqliteDatabase).close(true)
+				else db.close()
+			} catch {
+				// single-account state.close() already closed the handle
+			}
 		})
 		if (tellsTransaction) return db
 		return { exec: sql => db.exec(sql), prepare: sql => db.prepare(sql), close: () => {} } as NodeSqliteDatabase
@@ -344,7 +348,6 @@ describe.each(DRIVERS)('useSqliteAuthState on a locked database (%s)', driver =>
 			database.exec('COMMIT')
 			await outside
 			again.close()
-			inside.close()
 			store.close()
 		},
 		20_000

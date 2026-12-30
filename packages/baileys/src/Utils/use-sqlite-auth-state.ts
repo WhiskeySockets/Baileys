@@ -966,8 +966,16 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 
 		// WAL mode allows concurrent reads alongside a single writer; matches
 		// what SQLite recommends for read-heavy workloads with sporadic writes.
-		await enableWal(db, busyWaitMs)
-		await runWithBusyRetry(() => db!.exec('PRAGMA synchronous = NORMAL'), busyWaitMs)
+		// A caller handle may already be inside a transaction, where SQLite forbids changing journal or safety modes.
+		if (ownsDb || !db.inTransaction?.()) {
+			try {
+				await enableWal(db, busyWaitMs)
+				await runWithBusyRetry(() => db!.exec('PRAGMA synchronous = NORMAL'), busyWaitMs)
+			} catch (err) {
+				if (ownsDb || !/within a transaction|inside a transaction/i.test(errorMessage(err))) throw err
+			}
+		}
+
 		await runWithBusyRetry(() => db!.exec(CREATE_SCHEMA_SQL), busyWaitMs)
 
 		// preparing reads the schema, which fails while another process recovers or closes the file
