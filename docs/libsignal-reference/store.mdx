@@ -1,0 +1,204 @@
+---
+title: "Store"
+description: "What your storage has to do."
+---
+
+Guides: [Write a store](/libsignal/store)
+
+## Types
+
+### SessionStore
+
+The records a 1:1 session operation reads.
+
+```ts
+type SessionStore = BaseStore & {
+  getLocalIdentity(): MaybePromise<LocalIdentity>
+  isTrustedIdentity?(
+    address: string,
+    identityKey: Uint8Array,
+    direction: 'sending' | 'receiving'
+  ): MaybePromise<boolean>
+  loadIdentity(address: string): MaybePromise<Uint8Array | undefined | null>
+  loadPreKey(id: number): MaybePromise<KeyPair | undefined | null>
+  loadSession(address: string): MaybePromise<StoredSession | undefined | null>
+  loadSignedPreKey(id: number): MaybePromise<SignedPreKeyPair | undefined | null>
+}
+```
+
+<ResponseField name="commit" type="(writes: SignalWrites) => MaybePromise<void>" required>
+  Persist everything an operation changed. Throwing aborts the operation.
+</ResponseField>
+
+<ResponseField name="transaction" type="<T>(records: readonly RecordRef[], work: () => Promise<T>) => Promise<T>">
+  Run `work` with the listed rows locked, so concurrent operations on the
+  same rows serialize. Without it the library serializes per row id inside
+  this process only.
+</ResponseField>
+
+<ResponseField name="getLocalIdentity" type="() => MaybePromise<LocalIdentity>" required>
+  Returns your identity key pair and registration ID
+</ResponseField>
+
+<ResponseField name="isTrustedIdentity" type="function">
+  Called when an operation would record a new or changed identity key for
+  a peer. Return false to refuse it; the operation then throws
+  `UntrustedIdentityError` and writes nothing. Omit to trust on first use.
+
+  ```ts
+  (
+    address: string,
+    identityKey: Uint8Array,
+    direction: 'sending' | 'receiving'
+  ) => MaybePromise<boolean>
+  ```
+</ResponseField>
+
+<ResponseField name="loadIdentity" type="(address: string) => MaybePromise<Uint8Array | undefined | null>" required>
+  The identity key last seen for this address, if any.
+</ResponseField>
+
+<ResponseField name="loadPreKey" type="(id: number) => MaybePromise<KeyPair | undefined | null>" required>
+  Returns the one-time pre-key with this ID
+</ResponseField>
+
+<ResponseField name="loadSession" type="(address: string) => MaybePromise<StoredSession | undefined | null>" required>
+  Returns the row stored for this address
+</ResponseField>
+
+<ResponseField name="loadSignedPreKey" type="(id: number) => MaybePromise<SignedPreKeyPair | undefined | null>" required>
+  Returns the signed pre-key with this ID
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/store.ts#L64)</div>
+
+### SenderKeyStore
+
+The records a group (sender-key) operation reads.
+
+```ts
+type SenderKeyStore = BaseStore & {
+  loadSenderKey(id: string): MaybePromise<Uint8Array | undefined | null>
+}
+```
+
+<ResponseField name="commit" type="(writes: SignalWrites) => MaybePromise<void>" required>
+  Persist everything an operation changed. Throwing aborts the operation.
+</ResponseField>
+
+<ResponseField name="transaction" type="<T>(records: readonly RecordRef[], work: () => Promise<T>) => Promise<T>">
+  Run `work` with the listed rows locked, so concurrent operations on the
+  same rows serialize. Without it the library serializes per row id inside
+  this process only.
+</ResponseField>
+
+<ResponseField name="loadSenderKey" type="(id: string) => MaybePromise<Uint8Array | undefined | null>" required>
+  Returns the sender key stored under this ID
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/store.ts#L80)</div>
+
+### SignalStore
+
+A store for sessions and sender keys together.
+
+```ts
+type SignalStore = SessionStore & SenderKeyStore
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/store.ts#L84)</div>
+
+### SignalWrites
+
+Everything one operation writes, handed to `SessionStore.commit` in a
+single call so the store can persist it atomically. Absent maps mean the
+operation did not touch that kind of record.
+
+<ResponseField name="sessions" type="{ [address: string]: StoredSession | null }">
+  Keyed by address string. `null` deletes the row.
+</ResponseField>
+
+<ResponseField name="identities" type="{ [address: string]: Uint8Array }">
+  Keyed by address string.
+</ResponseField>
+
+<ResponseField name="preKeys" type="{ [id: string]: null }">
+  Keyed by pre-key id. Only deletions: a consumed one-time pre-key.
+</ResponseField>
+
+<ResponseField name="senderKeys" type="{ [id: string]: Uint8Array }">
+  Keyed by sender-key id (see `senderKeyId`).
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/store.ts#L41)</div>
+
+### StoredSession
+
+A session row as stores hold it: either the libsignal-node 6.x JSON shape
+(the default write format, readable by 6.x) or the core's native bytes.
+
+```ts
+type StoredSession = LegacySessionRecord | Uint8Array
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/store.ts#L26)</div>
+
+### LocalIdentity
+
+Our side of every session: the identity key pair and registration id.
+
+```ts
+type LocalIdentity = { identityKeyPair: KeyPair; registrationId: number }
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/store.ts#L17)</div>
+
+### KeyPair
+
+An X25519 key pair. `public` may be 32 bytes or 33 with the 0x05 type byte.
+
+```ts
+type KeyPair = { public: Uint8Array; private: Uint8Array }
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/store.ts#L6)</div>
+
+### SignedPreKeyPair
+
+What your store returns for a signed pre-key.
+
+```ts
+type SignedPreKeyPair = { keyPair: KeyPair; signature: Uint8Array }
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/store.ts#L11)</div>
+
+### RecordRef
+
+A row an operation reads or writes, named so a store can lock it.
+
+```ts
+type RecordRef = { type: RecordType; id: string }
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/store.ts#L31)</div>
+
+### RecordType
+
+The kinds of rows that an operation locks.
+
+```ts
+type RecordType = 'session' | 'identity' | 'sender-key'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/store.ts#L28)</div>
+
+### MaybePromise
+
+A value, or a promise of it.
+
+```ts
+type MaybePromise<T> = T | Promise<T>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/store.ts#L3)</div>

@@ -1,0 +1,158 @@
+---
+title: "Relay connection"
+description: "How the media of a call reaches WhatsApp, and how to replace it."
+boost: 0.3
+---
+
+<Note>
+  `baileys-voip` uses these itself. They can change in any release, and most apps never need them.
+</Note>
+
+Guides: [Under the hood](/calls/under-the-hood)
+
+## Types
+
+### RelayEndpoint
+
+The media relay to connect to.
+
+<ResponseField name="ip" type="string" required>
+
+</ResponseField>
+
+<ResponseField name="port" type="number" required>
+
+</ResponseField>
+
+<ResponseField name="iceUfrag" type="string" required>
+  `a=ice-ufrag` of the synthetic SDP answer.
+</ResponseField>
+
+<ResponseField name="icePwd" type="string" required>
+  `a=ice-pwd` of the synthetic SDP answer. Secret.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/host.ts#L80)</div>
+
+### RelayEvents
+
+What a dialer reports about its link.
+
+<ResponseField name="onPacket" type="(packet: Uint8Array) => void" required>
+  One relay packet (STUN, RTP or RTCP).
+</ResponseField>
+
+<ResponseField name="onClose" type="(reason?: string) => void" required>
+  The link closed
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/host.ts#L89)</div>
+
+### RelayChannel
+
+An open link to the media relay.
+
+<ResponseField name="send" type="(packet: Uint8Array) => void" required>
+  Sends one packet
+</ResponseField>
+
+<ResponseField name="close" type="() => void" required>
+  Closes the link
+</ResponseField>
+
+<ResponseField name="bufferedAmount" type="() => number">
+  Bytes accepted by `send` but not yet on the wire. The engine drops queued video whole, and
+  waits for a keyframe, once this passes a small backlog. Optional: without it nothing is shed.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/host.ts#L95)</div>
+
+### RelayDialer
+
+Opens the DTLS -> SCTP -> DataChannel (id 0, negotiated, unordered, no retransmits) link to a
+relay and resolves once the channel is open. Implemented with node-datachannel in Node and
+RTCPeerConnection in browsers (src/relay/*.ts).
+
+```ts
+type RelayDialer = (
+  endpoint: RelayEndpoint,
+  events: RelayEvents
+) => Promise<RelayChannel>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/host.ts#L110)</div>
+
+### RelayDialerOptions
+
+Options of the functions that open the link to the media relay.
+
+<ResponseField name="timeoutMs" type="number">
+  Time to open the channel in milliseconds. Defaults to 10 seconds.
+</ResponseField>
+
+<ResponseField name="onSendStats" type="(stats: RelaySendStats) => void">
+  Called every 5 seconds while a relay channel is open, with what it sent and shed since the last call.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/relay/connection.ts#L3)</div>
+
+### RelaySendStats
+
+Outbound counters for one relay channel over one reporting interval.
+
+<ResponseField name="sentPackets" type="number" required>
+
+</ResponseField>
+
+<ResponseField name="sentBytes" type="number" required>
+
+</ResponseField>
+
+<ResponseField name="shedAll" type="number" required>
+  Packets dropped because the backlog passed the hard limit.
+</ResponseField>
+
+<ResponseField name="maxBacklog" type="number" required>
+  Largest backlog seen, in bytes.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/relay/connection.ts#L11)</div>
+
+## Functions
+
+### createBrowserDatachannelDialer()
+
+Opens the link to the media relay in a browser, with `RTCPeerConnection`. Pass it as `dialRelay`.
+
+```ts
+function createBrowserDatachannelDialer(options?: RelayDialerOptions): RelayDialer
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/relay/browser.ts#L5)</div>
+
+### createNodeDatachannelDialer()
+
+Opens the link to the media relay in Node.js, with the `node-datachannel` package. This is the default.
+
+```ts
+function createNodeDatachannelDialer(options?: RelayDialerOptions): RelayDialer
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/relay/node.ts#L40)</div>
+
+### createUdpDialer()
+
+Dials the relay over plain UDP, the way the official Android and iOS apps do: the engine's own
+packets (its STUN Allocate with the relay token, then SRTP and SRTCP) go to the relay as they are,
+with no DTLS, SCTP or data channel around them.
+
+Use it for sessions whose `<relay>` carries no `<auth_token>`, which is what an Android login
+receives. The data channel dialers then fall back to the relay token as the ICE ufrag, and the
+relay never answers that bind. It needs no native dependency. `iceUfrag` and `icePwd` are not
+used: the credentials travel inside the engine's Allocate.
+
+```ts
+function createUdpDialer(options?: RelayDialerOptions): RelayDialer
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/relay/udp.ts#L21)</div>

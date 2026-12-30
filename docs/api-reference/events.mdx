@@ -1,0 +1,1855 @@
+---
+title: "Events"
+description: "Every event of sock.ev, and what its listeners receive."
+---
+
+Guides: [Events](/concepts/events), [Event reference](/concepts/event-reference)
+
+## All events
+
+In TypeScript, `BaileysEventMap` has the payload of every event.
+
+<div className="ref-index">
+
+| Event | When |
+| --- | --- |
+| [`messages.upsert`](#messages-upsert) | Messages arrived or were sent. |
+| [`connection.update`](#connection-update) | The connection changed: it opened or closed, or there is a new QR code. |
+| [`creds.update`](#creds-update) | The credentials changed. |
+| [`messages.update`](#messages-update) | Messages changed: their status, an edit, a poll vote, or deletion for everyone. |
+| [`messages.reaction`](#messages-reaction) | Someone reacted to a message. |
+| [`messages.delete`](#messages-delete) | Messages were deleted on your devices, or all messages of a chat. |
+| [`message-receipt.update`](#message-receipt-update) | Someone in a group or status received, read or played your message. |
+| [`messages.media-update`](#messages-media-update) | The phone uploaded files again after `updateMediaMessage()` asked for them. |
+| [`groups.upsert`](#groups-upsert) | New groups, for example when someone adds you. |
+| [`groups.update`](#groups-update) | Groups changed. |
+| [`group-participants.update`](#group-participants-update) | Members joined, left, or became admins, or stopped being ones. |
+| [`group.join-request`](#group-join-request) | Someone asked to join a group, or a request was withdrawn or refused. |
+| [`chats.upsert`](#chats-upsert) | New chats. |
+| [`chats.update`](#chats-update) | Chats changed. |
+| [`chats.delete`](#chats-delete) | Chats were deleted. |
+| [`contacts.upsert`](#contacts-upsert) | New contacts. |
+| [`contacts.update`](#contacts-update) | Contacts changed. |
+| [`presence.update`](#presence-update) | Someone you subscribed to went online or offline, or is typing. |
+| [`call`](#call) | A call came in, or its state changed. |
+| [`messaging-history.set`](#messaging-history-set) | A part of the chat history arrived from the phone. |
+| [`messaging-history.status`](#messaging-history-status) | One kind of history sync finished, or stopped sending more. |
+| [`messaging-history.error`](#messaging-history-error) | A history chunk could not be downloaded or decoded. |
+| [`lid-mapping.update`](#lid-mapping-update) | A phone number and a LID turned out to be the same person. |
+| [`blocklist.set`](#blocklist-set) | The full list of people you blocked. |
+| [`blocklist.update`](#blocklist-update) | You blocked or unblocked people. |
+| [`newsletter.reaction`](#newsletter-reaction) | The number of reactions to a channel post changed. |
+| [`newsletter.view`](#newsletter-view) | The number of views of a channel post changed. |
+| [`labels.edit`](#labels-edit) | A label was created, changed or deleted. |
+| [`labels.association`](#labels-association) | A label was put on a chat or message, or taken off. |
+| [`community.groups.update`](#community-groups-update) | A subgroup, sibling or parent link changed. |
+| [`messages.distribution-mismatch`](#messages-distribution-mismatch) | The server acknowledged a different device list for a group message. |
+| [`message-capping.update`](#message-capping-update) | The limit of messages to new chats changed. |
+| [`groups.delete`](#groups-delete) | WhatsApp deleted a group or community. |
+| [`groups.dirty`](#groups-dirty) | These groups need fresh metadata. |
+| [`group.admin-report`](#group-admin-report) | A member reported a message. |
+| [`group.invite-revoked`](#group-invite-revoked) | A private invitation was revoked for a participant. |
+| [`group.member-tag.update`](#group-member-tag-update) | A member of a group changed their tag. |
+| [`group.membership-request`](#group-membership-request) | This account requested admission and is awaiting approval. |
+| [`chats.clear`](#chats-clear) | A chat was cleared: its messages up to the end of `messageRange` are gone, except starred ones if `keepStarred` is set. |
+| [`chats.lock`](#chats-lock) | A chat was locked or unlocked. |
+| [`chats.lock-settings`](#chats-lock-settings) | The settings of the locked chats folder. |
+| [`contacts.lid-change`](#contacts-lid-change) | A contact got a new LID. |
+| [`contacts.number-change`](#contacts-number-change) | A contact changed their phone number. |
+| [`contacts.sync-request`](#contacts-sync-request) | WhatsApp asks the account to look its contacts up again, because some of them changed. |
+| [`call-log.sync`](#call-log-sync) | A call log record arrived in app state, including during initial sync. |
+| [`newsletter-participants.update`](#newsletter-participants-update) | Someone's role in a channel changed. |
+| [`newsletter-settings.update`](#newsletter-settings-update) | A channel's settings changed. |
+| [`labels.reorder`](#labels-reorder) | The label IDs in their new display order. |
+| [`labels.sublist`](#labels-sublist) | A chat joined or left a sublist of a predefined business label. |
+| [`community-participants.update`](#community-participants-update) | Someone gained or lost a role in a linked group. |
+| [`community.owner.update`](#community-owner-update) | WhatsApp confirmed a change of community owner. |
+| [`agent.update`](#agent-update) | An agent was added, changed or removed. |
+| [`chat-assignment.update`](#chat-assignment-update) | A chat was assigned to an agent, or lost its agent. |
+| [`chat-notes.update`](#chat-notes-update) | A private business note changed. |
+| [`quick-replies.update`](#quick-replies-update) | A quick reply was saved or deleted. |
+| [`account.notice`](#account-notice) | The state of WhatsApp's own notices to the account changed on another device, for example because its owner accepted new terms on the phone. |
+| [`chat-theme.update`](#chat-theme-update) | Someone set or removed the shared theme of a chat. |
+| [`event.notification`](#event-notification) | News about an event: an invitation, a change, an answer, a reminder, or that it was deleted. |
+| [`favorites.update`](#favorites-update) | The full list of favorite chats, in order. |
+| [`settings.update`](#settings-update) | A setting of the account changed. |
+| [`status-mute.update`](#status-mute-update) | You muted or unmuted the statuses of a person or group. |
+| [`stickers.favorite`](#stickers-favorite) | A sticker entered or left the favorites list. |
+| [`stickers.remove-recent`](#stickers-remove-recent) | Remove the sticker from recents unless it was sent again after the supplied timestamp. |
+
+</div>
+
+### messages.upsert
+
+Messages arrived or were sent. `type` is `'notify'` for messages that arrive while you are online, and `'append'`
+for the ones this socket sends and the ones that waited while you were offline. `requestId` is set when the phone
+sent them because you asked for them.
+
+```ts
+sock.ev.on('messages.upsert', (event) => {})
+```
+
+<ResponseField name="messages" type="WAMessage[]" required>
+  The messages.
+</ResponseField>
+
+<ResponseField name="requestId" type="string">
+  The request these messages answer, when you asked the phone for them.
+</ResponseField>
+
+<ResponseField name="type" type="MessageUpsertType" required>
+  `'notify'` for messages that arrive while you are online, `'append'` for your own and those you missed offline.
+</ResponseField>
+
+<div className="ref-links">[See the Status of others](/features/broadcasts-stories#see-the-status-of-others) [Mark messages as read](/messaging/receipts#mark-messages-as-read) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L254)</div>
+
+### connection.update
+
+The connection changed: it opened or closed, or there is a new QR code. Only what changed is included.
+
+```ts
+sock.ev.on('connection.update', (update: Partial<ConnectionState>) => {})
+```
+
+It carries the changed fields of [`ConnectionState`](/api-reference/connection#connectionstate).
+
+<Expandable title="ConnectionState">
+  <ResponseField name="connection" type="WAConnectionState">
+    Whether the connection is open, connecting or closed.
+  </ResponseField>
+
+  <ResponseField name="lastDisconnect" type="object">
+    The error that caused the connection to close.
+
+    <Expandable title="fields">
+      <ResponseField name="date" type="Date" required>
+        When it closed.
+      </ResponseField>
+
+      <ResponseField name="error" type="Boom | Error | undefined" required>
+        Why it closed. A `Boom` has the code in `output.statusCode`; compare it with `DisconnectReason`.
+      </ResponseField>
+
+      <ResponseField name="initiatedBy" type="DisconnectInitiator">
+        Who ended the connection. Set by sockets created with `autoConnect: false` and by `disconnect()`.
+      </ResponseField>
+    </Expandable>
+  </ResponseField>
+
+  <ResponseField name="loginFailure" type="LoginFailure">
+    Set when WhatsApp refuses the login, in an update of its own right before the one that says the connection closed.
+    It explains the numeric code of `lastDisconnect.error`.
+  </ResponseField>
+
+  <ResponseField name="isNewLogin" type="boolean">
+    `true` right after the device was paired. WhatsApp then closes the connection, and you connect again.
+  </ResponseField>
+
+  <ResponseField name="qr" type="string">
+    A new QR code to scan. Each one replaces the last.
+  </ResponseField>
+
+  <ResponseField name="receivedPendingNotifications" type="boolean">
+    `true` once everything that happened while you were offline has arrived.
+  </ResponseField>
+
+  <ResponseField name="legacy" type="object">
+    State of the old, single-device protocol. Not used anymore.
+
+    <Expandable title="fields">
+      <ResponseField name="phoneConnected" type="boolean" required>
+        Whether the phone was connected.
+      </ResponseField>
+
+      <ResponseField name="user" type="Contact">
+        The account.
+      </ResponseField>
+    </Expandable>
+  </ResponseField>
+
+  <ResponseField name="isOnline" type="boolean">
+    Whether this device shows you as online. While it does, the phone gets no notifications.
+  </ResponseField>
+
+  <ResponseField name="reachoutTimeLock" type="ReachoutTimelockState">
+    When you are in this state, WhatsApp prevents outgoing messages and calls.
+  </ResponseField>
+
+  <ResponseField name="passkeyRequired" type="boolean">
+    Set to `true` when WhatsApp asks for passkey verification during pairing
+    (`passkey_prologue_request`). Baileys cannot complete the passkey handshake yet.
+  </ResponseField>
+</Expandable>
+
+<div className="ref-links">[No QR code appears](/troubleshooting#no-qr-code-appears) [Login failures](/concepts/connection#login-failures) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L118)</div>
+
+### creds.update
+
+The credentials changed. Save them, or the device may be logged out.
+
+```ts
+sock.ev.on('creds.update', (update: Partial<AuthenticationCreds>) => {})
+```
+
+It carries the changed fields of [`AuthenticationCreds`](/api-reference/auth-state#authenticationcreds).
+
+<div className="ref-links">[Many accounts in one file](/authentication/session-management#many-accounts-in-one-file) [Two ways to run a socket](/concepts/connection#two-ways-to-run-a-socket) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L120)</div>
+
+### messages.update
+
+Messages changed: their status, an edit, a poll vote, or deletion for everyone.
+
+```ts
+sock.ev.on('messages.update', (items: WAMessageUpdate[]) => {})
+```
+
+Each item is a [`WAMessageUpdate`](/api-reference/received-messages#wamessageupdate).
+
+<Expandable title="WAMessageUpdate">
+  <ResponseField name="update" type="Partial<WAMessage>">
+    What changed.
+  </ResponseField>
+
+  <ResponseField name="key" type="WAMessageKey">
+    The message.
+  </ResponseField>
+</Expandable>
+
+<div className="ref-links">[If the message doesn't arrive](/messaging/payment-buttons#if-the-message-doesnt-arrive) [When someone edits](/messaging/message-actions#when-someone-edits) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L229)</div>
+
+### messages.reaction
+
+Someone reacted to a message. An empty `reaction.text` means the reaction was removed.
+
+```ts
+sock.ev.on('messages.reaction', (items) => {})
+```
+
+<ResponseField name="key" type="WAMessageKey" required>
+  The message that got the reaction.
+</ResponseField>
+
+<ResponseField name="reaction" type="proto.IReaction" required>
+  The reaction. `reaction.key` tells who reacted, and an empty `text` means it was removed.
+</ResponseField>
+
+<div className="ref-links">[Read reactions](/messaging/message-actions#read-reactions) [Keep chats and contacts too](/concepts/data-store#keep-chats-and-contacts-too) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L263)</div>
+
+### messages.delete
+
+Messages were deleted on your devices, or all messages of a chat.
+
+```ts
+sock.ev.on(
+  'messages.delete',
+  (event: { keys: WAMessageKey[] } | { all: true; jid: string }) => {}
+)
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L218)</div>
+
+### message-receipt.update
+
+Someone in a group or status received, read or played your message.
+
+```ts
+sock.ev.on('message-receipt.update', (items: MessageUserReceiptUpdate[]) => {})
+```
+
+Each item is a [`MessageUserReceiptUpdate`](/api-reference/received-messages#messageuserreceiptupdate).
+
+<Expandable title="MessageUserReceiptUpdate">
+  <ResponseField name="key" type="WAMessageKey">
+    The message.
+  </ResponseField>
+
+  <ResponseField name="receipt" type="MessageUserReceipt">
+    The person, and when they received, read or played it.
+  </ResponseField>
+</Expandable>
+
+<div className="ref-links">[Follow a message you sent](/messaging/receipts#follow-a-message-you-sent) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L271)</div>
+
+### messages.media-update
+
+The phone uploaded files again after `updateMediaMessage()` asked for them.
+
+```ts
+sock.ev.on('messages.media-update', (items) => {})
+```
+
+<ResponseField name="error" type="Boom">
+  Why the phone couldn't upload the file again.
+</ResponseField>
+
+<ResponseField name="key" type="WAMessageKey" required>
+  The message the file belongs to.
+</ResponseField>
+
+<ResponseField name="media" type="object">
+  The phone's encrypted answer, with the file's new location. `updateMediaMessage()` reads it for you.
+
+  <Expandable title="fields">
+    <ResponseField name="ciphertext" type="Uint8Array" required>
+      The encrypted answer.
+    </ResponseField>
+
+    <ResponseField name="iv" type="Uint8Array" required>
+      The initialization vector it was encrypted with.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L236)</div>
+
+### groups.upsert
+
+New groups, for example when someone adds you.
+
+```ts
+sock.ev.on('groups.upsert', (items: GroupMetadata[]) => {})
+```
+
+Each item is a [`GroupMetadata`](/api-reference/groups#groupmetadata).
+
+<div className="ref-links">[When members change](/features/groups#when-members-change) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L274)</div>
+
+### groups.update
+
+Groups changed. Only what changed is included.
+
+```ts
+sock.ev.on('groups.update', (items: Partial<GroupMetadata>[]) => {})
+```
+
+Each item is the changed fields of [`GroupMetadata`](/api-reference/groups#groupmetadata).
+
+<div className="ref-links">[Who can share history](/features/group-history#who-can-share-history) [When members change](/features/groups#when-members-change) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L276)</div>
+
+### group-participants.update
+
+Members joined, left, or became admins, or stopped being ones.
+
+```ts
+sock.ev.on('group-participants.update', (event) => {})
+```
+
+<ResponseField name="action" type="ParticipantAction" required>
+  What happened to them.
+</ResponseField>
+
+<ResponseField name="author" type="string" required>
+  Who made the change.
+</ResponseField>
+
+<ResponseField name="authorPn" type="string">
+  The phone number JID of `author`.
+</ResponseField>
+
+<ResponseField name="authorUsername" type="string">
+  The username of `author`.
+</ResponseField>
+
+<ResponseField name="id" type="string" required>
+  The group.
+</ResponseField>
+
+<ResponseField name="participants" type="GroupParticipant[]" required>
+  The members it is about.
+</ResponseField>
+
+<div className="ref-links">[When members change](/features/groups#when-members-change) [cachedGroupMetadata](/concepts/message-delivery#cachedgroupmetadata) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L359)</div>
+
+### group.join-request
+
+Someone asked to join a group, or a request was withdrawn or refused.
+
+```ts
+sock.ev.on('group.join-request', (event) => {})
+```
+
+<ResponseField name="action" type="RequestJoinAction" required>
+  What happened to the request.
+</ResponseField>
+
+<ResponseField name="author" type="string" required>
+  Who caused the change: the person who asked, or the admin who refused.
+</ResponseField>
+
+<ResponseField name="authorPn" type="string">
+  The phone number JID of `author`.
+</ResponseField>
+
+<ResponseField name="authorUsername" type="string">
+  The username of `author`.
+</ResponseField>
+
+<ResponseField name="id" type="string" required>
+  The group.
+</ResponseField>
+
+<ResponseField name="method" type="RequestJoinMethod" required>
+  How they asked to join.
+</ResponseField>
+
+<ResponseField name="parentGroupJid" type="string">
+  Parent community of the requested group.
+</ResponseField>
+
+<ResponseField name="participant" type="string" required>
+  The LID of the person who wants to join.
+</ResponseField>
+
+<ResponseField name="participantPn" type="string">
+  Their phone number JID.
+</ResponseField>
+
+<ResponseField name="participantUsername" type="string">
+  The applicant's username.
+</ResponseField>
+
+<ResponseField name="suppressSystemMessage" type="boolean">
+  Whether WhatsApp asks clients to hide the system message.
+</ResponseField>
+
+<div className="ref-links">[Turn join approval on or off](/features/group-invites#turn-join-approval-on-or-off) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L390)</div>
+
+### chats.upsert
+
+New chats.
+
+```ts
+sock.ev.on('chats.upsert', (items: Chat[]) => {})
+```
+
+Each item is a [`Chat`](/api-reference/chats#chat).
+
+<div className="ref-links">[Keep chats and contacts too](/concepts/data-store#keep-chats-and-contacts-too) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L182)</div>
+
+### chats.update
+
+Chats changed. Only what changed is included.
+
+```ts
+sock.ev.on('chats.update', (items: ChatUpdate[]) => {})
+```
+
+Each item is a [`ChatUpdate`](/api-reference/chats#chatupdate).
+
+<div className="ref-links">[Share history by default](/features/group-history#share-history-by-default) [Keep chats and contacts too](/concepts/data-store#keep-chats-and-contacts-too) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L184)</div>
+
+### chats.delete
+
+Chats were deleted. Carries their JIDs.
+
+```ts
+sock.ev.on('chats.delete', (items: string[]) => {})
+```
+
+<div className="ref-links">[Keep chats and contacts too](/concepts/data-store#keep-chats-and-contacts-too) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L188)</div>
+
+### contacts.upsert
+
+New contacts.
+
+```ts
+sock.ev.on('contacts.upsert', (items: Contact[]) => {})
+```
+
+Each item is a [`Contact`](/api-reference/chats#contact).
+
+<Expandable title="Contact">
+  <ResponseField name="id" type="string">
+    The person's JID or LID. Use this one to send messages.
+  </ResponseField>
+
+  <ResponseField name="lid" type="string">
+    The person's LID, ending in `@lid`.
+  </ResponseField>
+
+  <ResponseField name="phoneNumber" type="string">
+    The person's phone number JID, ending in `@s.whatsapp.net`.
+  </ResponseField>
+
+  <ResponseField name="name" type="string">
+    The name you saved for them.
+  </ResponseField>
+
+  <ResponseField name="notify" type="string">
+    The name they chose for themselves.
+  </ResponseField>
+
+  <ResponseField name="username" type="string">
+    Username associated with this contact, when provided by WA. When the contact removes it,
+    `contacts.update` carries `username` as an explicit `undefined` property
+  </ResponseField>
+
+  <ResponseField name="verifiedName" type="string">
+    The name WhatsApp verified, for a business.
+  </ResponseField>
+
+  <ResponseField name="imgUrl" type="string | null">
+    The person's profile picture: a link, `'changed'` when there is a new one, or `null` when there is none.
+  </ResponseField>
+
+  <ResponseField name="status" type="string">
+    The contact's About text.
+  </ResponseField>
+</Expandable>
+
+<div className="ref-links">[Follow changes](/features/contacts#follow-changes) [Keep chats and contacts too](/concepts/data-store#keep-chats-and-contacts-too) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L198)</div>
+
+### contacts.update
+
+Contacts changed. Only what changed is included.
+
+```ts
+sock.ev.on('contacts.update', (items: Partial<Contact>[]) => {})
+```
+
+Each item is the changed fields of [`Contact`](/api-reference/chats#contact).
+
+<Expandable title="Contact">
+  <ResponseField name="id" type="string">
+    The person's JID or LID. Use this one to send messages.
+  </ResponseField>
+
+  <ResponseField name="lid" type="string">
+    The person's LID, ending in `@lid`.
+  </ResponseField>
+
+  <ResponseField name="phoneNumber" type="string">
+    The person's phone number JID, ending in `@s.whatsapp.net`.
+  </ResponseField>
+
+  <ResponseField name="name" type="string">
+    The name you saved for them.
+  </ResponseField>
+
+  <ResponseField name="notify" type="string">
+    The name they chose for themselves.
+  </ResponseField>
+
+  <ResponseField name="username" type="string">
+    Username associated with this contact, when provided by WA. When the contact removes it,
+    `contacts.update` carries `username` as an explicit `undefined` property
+  </ResponseField>
+
+  <ResponseField name="verifiedName" type="string">
+    The name WhatsApp verified, for a business.
+  </ResponseField>
+
+  <ResponseField name="imgUrl" type="string | null">
+    The person's profile picture: a link, `'changed'` when there is a new one, or `null` when there is none.
+  </ResponseField>
+
+  <ResponseField name="status" type="string">
+    The contact's About text.
+  </ResponseField>
+</Expandable>
+
+<div className="ref-links">[Usernames of other users](/features/usernames#usernames-of-other-users) [Follow changes](/features/contacts#follow-changes) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L200)</div>
+
+### presence.update
+
+Someone you subscribed to went online or offline, or is typing. `id` is the chat.
+
+```ts
+sock.ev.on('presence.update', (event) => {})
+```
+
+<ResponseField name="id" type="string" required>
+  The chat.
+</ResponseField>
+
+<ResponseField name="presences" type="{ [participant: string]: PresenceData }" required>
+  What each person is doing, by JID. A one-to-one chat has one entry.
+</ResponseField>
+
+<div className="ref-links">[See who is online or typing](/features/presence#see-who-is-online-or-typing) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L190)</div>
+
+### call
+
+A call came in, or its state changed.
+
+```ts
+sock.ev.on('call', (items: WACallEvent[]) => {})
+```
+
+Each item is a [`WACallEvent`](/api-reference/calls#wacallevent).
+
+<Expandable title="WACallEvent">
+  <ResponseField name="chatId" type="string">
+    Where the call comes from: a person or a group.
+  </ResponseField>
+
+  <ResponseField name="from" type="string">
+    The JID of the caller. Pass it to `rejectCall()`.
+  </ResponseField>
+
+  <ResponseField name="callerPn" type="string">
+    The caller's phone number JID, if it is known.
+  </ResponseField>
+
+  <ResponseField name="isGroup" type="boolean">
+    Whether it is a group call.
+  </ResponseField>
+
+  <ResponseField name="groupJid" type="string">
+    The group that is called.
+  </ResponseField>
+
+  <ResponseField name="id" type="string">
+    The call's ID. Pass it to `rejectCall()`.
+  </ResponseField>
+
+  <ResponseField name="date" type="Date">
+    When it happened.
+  </ResponseField>
+
+  <ResponseField name="isVideo" type="boolean">
+    Whether it is a video call.
+  </ResponseField>
+
+  <ResponseField name="status" type="WACallUpdateType">
+    What happened.
+  </ResponseField>
+
+  <ResponseField name="offline" type="boolean">
+    Whether it happened while this device was offline.
+  </ResponseField>
+
+  <ResponseField name="latencyMs" type="number">
+    The delay to WhatsApp's call server, in milliseconds. Only with `'relaylatency'`.
+  </ResponseField>
+</Expandable>
+
+<div className="ref-links">[Reject incoming calls](/calls/call-events#reject-incoming-calls) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L461)</div>
+
+### messaging-history.set
+
+A part of the chat history arrived from the phone. Newest first.
+
+```ts
+sock.ev.on('messaging-history.set', (event) => {})
+```
+
+<ResponseField name="chats" type="Chat[]" required>
+  The chats.
+</ResponseField>
+
+<ResponseField name="chunkOrder" type="number | null">
+  The number of the chunk.
+</ResponseField>
+
+<ResponseField name="contacts" type="Contact[]" required>
+  The names of people in the history.
+</ResponseField>
+
+<ResponseField name="isLatest" type="boolean">
+  `true` for the first chunk with chats that was processed, normally the one with the newest chats.
+</ResponseField>
+
+<ResponseField name="lidPnMappings" type="LIDMapping[]">
+  Which LIDs and phone numbers belong together.
+</ResponseField>
+
+<ResponseField name="messages" type="WAMessage[]" required>
+  The messages, newest first.
+</ResponseField>
+
+<ResponseField name="pastParticipants" type="proto.IPastParticipants[] | null">
+  People who left your groups.
+</ResponseField>
+
+<ResponseField name="peerDataRequestSessionId" type="string | null">
+  The ID `fetchMessageHistory()` returned, when this answers such a request.
+</ResponseField>
+
+<ResponseField name="progress" type="number | null">
+  How far the sync is, from 0 to 100.
+</ResponseField>
+
+<ResponseField name="statuses" type="WAMessage[]">
+  Unexpired personal statuses from the phone, oldest first. Hide posts with `ignore` set.
+</ResponseField>
+
+<ResponseField name="syncType" type="proto.HistorySync.HistorySyncType | null">
+  The kind of sync the chunk is part of.
+</ResponseField>
+
+<div className="ref-links">[Statuses from before you linked](/features/broadcasts-stories#statuses-from-before-you-linked) [History sync](/concepts/history-sync) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L122)</div>
+
+### messaging-history.status
+
+One kind of history sync finished, or stopped sending more.
+
+```ts
+sock.ev.on('messaging-history.status', (event) => {})
+```
+
+<ResponseField name="explicit" type="boolean" required>
+  Progress === 100 was received from the server.
+  when false, completion was inferred via timeout (no more chunks arriving).
+</ResponseField>
+
+<ResponseField name="status" type="'complete' | 'paused'" required>
+  The status of this sync phase.
+</ResponseField>
+
+<ResponseField name="syncType" type="proto.HistorySync.HistorySyncType" required>
+  Which sync phase this status refers to.
+</ResponseField>
+
+<div className="ref-links">[Follow the progress](/concepts/history-sync#follow-the-progress) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L170)</div>
+
+### messaging-history.error
+
+A history chunk could not be downloaded or decoded. No partial data was imported.
+
+```ts
+sock.ev.on('messaging-history.error', (event) => {})
+```
+
+<ResponseField name="attempts" type="number" required>
+  Number of attempts, including the original download.
+</ResponseField>
+
+<ResponseField name="chunkOrder" type="number | null">
+  Chunk number from the notification.
+</ResponseField>
+
+<ResponseField name="peerDataRequestSessionId" type="string">
+  For history you asked for, the ID that `fetchMessageHistory` returned, if the phone included it.
+</ResponseField>
+
+<ResponseField name="retriable" type="boolean" required>
+  Whether the failure looks like a temporary network error.
+</ResponseField>
+
+<ResponseField name="syncType" type="proto.Message.HistorySyncType | null">
+  Kind of history requested by the phone.
+</ResponseField>
+
+<div className="ref-links">[When a part is missing](/concepts/history-sync#when-a-part-is-missing) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L157)</div>
+
+### lid-mapping.update
+
+A phone number and a LID turned out to be the same person.
+
+```ts
+sock.ev.on('lid-mapping.update', (event: LIDMapping) => {})
+```
+
+It carries a [`LIDMapping`](/api-reference/jids#lidmapping).
+
+<Expandable title="LIDMapping">
+  <ResponseField name="pn" type="string">
+    The phone number JID, ending in `@s.whatsapp.net`.
+  </ResponseField>
+
+  <ResponseField name="lid" type="string">
+    The LID, ending in `@lid`.
+  </ResponseField>
+</Expandable>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L186)</div>
+
+### blocklist.set
+
+The full list of people you blocked.
+
+```ts
+sock.ev.on('blocklist.set', (event) => {})
+```
+
+<ResponseField name="blocklist" type="string[]" required>
+  The JIDs.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L448)</div>
+
+### blocklist.update
+
+You blocked or unblocked people.
+
+```ts
+sock.ev.on('blocklist.update', (event) => {})
+```
+
+<ResponseField name="blocklist" type="string[]" required>
+  The JIDs of the people it is about.
+</ResponseField>
+
+<ResponseField name="type" type="'add' | 'remove'" required>
+  `'add'` when you blocked them, `'remove'` when you unblocked them.
+</ResponseField>
+
+<div className="ref-links">[Fetch your block list](/features/privacy#fetch-your-block-list) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L453)</div>
+
+### newsletter.reaction
+
+The number of reactions to a channel post changed.
+
+```ts
+sock.ev.on('newsletter.reaction', (event) => {})
+```
+
+<ResponseField name="id" type="string" required>
+  The channel.
+</ResponseField>
+
+<ResponseField name="reaction" type="object" required>
+  The reaction that changed.
+
+  <Expandable title="fields">
+    <ResponseField name="code" type="string">
+      The emoji.
+    </ResponseField>
+
+    <ResponseField name="count" type="number">
+      Always `1`, not the total. `newsletterFetchMessages()` can ask for the totals.
+    </ResponseField>
+
+    <ResponseField name="removed" type="boolean">
+      `true` when a reaction was removed.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="server_id" type="string" required>
+  The post's ID on the server.
+</ResponseField>
+
+<div className="ref-links">[Channel events](/features/newsletters#channel-events) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L473)</div>
+
+### newsletter.view
+
+The number of views of a channel post changed.
+
+```ts
+sock.ev.on('newsletter.view', (event) => {})
+```
+
+<ResponseField name="count" type="number" required>
+  How many views it has now.
+</ResponseField>
+
+<ResponseField name="id" type="string" required>
+  The channel.
+</ResponseField>
+
+<ResponseField name="server_id" type="string" required>
+  The post's ID on the server.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L491)</div>
+
+### labels.edit
+
+A label was created, changed or deleted.
+
+```ts
+sock.ev.on('labels.edit', (event: Label) => {})
+```
+
+It carries a [`Label`](/api-reference/business#label).
+
+<Expandable title="Label">
+  <ResponseField name="id" type="string">
+    The label's ID.
+  </ResponseField>
+
+  <ResponseField name="name" type="string">
+    The label's name.
+  </ResponseField>
+
+  <ResponseField name="color" type="number">
+    The label's color, from [`LabelColor`](/api-reference/business#labelcolor).
+  </ResponseField>
+
+  <ResponseField name="deleted" type="boolean">
+    Whether the label was deleted.
+  </ResponseField>
+
+  <ResponseField name="predefinedId" type="string">
+    The number of one of WhatsApp's five ready-made labels, such as "New customer" and "New order".
+  </ResponseField>
+
+  <ResponseField name="type" type="proto.SyncActionValue.LabelEditAction.ListType">
+    The kind of list, such as a custom label, favorites or unread.
+  </ResponseField>
+
+  <ResponseField name="isActive" type="boolean">
+    Whether the list is turned on.
+  </ResponseField>
+
+  <ResponseField name="isImmutable" type="boolean">
+    Whether WhatsApp manages the label, so you can't edit it.
+  </ResponseField>
+
+  <ResponseField name="orderIndex" type="number">
+    The label's place among the others.
+  </ResponseField>
+</Expandable>
+
+<div className="ref-links">[Label events](/features/labels#label-events) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L463)</div>
+
+### labels.association
+
+A label was put on a chat or message, or taken off.
+
+```ts
+sock.ev.on('labels.association', (event) => {})
+```
+
+<ResponseField name="association" type="LabelAssociation" required>
+  The label, and what it is on.
+</ResponseField>
+
+<ResponseField name="type" type="'add' | 'remove'" required>
+  `'add'` when it was put on, `'remove'` when it was taken off.
+</ResponseField>
+
+<div className="ref-links">[Label events](/features/labels#label-events) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L465)</div>
+
+### community.groups.update
+
+A subgroup, sibling or parent link changed. The id identifies the group receiving the change.
+
+```ts
+sock.ev.on('community.groups.update', (event) => {})
+```
+
+<ResponseField name="action" type="'link' | 'unlink'" required>
+  The kind of change.
+</ResponseField>
+
+<ResponseField name="author" type="string">
+  Who changed the link.
+</ResponseField>
+
+<ResponseField name="direction" type="'sub_group' | 'parent_group' | 'sibling_group'" required>
+  Relationship of the affected groups to this group.
+</ResponseField>
+
+<ResponseField name="groups" type="object[]" required>
+  Linked or unlinked groups in notification order.
+
+  <Expandable title="fields">
+    <ResponseField name="hiddenGroup" type="boolean">
+      Whether the linked group is hidden.
+    </ResponseField>
+
+    <ResponseField name="id" type="string" required>
+      Group JID.
+    </ResponseField>
+
+    <ResponseField name="subject" type="string">
+      Group name.
+    </ResponseField>
+
+    <ResponseField name="subjectTime" type="number">
+      When the name changed, in Unix seconds.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="id" type="string" required>
+  Group that received the change.
+</ResponseField>
+
+<ResponseField name="reason" type="string">
+  Why WhatsApp removed the link.
+</ResponseField>
+
+<ResponseField name="timestamp" type="number" required>
+  Server time in Unix seconds.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L289)</div>
+
+### messages.distribution-mismatch
+
+The server acknowledged a different device list for a group message. Requires `detectGroupDistributionMismatch`.
+
+```ts
+sock.ev.on('messages.distribution-mismatch', (event) => {})
+```
+
+<ResponseField name="key" type="WAMessageKey" required>
+  The message whose recipients may have changed.
+</ResponseField>
+
+<div className="ref-links">[detectGroupDistributionMismatch](/concepts/message-delivery#detectgroupdistributionmismatch) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L231)</div>
+
+### message-capping.update
+
+The limit of messages to new chats changed. `getNewChatQuota` tells how much is left.
+
+```ts
+sock.ev.on('message-capping.update', (event: NewChatMessageCapInfo) => {})
+```
+
+It carries a [`NewChatMessageCapInfo`](/api-reference/connection#newchatmessagecapinfo).
+
+<Expandable title="NewChatMessageCapInfo">
+  <ResponseField name="total_quota" type="number">
+    How many messages the account may send to new chats in this cycle. `-1` with the status `NONE` means there is no limit.
+  </ResponseField>
+
+  <ResponseField name="used_quota" type="number">
+    How many of them it has sent.
+  </ResponseField>
+
+  <ResponseField name="cycle_start_timestamp" type="string">
+    When the cycle started, in Unix seconds.
+  </ResponseField>
+
+  <ResponseField name="cycle_end_timestamp" type="string">
+    When the cycle ends and the count starts again, in Unix seconds.
+  </ResponseField>
+
+  <ResponseField name="server_sent_timestamp" type="string">
+    When WhatsApp sent this, in Unix seconds.
+  </ResponseField>
+
+  <ResponseField name="ote_status" type="NewChatMessageCappingOTEStatusType">
+    Whether the account can ask for more messages in this cycle.
+  </ResponseField>
+
+  <ResponseField name="mv_status" type="NewChatMessageCappingMVStatusType">
+    The status of the `MV` upgrade.
+  </ResponseField>
+
+  <ResponseField name="capping_status" type="NewChatMessageCappingStatusType">
+    How close the account is to the limit.
+  </ResponseField>
+</Expandable>
+
+<div className="ref-links">[Watch for changes](/features/account-limits#watch-for-changes) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L527)</div>
+
+### groups.delete
+
+WhatsApp deleted a group or community.
+
+```ts
+sock.ev.on('groups.delete', (event) => {})
+```
+
+<ResponseField name="author" type="string">
+  Who deleted it.
+</ResponseField>
+
+<ResponseField name="id" type="string" required>
+  Deleted group.
+</ResponseField>
+
+<ResponseField name="reason" type="string">
+  Why WhatsApp deleted it.
+</ResponseField>
+
+<ResponseField name="timestamp" type="number" required>
+  Server time in Unix seconds.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L278)</div>
+
+### groups.dirty
+
+These groups need fresh metadata. Pass their JIDs to groupMetadataBatch when ready.
+
+```ts
+sock.ev.on('groups.dirty', (items: string[]) => {})
+```
+
+<div className="ref-links">[Query several groups at once](/features/groups#query-several-groups-at-once) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L346)</div>
+
+### group.admin-report
+
+A member reported a message. Fetch the reports with groupFetchAdminReports.
+
+```ts
+sock.ev.on('group.admin-report', (event) => {})
+```
+
+<ResponseField name="id" type="string" required>
+  Group JID.
+</ResponseField>
+
+<ResponseField name="timestamp" type="number" required>
+  Report time in Unix seconds.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L339)</div>
+
+### group.invite-revoked
+
+A private invitation was revoked for a participant.
+
+```ts
+sock.ev.on('group.invite-revoked', (event) => {})
+```
+
+<ResponseField name="author" type="string">
+  Who revoked the invitation.
+</ResponseField>
+
+<ResponseField name="expiration" type="number" required>
+  Original expiration in Unix seconds.
+</ResponseField>
+
+<ResponseField name="id" type="string" required>
+  Group JID.
+</ResponseField>
+
+<ResponseField name="participant" type="string" required>
+  Person whose invitation was revoked.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L328)</div>
+
+### group.member-tag.update
+
+A member of a group changed their tag.
+
+```ts
+sock.ev.on('group.member-tag.update', (event) => {})
+```
+
+<ResponseField name="groupId" type="string" required>
+  The group.
+</ResponseField>
+
+<ResponseField name="label" type="string" required>
+  The new tag; an empty string when the member removed their tag.
+</ResponseField>
+
+<ResponseField name="labelTimestamp" type="number">
+  When the label was edited, in Unix seconds. Use this to order updates across history and live messages.
+</ResponseField>
+
+<ResponseField name="messageTimestamp" type="number">
+  When the message was sent, in Unix seconds. Absent for a history snapshot.
+</ResponseField>
+
+<ResponseField name="participant" type="string" required>
+  The member.
+</ResponseField>
+
+<ResponseField name="participantAlt" type="string">
+  The member's other address: the phone number JID when `participant` is a LID, or the LID.
+</ResponseField>
+
+<ResponseField name="showAdminBadge" type="boolean">
+  Whether the member turned on the "Admin" badge next to their name. Only counts while they are an admin.
+</ResponseField>
+
+<div className="ref-links">[Member tags](/features/groups#member-tags) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L423)</div>
+
+### group.membership-request
+
+This account requested admission and is awaiting approval.
+
+```ts
+sock.ev.on('group.membership-request', (event) => {})
+```
+
+<ResponseField name="id" type="string" required>
+  The group this account requested to join.
+</ResponseField>
+
+<ResponseField name="method" type="string">
+  How the request was made.
+</ResponseField>
+
+<ResponseField name="parentGroupJid" type="string">
+  Parent community of the requested group.
+</ResponseField>
+
+<ResponseField name="timestamp" type="number" required>
+  Server time in Unix seconds.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L379)</div>
+
+### chats.clear
+
+A chat was cleared: its messages up to the end of `messageRange` are gone, except starred ones if `keepStarred`
+is set.
+
+```ts
+sock.ev.on('chats.clear', (event) => {})
+```
+
+<ResponseField name="id" type="string" required>
+  The chat.
+</ResponseField>
+
+<ResponseField name="keepStarred" type="boolean" required>
+  Whether starred messages stay.
+</ResponseField>
+
+<ResponseField name="messageRange" type="proto.SyncActionValue.ISyncActionMessageRange" required>
+  Which messages are gone: those up to its last timestamp.
+</ResponseField>
+
+<div className="ref-links">[Apply a cleared chat](/concepts/data-store#apply-a-cleared-chat) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L549)</div>
+
+### chats.lock
+
+A chat was locked or unlocked.
+
+```ts
+sock.ev.on('chats.lock', (event) => {})
+```
+
+<ResponseField name="id" type="string" required>
+  The chat.
+</ResponseField>
+
+<ResponseField name="locked" type="boolean" required>
+  Whether it is locked now.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L532)</div>
+
+### chats.lock-settings
+
+The settings of the locked chats folder. The secret code itself isn't included.
+
+```ts
+sock.ev.on('chats.lock-settings', (event) => {})
+```
+
+<ResponseField name="hasSecretCode" type="boolean" required>
+  Whether a secret code is set.
+</ResponseField>
+
+<ResponseField name="hideLockedChats" type="boolean" required>
+  Whether the folder is hidden from the chat list.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L539)</div>
+
+### contacts.lid-change
+
+A contact got a new LID. WhatsApp doesn't say that the phone number stayed the same, so Baileys moves nothing
+over by itself.
+
+```ts
+sock.ev.on('contacts.lid-change', (event: ContactLidChange) => {})
+```
+
+It carries a [`ContactLidChange`](/api-reference/chats#contactlidchange).
+
+<Expandable title="ContactLidChange">
+  <ResponseField name="oldLid" type="string">
+    The LID they had.
+  </ResponseField>
+
+  <ResponseField name="newLid" type="string">
+    The LID they have now.
+  </ResponseField>
+</Expandable>
+
+<div className="ref-links">[When someone changes their number](/features/contacts#when-someone-changes-their-number) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L210)</div>
+
+### contacts.number-change
+
+A contact changed their phone number. Baileys keeps sending to the JID you pass, so replace the old one where you
+store it. Members who change their number in a group are in `messages.upsert` as before.
+
+```ts
+sock.ev.on('contacts.number-change', (event: ContactNumberChange) => {})
+```
+
+It carries a [`ContactNumberChange`](/api-reference/chats#contactnumberchange).
+
+<Expandable title="ContactNumberChange">
+  <ResponseField name="oldJid" type="string">
+    Their old phone number JID.
+  </ResponseField>
+
+  <ResponseField name="newJid" type="string">
+    Their new phone number JID.
+  </ResponseField>
+
+  <ResponseField name="oldLid" type="string">
+    The LID that belonged to the old number, if WhatsApp gave it.
+  </ResponseField>
+
+  <ResponseField name="newLid" type="string">
+    The LID that belongs to the new number, if WhatsApp gave it. It can be the same as `oldLid`.
+  </ResponseField>
+
+  <ResponseField name="timestamp" type="number">
+    When WhatsApp sent this, in Unix seconds.
+  </ResponseField>
+</Expandable>
+
+<div className="ref-links">[When someone changes their number](/features/contacts#when-someone-changes-their-number) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L205)</div>
+
+### contacts.sync-request
+
+WhatsApp asks the account to look its contacts up again, because some of them changed.
+
+```ts
+sock.ev.on('contacts.sync-request', (event) => {})
+```
+
+<ResponseField name="after" type="number">
+  When to do it, in Unix seconds. Missing if WhatsApp didn't say.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L212)</div>
+
+### call-log.sync
+
+A call log record arrived in app state, including during initial sync.
+
+```ts
+sock.ev.on('call-log.sync', (event) => {})
+```
+
+<ResponseField name="record" type="proto.ICallLogRecord" required>
+  Synced details of the call.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L113)</div>
+
+### newsletter-participants.update
+
+Someone's role in a channel changed.
+
+```ts
+sock.ev.on('newsletter-participants.update', (event) => {})
+```
+
+<ResponseField name="action" type="string" required>
+  What happened, for example `'promote'`.
+</ResponseField>
+
+<ResponseField name="author" type="string" required>
+  Who made the change.
+</ResponseField>
+
+<ResponseField name="id" type="string" required>
+  The channel.
+</ResponseField>
+
+<ResponseField name="new_role" type="string" required>
+  Their new role, for example `'ADMIN'`.
+</ResponseField>
+
+<ResponseField name="user" type="string" required>
+  Whose role changed.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L500)</div>
+
+### newsletter-settings.update
+
+A channel's settings changed.
+
+```ts
+sock.ev.on('newsletter-settings.update', (event) => {})
+```
+
+<ResponseField name="id" type="string" required>
+  The channel.
+</ResponseField>
+
+<ResponseField name="update" type="any" required>
+  The settings that changed, as WhatsApp sent them.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L513)</div>
+
+### labels.reorder
+
+The label IDs in their new display order.
+
+```ts
+sock.ev.on('labels.reorder', (event) => {})
+```
+
+<ResponseField name="sortedLabelIds" type="number[]" required>
+  Label IDs from first to last.
+</ResponseField>
+
+<div className="ref-links">[Change the order](/features/labels#change-the-order) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L34)</div>
+
+### labels.sublist
+
+A chat joined or left a sublist of a predefined business label.
+
+```ts
+sock.ev.on('labels.sublist', (event) => {})
+```
+
+<ResponseField name="chatId" type="string">
+  Chat whose membership changed.
+</ResponseField>
+
+<ResponseField name="predefinedId" type="number">
+  ID of the predefined label.
+</ResponseField>
+
+<ResponseField name="subListId" type="number">
+  New sublist ID.
+</ResponseField>
+
+<ResponseField name="type" type="'set' | 'remove'">
+
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L39)</div>
+
+### community-participants.update
+
+Someone gained or lost a role in a linked group.
+
+```ts
+sock.ev.on('community-participants.update', (event) => {})
+```
+
+<ResponseField name="action" type="'promote' | 'demote'" required>
+  Which role change occurred.
+</ResponseField>
+
+<ResponseField name="author" type="string">
+  Who made the change.
+</ResponseField>
+
+<ResponseField name="id" type="string" required>
+  Group that received the change.
+</ResponseField>
+
+<ResponseField name="linkedGroupJid" type="string">
+  Linked group named in the change.
+</ResponseField>
+
+<ResponseField name="participants" type="GroupParticipant[]" required>
+  Affected members.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L315)</div>
+
+### community.owner.update
+
+WhatsApp confirmed a change of community owner.
+
+```ts
+sock.ev.on('community.owner.update', (event) => {})
+```
+
+<ResponseField name="id" type="string" required>
+  The community JID.
+</ResponseField>
+
+<ResponseField name="newOwner" type="string" required>
+  The new owner's JID.
+</ResponseField>
+
+<ResponseField name="oldOwner" type="string">
+  Who transferred the community, when supplied. WhatsApp Web shows them as the former owner.
+</ResponseField>
+
+<ResponseField name="timestamp" type="number" required>
+  When ownership changed, in Unix seconds.
+</ResponseField>
+
+<div className="ref-links">[Transfer ownership](/features/communities#transfer-ownership) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L348)</div>
+
+### agent.update
+
+An agent was added, changed or removed.
+
+```ts
+sock.ev.on('agent.update', (event: BusinessAgentUpdate) => {})
+```
+
+It carries a [`BusinessAgentUpdate`](/api-reference/business#businessagentupdate).
+
+<Expandable title="BusinessAgentUpdate">
+  <ResponseField name="id" type="string">
+    The agent's ID.
+  </ResponseField>
+
+  <ResponseField name="name" type="string">
+    The agent's name.
+  </ResponseField>
+
+  <ResponseField name="deviceId" type="number">
+    Zero is the primary device. -1 means the device is unknown.
+  </ResponseField>
+
+  <ResponseField name="deleted" type="boolean">
+    Whether the agent was removed.
+  </ResponseField>
+
+  <ResponseField name="isMe" type="boolean">
+    Whether this device is the agent.
+  </ResponseField>
+
+  <ResponseField name="removed" type="boolean">
+    A hard removal drops the agent from getAgents().
+  </ResponseField>
+</Expandable>
+
+<div className="ref-links">[Follow changes](/features/chat-assignment#follow-changes) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L26)</div>
+
+### chat-assignment.update
+
+A chat was assigned to an agent, or lost its agent.
+
+```ts
+sock.ev.on('chat-assignment.update', (event: ChatAssignmentUpdate) => {})
+```
+
+It carries a [`ChatAssignmentUpdate`](/api-reference/business#chatassignmentupdate).
+
+<Expandable title="ChatAssignmentUpdate">
+  <ResponseField name="jid" type="string">
+    The chat.
+  </ResponseField>
+
+  <ResponseField name="agentId" type="string">
+    An empty string clears the assignment.
+  </ResponseField>
+</Expandable>
+
+<div className="ref-links">[Follow changes](/features/chat-assignment#follow-changes) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L28)</div>
+
+### chat-notes.update
+
+A private business note changed. A deletion only identifies the note.
+
+```ts
+sock.ev.on('chat-notes.update', (event) => {})
+```
+
+<ResponseField name="deleted" type="true | false">
+
+</ResponseField>
+
+<ResponseField name="id" type="string">
+  ID of the removed note.
+</ResponseField>
+
+<ResponseField name="chatJid" type="string">
+  Chat address as supplied by the linked device.
+</ResponseField>
+
+<ResponseField name="content" type="string">
+  Plain text when supplied.
+</ResponseField>
+
+<ResponseField name="createdAt" type="number">
+  Creation time in milliseconds.
+</ResponseField>
+
+<ResponseField name="modifiedAt" type="number">
+  Last edit time in milliseconds.
+</ResponseField>
+
+<ResponseField name="type" type="'unstructured' | 'structured'">
+  Whether the note is plain text or structured.
+</ResponseField>
+
+<div className="ref-links">[Notes about a customer](/features/business#notes-about-a-customer) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L57)</div>
+
+### quick-replies.update
+
+A quick reply was saved or deleted. Upsert by ID even during initial sync.
+
+```ts
+sock.ev.on('quick-replies.update', (event) => {})
+```
+
+<ResponseField name="action" type="proto.SyncActionValue.IQuickReplyAction" required>
+  The synced fields, including any associated label IDs.
+</ResponseField>
+
+<ResponseField name="deleted" type="boolean" required>
+  True when the reply was removed.
+</ResponseField>
+
+<ResponseField name="id" type="string" required>
+  Pass this as the timestamp when editing or removing the reply.
+</ResponseField>
+
+<div className="ref-links">[Quick replies](/features/business#quick-replies) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L79)</div>
+
+### account.notice
+
+The state of WhatsApp's own notices to the account changed on another device, for example because its owner
+accepted new terms on the phone. Baileys never accepts a notice.
+
+```ts
+sock.ev.on('account.notice', (items: AccountNotice[]) => {})
+```
+
+Each item is an [`AccountNotice`](/api-reference/account#accountnotice).
+
+<Expandable title="AccountNotice">
+  <ResponseField name="id" type="string">
+    WhatsApp's ID of the notice.
+  </ResponseField>
+
+  <ResponseField name="accepted" type="boolean">
+    Whether the account accepted it. Terms of service count as accepted unless WhatsApp says otherwise.
+    For other notices it comes from `stage`, and is missing without one.
+  </ResponseField>
+
+  <ResponseField name="stage" type="number">
+    How far it got. See [`AccountNoticeStage`](/api-reference/account#accountnoticestage).
+  </ResponseField>
+
+  <ResponseField name="version" type="string">
+    The version of the notice.
+  </ResponseField>
+
+  <ResponseField name="timestamp" type="number">
+    When the state changed, in Unix seconds.
+  </ResponseField>
+</Expandable>
+
+<div className="ref-links">[Read notices from WhatsApp](/features/privacy#read-notices-from-whatsapp) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L524)</div>
+
+### chat-theme.update
+
+Someone set or removed the shared theme of a chat.
+
+```ts
+sock.ev.on('chat-theme.update', (event: ChatThemeChange) => {})
+```
+
+It carries a [`ChatThemeChange`](/api-reference/chats#chatthemechange).
+
+<Expandable title="ChatThemeChange">
+  <ResponseField name="id" type="string">
+    The chat.
+  </ResponseField>
+
+  <ResponseField name="theme" type="ChatTheme | null">
+    The new theme, or `null` if it was removed.
+  </ResponseField>
+
+  <ResponseField name="timestamp" type="number">
+    When it was changed, in Unix milliseconds. Phones ignore a change older than the last one they applied.
+  </ResponseField>
+
+  <ResponseField name="author" type="string">
+    Who changed it.
+  </ResponseField>
+
+  <ResponseField name="authorAlt" type="string">
+    The other JID of the author: the phone number for a LID, or the LID for a phone number.
+  </ResponseField>
+</Expandable>
+
+<div className="ref-links">[When someone changes it](/messaging/chat-themes#when-someone-changes-it) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L445)</div>
+
+### event.notification
+
+News about an event: an invitation, a change, an answer, a reminder, or that it was deleted.
+
+```ts
+sock.ev.on('event.notification', (event: SharableEventNotification) => {})
+```
+
+It carries a [`SharableEventNotification`](/api-reference/polls-and-events#sharableeventnotification).
+
+<div className="ref-links">[Events with a link](/messaging/polls-and-events#events-with-a-link) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L529)</div>
+
+### favorites.update
+
+The full list of favorite chats, in order.
+
+```ts
+sock.ev.on('favorites.update', (event) => {})
+```
+
+<ResponseField name="ids" type="string[]" required>
+  The JIDs of the chats.
+</ResponseField>
+
+<div className="ref-links">[Favorite chats](/messaging/chat-management#favorite-chats) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L560)</div>
+
+### settings.update
+
+A setting of the account changed. `setting` says which.
+
+```ts
+sock.ev.on('settings.update', (event) => {})
+```
+
+<ResponseField name="setting" type="union">
+  ```ts
+  | 'unarchiveChats'
+  | 'locale'
+  | 'disableLinkPreviews'
+  | 'timeFormat'
+  | 'privacySettingRelayAllCalls'
+  | 'statusPrivacy'
+  | 'notificationActivitySetting'
+  | 'channelsPersonalisedRecommendation'
+  ```
+</ResponseField>
+
+<ResponseField name="value" type="union">
+  The new value.
+
+  ```ts
+  | boolean
+  | string
+  | proto.SyncActionValue.IPrivacySettingDisableLinkPreviewsAction
+  | proto.SyncActionValue.ITimeFormatAction
+  | proto.SyncActionValue.IPrivacySettingRelayAllCalls
+  | proto.SyncActionValue.IStatusPrivacyAction
+  | proto.SyncActionValue.NotificationActivitySettingAction.NotificationActivitySetting
+  | proto.SyncActionValue.IPrivacySettingChannelsPersonalisedRecommendationAction
+  ```
+</ResponseField>
+
+<div className="ref-links">[Read your lists](/features/broadcasts-stories#read-your-lists) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L574)</div>
+
+### status-mute.update
+
+You muted or unmuted the statuses of a person or group.
+
+```ts
+sock.ev.on('status-mute.update', (event) => {})
+```
+
+<ResponseField name="id" type="string" required>
+  The JID of the person or group.
+</ResponseField>
+
+<ResponseField name="idAlt" type="string">
+  The corresponding LID or phone number JID, when known locally.
+</ResponseField>
+
+<ResponseField name="muted" type="boolean" required>
+  Whether the statuses are muted.
+</ResponseField>
+
+<div className="ref-links">[Mute someone's Status updates](/features/broadcasts-stories#mute-someones-status-updates) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L565)</div>
+
+### stickers.favorite
+
+A sticker entered or left the favorites list.
+
+```ts
+sock.ev.on('stickers.favorite', (event) => {})
+```
+
+<ResponseField name="fileSha256" type="string" required>
+  File hash from the sync index.
+</ResponseField>
+
+<ResponseField name="isFavorite" type="boolean" required>
+  Whether the sticker is now a favorite.
+</ResponseField>
+
+<ResponseField name="sticker" type="proto.SyncActionValue.IStickerAction" required>
+  Synced sticker details.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L97)</div>
+
+### stickers.remove-recent
+
+Remove the sticker from recents unless it was sent again after the supplied timestamp.
+
+```ts
+sock.ev.on('stickers.remove-recent', (event) => {})
+```
+
+<ResponseField name="fileSha256" type="string" required>
+  File hash from the sync index.
+</ResponseField>
+
+<ResponseField name="lastStickerSentTs" type="number">
+  The most recent send known to the removing device, if supplied.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L106)</div>
+
+## Types
+
+### SocketEventEmitter
+
+The event emitter on `sock.ev`: the usual `on`, `off` and `emit`, plus batching with `process()`,
+`buffer()` and `flush()`.
+
+```ts
+type SocketEventEmitter = ReturnType<typeof makeEventBuffer>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/connection.ts#L18)</div>
+
+### BaileysEventEmitter
+
+Sends events to listeners. `sock.ev` is one.
+
+<ResponseField name="on" type="function" required>
+  Calls the listener on every event.
+
+  ```ts
+  <T extends string | number | symbol>(
+    event: T,
+    listener: (arg: EventMap[T]) => void
+  ) => void
+  ```
+
+  - `event`: the event's name
+  - `listener`: gets the event's data
+</ResponseField>
+
+<ResponseField name="off" type="function" required>
+  Stops calling the listener.
+
+  ```ts
+  <T extends string | number | symbol>(
+    event: T,
+    listener: (arg: EventMap[T]) => void
+  ) => void
+  ```
+
+  - `event`: the event's name
+  - `listener`: the same function you gave to `on()`
+</ResponseField>
+
+<ResponseField name="removeAllListeners" type="<T extends string | number | symbol>(event: T) => void" required>
+  Removes every listener of an event.
+
+  - `event`: the event's name
+</ResponseField>
+
+<ResponseField name="emit" type="function" required>
+  Sends an event.
+
+  ```ts
+  <T extends string | number | symbol>(event: T, arg: EventMap[T]) => boolean
+  ```
+
+  - `event`: the event's name
+  - `arg`: the event's data
+
+  Returns whether it was sent
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L687)</div>
+
+### BaileysEvent
+
+The name of an event of `sock.ev`.
+
+```ts
+type BaileysEvent = keyof BaileysEventMap
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L684)</div>

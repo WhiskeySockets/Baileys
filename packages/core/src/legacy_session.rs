@@ -22,6 +22,8 @@ use waproto::protobuf::{
 };
 use wasm_bindgen::prelude::*;
 
+use crate::js_input;
+
 const SKIPPED_KEY_PRUNE_SLACK: u32 = 51;
 
 fn byte_array(bytes: &[u8]) -> Uint8Array {
@@ -29,7 +31,7 @@ fn byte_array(bytes: &[u8]) -> Uint8Array {
 }
 
 #[derive(Serialize, Deserialize, Tsify)]
-#[tsify(into_wasm_abi, from_wasm_abi)]
+#[tsify(into_wasm_abi)]
 #[serde(rename_all = "camelCase")]
 pub struct LegacySessionRecordV1 {
     pub sessions: Vec<LegacyIndexedSessionV1>,
@@ -135,7 +137,6 @@ pub struct LegacySessionPendingPreKeyV1 {
 }
 
 #[derive(Deserialize, Tsify)]
-#[tsify(from_wasm_abi)]
 #[serde(rename_all = "camelCase")]
 pub struct LegacySessionLocalContext {
     #[tsify(type = "Uint8Array")]
@@ -490,11 +491,15 @@ fn projection_issue(
 /// the legacy projection omits that local policy.
 #[wasm_bindgen(js_name = importLegacySessionRecordV1)]
 pub fn import_legacy_session_record_v1_wasm(
-    record: LegacySessionRecordV1,
-    context: LegacySessionLocalContext,
+    #[wasm_bindgen(unchecked_param_type = "LegacySessionRecordV1")] record: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "LegacySessionLocalContext")] context: JsValue,
     skipped_key_limit: Option<u32>,
 ) -> Result<Uint8Array, JsValue> {
-    import_legacy_session_bytes(record, context, skipped_key_limit)
+    import_legacy_session_bytes(
+        js_input::read("record", record)?,
+        js_input::read("context", context)?,
+        skipped_key_limit,
+    )
 }
 
 pub fn import_legacy_session_record_v1(

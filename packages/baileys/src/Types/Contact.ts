@@ -24,3 +24,25 @@ export interface Contact {
 	/** The contact's About text. */
 	status?: string
 }
+
+/** Someone changed their phone number. */
+export type ContactNumberChange = {
+	/** Their old phone number JID. */
+	oldJid: string
+	/** Their new phone number JID. */
+	newJid: string
+	/** The LID that belonged to the old number, if WhatsApp gave it. */
+	oldLid?: string
+	/** The LID that belongs to the new number, if WhatsApp gave it. It can be the same as `oldLid`. */
+	newLid?: string
+	/** When WhatsApp sent this, in Unix seconds. */
+	timestamp?: number
+}
+
+/** Someone got a new LID. */
+export type ContactLidChange = {
+	/** The LID they had. */
+	oldLid: string
+	/** The LID they have now. */
+	newLid: string
+}

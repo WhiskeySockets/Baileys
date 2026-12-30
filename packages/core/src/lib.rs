@@ -5,19 +5,23 @@ pub mod binary;
 mod counter_lease;
 pub mod crypto;
 pub mod curve;
+mod fresh_session;
 pub mod group_cipher;
 pub mod group_types;
 #[cfg(feature = "image")]
 pub mod image_utils;
+mod js_input;
 pub mod key_helper;
 pub mod legacy_session;
 pub mod logger;
 pub mod message_secret;
 mod node_crypto;
+mod node_curve;
 pub mod noise_session;
 pub mod protocol_address;
 pub mod sender_key_name;
 pub mod session_record;
+mod session_step;
 pub mod snapshot_api;
 pub mod snapshot_store;
 #[cfg(feature = "sticker")]

@@ -186,6 +186,33 @@ describe('sticker pack messages', () => {
 		expect(meta).toMatchObject({ format: 'webp', width: 512, height: 512 })
 	})
 
+	it('turns photos upright as their EXIF orientation says, for a sticker and the cover', async () => {
+		// red above, blue below. Orientation 6 is how a phone stores an upright photo
+		const top = await sharp({ create: { width: 200, height: 200, channels: 3, background: 'red' } })
+			.png()
+			.toBuffer()
+		const upright = await sharp({ create: { width: 200, height: 400, channels: 3, background: 'blue' } })
+			.composite([{ input: top, left: 0, top: 0 }])
+			.png()
+			.toBuffer()
+		const photo = await sharp(upright).rotate(270).withMetadata({ orientation: 6 }).jpeg().toBuffer()
+		const { pack, uploads } = await send({ name: 'P', publisher: 'B', cover: photo, stickers: [{ data: photo }] })
+		const zipUpload = uploads.find(upload => upload.mediaType === 'sticker-pack')!
+		const entries = readZip(await decrypt(zipUpload.enc, pack.mediaKey!, 'sticker-pack'))
+		for (const name of [pack.stickers![0]!.fileName!, pack.trayIconFileName!]) {
+			const { data, info } = await sharp(entries.get(name)!).raw().toBuffer({ resolveWithObject: true })
+			const colorAt = (height: number) => {
+				const at = (Math.floor(info.height * height) * info.width + info.width / 2) * info.channels
+				return [...data.subarray(at, at + 3)].map(value => Math.round(value / 255))
+			}
+
+			expect([colorAt(0.2), colorAt(0.8)]).toEqual([
+				[1, 0, 0],
+				[0, 0, 1]
+			])
+		}
+	})
+
 	it('marks animated stickers', async () => {
 		const animated = await sharp([red, green], { join: { animated: true } })
 			.webp({ loop: 0 })

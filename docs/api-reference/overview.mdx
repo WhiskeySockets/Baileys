@@ -1,46 +1,66 @@
 ---
 title: "API reference"
-description: "Find exported Baileys functions, types, and other symbols."
+sidebarTitle: "Overview"
+description: "Every method, option, event and type of Baileys, grouped by what you want to do."
 ---
 
-Browse the exported symbols from `baileys` by kind in the sidebar, or search for a symbol by name. The reference tracks the TypeScript sources on the `master` branch.
+<CardGroup cols={2}>
+  <Card title="Socket options" icon="sliders" href="/api-reference/socket-options">
+    Every option of `makeWASocket()`, with its default.
+  </Card>
+  <Card title="Events" icon="bolt" href="/api-reference/events">
+    Every event of `sock.ev`, and what it carries.
+  </Card>
+  <Card title="Message content" icon="message" href="/api-reference/message-content">
+    Everything `sendMessage()` can send.
+  </Card>
+  <Card title="Send options" icon="reply" href="/api-reference/send-options">
+    Quote, schedule, and choose who sees a Status.
+  </Card>
+</CardGroup>
 
-You can browse the definitions from `WAProto.proto` without signing in using [Sentinel's protocol browser](https://sentinel.polymorfa.com/protocol/explorer?kind=proto-message), a tool from [Polymorfa](https://polymorfa.com). The generated TypeScript types ship in the `protococktail` npm package.
+## Methods of the socket
 
-## Start here
-
-| Page | What it covers |
+| You want to | Page |
 | --- | --- |
-| [`makeWASocket`](/api-reference/functions/makeWASocket) | Creates a socket |
-| [`SocketConfig`](/api-reference/type-aliases/SocketConfig) | Every option of `makeWASocket`, with its default |
-| [`WASocket`](/api-reference/type-aliases/WASocket) | Every method of the socket, grouped by topic |
-| [`BaileysEventMap`](/api-reference/type-aliases/BaileysEventMap) | Every event, and what its listeners receive |
-| [`AnyMessageContent`](/api-reference/type-aliases/AnyMessageContent) | Everything `sendMessage` can send |
-| [`MiscMessageGenerationOptions`](/api-reference/type-aliases/MiscMessageGenerationOptions) | The third argument of `sendMessage` |
-| [`ChatModification`](/api-reference/type-aliases/ChatModification) | Every change `chatModify` can make |
+| Send, read, edit or delete messages | [Messages](/api-reference/messages) |
+| Archive, mute or pin chats, look people up, show typing | [Chats](/api-reference/chats) |
+| Create and manage groups | [Groups](/api-reference/groups) |
+| Manage communities | [Communities](/api-reference/communities) |
+| Follow and run channels | [Channels](/api-reference/channels) |
+| Change your profile, username or privacy | [Account](/api-reference/account) |
+| Use the catalog, labels and quick replies | [Business](/api-reference/business) |
+| Reject calls and create call links | [Calls](/api-reference/calls) |
+| Log in, log out and check account limits | [Connection](/api-reference/connection) |
 
-## Reading the pages
+## The other packages
 
-Each generated page documents one exported symbol. Follow links in signatures to other documented types. Types without a reference page, including protobuf types, appear as code without a link. The **Defined in** link takes you to the declaration on GitHub.
+| You want to | Page |
+| --- | --- |
+| Place and answer voice and video calls | [`baileys-voip`](/voip-reference/overview) |
+| Encode nodes or encrypt without a socket | [`baileys-core`](/core-reference/overview) |
 
-For examples of how to use the API, see [Socket config](/concepts/socket-config), [Events](/concepts/events), and [Sending messages](/messaging/sending-messages).
+## Functions you import
 
-## How it's generated
+| You want to | Page |
+| --- | --- |
+| Create a socket | [`makeWASocket()`](/api-reference/make-wa-socket) |
+| Store the login | [Auth state](/api-reference/auth-state) |
+| Read what is in a message | [Message helpers](/api-reference/message-helpers) |
+| Download a photo, a voice note or a sticker pack | [Media](/api-reference/media) |
+| Compare and build JIDs | [JIDs](/api-reference/jids) |
+| Count votes and event answers | [Polls and events](/api-reference/polls-and-events) |
 
-TypeDoc reads the library's TypeScript sources and generates the symbol pages. The docs workflow updates the reference when relevant changes reach `master`. To regenerate it locally, run the following command from `docs/`.
+## How to find a name
 
-```bash
-node scripts/sync-api-reference.mjs
-```
+Press <kbd>⌘K</kbd> or <kbd>Ctrl K</kbd> and type it, or open [All names](/api-reference/names). Names in the code examples and signatures on this site are links too.
 
-To document a specific tag, pass it with `--ref`.
+## Internals
 
-```bash
-node scripts/sync-api-reference.mjs --ref v7.0.0
-```
+Baileys also exports the functions it is built from. They are in the **Internals** group at the end of the sidebar. They can change in any release, and most apps never need them.
 
-The source commit is recorded in `docs/scripts/api-reference-source.json`.
+The protobuf types come from the `protococktail` package. You can browse them without an account in [Sentinel's protocol browser](https://sentinel.polymorfa.com/protocol/explorer?kind=proto-message), a tool from [Polymorfa](https://polymorfa.com).
 
-## Missing or wrong documentation
+## If something is wrong here
 
-If you can't find a Baileys symbol here, check whether the package exports it from `src/index.ts`. Fixes to symbol descriptions belong in the [Baileys repository](https://github.com/WhiskeySockets/Baileys), where TypeDoc reads the source comments.
+These pages come from the comments in the TypeScript sources. To fix a description, edit the comment. [Work on the docs](/contribute/documentation) says how.

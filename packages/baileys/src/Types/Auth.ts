@@ -86,6 +86,14 @@ export type AccountSettings = {
 	defaultDisappearingMode?: Pick<proto.IConversation, 'ephemeralExpiration' | 'ephemeralSettingTimestamp'>
 }
 
+/** A notification of a history chunk, with what is needed to process the chunk again. */
+export type PendingHistoryMessage = MinimalMessage & {
+	/** The encoded `HistorySyncNotification`. */
+	notification: Uint8Array
+	/** How many times the chunk was started. */
+	starts: number
+}
+
 /**
  * The credentials of a linked device. Save them on every `creds.update`: with them you stay logged in, and anyone
  * who has them can use the account.
@@ -110,14 +118,39 @@ export type AuthenticationCreds = SignalCreds & {
 	firstUnuploadedPreKeyId: number
 	/** The ID the next one-time key gets. */
 	nextPreKeyId: number
+	/** Set while an upload of one-time keys isn't confirmed. A later login uploads new ones if needed. */
+	pendingPreKeyUpload?:
+		| false
+		| {
+				/** When the first batch without a confirmation was sent, in Unix seconds. */
+				since?: number
+				/** When the last one was sent. Not set if none was sent yet. */
+				sentAt?: number
+		  }
 
 	/** When account settings were last synced, in Unix seconds. */
 	lastAccountSyncTimestamp?: number
+	/** When Baileys last replaced this device's keys on the server because they didn't match, in Unix seconds. */
+	lastPreKeyRepairTimestamp?: number
+	/**
+	 * When all one-time keys on the server were last compared with the saved ones and matched. For 24 hours, a login
+	 * then only checks that they are all still saved. An upload removes it.
+	 */
+	lastPreKeyMatch?: {
+		/** The time of the comparison, in Unix seconds. */
+		timestamp: number
+		/** The highest ID among those keys. */
+		newestPreKeyId: number
+		/** The ID of the signed key at that time. */
+		signedPreKeyId: number
+	}
 	/** The app on the phone, for example `'android'`, `'iphone'` or `'smba'` (WhatsApp Business on Android). */
 	platform?: string
 
 	/** The history chunks that were already handled. */
 	processedHistoryMessages: MinimalMessage[]
+	/** The history chunks that are not finished. The next login goes on with them. */
+	pendingHistoryMessages?: PendingHistoryMessage[]
 	/** How many times the history and synced settings were synced. */
 	accountSyncCounter: number
 	/** Settings of the account that affect new messages and chats. */
@@ -220,7 +253,7 @@ type Awaitable<T> = T | Promise<T>
 /**
  * Where Baileys keeps encryption keys and sessions. Write one to keep them in your own database.
  *
- * @see https://baileys.wiki/authentication/session-management
+ * @see https://baileys.wiki/authentication/custom-auth-store
  */
 export type SignalKeyStore = {
 	/**
@@ -251,6 +284,48 @@ export type SignalKeyStore = {
 	 * need values can still fall back to `list`.
 	 */
 	listIds?<T extends keyof SignalDataTypeMap>(type: T): AsyncIterable<string>
+	/**
+	 * Takes the store over for one socket, which calls this once when it is made. For stores that several sockets or
+	 * processes can open: two that use the same sessions break them. After the call only the returned store may save. The
+	 * one it was called on, and any that was returned earlier, must reject every later `set()` with a `Boom` of the status
+	 * `DisconnectReason.connectionReplaced`, which isn't tried again. All of them can still be claimed for the next
+	 * socket, and the last call counts.
+	 *
+	 * @param onReplaced - call it once when the returned store can't save any more, with the error. It closes the socket
+	 * @returns the store for this socket
+	 */
+	claim?(onReplaced: (error: Error) => void): SignalKeyStore
+	/**
+	 * Set by {@link openSqliteAuthStore} and {@link openPostgresAuthStore}. It makes Baileys keep the records of a contact under one name: the LID once
+	 * it is known, also for sender keys and identity keys. Messages and sessions can't be handled inside a transaction of
+	 * the key store then.
+	 */
+	readonly lidLayout?: LidLayout
+}
+
+/**
+ * Who still has records under a phone number. Baileys moves them when it uses them and knows the LID, whoever saved it:
+ * all accounts of a database share the LIDs.
+ */
+export type LidLayout = {
+	/**
+	 * The devices with sessions or an identity key there, by phone number. The store adds each one before it saves
+	 * something for it, and Baileys before it starts to use one. It removes those that it moved, so some may have nothing.
+	 */
+	readonly sessions: Map<string, Set<string>>
+	/** The devices with sender keys there, as `<phone number>.<device>`. Some may have none any more. */
+	readonly senderKeys: Set<string>
+	/**
+	 * Set by the socket. The store calls it when the LID of a phone number was saved, by any account that is open. The
+	 * socket then forgets an earlier LID, and moves the sessions in `sessions` at once, so that another library finds
+	 * them even if this process stops.
+	 */
+	onLid?: (pnUser: string, lidUser: string) => void
+	/**
+	 * Set by the socket. Whether a member may have our key of a group, or have to lose it, without that being saved yet.
+	 * If the account is closed then, the store deletes those keys, and the next message to each group makes a new one.
+	 */
+	hasUnsavedGroupChanges?: () => boolean
 }
 
 /**
@@ -312,7 +387,7 @@ export type SignalKeyStoreWithRecordTransaction = SignalKeyStoreWithTransaction 
 
 /** How often a transaction is saved again when the store fails. */
 export type TransactionCapabilityOptions = {
-	/** How many times to try saving. */
+	/** How many times to try saving. There is always one try, also with 0. */
 	maxCommitRetries: number
 	/** How long to wait between tries, in milliseconds. */
 	delayBetweenTriesMs: number

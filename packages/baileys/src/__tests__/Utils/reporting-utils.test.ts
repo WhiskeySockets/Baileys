@@ -17,7 +17,8 @@ describe('Reporting Utils', () => {
 			['videoMessage', { videoMessage: { url: 'url', mimetype: 'video/mp4' } }],
 			['documentMessage', { documentMessage: { url: 'url', mimetype: 'application/pdf' } }],
 			['audioMessage', { audioMessage: { url: 'url', mimetype: 'audio/ogg' } }],
-			['stickerMessage', { stickerMessage: { url: 'url', mimetype: 'image/webp' } }]
+			['stickerMessage', { stickerMessage: { url: 'url', mimetype: 'image/webp' } }],
+			['edit', { protocolMessage: { type: proto.Message.ProtocolMessage.Type.MESSAGE_EDIT, key: { id: 'id' } } }]
 		]
 
 		const excludedMessages: [string, proto.IMessage][] = [
@@ -46,7 +47,14 @@ describe('Reporting Utils', () => {
 						encIv: Buffer.from('x')
 					}
 				}
-			]
+			],
+			['revoke', { protocolMessage: { type: proto.Message.ProtocolMessage.Type.REVOKE, key: { id: 'id' } } }],
+			['decoded revoke, whose type is the default', { protocolMessage: { key: { id: 'id' } } }],
+			[
+				'member label change',
+				{ protocolMessage: { type: proto.Message.ProtocolMessage.Type.GROUP_MEMBER_LABEL_CHANGE } }
+			],
+			['unschedule', { protocolMessage: { type: proto.Message.ProtocolMessage.Type.MESSAGE_UNSCHEDULE } }]
 		]
 
 		it.each(includedMessages)('should return true for %s', (_, message) => {

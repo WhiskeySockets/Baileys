@@ -3,13 +3,19 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, posix, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const wasmFiles = ['dist/wasm/simd.wasm', 'dist/wasm/nosimd.wasm']
-const baseRequiredFiles = ['dist/index.js', 'dist/index.cjs', 'dist/index.d.ts', 'pkg/baileys_core.d.ts']
-const entryFiles = ['dist/index.js', 'dist/index.cjs']
+const baseRequiredFiles = ['dist/index.js', 'dist/index.cjs', 'dist/index.bun.js', 'dist/index.d.ts', 'pkg/baileys_core.d.ts']
+// fetch-prebuilt.mjs writes this for a pinned release that has no Bun entry. It must never be published, and releases
+// are built without the prebuilt.
+const isBunReexport =
+	process.env.BAILEYS_CORE_SKIP_PREBUILT !== '1' &&
+	existsSync(join(root, 'dist/index.bun.js')) &&
+	readFileSync(join(root, 'dist/index.bun.js'), 'utf8') === "export * from './index.js'\n"
+const entryFiles = ['dist/index.js', 'dist/index.cjs', ...(isBunReexport ? [] : ['dist/index.bun.js'])]
 const literalWasmReferences = ['wasm/simd.wasm', 'wasm/nosimd.wasm']
 // The generated glue is currently below 100 KiB even with every optional Rust feature.
 // Leave ample headroom while making accidental WASM reinlining a deterministic CI failure.
@@ -173,6 +179,18 @@ try {
 	const missing = requiredFiles.filter(file => !packedFiles.has(file))
 	if (missing.length) {
 		throw new Error(`npm package is missing: ${missing.join(', ')}`)
+	}
+
+	// TypeScript silently turns what comes from a missing declaration file into `any`
+	const declarations = ['dist/index.d.ts']
+	for (const file of declarations) {
+		if (!packedFiles.has(file)) throw new Error(`npm package is missing: ${file}, which the types refer to`)
+		const imports = readFileSync(join(root, file), 'utf8').matchAll(/(?:from|import)\s*\(?["'](\.[^"']+)\.js["']/g)
+		for (const [, target] of imports) {
+			// names in the package have forward slashes on every system
+			const next = posix.join(posix.dirname(file), `${target}.d.ts`)
+			if (!declarations.includes(next)) declarations.push(next)
+		}
 	}
 
 	for (const entry of entryFiles) {

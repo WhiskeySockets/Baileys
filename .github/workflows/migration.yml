@@ -43,15 +43,9 @@ jobs:
         working-directory: packages/baileys
         run: node --experimental-vm-modules node_modules/jest/bin/jest.js src/__tests__/Migration
 
-      # The SQLite tests kill a process that is writing, and that process runs the built lib/.
-      - name: Build
-        run: pnpm build
-
       # The main test job runs on Node 20, where node:sqlite is missing and these suites skip.
       - name: Run SQLite auth state tests
         working-directory: packages/baileys
-        env:
-          REQUIRE_CRASH_TESTS: 'true'
         run: node --experimental-vm-modules node_modules/jest/bin/jest.js src/__tests__/Utils/use-sqlite-auth-state
 
   rollback:

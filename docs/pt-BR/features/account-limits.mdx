@@ -1,0 +1,61 @@
+---
+title: "Limites da conta"
+description: "Veja se o WhatsApp limita a conta e quantas conversas novas você ainda pode começar."
+---
+
+O WhatsApp pode limitar para quantas pessoas uma conta escreve primeiro, ou bloquear as mensagens enviadas por um tempo. Três consultas informam a situação da conta:
+
+## Verificar um bloqueio temporário
+
+```typescript
+const lock = await sock.fetchAccountReachoutTimelock()
+if (lock.isActive) {
+  console.log('time lock active until', lock.timeEnforcementEnds)
+}
+```
+
+`fetchAccountReachoutTimelock()` retorna `{ isActive, timeEnforcementEnds, enforcementType }`. Enquanto `isActive` é `true`, o WhatsApp bloqueia mensagens e chamadas enviadas até `timeEnforcementEnds`.
+
+O Baileys também emite o resultado como `connection.update` com `reachoutTimeLock`, e o atualiza automaticamente (uma vez por rajada) quando um ack de mensagem retorna o erro `463`.
+
+## Verificar a cota de conversas novas
+
+```typescript
+import { getNewChatQuota } from 'baileys'
+
+const quota = getNewChatQuota(await sock.fetchNewChatMessageCap())
+if (quota.state === 'limited') {
+  console.log(`${quota.remaining} of ${quota.total} messages to new chats left until`, quota.cycleEndsAt)
+}
+```
+
+- `fetchNewChatMessageCap()` retorna a cota de mensagens para conversas novas: `total_quota`, `used_quota`, o início e o fim do ciclo, e `capping_status`.
+- `fetchNewChatThreadCap()` retorna a cota de conversas novas, com os mesmos campos e um `subscription_status` opcional. O WhatsApp não aplica esse limite a todas as contas e pode recusar a consulta.
+
+`getNewChatQuota` transforma qualquer um dos resultados em um `state`:
+
+| `state` | Significado |
+|---|---|
+| `unlimited` | A conta não tem limite no momento. O WhatsApp envia `-1` como cota e `NONE` como `capping_status`. |
+| `limited` | A conta tem um limite. `total`, `used` e `remaining` dizem quanto resta. |
+| `expired` | O ciclo terminou. Consulte o limite de novo. |
+| `unknown` | O WhatsApp não enviou o suficiente para saber. |
+
+`total_quota` e `used_quota` trazem os números como o WhatsApp os enviou, então podem ser negativos.
+
+## Acompanhar mudanças
+
+Quando o WhatsApp muda a cota de mensagens, ela chega como `message-capping.update` com os mesmos campos, então `getNewChatQuota` também a lê:
+
+```typescript
+import { getNewChatQuota } from 'baileys'
+
+sock.ev.on('message-capping.update', info => {
+  console.log(getNewChatQuota(info))
+})
+```
+
+## Relacionado
+
+- [Enfileirar os envios](/pt-BR/production#enfileire-o-que-você-envia): controle o ritmo de um número para não chegar a esse ponto
+- [Falhas de login](/pt-BR/concepts/connection#falhas-de-login): banimentos temporários e permanentes

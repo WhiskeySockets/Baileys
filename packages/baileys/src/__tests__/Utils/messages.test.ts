@@ -5,7 +5,7 @@ import * as path from 'path'
 import { Readable } from 'stream'
 import { fileURLToPath } from 'url'
 import type { AnyMediaMessageContent, WAMediaUploadFunction } from '../../Types'
-import { prepareWAMessageMedia } from '../../Utils/messages'
+import { generateWAMessageContent, prepareWAMessageMedia } from '../../Utils/messages'
 import { riffChunk, wavFile, wavFmt } from '../TestUtils/audio'
 import { ftyp, mp4Box, mvhd, tkhd, trak } from '../TestUtils/mp4'
 
@@ -14,11 +14,14 @@ const upload: WAMediaUploadFunction = async () => ({
 	directPath: '/v/t62.7161-24/test.enc'
 })
 
-const video = Buffer.concat([
-	ftyp(),
-	mp4Box('mdat', Buffer.alloc(2048)),
-	mp4Box('moov', mvhd({ timescale: 1000, duration: 34_750 }), trak(tkhd({ width: 1920, height: 1080 }), 'vide'))
-])
+const mdat = mp4Box('mdat', Buffer.alloc(2048))
+const moov = mp4Box(
+	'moov',
+	mvhd({ timescale: 1000, duration: 34_750 }),
+	trak(tkhd({ width: 1920, height: 1080 }), 'vide')
+)
+const video = Buffer.concat([ftyp(), mdat, moov])
+const streamableVideo = Buffer.concat([ftyp(), moov, mdat])
 
 describe('prepareWAMessageMedia', () => {
 	it('fills in the duration & size of a video from the file', async () => {
@@ -31,6 +34,26 @@ describe('prepareWAMessageMedia', () => {
 		const { ptvMessage } = await prepareWAMessageMedia({ video, ptv: true }, { upload })
 
 		expect(ptvMessage).toMatchObject({ seconds: 35, width: 1920, height: 1080 })
+	})
+
+	it('keeps what the caller set on a video note', async () => {
+		const content = {
+			video,
+			seconds: 7,
+			width: 480,
+			height: 480,
+			jpegThumbnail: Buffer.from('thumb').toString('base64'),
+			mimetype: 'video/quicktime',
+			contextInfo: { isForwarded: true }
+		}
+		const { ptvMessage, videoMessage } = await generateWAMessageContent({ ...content, ptv: true }, { upload })
+		const ordinary = await generateWAMessageContent(content, { upload })
+
+		expect(videoMessage).toBeFalsy()
+		expect(Buffer.from(ptvMessage!.jpegThumbnail!).toString()).toBe('thumb')
+		// the same fields as an ordinary video, except those of this one upload
+		const upload1 = { mediaKey: 0, fileEncSha256: 0, streamingSidecar: 0, mediaKeyTimestamp: 0 }
+		expect({ ...ptvMessage, ...upload1 }).toEqual({ ...ordinary.videoMessage, ...upload1 })
 	})
 
 	it('fills in a video sent to a channel the same way', async () => {
@@ -147,9 +170,16 @@ describe('prepareWAMessageMedia', () => {
 	})
 
 	it('carries a streaming sidecar on the video message', async () => {
-		const { videoMessage } = await prepareWAMessageMedia({ video }, { upload })
+		const { videoMessage } = await prepareWAMessageMedia({ video: streamableVideo }, { upload })
 
 		expect(videoMessage?.streamingSidecar?.length).toBe(10)
+	})
+
+	it('leaves the streaming sidecar out for a video that cannot play while it downloads', async () => {
+		const { videoMessage } = await prepareWAMessageMedia({ video }, { upload })
+
+		expect(videoMessage?.seconds).toBe(35)
+		expect(videoMessage?.streamingSidecar).toBeFalsy()
 	})
 
 	it('carries a streaming sidecar on the audio message', async () => {
@@ -160,7 +190,9 @@ describe('prepareWAMessageMedia', () => {
 
 	it('replaces a caller-supplied streaming sidecar with the fresh one', async () => {
 		const stale = Buffer.alloc(10, 9)
-		const { videoMessage } = await prepareWAMessageMedia({ video, streamingSidecar: stale } as any, { upload })
+		const { videoMessage } = await prepareWAMessageMedia({ video: streamableVideo, streamingSidecar: stale } as any, {
+			upload
+		})
 
 		expect(videoMessage?.streamingSidecar?.length).toBe(10)
 		expect(Buffer.from(videoMessage!.streamingSidecar!)).not.toEqual(stale)

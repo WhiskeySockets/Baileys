@@ -1,12 +1,12 @@
 import { Boom } from '@hapi/boom'
-import { createHash, randomBytes, randomInt } from 'crypto'
+import { createHash, randomBytes, randomFillSync, randomInt } from 'crypto'
 import type Long from 'long'
 import { proto } from 'protococktail'
-const baileysVersion = [2, 3000, 1060042243]
+const baileysVersion = [2, 3000, 1060740457]
 import type {
+	AssignmentEventMap,
 	BaileysEventEmitter,
 	BaileysEventMap,
-	BusinessEventMap,
 	ConnectionState,
 	CoreEventMap,
 	HttpRequestOptions,
@@ -17,6 +17,7 @@ import type {
 import { DisconnectReason } from '../Types'
 import { type BinaryNode, getAllBinaryNodeChildren, getBinaryNodeChild, jidDecode } from '../WABinary'
 import { sha256 } from './crypto'
+import { describeError } from './describe-error'
 import { httpFetch } from './http-request'
 import { requestWaWebVersion, VERSION_FETCH_TIMEOUT_MS } from './wa-web-version'
 
@@ -170,8 +171,26 @@ export const encodeBigEndian = (e: number, t = 4) => {
  * @param t - the number
  * @returns the plain number, or `0` if it is missing
  */
-export const toNumber = (t: Long | number | null | undefined): number =>
-	typeof t === 'object' && t ? ('toNumber' in t ? t.toNumber() : (t as Long).low) : t || 0
+export const toNumber = (t: Long | number | null | undefined): number => {
+	if (typeof t === 'object' && t) {
+		if ('toNumber' in t && typeof t.toNumber === 'function') {
+			return t.toNumber()
+		}
+
+		const { low, high, unsigned } = t as { low?: number; high?: number; unsigned?: boolean }
+		if (typeof low === 'number') {
+			if (typeof high === 'number') {
+				return (unsigned ? high >>> 0 : high) * 0x100000000 + (low >>> 0)
+			}
+
+			return unsigned ? low >>> 0 : low
+		}
+
+		return 0
+	}
+
+	return t || 0
+}
 
 /**
  * Gives a date in Unix seconds.
@@ -328,7 +347,10 @@ export function promiseTimeout<T>(
  */
 export const generateMessageIDV2 = (userId?: string): string => {
 	const data = Buffer.alloc(8 + 20 + 16)
-	data.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 1000)))
+	// seconds as a 64 bit number, whose upper half stays 0 until the year 2106
+	const seconds = Math.floor(Date.now() / 1000)
+	data.writeUInt32BE(Math.floor(seconds / 0x100000000), 0)
+	data.writeUInt32BE(seconds >>> 0, 4)
 
 	if (userId) {
 		const id = jidDecode(userId)
@@ -338,11 +360,10 @@ export const generateMessageIDV2 = (userId?: string): string => {
 		}
 	}
 
-	const random = randomBytes(16)
-	random.copy(data, 28)
+	randomFillSync(data, 28, 16)
 
-	const hash = createHash('sha256').update(data).digest()
-	return '3EB0' + hash.toString('hex').toUpperCase().substring(0, 18)
+	const hash = createHash('sha256').update(data).digest('hex')
+	return '3EB0' + hash.substring(0, 18).toUpperCase()
 }
 
 // generate a random ID to attach to a message
@@ -367,10 +388,10 @@ export function bindWaitForEvent<T extends keyof CoreEventMap>(
 	ev: Pick<BaileysEventEmitter<CoreEventMap>, 'on' | 'off'>,
 	event: T
 ): WaitForUpdate<CoreEventMap[T]>
-export function bindWaitForEvent<T extends keyof (CoreEventMap & BusinessEventMap)>(
-	ev: Pick<BaileysEventEmitter<CoreEventMap & BusinessEventMap>, 'on' | 'off'>,
+export function bindWaitForEvent<T extends keyof (CoreEventMap & AssignmentEventMap)>(
+	ev: Pick<BaileysEventEmitter<CoreEventMap & AssignmentEventMap>, 'on' | 'off'>,
 	event: T
-): WaitForUpdate<(CoreEventMap & BusinessEventMap)[T]>
+): WaitForUpdate<(CoreEventMap & AssignmentEventMap)[T]>
 export function bindWaitForEvent<T extends keyof BaileysEventMap>(
 	ev: BaileysEventEmitter,
 	event: T
@@ -393,8 +414,12 @@ export function bindWaitForEvent<EventMap extends Pick<BaileysEventMap, 'connect
 
 			ev.on('connection.update', closeListener)
 			listener = async update => {
-				if (await check(update)) {
-					resolve()
+				try {
+					if (await check(update)) {
+						resolve()
+					}
+				} catch (err) {
+					reject(err)
 				}
 			}
 
@@ -510,7 +535,9 @@ export const generateMdTagPrefix = () => {
 
 const STATUS_MAP: { [_: string]: proto.WebMessageInfo.Status } = {
 	sender: proto.WebMessageInfo.Status.SERVER_ACK,
+	delivery: proto.WebMessageInfo.Status.DELIVERY_ACK,
 	played: proto.WebMessageInfo.Status.PLAYED,
+	'played-self': proto.WebMessageInfo.Status.PLAYED,
 	read: proto.WebMessageInfo.Status.READ,
 	'read-self': proto.WebMessageInfo.Status.READ
 }
@@ -750,6 +777,6 @@ export function runDetached(
 	Promise.resolve()
 		.then(work)
 		.catch((err: unknown) => {
-			logger.error?.({ ...context, err }, 'runDetached: detached work rejected')
+			logger.error?.({ ...context, err: describeError(err) }, 'runDetached: detached work rejected')
 		})
 }

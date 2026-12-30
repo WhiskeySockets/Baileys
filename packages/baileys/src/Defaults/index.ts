@@ -5,7 +5,7 @@ import type { AuthenticationState, SocketConfig, WAVersion } from '../Types'
 import { Browsers } from '../Utils/browser-utils'
 import logger from '../Utils/logger'
 
-const version = [2, 3000, 1060042243]
+const version = [2, 3000, 1060740457]
 
 /** The status codes that mean you were logged out or blocked. */
 export const UNAUTHORIZED_CODES = [401, 403, 419]
@@ -53,10 +53,11 @@ export const KEY_BUNDLE_TYPE = Buffer.from([5])
 /** The first bytes of every connection: `WA`, and the versions of the protocol and its dictionary. */
 export const NOISE_WA_HEADER = Buffer.from([87, 65, 6, DICT_VERSION]) // last is "DICT_VERSION"
 /**
- * Finds `https` links in text. From
- * https://stackoverflow.com/questions/3809401/what-is-a-good-regular-expression-to-match-a-url
+ * Finds `http` and `https` links in text, ignoring scheme case.
+ * WhatsApp Web's linkify (`WALinkify`) accepts both schemes and matches them case-insensitively.
+ * From https://stackoverflow.com/questions/3809401/what-is-a-good-regular-expression-to-match-a-url
  */
-export const URL_REGEX = /https:\/\/(?![^:@\/\s]+:[^:@\/\s]+@)[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(:\d+)?(\/[^\s]*)?/g
+export const URL_REGEX = /https?:\/\/(?![^:@\/\s]+:[^:@\/\s]+@)[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(:\d+)?(\/[^\s]*)?/gi
 
 /** The certificate that proves a server is WhatsApp's. */
 export const WA_CERT_DETAILS = {
@@ -113,6 +114,7 @@ export const DEFAULT_CONNECTION_CONFIG: SocketConfig = {
 	generateHighQualityLinkPreview: false,
 	enableAutoSessionRecreation: true,
 	enableRecentMessageCache: true,
+	persistAllMessageSecrets: true,
 	options: {},
 	appStateMacVerification: {
 		patch: false,
@@ -142,7 +144,8 @@ export const MEDIA_PATH_MAP: { [T in MediaType]?: string } = {
 	'sticker-pack': '/mms/sticker-pack',
 	'thumbnail-sticker-pack': '/mms/thumbnail-sticker-pack',
 	// from WhatsApp for Android, as WA Web has no such upload
-	'chat-wallpaper-image': '/mms/chat-wallpaper-image'
+	'chat-wallpaper-image': '/mms/chat-wallpaper-image',
+	'thumbnail-document': '/mms/thumbnail-document'
 }
 
 /** The name of each kind of file, used to make its keys. */

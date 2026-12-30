@@ -48,6 +48,8 @@ docs/                              Mintlify site for baileys.wiki (English and B
   pt-BR/                           Brazilian Portuguese page mirrors
   api-reference/                   Generated API reference
   voip-reference/                  Generated baileys-voip reference
+  core-reference/                  Generated baileys-core reference
+  libsignal-reference/             Generated libsignal reference
 .github/workflows/                 CI — lint, test, e2e, build, core-build, core-release, release
 ```
 
@@ -55,8 +57,8 @@ The protobuf bindings live in `packages/proto` (npm `protococktail`, versioned `
 
 protococktail versioning rules. Baileys depends on it with a caret range (`^<major>`), so every protococktail release reaches existing Baileys users without a Baileys release:
 
-- **The major goes up when Baileys fails against a new schema.** If the Baileys type check, build or tests fail against a new revision, that revision is `<major + 1>.<revision>.0` (`packages/proto/scripts/bump-major.mjs`). Adapt Baileys in the same PR and move it to `^<major + 1>`. Never publish a schema that breaks Baileys on the current major. Field renames count: protobufjs encodes and decodes by field name, so a rename silently drops the field at runtime.
-- **The update PR has to pass CI before it is done.** `update-proto.yml` opens it with `PERSONAL_TOKEN` so the full CI runs. Nothing merges on its own: a maintainer reviews and merges it once CI passes. If CI fails, bump the major and fix Baileys in the same PR, by hand.
+- **The major goes up only when the Baileys type check fails against a new schema.** That means WhatsApp removed, renamed or rewrote something Baileys uses, and the revision is `<major + 1>.<revision>.0` (`packages/proto/scripts/bump-major.mjs`). Adapt Baileys in the same PR and move it to `^<major + 1>`. Additions never raise the major, so Baileys must not keep its own copy of a WhatsApp enum that has to list every value. A failing build or test alone does not raise it either; fix Baileys in the update PR. Never publish a schema that breaks Baileys on the current major. Field renames count: protobufjs encodes and decodes by field name, so a rename silently drops the field at runtime.
+- **The update PR has to pass CI before it is done.** `update-proto.yml` opens it with `PERSONAL_TOKEN` so the full CI runs. Nothing merges on its own: a maintainer reviews and merges it once CI passes. If CI fails, fix Baileys in the same PR, by hand.
 - **Publish only from `master`, after the update PR is merged.** The merge is the approval: `tag-proto.yml` tags `protococktail@<version>` on the merge commit when `packages/proto/package.json` changes. Never publish from a PR branch or dispatch `proto-release.yml` from one. The version on npm has to be the one in `master`'s `packages/proto`, because that is what every Baileys PR builds and tests against.
 - **Within a major, nothing is dropped.** Types missing from a new revision keep their last known definition; a major removes them. Before decoding a removed type by hand in Baileys, check whether WhatsApp Web still handles it at all.
 
@@ -109,13 +111,17 @@ Node ≥ 20 (enforced by `engines` and `preinstall`).
 | Format only | `pnpm format` |
 | Unit + integration tests | `pnpm test` |
 | End-to-end tests | `pnpm test:e2e` (requires the bartender mock server, see below) |
+| Interop tests with whatsmeow | `pnpm --filter baileys test:interop` (requires Go) |
 | Run the example | `pnpm example` |
+| Benchmarks | `pnpm --filter baileys bench --base <other checkout>/packages/baileys` (see [the guide](packages/baileys/benchmarks/README.md)) |
 | Regenerate protobufs | `pnpm --filter protococktail generate` |
 | Validate the docs site | `cd docs && mint validate` |
 | Check docs links | `cd docs && mint broken-links` |
 | Audit deps | `pnpm audit` |
 
 `pnpm lint` runs `tsc` first, then ESLint. A green lint means no type errors.
+
+The tests of the store with whatsmeow's tables also run on Postgres when `TEST_POSTGRES` has the URL of a server. They make a database for each test and drop it afterwards, so the user in the URL has to be allowed to do that. Run them there after a change to `packages/baileys/src/Utils/auth-store/`. The **Run Tests** workflow has a server too.
 
 Public functions, options and types need a doc comment: it is what editors and the API reference show. `pnpm --filter baileys docs:coverage` counts the ones without, and CI fails when there is one, or when a comment starts with a lowercase word. The fields of inline object types count too. A new socket method also goes into its `WASocket*` type in `packages/baileys/src/Types/WASocket/`; a type test fails until it does. Socket methods, socket options, events and message options also need a mention in a guide, in English and pt-BR: `pnpm --filter baileys docs:guides` lists what is missing.
 
@@ -334,6 +340,10 @@ Before opening a PR:
 - New crypto/auth flow → e2e against bartender if feasible, otherwise a deterministic fixture-based unit test.
 
 Tests are colocated by area: `src/__tests__/Socket/`, `src/__tests__/Utils/`, `src/__tests__/binary/`. Match the existing layout.
+
+## Benchmarks
+
+The **Benchmarks** workflow merges every pull request into the newest base and compares it with that base on Node and Bun: instructions, allocated memory, SQL and store calls, time, memory with many connections and package size. A comment on the pull request lists every change beyond the noise, better or worse. A worse result never fails the pull request. [packages/baileys/benchmarks/README.md](packages/baileys/benchmarks/README.md) explains how to read the result and how to run the benchmarks. If yours is worse on purpose, say why in the PR description.
 
 ## Security-sensitive changes
 

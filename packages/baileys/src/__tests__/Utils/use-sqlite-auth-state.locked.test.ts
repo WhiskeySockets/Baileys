@@ -11,7 +11,6 @@ import { join } from 'path'
 import { performance } from 'perf_hooks'
 import {
 	type BunSqliteDatabase,
-	deleteSqliteAuthStateAccount,
 	type NodeSqliteDatabase,
 	type SqliteAuthStateDriver,
 	sqliteDriverLoaders,
@@ -89,12 +88,12 @@ describe.each(DRIVERS)('useSqliteAuthState on a locked database (%s)', driver =>
 		})
 	}
 
-	const readBack = async (accountId?: string) => {
-		const store = await useSqliteAuthState({ dbPath, driver, accountId })
-		const { a } = await store.state.keys.get('session', ['a'])
+	const readBack = async () => {
+		const store = await useSqliteAuthState({ dbPath, driver })
+		const { a, b } = await store.state.keys.get('session', ['a', 'b'])
 		const { advSecretKey } = store.state.creds
 		store.close()
-		return { a, advSecretKey }
+		return { a, b, advSecretKey }
 	}
 
 	it('saves what was written before close(), even if nobody waited for it', async () => {
@@ -109,7 +108,7 @@ describe.each(DRIVERS)('useSqliteAuthState on a locked database (%s)', driver =>
 		]
 		store.close()
 		expect((await Promise.allSettled(writes)).map(({ status }) => status)).toEqual(Array(3).fill('fulfilled'))
-		expect(await readBack()).toEqual({ a: bytes(2), advSecretKey: 'before close' })
+		expect(await readBack()).toEqual({ a: bytes(2), b: undefined, advSecretKey: 'before close' })
 	})
 
 	it('does not keep the transaction in memory in which a waiting write was made', async () => {
@@ -137,44 +136,23 @@ describe.each(DRIVERS)('useSqliteAuthState on a locked database (%s)', driver =>
 		expect(kept.filter(Boolean)).toEqual([])
 	})
 
-	it('saves what an account of a shared file wrote before its close(), so nothing comes back after a delete', async () => {
-		const open = (accountId: string) => useSqliteAuthState({ dbPath, driver, accountId })
-		const [a, b] = [await open('a'), await open('b')]
-		await a.saveCreds()
+	it('reads what was written before when the app opens the file again without close()', async () => {
+		const first = await useSqliteAuthState({ dbPath, driver })
+		await first.saveCreds()
 		await lockElsewhere(300)
-		const writes = [
-			b.state.keys.set({ session: { a: bytes(1) } }),
-			a.state.keys.set({ session: { a: bytes(2) } }),
-			b.state.keys.set({ session: { a: bytes(3) } })
-		]
-		a.close()
-		await deleteSqliteAuthStateAccount({ dbPath, accountId: 'a', driver })
+		first.state.creds.advSecretKey = 'just paired'
+		// as in `ev.on('creds.update', saveCreds)`, where nobody waits for it
+		const writes = [first.state.keys.set({ session: { a: bytes(1) } }), first.saveCreds()]
+
+		const second = await useSqliteAuthState({ dbPath, driver })
+		expect(second.state.creds.advSecretKey).toBe('just paired')
+		expect(await second.state.keys.get('session', ['a'])).toEqual({ a: bytes(1) })
+		await second.saveCreds()
 		await Promise.all(writes)
-		expect((await readBack('a')).a).toBeUndefined()
-		expect((await readBack('b')).a).toEqual(bytes(3))
-		b.close()
+		first.close()
+		second.close()
+		expect(await readBack()).toEqual({ a: bytes(1), b: undefined, advSecretKey: 'just paired' })
 	})
-
-	it.each([undefined, 'a'])(
-		'reads what was written before when the app opens the file again without close() (account %s)',
-		async accountId => {
-			const first = await useSqliteAuthState({ dbPath, driver, accountId })
-			await first.saveCreds()
-			await lockElsewhere(300)
-			first.state.creds.advSecretKey = 'just paired'
-			// as in `ev.on('creds.update', saveCreds)`, where nobody waits for it
-			const writes = [first.state.keys.set({ session: { a: bytes(1) } }), first.saveCreds()]
-
-			const second = await useSqliteAuthState({ dbPath, driver, accountId })
-			expect(second.state.creds.advSecretKey).toBe('just paired')
-			expect(await second.state.keys.get('session', ['a'])).toEqual({ a: bytes(1) })
-			await second.saveCreds()
-			await Promise.all(writes)
-			first.close()
-			second.close()
-			expect(await readBack(accountId)).toEqual({ a: bytes(1), advSecretKey: 'just paired' })
-		}
-	)
 
 	it('saves what was written before the process exits', async () => {
 		const store = await useSqliteAuthState({ dbPath, driver })
@@ -189,7 +167,8 @@ describe.each(DRIVERS)('useSqliteAuthState on a locked database (%s)', driver =>
 		added[0]!(0)
 		// at once, because the write would also be saved later if the process went on
 		expect(saved.get()).toBeTruthy()
-		raw.close()
+		if (isBun) (raw as unknown as BunSqliteDatabase).close(true)
+		else raw.close()
 		expect((await readBack()).a).toEqual(bytes(1))
 		await write
 		await new Promise(resolve => setTimeout(resolve, 50))
@@ -202,7 +181,8 @@ describe.each(DRIVERS)('useSqliteAuthState on a locked database (%s)', driver =>
 		const Database = (await sqliteDriverLoaders[driver]()) as new (path: string) => NodeSqliteDatabase
 		const raw = new Database(dbPath)
 		raw.exec("CREATE TRIGGER t BEFORE INSERT ON signal_keys WHEN NEW.id = 'bad' BEGIN SELECT RAISE(ABORT, 'bad'); END")
-		raw.close()
+		if (isBun) (raw as unknown as BunSqliteDatabase).close(true)
+		else raw.close()
 		const unlock = await lock()
 		const { keys } = store.state
 		const writes = [
@@ -261,74 +241,63 @@ describe.each(DRIVERS)('useSqliteAuthState on a locked database (%s)', driver =>
 		}
 	}, 60_000)
 
-	it.each([undefined, 'a'])(
-		'reads a record after the writes that wait for it, and others at once (account %s)',
-		async accountId => {
-			const open = (id = accountId) => useSqliteAuthState({ dbPath, driver, accountId: id })
-			const [store, second, other] = [await open(), await open(), accountId ? await open('other') : undefined]
-			const { keys } = store.state
-			await keys.set({ session: { a: bytes(1), b: bytes(1), c: bytes(1) }, 'device-list': { a: ['0'] } })
-			await other?.state.keys.set({ session: { a: bytes(9) } })
-			const unlock = await lock()
-			const write = keys.set({ session: { a: bytes(2), b: null } })
+	it('reads a record after the writes that wait for it, and others at once', async () => {
+		const [store, second] = [
+			await useSqliteAuthState({ dbPath, driver }),
+			await useSqliteAuthState({ dbPath, driver })
+		]
+		const { keys } = store.state
+		await keys.set({ session: { a: bytes(1), b: bytes(1), c: bytes(1) }, 'device-list': { a: ['0'] } })
+		const unlock = await lock()
+		const write = keys.set({ session: { a: bytes(2), b: null } })
 
-			let read = 0
-			const reads = [store, second].flatMap(({ state }) => [
-				(async (): Promise<unknown> => state.keys.get('session', ['a', 'b', 'c']))(),
-				(async (): Promise<unknown> => {
-					const listed: unknown[] = []
-					for await (const row of state.keys.list!('session')) listed.push(row)
-					return Object.fromEntries(listed as [string, unknown][])
-				})()
-			])
-			for (const one of reads) void one.then(() => read++)
-			expect(await keys.get('session', ['c'])).toEqual({ c: bytes(1) })
-			expect(await keys.get('device-list', ['a'])).toEqual({ a: ['0'] })
-			if (other) expect(await other.state.keys.get('session', ['a'])).toEqual({ a: bytes(9) })
-			await new Promise(resolve => setImmediate(resolve))
-			expect(read).toBe(0)
+		let read = 0
+		const reads = [store, second].flatMap(({ state }) => [
+			(async (): Promise<unknown> => state.keys.get('session', ['a', 'b', 'c']))(),
+			(async (): Promise<unknown> => {
+				const listed: unknown[] = []
+				for await (const row of state.keys.list!('session')) listed.push(row)
+				return Object.fromEntries(listed as [string, unknown][])
+			})()
+		])
+		for (const one of reads) void one.then(() => read++)
+		expect(await keys.get('session', ['c'])).toEqual({ c: bytes(1) })
+		expect(await keys.get('device-list', ['a'])).toEqual({ a: ['0'] })
+		await new Promise(resolve => setImmediate(resolve))
+		expect(read).toBe(0)
 
-			unlock()
-			expect(await Promise.all(reads)).toEqual(Array(4).fill({ a: bytes(2), c: bytes(1) }))
-			await write
-			for (const { close } of [store, second, ...(other ? [other] : [])]) close()
-		}
-	)
+		unlock()
+		expect(await Promise.all(reads)).toEqual(Array(4).fill({ a: bytes(2), c: bytes(1) }))
+		await write
+		store.close()
+		second.close()
+	})
 
-	it('settles a read that waits for a write when the account is closed', async () => {
-		const store = await useSqliteAuthState({ dbPath, driver, accountId: 'a' })
+	it('settles a read that waits for a write when the state is closed', async () => {
+		const store = await useSqliteAuthState({ dbPath, driver })
 		await lockElsewhere(300)
 		const write = store.state.keys.set({ session: { a: bytes(1) } })
 		const read = store.state.keys.get('session', ['a'])
 		store.close()
-		await expect(read).rejects.toThrow('closed')
+		await expect(read).rejects.toThrow(/closed|not open/i)
 		await write
 	})
 
-	it.each(['own file', 'link', 'synchronous'])(
-		'keeps the order of writes from two states of one file (%s)',
-		async difference => {
-			const accountId = difference === 'synchronous' ? 'a' : undefined
-			const first = await useSqliteAuthState({ dbPath, driver, accountId })
-			await first.saveCreds()
-			const link = join(dir, 'link.db')
-			await fs.symlink(dbPath, link)
-			const second = await useSqliteAuthState({
-				dbPath: difference === 'link' ? link : dbPath,
-				driver,
-				accountId,
-				synchronous: accountId && 'full'
-			})
-			const unlock = await lock()
-			const older = first.state.keys.set({ session: { a: bytes(1) } })
-			unlock()
-			await second.state.keys.set({ session: { a: bytes(2) } })
-			await older
-			expect(await first.state.keys.get('session', ['a'])).toEqual({ a: bytes(2) })
-			first.close()
-			second.close()
-		}
-	)
+	it.each(['own file', 'link'])('keeps the order of writes from two states of one file (%s)', async difference => {
+		const first = await useSqliteAuthState({ dbPath, driver })
+		await first.saveCreds()
+		const link = join(dir, 'link.db')
+		await fs.symlink(dbPath, link)
+		const second = await useSqliteAuthState({ dbPath: difference === 'link' ? link : dbPath, driver })
+		const unlock = await lock()
+		const older = first.state.keys.set({ session: { a: bytes(1) } })
+		unlock()
+		await second.state.keys.set({ session: { a: bytes(2) } })
+		await older
+		expect(await first.state.keys.get('session', ['a'])).toEqual({ a: bytes(2) })
+		first.close()
+		second.close()
+	})
 
 	it('reads what was written before when the app opens the file again through a link', async () => {
 		const first = await useSqliteAuthState({ dbPath, driver })
@@ -365,15 +334,15 @@ describe.each(DRIVERS)('useSqliteAuthState on a locked database (%s)', driver =>
 		async (_, tells) => {
 			const database = await openHandle(tells)
 			const [store, inside] = [
-				await useSqliteAuthState({ dbPath, driver, accountId: 'a' }),
-				await useSqliteAuthState({ dbPath, database, accountId: 'a' })
+				await useSqliteAuthState({ dbPath, driver }),
+				await useSqliteAuthState({ dbPath, database })
 			]
 			database.exec('BEGIN IMMEDIATE')
 			const outside = store.state.keys.set({ session: { a: bytes(1) } })
 			const started = performance.now()
 			await inside.state.keys.set({ session: { a: bytes(2) } })
 			expect(await inside.state.keys.get('session', ['a'])).toEqual({ a: bytes(2) })
-			const again = await useSqliteAuthState({ dbPath, database, accountId: 'a' })
+			const again = await useSqliteAuthState({ dbPath, database })
 			expect(performance.now() - started).toBeLessThan(2_000)
 			database.exec('COMMIT')
 			await outside
@@ -388,13 +357,13 @@ describe.each(DRIVERS)('useSqliteAuthState on a locked database (%s)', driver =>
 		'writes on a handle of the app at once, as a part of its transaction (%s)',
 		async end => {
 			const database = await openHandle()
-			const store = await useSqliteAuthState({ dbPath, driver, accountId: 'b' })
-			const own = await useSqliteAuthState({ dbPath, database, accountId: 'a' })
+			const store = await useSqliteAuthState({ dbPath, driver })
+			const own = await useSqliteAuthState({ dbPath, database })
 			const { keys, creds } = own.state
 			await keys.set({ session: { a: bytes(1) } })
 			const unlock = await lock()
 			// others wait for the file, and what is on the handle doesn't wait for them
-			const others = store.state.keys.set({ session: { a: bytes(3) } })
+			const others = store.state.keys.set({ session: { b: bytes(3) } })
 			unlock()
 			database.exec('BEGIN')
 			creds.account = { details: bytes(1), accountSignature: bytes(2) }
@@ -405,32 +374,32 @@ describe.each(DRIVERS)('useSqliteAuthState on a locked database (%s)', driver =>
 			expect(await keys.get('session', ['a'])).toEqual({ a: bytes(end === 'COMMIT' ? 2 : 1) })
 			own.close()
 			store.close()
-			const again = await useSqliteAuthState({ dbPath, driver, accountId: 'a' })
+			const again = await useSqliteAuthState({ dbPath, driver })
 			expect(!!again.state.creds.account).toBe(end === 'COMMIT')
 			again.close()
-			expect((await readBack('b')).a).toEqual(bytes(3))
+			expect((await readBack()).b).toEqual(bytes(3))
 		},
 		20_000
 	)
 
-	it('fails a write on a handle of the app when its own timeout is over, and none of another account', async () => {
+	it('fails a write on a handle of the app when its own timeout is over, and none of another connection', async () => {
 		const database = await openHandle()
-		const own = await useSqliteAuthState({ dbPath, database, accountId: 'a' })
-		const store = await useSqliteAuthState({ dbPath, driver, accountId: 'b' })
+		const own = await useSqliteAuthState({ dbPath, database })
+		const store = await useSqliteAuthState({ dbPath, driver })
 		database.exec('PRAGMA busy_timeout = 0')
 		const unlock = await lock()
 		const first = store.state.keys.set({ session: { a: bytes(1) } })
-		expect(await failureOf(own.state.keys.set({ session: { a: bytes(2) } }))).toContain('locked')
+		expect(await failureOf(own.state.keys.set({ session: { c: bytes(2) } }))).toContain('locked')
 		expect(await failureOf(own.saveCreds())).toContain('locked')
 		database.exec('BEGIN')
 		unlock()
 		store.state.creds.account = { details: bytes(1), accountSignature: bytes(2) }
 		await Promise.all([first, store.saveCreds(), store.state.keys.set({ session: { b: bytes(3) } })])
 		database.exec('ROLLBACK')
-		expect(Object.keys(await own.state.keys.get('session', ['a']))).toEqual([])
+		expect(Object.keys(await own.state.keys.get('session', ['c']))).toEqual([])
 		own.close()
 		store.close()
-		expect((await readBack('b')).a).toEqual(bytes(1))
+		expect((await readBack()).a).toEqual(bytes(1))
 	}, 20_000)
 
 	const itWithFaults = driver === 'better-sqlite3' ? it.skip : it
@@ -450,24 +419,24 @@ describe.each(DRIVERS)('useSqliteAuthState on a locked database (%s)', driver =>
 				}
 			}
 			Object.assign(sqliteDriverLoaders, { [driver]: async () => Faulty })
-			const faulty = await useSqliteAuthState({ dbPath, driver, accountId: 'a' }).finally(() =>
+			const faulty = await useSqliteAuthState({ dbPath, driver }).finally(() =>
 				Object.assign(sqliteDriverLoaders, { [driver]: load })
 			)
-			// this one has a connection of its own
-			const store = await useSqliteAuthState({ dbPath, driver, accountId: 'b', synchronous: 'full' })
+			const store = await useSqliteAuthState({ dbPath, driver })
 			const before = process.listeners('exit')
 			const unlock = await lock()
 			failsNow = true
 			const saved = Promise.allSettled([
-				faulty.state.keys.set({ session: { a: bytes(1) } }),
-				store.state.keys.set({ session: { a: bytes(2) } })
+				// two records force a BEGIN IMMEDIATE transaction on `faulty`
+				faulty.state.keys.set({ session: { a: bytes(1), x: bytes(1) } }),
+				store.state.keys.set({ session: { b: bytes(2) } })
 			])
 			unlock()
 			if (when !== 'later') process.listeners('exit').find(listener => !before.includes(listener))!(0)
 			expect((await saved).map(({ status }) => status)).toEqual(['rejected', 'fulfilled'])
 			faulty.close()
 			store.close()
-			expect((await readBack('b')).a).toEqual(bytes(2))
+			expect((await readBack()).b).toEqual(bytes(2))
 		},
 		30_000
 	)
@@ -484,13 +453,12 @@ describe.each(DRIVERS)('useSqliteAuthState on a locked database (%s)', driver =>
 		store.close()
 	}, 20_000)
 
-	it('settles every write when very many wait and an account is closed', async () => {
-		const open = (accountId: string) => useSqliteAuthState({ dbPath, driver, accountId })
-		const [a, b] = [await open('a'), await open('b')]
+	it('settles every write when very many wait and a state is closed', async () => {
+		const [a, b] = [await useSqliteAuthState({ dbPath, driver }), await useSqliteAuthState({ dbPath, driver })]
 		await lock()
 		// more than a function can take as arguments
 		const others = Array.from({ length: 150_000 }, () => b.state.keys.set({ session: { a: bytes(1) } }))
-		const saved = Promise.allSettled([...others, a.state.keys.set({ session: { a: bytes(2) } })])
+		const saved = Promise.allSettled([...others, a.state.keys.set({ session: { b: bytes(2) } })])
 		a.close()
 		b.close()
 		expect((await saved).filter(({ status }) => status === 'rejected')).toHaveLength(150_001)
@@ -513,20 +481,19 @@ describe.each(DRIVERS)('useSqliteAuthState on a locked database (%s)', driver =>
 		for (const store of stores) store.close()
 	}, 30_000)
 
-	it('fails only the writes of the account that is closed when the file stays locked', async () => {
-		const open = (accountId: string) => useSqliteAuthState({ dbPath, driver, accountId })
-		const [a, b] = [await open('a'), await open('b')]
+	it('fails only the writes of the state that is closed when the file stays locked', async () => {
+		const [a, b] = [await useSqliteAuthState({ dbPath, driver }), await useSqliteAuthState({ dbPath, driver })]
 		const unlock = await lock()
 		const saved = Promise.allSettled([
 			b.state.keys.set({ session: { a: bytes(1) } }),
-			a.state.keys.set({ session: { a: bytes(2) } }),
+			a.state.keys.set({ session: { c: bytes(2) } }),
 			b.state.keys.set({ session: { b: bytes(3) } })
 		])
 		// waits as long as it can, and this process can't unlock the file meanwhile
 		a.close()
 		unlock()
 		expect((await saved).map(({ status }) => status)).toEqual(['fulfilled', 'rejected', 'fulfilled'])
-		expect(await b.state.keys.get('session', ['a', 'b'])).toEqual({ a: bytes(1), b: bytes(3) })
+		expect(await b.state.keys.get('session', ['a', 'b', 'c'])).toEqual({ a: bytes(1), b: bytes(3) })
 		b.close()
 	}, 20_000)
 
@@ -571,23 +538,21 @@ describe.each(DRIVERS)('useSqliteAuthState on a locked database (%s)', driver =>
 	})
 
 	/**
-	 * Accounts `a` and `b` are on a handle of the app, which opens transactions on it, and `c` is on a connection of its
-	 * own. Others lock the file now and then. In the end the file has what the writes say in the order they were made,
+	 * `app` is on a handle of the application, which opens transactions on it, and `own` is on a connection of its own.
+	 * Others lock the file now and then. In the end the file has what the writes say in the order they were made,
 	 * without those that failed or that the app has undone.
 	 */
 	it('has every record as it was written last, whatever the app and others do meanwhile', async () => {
 		const database = await openHandle()
-		const open = (accountId: string) =>
-			useSqliteAuthState(accountId === 'c' ? { dbPath, driver, accountId } : { dbPath, database, accountId })
-		const names = ['a', 'b', 'c'] as const
-		const stores = { a: await open('a'), b: await open('b'), c: await open('c') }
+		const stores = {
+			app: await useSqliteAuthState({ dbPath, database }),
+			own: await useSqliteAuthState({ dbPath, driver })
+		}
 		database.exec('PRAGMA busy_timeout = 0')
 		const raw = await openHandle()
-		raw.exec(
-			"CREATE TRIGGER t BEFORE INSERT ON account_signal_keys WHEN NEW.id = 'bad' BEGIN SELECT RAISE(ABORT, 'bad'); END"
-		)
-		const seen = { inApp: 0, undone: 0, failed: 0, cleared: 0, waited: 0 }
-		type Write = { account: string; values: Record<string, string | undefined>; isSaved: boolean }
+		raw.exec("CREATE TRIGGER t BEFORE INSERT ON signal_keys WHEN NEW.id = 'bad' BEGIN SELECT RAISE(ABORT, 'bad'); END")
+		const seen = { inApp: 0, undone: 0, failed: 0, waited: 0 }
+		type Write = { values: Record<string, string | undefined>; isSaved: boolean }
 		const writes: Write[] = []
 		for (let seed = 1; seed <= 60; seed++) {
 			// mulberry32
@@ -614,29 +579,19 @@ describe.each(DRIVERS)('useSqliteAuthState on a locked database (%s)', driver =>
 			}
 
 			const write = async () => {
-				const account = names[random(3)]!
-				const store = stores[account]
-				const made: Write = { account, values: {}, isSaved: false }
-				let saving: Promise<void>
-				if (random(3) === 0) {
-					store.state.creds.advSecretKey = made.values.creds = `${++value}`
-					saving = store.saveCreds()
-				} else if (random(6) === 0) {
-					made.values = { x: undefined, y: undefined }
-					saving = Promise.resolve(store.state.keys.clear!())
-					seen.cleared++
-				} else {
-					const session: Record<string, Buffer | null> = {}
-					for (const id of ['x', 'y']) {
-						if (random(3) === 0) continue
-						made.values[id] = random(3) ? `${++value}` : undefined
-						session[id] = made.values[id] === undefined ? null : Buffer.from(made.values[id])
-					}
-
-					if (random(6) === 0) session.bad = Buffer.from('bad')
-					saving = Promise.resolve(store.state.keys.set({ session }))
+				const which = random(2) === 0 ? 'app' : 'own'
+				const store = stores[which]
+				const keys = which === 'app' ? ['ax', 'ay'] : ['ox', 'oy']
+				const made: Write = { values: {}, isSaved: false }
+				const session: Record<string, Buffer | null> = {}
+				for (const id of keys) {
+					if (random(3) === 0) continue
+					made.values[id] = random(3) ? `${++value}` : undefined
+					session[id] = made.values[id] === undefined ? null : Buffer.from(made.values[id])
 				}
 
+				if (random(6) === 0) session.bad = Buffer.from('bad')
+				const saving = Promise.resolve(store.state.keys.set({ session }))
 				writes.push(made)
 				let isSettled = false
 				const settled = saving
@@ -644,14 +599,14 @@ describe.each(DRIVERS)('useSqliteAuthState on a locked database (%s)', driver =>
 						() => void (made.isSaved = true),
 						(error: Error) => {
 							// nothing keeps the file locked for long, but a handle of the app doesn't wait here
-							expect(error.message).toMatch(account === 'c' ? /bad/ : /bad|locked/)
+							expect(error.message).toMatch(which === 'own' ? /bad/ : /bad|locked/)
 							seen.failed++
 						}
 					)
 					.finally(() => (isSettled = true))
 				done.push(settled)
 				await new Promise(resolve => setImmediate(resolve))
-				if (account === 'c') {
+				if (which === 'own') {
 					if (!isSettled) seen.waited++
 				} else {
 					expect(isSettled).toBe(true)
@@ -676,30 +631,23 @@ describe.each(DRIVERS)('useSqliteAuthState on a locked database (%s)', driver =>
 			unlock?.()
 			if (inApp) end(random(2) ? 'COMMIT' : 'ROLLBACK')
 			await Promise.all(done)
-			for (const account of names) {
-				const expected: Record<string, string | undefined> = {}
-				for (const { account: of, values, isSaved } of writes)
-					if (of === account && isSaved) Object.assign(expected, values)
-				const row = raw.prepare('SELECT value FROM account_creds WHERE account_id = ?').get(account) as
-					| { value: string }
-					| null
-					| undefined
-				const got = await stores[account].state.keys.get('session', ['x', 'y'])
-				const text = (id: string) => got[id] && Buffer.from(got[id]).toString()
-				const creds = row ? (JSON.parse(row.value) as { advSecretKey: string }).advSecretKey : undefined
-				expect({ seed, account, creds, x: text('x'), y: text('y') }).toEqual({
-					seed,
-					account,
-					creds: expected.creds,
-					x: expected.x,
-					y: expected.y
-				})
-			}
+			const expected: Record<string, string | undefined> = {}
+			for (const { values, isSaved } of writes) if (isSaved) Object.assign(expected, values)
+			const got = await stores.own.state.keys.get('session', ['ax', 'ay', 'ox', 'oy'])
+			const text = (id: string) => got[id] && Buffer.from(got[id]).toString()
+			expect({ seed, ax: text('ax'), ay: text('ay'), ox: text('ox'), oy: text('oy') }).toEqual({
+				seed,
+				ax: expected.ax,
+				ay: expected.ay,
+				ox: expected.ox,
+				oy: expected.oy
+			})
 		}
 
-		for (const store of Object.values(stores)) store.close()
+		stores.app.close()
+		stores.own.close()
 		// it has to come to what this is about
-		expect(Math.min(seen.undone, seen.failed, seen.cleared, seen.waited)).toBeGreaterThan(20)
+		expect(Math.min(seen.undone, seen.failed, seen.waited)).toBeGreaterThan(20)
 		expect(seen.inApp).toBeGreaterThan(2)
 	}, 60_000)
 

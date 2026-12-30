@@ -23,6 +23,38 @@ await sock.addLabel('', { id: '12', deleted: true })
 
 The label ID is a string you choose. To avoid clashing with existing labels, read the IDs from the `labels.edit` events first.
 
+When you edit a label you got from `labels.edit`, pass its `type` and `isActive` back too, so it stays the same kind of list.
+
+## Change the order
+
+`reorderLabels` replaces the order in which WhatsApp Business shows your labels. Pass every label ID as a number, starting from the last `labels.reorder` event, because the order you pass replaces the whole one.
+
+```typescript
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+
+// before makeWASocket(), so you don't miss a change while the file loads
+const file = 'label-order.json'
+let order: number[] | undefined = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : undefined
+
+const sock = makeWASocket({ auth: state })
+
+sock.ev.on('labels.reorder', ({ sortedLabelIds }) => {
+  order = sortedLabelIds
+  try {
+    writeFileSync(file, JSON.stringify(sortedLabelIds))
+  } catch (err) {
+    console.error('label order not saved', err)
+  }
+})
+
+// once connected: put label 3 first
+if (order) await sock.reorderLabels([3, ...order.filter(id => id !== 3)])
+```
+
+If another device changes the order at the same moment, the call throws a `Boom` with status 409. Your listener has the new order by then, so build the list again and retry.
+
+Baileys doesn't send `labels.reorder` again after a restart, so save it. With a database, write the changes in the order they arrive. If you never received one, or your app may have crashed before it saved the last one, change the order in the app once: every change sends the full order.
+
 ## Label chats and messages
 
 ```typescript
@@ -39,6 +71,9 @@ Labels arrive through app state sync. Baileys emits:
 
 - `labels.edit` with a `Label` (`id`, `name`, `color`, `deleted`, `predefinedId`) when a label is created, changed or deleted. `predefinedId` is set on the labels WhatsApp Business creates by default. When WhatsApp sends them, the event also has `type` (a `proto.SyncActionValue.LabelEditAction.ListType`: a custom label, or a built-in list such as favorites or unread), `isActive`, `isImmutable` and `orderIndex`.
 - `labels.association` with `{ association, type }` when a label is added to or removed from a chat or message. `type` is `'add'` or `'remove'`. `association.type` is `'label_jid'` for a chat, with `chatId` and `labelId`, or `'label_message'` for a message, which adds `messageId`.
+
+- `labels.reorder` with `{ sortedLabelIds }` when the order changes. It is the whole list.
+- `labels.sublist` when a chat joins (`type: 'set'`, with `subListId`) or leaves (`type: 'remove'`) a sublist of one of the default labels. It has the `predefinedId` of the label and the `chatId`.
 
 ```typescript
 const labels = new Map<string, string>()

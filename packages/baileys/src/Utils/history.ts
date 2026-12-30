@@ -1,16 +1,37 @@
+import { Boom } from '@hapi/boom'
 import { proto } from 'protococktail'
 import { pipeline } from 'stream/promises'
 import { promisify } from 'util'
 import { createInflate, inflate } from 'zlib'
+import { STATUS_EXPIRY_SECONDS } from '../Defaults'
 import type { Chat, Contact, LIDMapping, WAMessage } from '../Types'
 import { WAMessageStubType } from '../Types'
-import { isHostedLidUser, isHostedPnUser, isLidUser, isPnUser } from '../WABinary'
-import { getKeyAuthor, toNumber } from './generics'
+import {
+	isHostedLidUser,
+	isHostedPnUser,
+	isLidUser,
+	isPnUser,
+	jidDecode,
+	jidNormalizedUser,
+	STORIES_JID
+} from '../WABinary'
+import { getKeyAuthor, toNumber, unixTimestampSeconds } from './generics'
+import { isGroupStatusAddon } from './group-status'
 import type { ILogger } from './logger.js'
-import { normalizeMessageContent, updateMessageWithEventResponse } from './messages'
+import { getContentType, normalizeMessageContent, updateMessageWithEventResponse } from './messages'
 import { downloadContentFromMessage } from './messages-media'
 
 const inflatePromise = promisify(inflate)
+
+/** Largest part of the history that is unpacked, so a small file cannot fill the memory. Real parts are far smaller. */
+export const HISTORY_MAX_INFLATED_BYTES = 256 * 1024 * 1024
+
+const tooLarge = () => new Boom('history sync inflates beyond the size limit', { statusCode: 413 })
+
+const inflateInline = (payload: Uint8Array, maxOutputLength: number) =>
+	inflatePromise(payload, { maxOutputLength }).catch(err => {
+		throw err?.code === 'ERR_BUFFER_TOO_LARGE' ? tooLarge() : err
+	})
 
 /**
  * Newer WhatsApp clients attach poll votes and event responses in `WebMessageInfo.messageAddOns`
@@ -113,24 +134,71 @@ const extractPnFromMessages = (messages: proto.IHistorySyncMsg[]): string | unde
  * @param msg - the notification from the phone
  * @param options - options for the download
  * @param host - the server to download from, `sock.getMediaHost()`
+ * @param maxInflatedBytes - the most bytes to unpack, {@link HISTORY_MAX_INFLATED_BYTES} by default
  * @returns the history, decrypted and decoded
+ * @throws `Boom` 413 if the part unpacks beyond the limit
  */
 export const downloadHistory = async (
 	msg: proto.Message.IHistorySyncNotification,
 	options: RequestInit,
-	host?: string
+	host?: string,
+	maxInflatedBytes = HISTORY_MAX_INFLATED_BYTES
 ) => {
 	const stream = await downloadContentFromMessage(msg, 'md-msg-hist', { options, host })
 	// Pipe decrypted stream directly through zlib inflate
 	// This avoids allocating an intermediate buffer for the compressed data
 	const inflater = createInflate()
 	const chunks: Buffer[] = []
-	inflater.on('data', (chunk: Buffer) => chunks.push(chunk))
+	let size = 0
+	inflater.on('data', (chunk: Buffer) => {
+		size += chunk.length
+		if (size > maxInflatedBytes) inflater.destroy(tooLarge())
+		else chunks.push(chunk)
+	})
 	await pipeline(stream, inflater)
 
 	const buffer = Buffer.concat(chunks)
 	const syncData = proto.HistorySync.decode(buffer)
 	return syncData
+}
+
+const personalStatuses = (posts: proto.IWebMessageInfo[]) => {
+	const cutoff = unixTimestampSeconds() - STATUS_EXPIRY_SECONDS
+	const unique = new Map<string, WAMessage>()
+	for (const post of posts) {
+		const { key, participant } = post
+		const timestamp = toNumber(post.messageTimestamp)
+		if (
+			!key?.id ||
+			!Number.isFinite(timestamp) ||
+			timestamp <= cutoff ||
+			jidDecode(participant ?? undefined)?.user === '0'
+		)
+			continue
+		const author = jidNormalizedUser(participant ?? undefined)
+		if (!key.fromMe && (!jidDecode(author)?.user || !(isLidUser(author) || isPnUser(author)))) continue
+
+		const content = normalizeMessageContent(post.message)
+		if (!post.message || !content || !getContentType(content) || isGroupStatusAddon(post.message)) continue
+		const groupStatus = Object.values(content).some(value => {
+			const context: proto.IContextInfo | undefined = value?.contextInfo
+			return (
+				context?.isGroupStatus ||
+				context?.statusAttributions?.some(entry => entry.type === proto.StatusAttribution.Type.GROUP_STATUS)
+			)
+		})
+		if (groupStatus) continue
+
+		unique.set(`${key.fromMe ? 'me' : author}:${key.id}`, {
+			...post,
+			statusKind: 'personal',
+			key: { ...key, remoteJid: STORIES_JID, participant: author || undefined },
+			userReceipt: key.fromMe ? post.userReceipt?.filter(receipt => toNumber(receipt.readTimestamp) > 0) : undefined,
+			...(post.ignore ? { status: proto.WebMessageInfo.Status.READ } : {})
+		})
+	}
+
+	return [...unique.values()].sort((a, b) => toNumber(a.messageTimestamp) - toNumber(b.messageTimestamp))
 }
 
 /**
@@ -145,6 +213,7 @@ export const processHistoryMessage = (item: proto.IHistorySync, logger?: ILogger
 	const contacts: Contact[] = []
 	const chats: Chat[] = []
 	const lidPnMappings: LIDMapping[] = []
+	let statuses: WAMessage[] | undefined
 
 	logger?.trace({ progress: item.progress }, 'processing history of type ' + item.syncType?.toString())
 
@@ -156,6 +225,9 @@ export const processHistoryMessage = (item: proto.IHistorySync, logger?: ILogger
 	}
 
 	switch (item.syncType) {
+		case proto.HistorySync.HistorySyncType.INITIAL_STATUS_V3:
+			if (item.statusV3Messages?.length) statuses = personalStatuses(item.statusV3Messages)
+			break
 		case proto.HistorySync.HistorySyncType.INITIAL_BOOTSTRAP:
 		case proto.HistorySync.HistorySyncType.RECENT:
 		case proto.HistorySync.HistorySyncType.FULL:
@@ -230,6 +302,7 @@ export const processHistoryMessage = (item: proto.IHistorySync, logger?: ILogger
 		chats,
 		contacts,
 		messages,
+		...(statuses?.length ? { statuses } : {}),
 		lidPnMappings,
 		pastParticipants: item.pastParticipants,
 		syncType: item.syncType,
@@ -245,19 +318,22 @@ export const processHistoryMessage = (item: proto.IHistorySync, logger?: ILogger
  * @param options - options for the download
  * @param logger - gets the progress
  * @param host - the server to download from, `sock.getMediaHost()`
+ * @param maxInflatedBytes - the most bytes to unpack, {@link HISTORY_MAX_INFLATED_BYTES} by default
  * @returns what `messaging-history.set` emits
+ * @throws `Boom` 413 if the part unpacks beyond the limit
  */
 export const downloadAndProcessHistorySyncNotification = async (
 	msg: proto.Message.IHistorySyncNotification,
 	options: RequestInit,
 	logger?: ILogger,
-	host?: string
+	host?: string,
+	maxInflatedBytes = HISTORY_MAX_INFLATED_BYTES
 ) => {
 	let historyMsg: proto.HistorySync
 	if (msg.initialHistBootstrapInlinePayload) {
-		historyMsg = proto.HistorySync.decode(await inflatePromise(msg.initialHistBootstrapInlinePayload))
+		historyMsg = proto.HistorySync.decode(await inflateInline(msg.initialHistBootstrapInlinePayload, maxInflatedBytes))
 	} else {
-		historyMsg = await downloadHistory(msg, options, host)
+		historyMsg = await downloadHistory(msg, options, host, maxInflatedBytes)
 	}
 
 	return processHistoryMessage(historyMsg, logger)

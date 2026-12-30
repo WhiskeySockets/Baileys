@@ -70,4 +70,19 @@ export default defineConfig([globalIgnores([
             caughtErrors: "none",
         }],
     },
+},
+{
+    files: ["benchmarks/*.mjs"],
+
+    languageOptions: {
+        parserOptions: {
+            project: "./benchmarks/tsconfig.json",
+        },
+    },
+
+    rules: {
+        "@typescript-eslint/no-floating-promises": ["error", {
+            allowForKnownSafeCalls: [{ from: "package", name: "test", package: "node:test" }],
+        }],
+    },
 }]);
