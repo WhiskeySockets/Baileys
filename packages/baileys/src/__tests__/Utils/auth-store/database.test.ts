@@ -267,10 +267,11 @@ it('survives a Postgres connection that is lost in the moment it opens', async (
 		}
 	} finally {
 		await postgres.close()
-		expect(pool.listenerCount('acquire')).toBe(listeners)
 		await pool.end()
 		await new Promise(resolve => server.close(resolve))
 	}
+
+	expect(pool.listenerCount('acquire')).toBe(listeners)
 })
 
 if (process.env.TEST_POSTGRES) {
