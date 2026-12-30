@@ -383,7 +383,7 @@ export const getNextPreKeys = async (
 
 	await keys.set({ 'pre-key': newPreKeys })
 
-	return { update, preKeys: hasStored ? { ...stored, ...newPreKeys } : newPreKeys }
+	return { update, preKeys: { ...stored, ...newPreKeys } }
 }
 
 /**
