@@ -2,6 +2,7 @@ import { Boom } from '@hapi/boom'
 import { proto } from 'protococktail'
 import type { LIDMappingStore } from '../Signal/lid-mapping'
 import type {
+	AssignmentEventMap,
 	BaileysEventEmitter,
 	BusinessAgent,
 	BusinessAgentUpdate,
@@ -88,7 +89,10 @@ export const parseAssignment = (mutation: ChatMutation, me?: Contact): Assignmen
 	}
 }
 
-export const emitAssignmentUpdate = (ev: BaileysEventEmitter, update: AssignmentUpdate) => {
+export const emitAssignmentUpdate = (
+	ev: Pick<BaileysEventEmitter<AssignmentEventMap>, 'emit'>,
+	update: AssignmentUpdate
+) => {
 	if ('jid' in update) ev.emit('chat-assignment.update', update)
 	else ev.emit('agent.update', update)
 }

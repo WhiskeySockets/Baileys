@@ -1,16 +1,114 @@
+import { Boom } from '@hapi/boom'
 import { proto } from 'protococktail'
 import { pipeline } from 'stream/promises'
 import { promisify } from 'util'
 import { createInflate, inflate } from 'zlib'
+import { STATUS_EXPIRY_SECONDS } from '../Defaults'
 import type { Chat, Contact, LIDMapping, WAMessage } from '../Types'
 import { WAMessageStubType } from '../Types'
-import { isHostedLidUser, isHostedPnUser, isLidUser, isPnUser } from '../WABinary'
-import { toNumber } from './generics'
+import {
+	isHostedLidUser,
+	isHostedPnUser,
+	isLidUser,
+	isPnUser,
+	jidDecode,
+	jidNormalizedUser,
+	STORIES_JID
+} from '../WABinary'
+import { getKeyAuthor, toNumber, unixTimestampSeconds } from './generics'
+import { isGroupStatusAddon } from './group-status'
 import type { ILogger } from './logger.js'
-import { normalizeMessageContent } from './messages'
+import { getContentType, normalizeMessageContent, updateMessageWithEventResponse } from './messages'
 import { downloadContentFromMessage } from './messages-media'
 
 const inflatePromise = promisify(inflate)
+
+/** Largest part of the history that is unpacked, so a small file cannot fill the memory. Real parts are far smaller. */
+export const HISTORY_MAX_INFLATED_BYTES = 256 * 1024 * 1024
+
+const tooLarge = () => new Boom('history sync inflates beyond the size limit', { statusCode: 413 })
+
+const inflateInline = (payload: Uint8Array, maxOutputLength: number) =>
+	inflatePromise(payload, { maxOutputLength }).catch(err => {
+		throw err?.code === 'ERR_BUFFER_TOO_LARGE' ? tooLarge() : err
+	})
+
+/**
+ * Newer WhatsApp clients attach poll votes and event responses in `WebMessageInfo.messageAddOns`
+ * instead of the legacy `pollUpdates` / `eventResponses` fields
+ * (WAWebPollsParseWebMsgInfoPollUpdates, WAWebEventsParseWebMsgInfoEventResponse).
+ * Applied oldest first, so each person ends up with only their latest vote or response.
+ */
+const hydrateLegacyAddOns = (message: WAMessage) => {
+	if (!message.messageAddOns?.length) {
+		return
+	}
+
+	const sentAt = (addOn: proto.IMessageAddOn) =>
+		toNumber(
+			addOn.senderTimestampMs ?? addOn.legacyMessage?.eventResponseMessage?.timestampMs ?? addOn.serverTimestampMs
+		)
+	const addOns = [...message.messageAddOns].sort((a, b) => sentAt(a) - sentAt(b))
+
+	if (!message.pollUpdates?.length) {
+		// a withdrawn (empty) vote stays, so an older vote that arrives later can't bring it back
+		const votes = new Map<string, proto.IPollUpdate>()
+		for (const addOn of addOns) {
+			if (
+				addOn.messageAddOnType !== proto.MessageAddOn.MessageAddOnType.POLL_UPDATE ||
+				!addOn.messageAddOnKey ||
+				!addOn.legacyMessage?.pollVote
+			) {
+				continue
+			}
+
+			votes.set(getKeyAuthor(addOn.messageAddOnKey), {
+				pollUpdateMessageKey: addOn.messageAddOnKey,
+				vote: addOn.legacyMessage.pollVote,
+				senderTimestampMs: addOn.senderTimestampMs,
+				serverTimestampMs: addOn.serverTimestampMs,
+				...(addOn.status !== null && addOn.status !== undefined
+					? { unread: addOn.status !== proto.WebMessageInfo.Status.READ }
+					: {}),
+				...(addOn.messageAddOn?.pollUpdateMessage?.metadata
+					? { metadata: addOn.messageAddOn.pollUpdateMessage.metadata }
+					: {})
+			})
+		}
+
+		if (votes.size) {
+			message.pollUpdates = [...votes.values()]
+		}
+	}
+
+	if (!message.eventResponses?.length) {
+		const responses: Pick<WAMessage, 'eventResponses'> = {}
+		for (const addOn of addOns) {
+			if (
+				addOn.messageAddOnType !== proto.MessageAddOn.MessageAddOnType.EVENT_RESPONSE ||
+				!addOn.messageAddOnKey ||
+				!addOn.legacyMessage?.eventResponseMessage
+			) {
+				continue
+			}
+
+			const { eventResponseMessage } = addOn.legacyMessage
+			updateMessageWithEventResponse(responses, {
+				eventResponseMessageKey: addOn.messageAddOnKey,
+				timestampMs: addOn.serverTimestampMs,
+				// live responses are ordered by the sender's clock, so keep it next to the server time
+				eventResponseMessage: addOn.senderTimestampMs
+					? { ...eventResponseMessage, timestampMs: addOn.senderTimestampMs }
+					: eventResponseMessage,
+				unread: addOn.status !== proto.WebMessageInfo.Status.READ
+			})
+		}
+
+		if (responses.eventResponses?.length) {
+			message.eventResponses = responses.eventResponses
+		}
+	}
+}
 
 const extractPnFromMessages = (messages: proto.IHistorySyncMsg[]): string | undefined => {
 	for (const msgItem of messages) {
@@ -30,17 +128,33 @@ const extractPnFromMessages = (messages: proto.IHistorySyncMsg[]): string | unde
 	return undefined
 }
 
+/**
+ * Downloads a part of the chat history.
+ *
+ * @param msg - the notification from the phone
+ * @param options - options for the download
+ * @param host - the server to download from, `sock.getMediaHost()`
+ * @param maxInflatedBytes - the most bytes to unpack, {@link HISTORY_MAX_INFLATED_BYTES} by default
+ * @returns the history, decrypted and decoded
+ * @throws `Boom` 413 if the part unpacks beyond the limit
+ */
 export const downloadHistory = async (
 	msg: proto.Message.IHistorySyncNotification,
 	options: RequestInit,
-	host?: string
+	host?: string,
+	maxInflatedBytes = HISTORY_MAX_INFLATED_BYTES
 ) => {
 	const stream = await downloadContentFromMessage(msg, 'md-msg-hist', { options, host })
 	// Pipe decrypted stream directly through zlib inflate
 	// This avoids allocating an intermediate buffer for the compressed data
 	const inflater = createInflate()
 	const chunks: Buffer[] = []
-	inflater.on('data', (chunk: Buffer) => chunks.push(chunk))
+	let size = 0
+	inflater.on('data', (chunk: Buffer) => {
+		size += chunk.length
+		if (size > maxInflatedBytes) inflater.destroy(tooLarge())
+		else chunks.push(chunk)
+	})
 	await pipeline(stream, inflater)
 
 	const buffer = Buffer.concat(chunks)
@@ -48,11 +162,58 @@ export const downloadHistory = async (
 	return syncData
 }
 
+const personalStatuses = (posts: proto.IWebMessageInfo[]) => {
+	const cutoff = unixTimestampSeconds() - STATUS_EXPIRY_SECONDS
+	const unique = new Map<string, WAMessage>()
+	for (const post of posts) {
+		const { key, participant } = post
+		const timestamp = toNumber(post.messageTimestamp)
+		if (
+			!key?.id ||
+			!Number.isFinite(timestamp) ||
+			timestamp <= cutoff ||
+			jidDecode(participant ?? undefined)?.user === '0'
+		)
+			continue
+		const author = jidNormalizedUser(participant ?? undefined)
+		if (!key.fromMe && (!jidDecode(author)?.user || !(isLidUser(author) || isPnUser(author)))) continue
+
+		const content = normalizeMessageContent(post.message)
+		if (!post.message || !content || !getContentType(content) || isGroupStatusAddon(post.message)) continue
+		const groupStatus = Object.values(content).some(value => {
+			const context: proto.IContextInfo | undefined = value?.contextInfo
+			return (
+				context?.isGroupStatus ||
+				context?.statusAttributions?.some(entry => entry.type === proto.StatusAttribution.Type.GROUP_STATUS)
+			)
+		})
+		if (groupStatus) continue
+
+		unique.set(`${key.fromMe ? 'me' : author}:${key.id}`, {
+			...post,
+			statusKind: 'personal',
+			key: { ...key, remoteJid: STORIES_JID, participant: author || undefined },
+			userReceipt: key.fromMe ? post.userReceipt?.filter(receipt => toNumber(receipt.readTimestamp) > 0) : undefined,
+			...(post.ignore ? { status: proto.WebMessageInfo.Status.READ } : {})
+		})
+	}
+
+	return [...unique.values()].sort((a, b) => toNumber(a.messageTimestamp) - toNumber(b.messageTimestamp))
+}
+
+/**
+ * Sorts a part of the chat history into chats, contacts and messages.
+ *
+ * @param item - the history
+ * @param logger - gets the progress
+ * @returns what `messaging-history.set` emits
+ */
 export const processHistoryMessage = (item: proto.IHistorySync, logger?: ILogger) => {
 	const messages: WAMessage[] = []
 	const contacts: Contact[] = []
 	const chats: Chat[] = []
 	const lidPnMappings: LIDMapping[] = []
+	let statuses: WAMessage[] | undefined
 
 	logger?.trace({ progress: item.progress }, 'processing history of type ' + item.syncType?.toString())
 
@@ -64,11 +225,15 @@ export const processHistoryMessage = (item: proto.IHistorySync, logger?: ILogger
 	}
 
 	switch (item.syncType) {
+		case proto.HistorySync.HistorySyncType.INITIAL_STATUS_V3:
+			if (item.statusV3Messages?.length) statuses = personalStatuses(item.statusV3Messages)
+			break
 		case proto.HistorySync.HistorySyncType.INITIAL_BOOTSTRAP:
 		case proto.HistorySync.HistorySyncType.RECENT:
 		case proto.HistorySync.HistorySyncType.FULL:
 		case proto.HistorySync.HistorySyncType.ON_DEMAND:
-			for (const chat of item.conversations! as Chat[]) {
+		case proto.HistorySync.HistorySyncType.RECENT_CONVERSATIONS_ON_DEMAND:
+			for (const chat of (item.conversations || []) as Chat[]) {
 				contacts.push({
 					id: chat.id!,
 					name: chat.displayName || chat.name || chat.username || undefined,
@@ -97,6 +262,7 @@ export const processHistoryMessage = (item: proto.IHistorySync, logger?: ILogger
 
 				for (const item of msgs) {
 					const message = item.message! as WAMessage
+					hydrateLegacyAddOns(message)
 					messages.push(message)
 
 					if (!chat.messages?.length) {
@@ -136,6 +302,7 @@ export const processHistoryMessage = (item: proto.IHistorySync, logger?: ILogger
 		chats,
 		contacts,
 		messages,
+		...(statuses?.length ? { statuses } : {}),
 		lidPnMappings,
 		pastParticipants: item.pastParticipants,
 		syncType: item.syncType,
@@ -143,22 +310,41 @@ export const processHistoryMessage = (item: proto.IHistorySync, logger?: ILogger
 	}
 }
 
+/**
+ * Downloads a part of the chat history, unless the notification already has it, and sorts it into chats, contacts
+ * and messages.
+ *
+ * @param msg - the notification from the phone
+ * @param options - options for the download
+ * @param logger - gets the progress
+ * @param host - the server to download from, `sock.getMediaHost()`
+ * @param maxInflatedBytes - the most bytes to unpack, {@link HISTORY_MAX_INFLATED_BYTES} by default
+ * @returns what `messaging-history.set` emits
+ * @throws `Boom` 413 if the part unpacks beyond the limit
+ */
 export const downloadAndProcessHistorySyncNotification = async (
 	msg: proto.Message.IHistorySyncNotification,
 	options: RequestInit,
 	logger?: ILogger,
-	host?: string
+	host?: string,
+	maxInflatedBytes = HISTORY_MAX_INFLATED_BYTES
 ) => {
 	let historyMsg: proto.HistorySync
 	if (msg.initialHistBootstrapInlinePayload) {
-		historyMsg = proto.HistorySync.decode(await inflatePromise(msg.initialHistBootstrapInlinePayload))
+		historyMsg = proto.HistorySync.decode(await inflateInline(msg.initialHistBootstrapInlinePayload, maxInflatedBytes))
 	} else {
-		historyMsg = await downloadHistory(msg, options, host)
+		historyMsg = await downloadHistory(msg, options, host, maxInflatedBytes)
 	}
 
 	return processHistoryMessage(historyMsg, logger)
 }
 
+/**
+ * Finds the notification of chat history in a message.
+ *
+ * @param message - the content
+ * @returns the notification, or `undefined` if there is none
+ */
 export const getHistoryMsg = (message: proto.IMessage) => {
 	const normalizedContent = !!message ? normalizeMessageContent(message) : undefined
 	const anyHistoryMsg = normalizedContent?.protocolMessage?.historySyncNotification!

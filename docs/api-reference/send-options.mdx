@@ -1,0 +1,196 @@
+---
+title: "Send options"
+description: "The third argument of sendMessage(): quoting, scheduling, Status audience and more."
+---
+
+Guides: [Send messages](/messaging/sending-messages), [Status and broadcast lists](/features/broadcasts-stories)
+
+## Types
+
+### MiscMessageGenerationOptions
+
+Options for `sendMessage()`.
+
+```ts
+type MiscMessageGenerationOptions = MinimalRelayOptions & {
+  backgroundColor?: string | number
+  broadcast?: boolean
+  disappearingMode?: proto.IDisappearingMode
+  ephemeralExpiration?: number | string
+  ephemeralSettingTimestamp?: number
+  font?: number
+  groupStatus?: boolean
+  mediaUploadTimeoutMs?: number
+  quoted?: WAMessage
+  scheduledTimestamp?: Date | number
+  statusAudience?: StatusAudience
+  statusJidList?: string[]
+  statusMentions?: string[]
+  timestamp?: Date
+}
+```
+
+<ResponseField name="messageId" type="string">
+  The ID of the message. By default Baileys makes one.
+</ResponseField>
+
+<ResponseField name="useCachedGroupMetadata" type="boolean">
+  Use `cachedGroupMetadata` for the group's members. `false` asks WhatsApp for them. Defaults to `true`.
+</ResponseField>
+
+<ResponseField name="newsletterSubscriberOnly" type="boolean">
+  Mark a newsletter post as subscriber-only. Omit for ordinary posts.
+</ResponseField>
+
+<ResponseField name="backgroundColor" type="string | number">
+  Background color for a text or voice note status: `#RRGGBB`, `#AARRGGBB` or a number (`0xAARRGGBB`).
+</ResponseField>
+
+<ResponseField name="broadcast" type="boolean">
+  The message goes to a broadcast list or is a status.
+</ResponseField>
+
+<ResponseField name="disappearingMode" type="proto.IDisappearingMode">
+  Who set the disappearing timer and how it changed, as carried in the message context.
+</ResponseField>
+
+<ResponseField name="ephemeralExpiration" type="number | string">
+  Disappearing messages settings.
+</ResponseField>
+
+<ResponseField name="ephemeralSettingTimestamp" type="number">
+  When the chat timer was set, in Unix seconds. Pair with a zero expiration to carry an explicit switch off.
+</ResponseField>
+
+<ResponseField name="font" type="number">
+  The font of a text status.
+</ResponseField>
+
+<ResponseField name="groupStatus" type="boolean">
+  Send to a group as a group status. Posts are wrapped in `groupStatusMessageV2`; reactions and
+  deletes that target a group status are sent unwrapped with the group status meta flag.
+</ResponseField>
+
+<ResponseField name="mediaUploadTimeoutMs" type="number">
+  How long to wait for a media upload, in milliseconds.
+  On Node.js it is how long an upload may go without network activity before the next host is tried
+  (default 60 seconds, 0 turns it off). On other runtimes it is the total time allowed (no default).
+</ResponseField>
+
+<ResponseField name="quoted" type="WAMessage">
+  The message to reply to: its `key`, and its content in `message`. Without content there is nothing to
+  quote, so the message goes out without the quote and the `logger`, if there is one, gets a warning.
+</ResponseField>
+
+<ResponseField name="scheduledTimestamp" type="Date | number">
+  Schedule the message to be posted at this time (a `Date` or unix seconds) instead of now.
+  Only text, or one image or video that is not view once, can be scheduled, in individual chats and groups.
+  The message is sent now, encrypted, and WhatsApp posts it at that time
+</ResponseField>
+
+<ResponseField name="statusAudience" type="StatusAudience">
+  Marks a status sent to `status@broadcast` as shared with a list, such as close friends. Viewers see the purple
+  ring and the list's name and emoji. Only `statusJidList` decides who gets the status.
+</ResponseField>
+
+<ResponseField name="statusJidList" type="string[]">
+  The people who can see a status sent to `status@broadcast`.
+</ResponseField>
+
+<ResponseField name="statusMentions" type="string[]">
+  Users or groups to mention in a status sent to `status@broadcast` (at most 5). Each target
+  also gets a mention notice. Include the people who should see the status in `statusJidList`.
+</ResponseField>
+
+<ResponseField name="timestamp" type="Date">
+  The time of the message. Defaults to now.
+</ResponseField>
+
+<div className="ref-links">[Send messages](/messaging/sending-messages) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L989)</div>
+
+### StatusAudience
+
+The list a status was shared with, as its viewers see it. A list from `customLists` works too.
+
+<ResponseField name="name" type="string | null">
+  The list's name. Viewers see "Close friends" in their own language without one.
+</ResponseField>
+
+<ResponseField name="emoji" type="string | null">
+  The list's emoji. Viewers see a star without one.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L977)</div>
+
+### MessageRelayOptions
+
+Options for `relayMessage()`.
+
+```ts
+type MessageRelayOptions = MinimalRelayOptions & {
+  additionalAttributes?: { [_: string]: string }
+  additionalNodes?: BinaryNode[]
+  groupStatus?: boolean
+  participant?: { count: number; jid: string }
+  statusJidList?: string[]
+  useUserDevicesCache?: boolean
+}
+```
+
+<ResponseField name="messageId" type="string">
+  The ID of the message. By default Baileys makes one.
+</ResponseField>
+
+<ResponseField name="useCachedGroupMetadata" type="boolean">
+  Use `cachedGroupMetadata` for the group's members. `false` asks WhatsApp for them. Defaults to `true`.
+</ResponseField>
+
+<ResponseField name="newsletterSubscriberOnly" type="boolean">
+  Mark a newsletter post as subscriber-only. Omit for ordinary posts.
+</ResponseField>
+
+<ResponseField name="additionalAttributes" type="{ [_: string]: string }">
+  More attributes for the message's stanza.
+</ResponseField>
+
+<ResponseField name="additionalNodes" type="BinaryNode[]">
+  More nodes to add to the message's stanza.
+</ResponseField>
+
+<ResponseField name="groupStatus" type="boolean">
+  Mark the stanza as a group status (`<meta is_group_status="true">`); the jid must be a group.
+</ResponseField>
+
+<ResponseField name="participant" type="object">
+  Send to this device only. Baileys uses it when one device couldn't decrypt a message.
+
+  <Expandable title="fields">
+    <ResponseField name="count" type="number" required>
+      Which retry this is, starting at 1.
+    </ResponseField>
+
+    <ResponseField name="jid" type="string" required>
+      The device to send to.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="statusJidList" type="string[]">
+  The people who can see a status sent to `status@broadcast`.
+</ResponseField>
+
+<ResponseField name="useUserDevicesCache" type="boolean">
+  Use the cached device lists of the recipients. `false` asks WhatsApp for them. Defaults to `true`.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L905)</div>
+
+### MinimalMessage
+
+The parts of a message that place it in a chat: its key and time.
+
+```ts
+type MinimalMessage = Pick<WAMessage, 'key' | 'messageTimestamp'>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L1156)</div>

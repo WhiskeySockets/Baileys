@@ -1,9 +1,23 @@
 import { DEFAULT_CONNECTION_CONFIG } from '../Defaults'
-import type { SocketStatus, UserFacingSocketConfig } from '../Types'
+import type { UserFacingSocketConfig, WASocket } from '../Types'
 import { makeCommunitiesSocket } from './communities'
 
-// export the last socket layer
-const makeWASocket = (config: UserFacingSocketConfig) => {
+/**
+ * Creates a socket and connects it to WhatsApp.
+ *
+ * @param config - only `auth` is required; see {@link SocketConfig} for every option and
+ * {@link DEFAULT_CONNECTION_CONFIG} for the defaults
+ * @returns the socket
+ *
+ * @example
+ * ```ts
+ * const { state, saveCreds } = await useMultiFileAuthState('auth')
+ * const sock = makeWASocket({ auth: state })
+ * sock.ev.on('creds.update', saveCreds)
+ * ```
+ * @see https://baileys.wiki/quickstart
+ */
+const makeWASocket = (config: UserFacingSocketConfig): WASocket => {
 	const newConfig = {
 		...DEFAULT_CONNECTION_CONFIG,
 		...config
@@ -24,10 +38,7 @@ const makeWASocket = (config: UserFacingSocketConfig) => {
 			enumerable: true,
 			configurable: true
 		}
-	}) as typeof sock & {
-		/** Where the socket is in its life: see `SocketStatus`. */
-		readonly status: SocketStatus
-	}
+	}) as typeof sock & Pick<WASocket, 'status'>
 }
 
 export default makeWASocket

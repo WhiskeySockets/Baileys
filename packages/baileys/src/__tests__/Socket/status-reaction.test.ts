@@ -2,6 +2,7 @@ import { jest } from '@jest/globals'
 import { EventEmitter } from 'node:events'
 import P from 'pino'
 import { proto } from '../../../WAProto/index.js'
+import { makeEventBuffer } from '../../Utils/event-buffer'
 import { unpadRandomMax16 } from '../../Utils/generics'
 import { type BinaryNode, getBinaryNodeChild, getBinaryNodeChildBuffer, getBinaryNodeChildren } from '../../WABinary'
 
@@ -56,7 +57,7 @@ jest.unstable_mockModule('../../Socket/newsletter', () => ({
 			getSenderKeyDistributionMessage
 		},
 		serverProps: {},
-		ev: new EventEmitter(),
+		ev: makeEventBuffer(P({ level: 'silent' })),
 		ws: new EventEmitter(),
 		registerSocketEndHandler,
 		registerConnectionEndHandler,
@@ -131,6 +132,7 @@ describe('status reactions (status@broadcast)', () => {
 		const stanza = sendNode.mock.calls[0]![0]
 		expect(stanza.tag).toBe('message')
 		expect(stanza.attrs).toMatchObject({ to: 'status@broadcast', type: 'reaction' })
+		expect(stanza.attrs.edit).toBeUndefined()
 		expect(stanza.attrs.phash).toBeUndefined()
 
 		// Empty skmsg <enc> matching WAWebSendMsgCreateFanoutStanza / WAWebStatusPublishRequestArgs
@@ -196,7 +198,9 @@ describe('status reactions (status@broadcast)', () => {
 			}
 		})
 
-		const unmappedToJids = getBinaryNodeChildren(getBinaryNodeChild(sendNode.mock.calls[1]![0], 'participants'), 'to')
+		const unmappedStanza = sendNode.mock.calls[1]![0]
+		expect(unmappedStanza.attrs.edit).toBe('7')
+		const unmappedToJids = getBinaryNodeChildren(getBinaryNodeChild(unmappedStanza, 'participants'), 'to')
 			.map(n => n.attrs.jid)
 			.sort()
 		expect(unmappedToJids).toEqual(['100000000001:2@lid', '100000000001@lid', '33333333333@s.whatsapp.net'])

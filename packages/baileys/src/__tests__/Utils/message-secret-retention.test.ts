@@ -91,6 +91,30 @@ const setup = (withListIds = true) => {
 	return { ...keys, secrets: store }
 }
 
+describe('MessageSecretStore.get', () => {
+	it('only discards the lookup of a deleted message', async () => {
+		const { store, secrets } = setup()
+		const a = groupMsg('A')
+		const b = groupMsg('B')
+		await store.set({ 'message-secret': { [idOf(a)]: { secret }, [idOf(b)]: { secret } } })
+		const get = store.get
+		let resume!: () => void
+		const ready = new Promise<void>(resolve => (resume = resolve))
+		store.get = async (type, ids) => {
+			const snapshot = await get(type, ids)
+			await ready
+			return snapshot
+		}
+
+		const first = secrets.get(a)
+		const second = secrets.get(b)
+		await secrets.forget([b])
+		resume()
+		expect(await first).toMatchObject({ messageSecret: secret })
+		expect(await second).toBeUndefined()
+	})
+})
+
 describe('MessageSecretStore.forget', () => {
 	it('deletes the record of a message and leaves the others', async () => {
 		const { secrets, ids } = setup()
@@ -293,6 +317,17 @@ describe('MessageSecretStore.applySyncAction', () => {
 			mutation(['clearChat', GROUP, '1', '0'], { clearChatAction: { messageRange: { lastMessageTimestamp: 2000 } } })
 		)
 		expect(ids()).toEqual([idOf(groupMsg('B'))])
+	})
+
+	it('clearChat that keeps starred messages deletes nothing', async () => {
+		const { secrets, ids } = setup()
+		secrets.remember(groupMsg('A'), withSecret(), 1000)
+		await settle()
+
+		await secrets.applySyncAction(
+			mutation(['clearChat', GROUP, '0', '0'], { clearChatAction: { messageRange: { lastMessageTimestamp: 2000 } } })
+		)
+		expect(ids()).toEqual([idOf(groupMsg('A'))])
 	})
 
 	it('clearChat with only lastSystemMessageTimestamp keeps messages sent after it', async () => {

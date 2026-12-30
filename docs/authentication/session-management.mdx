@@ -1,189 +1,193 @@
 ---
 title: "Session management"
-description: "Persist auth state so you don't re-scan the QR every restart."
+description: "Keep the account linked after a restart, with SQLite, many accounts or a folder."
 ---
 
-By default, Baileys holds your authentication credentials only in memory. When your process restarts, the session is gone and you must scan the QR code again. Persisting the auth state to disk solves this: on each restart, Baileys loads the saved credentials and reconnects without prompting for a new QR code.
+The auth state holds the credentials and encryption keys of one linked device. Save it, and Baileys reconnects after a restart without a new QR code or pairing code. Lose it, or part of it, and you have to pair again.
 
-## useMultiFileAuthState
+| Store | Use it for |
+|---|---|
+| [`useSqliteAuthState`](#sqlite-sessions) | Most apps, also in production, when a number stays on one machine |
+| [Your own database](/authentication/custom-auth-store) | Several machines that share the sessions |
+| [`useMultiFileAuthState`](#a-folder-of-files) | Development and first tests |
 
-<Card title="Not for production use" type="warning">
-  The useMultiFileAuthState function is not recommended for deployment in production. It uses the file state and there is no guarantee that its good at session management, and will cause auth errors.  Learn more at the end of this page on creating your own auth state.
-</Card>
+## SQLite sessions
 
-`useMultiFileAuthState` is the built-in utility for file-based session persistence. It stores credentials and Signal session keys as JSON files inside a folder you specify. Calling the returned `saveCreds` function whenever credentials change keeps the files up to date.
-
-```typescript
-import makeWASocket, { useMultiFileAuthState } from '@whiskeysockets/baileys'
-
-const { state, saveCreds } = await useMultiFileAuthState('auth_info_baileys')
-
-const sock = makeWASocket({
-  auth: state,
-})
-
-// Render the QR code yourself when the connection emits one.
-sock.ev.on('connection.update', ({ qr }) => {
-  if (qr) console.log('QR:', qr) // pipe to qrcode-terminal or your frontend
-})
-
-// Save credentials whenever they are updated
-sock.ev.on('creds.update', saveCreds)
-```
-
-`useMultiFileAuthState` creates the folder if it does not exist. On subsequent runs, it reads the credentials back from disk and passes them to `makeWASocket` via the `auth` option. If valid credentials are found, the socket connects without showing a QR code.
-
-## How the auth state is structured
-
-The `state` object returned by `useMultiFileAuthState` conforms to the `AuthenticationState` type:
+`useSqliteAuthState` keeps the session in one SQLite file. Each write is a single transaction, so a crash can't leave half of it behind.
 
 ```typescript
-type AuthenticationState = {
-  creds: AuthenticationCreds  // your account identity and registration info
-  keys: SignalKeyStore         // Signal Protocol session keys
-}
-```
+import makeWASocket, { makeCacheableSignalKeyStore, useSqliteAuthState } from 'baileys'
 
-Both parts must be saved and restored together. Losing either one breaks the session.
-
-## Saving Signal keys
-
-<Warning>
-  Every time a message is sent or received, Baileys may update the Signal session keys stored in `authState.keys`. If you do not save these updates, messages will fail to send or decrypt for recipients whose sessions have been rekeyed. Always listen for `creds.update` and call your save function promptly.
-</Warning>
-
-`useMultiFileAuthState` handles this automatically — its internal `keys.set` implementation writes key files to disk. If you implement a custom auth store (see below), you must ensure your `keys.set` method persists data before returning.
-
-## Improving performance with makeCacheableSignalKeyStore
-
-In production, every message triggers Signal key lookups that hit disk. Wrapping your key store with `makeCacheableSignalKeyStore` adds an in-memory cache layer that significantly reduces I/O.
-
-```typescript
-import makeWASocket, {
-  useMultiFileAuthState,
-  makeCacheableSignalKeyStore,
-} from '@whiskeysockets/baileys'
-import P from 'pino'
-
-const logger = P({ level: 'silent' })
-const { state, saveCreds } = await useMultiFileAuthState('auth_info_baileys')
+const { state, saveCreds, close } = await useSqliteAuthState({ dbPath: './session.db' })
 
 const sock = makeWASocket({
   auth: {
     creds: state.creds,
-    keys: makeCacheableSignalKeyStore(state.keys, logger),
+    keys: makeCacheableSignalKeyStore(state.keys),
   },
+  autoConnect: false,
 })
 
 sock.ev.on('creds.update', saveCreds)
+await sock.connect()
+
+// when your process shuts down
+process.once('SIGTERM', async () => {
+  await sock.destroy()
+  await saveCreds()
+  close()
+})
 ```
 
-The cache uses a 5-minute TTL by default and is backed by a `NodeCache` instance. You can pass a custom `CacheStore` as the third argument if you need different eviction behavior.
+It uses `better-sqlite3` when that is installed, Node's built-in `node:sqlite` otherwise, and `bun:sqlite` on Bun. See [SQLite sessions](/installation#sqlite-sessions) for the versions.
 
-## Full reconnect example
+`makeCacheableSignalKeyStore` keeps the keys Baileys used in the last 5 minutes in memory, so most messages need no read from the file. Writes still go to the file first. The second argument is a logger, the third a `CacheStore` that replaces the built-in cache.
 
-This pattern is used in the official example script. It handles disconnections, logs out gracefully, and saves credentials on every update.
+| Option | Meaning |
+|---|---|
+| `dbPath` | Path of the database file, created when missing. `':memory:'` keeps it in memory, which is handy in tests. |
+| `driver` | `'better-sqlite3'`, `'node:sqlite'` or `'bun:sqlite'`, to pick one yourself. They all read the same file. |
+| `database` | A database you already opened, used instead of `dbPath`. `close()` closes it too. |
+
+Use one file per account. For hundreds of accounts, see [Many accounts in one file](#many-accounts-in-one-file).
+
+## Many accounts in one file
+
+With one file per account, every account has its own connection and three open files. If you run hundreds of accounts, open one file with `openSqliteAuthStore()` and get every account from it. They share one connection, and each account sees only its own records:
 
 ```typescript
-import makeWASocket, {
-  DisconnectReason,
-  useMultiFileAuthState,
-  makeCacheableSignalKeyStore,
-} from '@whiskeysockets/baileys'
-import { Boom } from '@hapi/boom'
-import P from 'pino'
+import makeWASocket, { openSqliteAuthStore } from 'baileys'
 
-const logger = P({ level: 'silent' })
+const store = await openSqliteAuthStore({ dbPath: './sessions.db' })
 
-async function connectToWhatsApp() {
-  const { state, saveCreds } = await useMultiFileAuthState('auth_info_baileys')
-
-  const sock = makeWASocket({
-    auth: {
-      creds: state.creds,
-      keys: makeCacheableSignalKeyStore(state.keys, logger),
-    },
-  })
-
-  sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
-    if (connection === 'close') {
-      const statusCode = (lastDisconnect?.error as Boom)?.output?.statusCode
-
-      if (statusCode === DisconnectReason.loggedOut) {
-        console.log('Logged out. Delete the auth folder and re-scan to reconnect.')
-      } else if (statusCode === DisconnectReason.connectionReplaced) {
-        console.log('Another client took over the session. Not reconnecting.')
-      } else {
-        // 515 (restartRequired) after pairing is expected: reconnect at once.
-        // Wait a little after anything else, so a server error does not cause a reconnect loop.
-        const delay = statusCode === DisconnectReason.restartRequired ? 0 : 3_000
-        setTimeout(connectToWhatsApp, delay)
-      }
-    } else if (connection === 'open') {
-      console.log('Connected to WhatsApp')
-    }
-  })
-
-  sock.ev.on('creds.update', saveCreds)
-}
-
-connectToWhatsApp()
+const { state, saveCreds, close } = await store.account('alice')
+const sock = makeWASocket({ auth: state })
+sock.ev.on('creds.update', saveCreds)
 ```
 
-### Stream error status codes
+`store.account()` returns the same as `useSqliteAuthState()`, but its `close()` closes only this account's state. `store.close()` closes the file. To reconnect, stop the old socket and call `store.account('alice')` again. Both states share the same `creds`, so an old socket that goes on would change them for the new one. It doesn't matter whether the old state is closed before or after that.
 
-When WhatsApp ends the connection with a `<stream:error>`, Baileys reports a status code that follows what WhatsApp Web does with the same error. Like WhatsApp Web, Baileys checks for a `<conflict>` child first (in any position), then the `code` attribute. The raw child node (or the whole stream error if it has no child) is in `lastDisconnect.error.data`.
+`dbPath` has to be the path of a file, not a `file:` URI. `':memory:'` works too, but keeps nothing after `close()`.
 
-| Stream error | Status code | What to do |
-|---|---|---|
-| `<conflict type="replaced">`, with or without a `code` | `440` (`connectionReplaced`) | Another client took over the session. Do not reconnect automatically. |
-| `<conflict>` of any other type, such as `device_removed`, with or without a `code` | `401` (`loggedOut`) | The device was removed. Delete the auth state and pair again. |
-| `code="516"` | `401` (`loggedOut`) | WhatsApp Web logs out on this code. Pair again. |
-| `code="515"` | `515` (`restartRequired`) | Reconnect right away. This is normal after pairing. |
-| `code` of `401`, `403`, `411` or `440` without a `<conflict>` child | The same code | Do not reconnect. `defaultReconnectPolicy` stops on these codes. After `401` (`loggedOut`), delete the auth state and pair again. |
-| Any other `code` without a `<conflict>` child, such as `500` or `503` | The same code | `500` (`badSession`) is a server-side error, not a broken session. Reconnect with backoff. |
-| No `code` and no `<conflict>` child, with another child such as `<ack>` or `<xml-not-well-formed>`, or with no child at all | `408` (`connectionLost`) | The credentials are fine. Reconnect. |
+| Method | What it does |
+| --- | --- |
+| `account(id)` | Opens an account, or starts a new one that has to be paired. |
+| `listAccounts()` | Returns the IDs of the accounts with saved credentials. |
+| `deleteAccount(id)` | Deletes an account and all its keys. States that this store has open refuse every call from then on. Another store or process with the same account doesn't notice. |
+| `importAccount({ dbPath, accountId })` | Copies an account from its own file. See [Move an account into a store](#move-an-account-into-a-store). |
+| `close()` | Closes the file for all accounts. |
 
-Before 7.2.0, stream errors without a `code` and without a `<conflict>` child were reported as `500` (`badSession`), a `<conflict type="device_removed">` without a `code` was reported as `440`, a `<conflict>` with a `code` was reported with that code, and `code="516"` was passed through as `516`.
+The accounts also share their problems: a damaged file affects all of them. Keep backups, and stay with one file per account if you run only a few.
 
-## Reliable JSON serialization with BufferJSON
-
-The `useMultiFileAuthState` implementation serializes credentials using `BufferJSON`, a Baileys utility that correctly handles `Buffer` and `Uint8Array` values during `JSON.stringify` / `JSON.parse`. If you build a custom store and serialize auth data to JSON yourself, use `BufferJSON.replacer` when stringifying and `BufferJSON.reviver` when parsing to avoid data corruption.
-
-```typescript
-import { BufferJSON } from '@whiskeysockets/baileys'
-
-// Writing
-const serialized = JSON.stringify(creds, BufferJSON.replacer)
-
-// Reading
-const restored = JSON.parse(serialized, BufferJSON.reviver)
-```
-
-## Building a database-backed auth store
-
-`useMultiFileAuthState` is designed for development and simple bots. For production systems, implement an `AuthenticationState` backed by a SQL or NoSQL database. Your implementation must satisfy the `SignalKeyStore` interface:
-
-```typescript
-type SignalKeyStore = {
-  get<T extends keyof SignalDataTypeMap>(
-    type: T,
-    ids: string[]
-  ): Promise<{ [id: string]: SignalDataTypeMap[T] }>
-  set(data: SignalDataSet): Promise<void>
-  clear?(): Promise<void>
-  listIds?<T extends keyof SignalDataTypeMap>(type: T): AsyncIterable<string>
-}
-```
-
-The `get` method must return a map of the requested key IDs, and `set` must durably persist each entry (or delete it if the value is `null`) before resolving.
-
-The store must accept every key type in `SignalDataTypeMap`. Since 7.2.0 that includes `message-secret`, where Baileys keeps the secrets of messages so that poll votes, edits and other addons decrypt (see [Message secrets](/concepts/socket-config#message-secrets)). If your store maps each type to its own table or collection, add one for it. Also implement the optional `listIds(type)` method, which yields every stored id of that type as an `AsyncIterable<string>` (an async generator works). Baileys uses it to find a chat's message secrets when the chat is cleared or deleted.
-
-<Tip>
-  A good starting point is studying how `useMultiFileAuthState` works. The file-based implementation directly mirrors the interface your database store needs to satisfy.
-</Tip>
+- **Open the file once and share the store.** Use each account in one place at a time.
+- **Give each account a cache of its own.** If you wrap `state.keys` with `makeCacheableSignalKeyStore()`, do it again for each `store.account()` call. Never pass the same cache to two accounts, or keep one after `deleteAccount()`.
+- **Use the same driver everywhere.** If your app or a worker thread opens the file too, pass the same `driver` there, and load only one copy of `better-sqlite3`. Two drivers in one process don't see each other's locks, so saved changes can be lost.
+- **Don't move, replace or delete the file while it is open.** To restore a backup, close the store, delete the `-wal` and `-shm` files next to the old file, and put the backup in its place.
+- **Don't open the file through a hard link**, such as the ones some backup tools make: the latest changes can be missing there.
 
 <Warning>
-  Never commit your auth folder or database credentials to version control. The files inside `auth_info_baileys/` contain long-lived Signal private keys equivalent to an SSH private key — treat them with the same care.
+  SQLite runs on the JavaScript thread. If another process holds a lock on the file, a change waits up to 5 seconds for it. Nothing else in your process runs meanwhile, for any account. After that the change fails with "database is locked". Don't let backup scripts or other programs keep the file locked.
 </Warning>
+
+If a change fails and SQLite can't undo it, the store refuses every call after it. Close it, open a new one, and reconnect your accounts.
+
+### Move an account into a store
+
+Disconnect the account and call `close()` first. Don't open it in the store before the import is done:
+
+```typescript
+import { openSqliteAuthStore } from 'baileys'
+
+const store = await openSqliteAuthStore({ dbPath: './sessions.db' })
+await store.importAccount({ dbPath: './alice.db', accountId: 'alice' })
+
+const alice = await store.account('alice')
+```
+
+The account is copied completely or not at all, and the account in the old file stays as it was. Only SQLite may write changes from the `-wal` file next to it into the file. Delete the old file once the account works, and never connect from it again: its encryption sessions are out of date. If you imported the account from the store's own file, keep that file. The copy blocks everything else in your process, so run it before you open sockets.
+
+A file with a record that can't be decoded is refused.
+
+Importing again does nothing once the account was copied. If the old file changed after the copy, it throws, because only you know which of the two was used last. If it was the old file, call `store.deleteAccount()` and import again. Otherwise keep using the account in the store.
+
+<Warning>
+`useSqliteAuthState()` doesn't see the accounts of a store. If you pass it the store's file, it opens the account that was saved there without a store, or starts a new login. Before you go back to it, or to a version of Baileys without `openSqliteAuthStore()`, stop the socket of each account and move the account to a new file of its own:
+
+```typescript
+import { migrateAuthState, openSqliteAuthStore, useSqliteAuthState } from 'baileys'
+
+const store = await openSqliteAuthStore({ dbPath: './sessions.db' })
+const from = await store.account('alice')
+const own = await useSqliteAuthState({ dbPath: './alice-new.db' })
+
+const { verified, warnings } = await migrateAuthState({ from: from.state, to: own.state })
+if (!verified) throw new Error(`Not everything was copied, start again with an empty file: ${warnings.join(', ')}`)
+await own.saveCreds()
+```
+</Warning>
+
+## A folder of files
+
+`useMultiFileAuthState` writes the credentials and every key as a JSON file in a folder, which it creates when needed.
+
+<Warning>
+  It is deprecated for production. A busy account creates thousands of small files, a write of several keys isn't atomic, and two processes must never share a folder. Use `useSqliteAuthState` or your own database there.
+</Warning>
+
+```typescript
+import makeWASocket, { AuthFileCorruptError, useMultiFileAuthState } from 'baileys'
+
+async function start() {
+  const { state, saveCreds } = await useMultiFileAuthState('auth_info_baileys')
+  const sock = makeWASocket({ auth: state, autoConnect: false })
+
+  sock.ev.on('creds.update', saveCreds)
+  await sock.connect()
+}
+
+start().catch(error => {
+  if (error instanceof AuthFileCorruptError) {
+    console.error('Damaged auth file:', error.path, error.cause)
+  } else {
+    console.error(error)
+  }
+})
+```
+
+When a file is damaged, for example after a disk error, `useMultiFileAuthState` falls back to the last good copy. When there is none, it throws `AuthFileCorruptError` with the `path` of the file. Restore the folder from a backup, or delete it and pair again.
+
+## Move a session to another store
+
+`migrateAuthState` copies a session from one store to another, for example from a folder to SQLite. Stop the socket first, so the keys don't change during the copy.
+
+```typescript
+import { migrateAuthState, useMultiFileAuthState, useSqliteAuthState } from 'baileys'
+
+const folder = await useMultiFileAuthState('auth_info_baileys')
+const sqlite = await useSqliteAuthState({ dbPath: './session.db' })
+
+const { counts, verified, warnings } = await migrateAuthState({
+  from: folder.state,
+  to: sqlite.state,
+})
+
+await sqlite.saveCreds()
+sqlite.close()
+
+console.log({ counts, verified, warnings })
+```
+
+`migrateAuthState` copies the credentials in memory only. Without `saveCreds()` on the new store they are lost and you have to pair again.
+
+It never changes the source. `verified` is `true` when both stores hold records with the same IDs, and `warnings` lists what differs. It does not compare the values, so migrate into an empty store. Records the new store already has are kept when its `listIds` method works, unless you pass `skipExisting: false`. If a custom store has no `listIds`, they are overwritten. The source needs a `list` method, which both bundled stores have.
+
+## Keep the session safe
+
+- **Treat it like a private key.** Anyone who has it can read and send messages as the account. Never commit it, and never put it in the same database table as your messages.
+- **Use it in one place at a time.** Two sockets with the same session disconnect each other and can damage the keys.
+- **Save the keys as well as the credentials.** Baileys updates the Signal keys on every message and saves them through the store. `creds.update` covers only the credentials, so you still need `saveCreds`.
+
+## Related
+
+- [Custom session store](/authentication/custom-auth-store): keep sessions in your own database
+- [Run Baileys in production](/production): locks, backups and updates

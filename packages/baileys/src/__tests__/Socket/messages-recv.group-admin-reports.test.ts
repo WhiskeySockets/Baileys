@@ -18,6 +18,7 @@ jest.unstable_mockModule('../../Socket/newsletter', () => ({
 		},
 		signalRepository: { lidMapping: { getLIDForPN: async () => null } },
 		serverProps: {},
+		learnLIDMappings: async () => {},
 		ev,
 		ws: new EventEmitter(),
 		registerSocketEndHandler: () => {},

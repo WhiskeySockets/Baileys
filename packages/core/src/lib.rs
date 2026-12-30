@@ -9,6 +9,7 @@ pub mod group_cipher;
 pub mod group_types;
 #[cfg(feature = "image")]
 pub mod image_utils;
+mod js_input;
 pub mod key_helper;
 pub mod legacy_session;
 pub mod logger;

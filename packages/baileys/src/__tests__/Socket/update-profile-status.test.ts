@@ -109,4 +109,27 @@ describe('updateProfileStatus', () => {
 		)
 		await expect(sock.updateProfileStatus('Hello')).rejects.toMatchObject({ output: { statusCode: 400 } })
 	})
+
+	it('sets an emoji and a duration', async () => {
+		query.mockResolvedValue(makeMexResult({ data: { xwa2_update_text_status: { result: 'SUCCESS' } } }))
+
+		await sock.updateProfileStatus('At the beach', { emoji: '🏖️', duration: 86400 })
+		await sock.updateProfileStatus('', { emoji: '🏖️' })
+		await sock.updateProfileStatus('', { duration: 86400 })
+
+		const inputs = query.mock.calls.map(([iq]) => {
+			const { content } = getBinaryNodeChild(iq, 'query')!
+			return JSON.parse((content as Buffer).toString()).variables.input
+		})
+		expect(inputs).toEqual([
+			{ text: 'At the beach', emoji: { content: '🏖️' }, ephemeral_duration_sec: 86400 },
+			{ text: null, emoji: { content: '🏖️' }, ephemeral_duration_sec: -1 },
+			{ text: null, ephemeral_duration_sec: 0 }
+		])
+	})
+
+	it.each([0, -1, 1.5, Number.NaN])('refuses a duration of %s', async duration => {
+		await expect(sock.updateProfileStatus('Hi', { duration })).rejects.toThrow('duration')
+		expect(query).not.toHaveBeenCalled()
+	})
 })

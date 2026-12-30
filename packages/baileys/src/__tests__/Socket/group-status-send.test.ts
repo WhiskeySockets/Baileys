@@ -2,6 +2,7 @@ import { jest } from '@jest/globals'
 import { EventEmitter } from 'node:events'
 import P from 'pino'
 import { proto } from '../../../WAProto/index.js'
+import { makeEventBuffer } from '../../Utils/event-buffer'
 import { unpadRandomMax16 } from '../../Utils/generics'
 import { type BinaryNode, getBinaryNodeChild, getBinaryNodeChildBuffer, getBinaryNodeChildren } from '../../WABinary'
 
@@ -34,8 +35,12 @@ jest.unstable_mockModule('../../Socket/newsletter', () => ({
 			encryptGroupMessage: async ({ data }: { data: Uint8Array }) => ({ ciphertext: data })
 		},
 		serverProps: {},
-		ev: new EventEmitter(),
+		ev: makeEventBuffer(P({ level: 'silent' })),
 		ws: new EventEmitter(),
+		messageMutex: { mutex: async <T>(_: string, fn: () => Promise<T>) => fn() },
+		upsertMessage: jest.fn(),
+		learnUsernames: jest.fn(),
+		onUnexpectedError: jest.fn(),
 		registerSocketEndHandler,
 		registerConnectionEndHandler,
 		sendNode,
@@ -103,7 +108,10 @@ describe('sending group statuses', () => {
 
 		expect(sent?.isGroupStatus).toBeUndefined()
 		const node = sentTo(group)[0]
-		expect(getBinaryNodeChild(node, 'meta')?.attrs).toEqual({ is_group_status: 'true' })
+		expect(getBinaryNodeChild(node, 'meta')?.attrs).toEqual({
+			is_group_status: 'true',
+			content_type: 'add_on'
+		})
 		const payload = decodeGroupPayload(node)
 		expect(payload.groupStatusMessageV2).toBeNull()
 		expect(payload.reactionMessage?.key?.id).toBe('STATUS_1')
@@ -185,6 +193,94 @@ describe('sending group statuses', () => {
 		await expect(
 			sock.sendMessage('status@broadcast', { text: 'too many' }, { statusJidList: [viewer], statusMentions: targets })
 		).rejects.toMatchObject({ output: { statusCode: 400 } })
+	})
+
+	it('sets mediatype on <enc type="skmsg"> for media group status posts', async () => {
+		const mediaPost: proto.IMessage = {
+			groupStatusMessageV2: {
+				message: {
+					imageMessage: {
+						url: 'https://mmg.whatsapp.net/img',
+						mimetype: 'image/jpeg',
+						mediaKey: Buffer.alloc(32, 1),
+						fileSha256: Buffer.alloc(32, 2),
+						fileEncSha256: Buffer.alloc(32, 3),
+						directPath: '/v/t62.7118-24/456'
+					}
+				}
+			}
+		}
+
+		await sock.relayMessage(group, mediaPost, { messageId: 'GS_MEDIA_1', groupStatus: true })
+
+		const node = sentTo(group)[0]
+		expect(node?.attrs).toMatchObject({ to: group, type: 'media' })
+		expect(getBinaryNodeChild(node, 'enc')?.attrs).toEqual({
+			v: '2',
+			type: 'skmsg',
+			mediatype: 'image'
+		})
+		expect(getBinaryNodeChild(node, 'meta')?.attrs).toEqual({ is_group_status: 'true' })
+	})
+
+	it('auto-flags deletes and reactions for sent or received group statuses even without groupStatus: true', async () => {
+		const posted = await sock.sendMessage(group, { text: 'my group status' }, { groupStatus: true })
+		sendNode.mockClear()
+
+		await sock.sendMessage(group, { delete: posted!.key })
+		const ownDelete = sentTo(group)[0]
+		expect(ownDelete?.attrs.edit).toBe('7')
+		expect(getBinaryNodeChild(ownDelete, 'meta')?.attrs).toEqual({ is_group_status: 'true' })
+
+		// Receive another member's group status via <status> stanza
+		const recvStanza: BinaryNode = {
+			tag: 'status',
+			attrs: {
+				from: group,
+				participant: author,
+				id: 'RECV_GS_1',
+				type: 'text',
+				t: Math.floor(Date.now() / 1000).toString()
+			},
+			content: [
+				{
+					tag: 'plaintext',
+					attrs: {},
+					content: proto.Message.encode({
+						groupStatusMessageV2: { message: { extendedTextMessage: { text: 'member status' } } }
+					}).finish()
+				}
+			]
+		}
+		sock.ws.emit('CB:status', recvStanza)
+		await new Promise(resolve => setTimeout(resolve, 50))
+		sendNode.mockClear()
+
+		const recvKey = { remoteJid: group, fromMe: false, id: 'RECV_GS_1', participant: author }
+		await sock.sendMessage(group, { react: { text: '\u{1F49A}', key: recvKey } })
+		const autoReact = sentTo(group)[0]
+		expect(getBinaryNodeChild(autoReact, 'meta')?.attrs).toEqual({
+			is_group_status: 'true',
+			content_type: 'add_on'
+		})
+
+		sendNode.mockClear()
+		await sock.sendMessage(group, { delete: recvKey })
+		const autoAdminDelete = sentTo(group)[0]
+		expect(autoAdminDelete?.attrs.edit).toBe('8')
+		expect(getBinaryNodeChild(autoAdminDelete, 'meta')?.attrs).toEqual({ is_group_status: 'true' })
+
+		// Explicit groupStatus: false opts out of auto-flagging
+		sendNode.mockClear()
+		await sock.sendMessage(group, { delete: recvKey }, { groupStatus: false })
+		expect(getBinaryNodeChild(sentTo(group)[0], 'meta')).toBeUndefined()
+
+		// Ordinary group message delete is untouched
+		sendNode.mockClear()
+		await sock.sendMessage(group, {
+			delete: { remoteJid: group, fromMe: false, id: 'NORMAL_GROUP_MSG', participant: author }
+		})
+		expect(getBinaryNodeChild(sentTo(group)[0], 'meta')).toBeUndefined()
 	})
 
 	it('rejects status mentions outside status@broadcast', async () => {

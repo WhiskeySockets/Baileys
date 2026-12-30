@@ -9,11 +9,18 @@
  *   - duplicate refs in a withLocks call are coalesced (acquired once);
  *   - throws inside work do not leak lock state.
  */
-import { makeLockManager } from '../../Utils/lock-manager'
+import { type LockManager, makeLockManager } from '../../Utils/lock-manager'
 
 const delay = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
 
 describe('makeLockManager', () => {
+	it('accepts a lock manager that only implements the 7.3.0 methods', async () => {
+		const { withLock, withLocks, isLocked } = makeLockManager()
+		const legacy: LockManager = { withLock, withLocks, isLocked }
+		const ref = { namespace: 'session', id: 'alice' }
+		await legacy.withLock(ref, () => expect(legacy.isLocked(ref)).toBe(true))
+	})
+
 	it('serializes work on the same ref', async () => {
 		const locks = makeLockManager()
 		let active = 0
@@ -135,6 +142,7 @@ describe('makeLockManager', () => {
 				{ namespace: 'session', id: 'a' }
 			]
 
+			let guard: NodeJS.Timeout | undefined
 			const completed = await Promise.race([
 				Promise.all([
 					locks.withLocks(refs1, async () => {
@@ -146,8 +154,11 @@ describe('makeLockManager', () => {
 						return 'second'
 					})
 				]),
-				delay(2000).then(() => 'deadlock')
+				new Promise(resolve => {
+					guard = setTimeout(() => resolve('deadlock'), 2000)
+				})
 			])
+			clearTimeout(guard)
 
 			expect(completed).not.toBe('deadlock')
 			expect(completed).toEqual(['first', 'second'])
@@ -204,6 +215,89 @@ describe('makeLockManager', () => {
 			const locks = makeLockManager()
 			const result = await locks.withLocks([], async () => 'no-locks')
 			expect(result).toBe('no-locks')
+		})
+
+		/** starts work on refs and says when it runs; `finish` lets it end */
+		const hold = (locks: ReturnType<typeof makeLockManager>, order: string[], name: string, ids: string[]) => {
+			let finish!: () => void
+			const wait = new Promise<void>(resolve => (finish = resolve))
+			const done = locks.withLocks(
+				ids.map(id => ({ namespace: 'session', id })),
+				async () => {
+					order.push(name)
+					await wait
+				}
+			)
+			return { finish, done }
+		}
+
+		it('does not overtake a call that waits for one of the same records', async () => {
+			const locks = makeLockManager()
+			const order: string[] = []
+			const first = hold(locks, order, 'a+b', ['a', 'b'])
+			const waiting = hold(locks, order, 'b+c', ['b', 'c'])
+			const late = hold(locks, order, 'b+d', ['b', 'd'])
+			// shares nothing with the others that is taken yet
+			const free = hold(locks, order, 'e+f', ['e', 'f'])
+			await delay(5)
+			expect(order).toEqual(['a+b', 'e+f'])
+
+			first.finish()
+			await delay(5)
+			expect(order).toEqual(['a+b', 'e+f', 'b+c'])
+			waiting.finish()
+			late.finish()
+			free.finish()
+			await Promise.all([first, waiting, late, free].map(({ done }) => done))
+			expect(order.at(-1)).toBe('b+d')
+		})
+
+		it('holds each of the locks it took at once until the work ends, also when it throws', async () => {
+			const locks = makeLockManager()
+			const refs = ['a', 'b', 'c'].map(id => ({ namespace: 'session', id }))
+			const order: string[] = []
+			const failing = locks.withLocks(refs, async () => {
+				await delay(5)
+				order.push('failed')
+				throw new Error('store is down')
+			})
+			expect(refs.map(ref => locks.isFree?.(ref))).toEqual([false, false, false])
+			const singles = refs.map(ref => locks.withLock(ref, async () => order.push(ref.id)))
+			await expect(failing).rejects.toThrow('store is down')
+			await Promise.all(singles)
+			expect(order).toEqual(['failed', 'a', 'b', 'c'])
+			expect(refs.map(ref => locks.isFree?.(ref))).toEqual([true, true, true])
+			expect(refs.map(locks.isLocked)).toEqual([false, false, false])
+		})
+
+		it('never gives a record to two calls at once and always finishes', async () => {
+			let seed = 11
+			const random = (max: number) => (seed = (seed * 48_271) % 2_147_483_647) % max
+			for (let round = 0; round < 50; round++) {
+				const locks = makeLockManager()
+				const holders = new Map<string, number>()
+				const calls = Array.from({ length: 15 }, async (_, call) => {
+					const ids = ['a', 'b', 'c', 'd', 'e'].filter(() => random(2))
+					if (!ids.length) return
+					const pause = random(8)
+					const beforeStart = random(8)
+					for (let i = 0; i < beforeStart; i++) await null
+					await locks.withLocks(
+						ids.map(id => ({ namespace: 'session', id })),
+						async () => {
+							for (const id of ids) {
+								expect(holders.has(id)).toBe(false)
+								holders.set(id, call)
+							}
+
+							for (let i = 0; i < pause; i++) await null
+							for (const id of ids) holders.delete(id)
+						}
+					)
+				})
+				await Promise.all(calls)
+				expect(['a', 'b', 'c', 'd', 'e'].every(id => locks.isFree?.({ namespace: 'session', id }))).toBe(true)
+			}
 		})
 
 		it('distinguishes refs by namespace, not just id', async () => {

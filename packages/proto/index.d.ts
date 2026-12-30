@@ -1169,12 +1169,16 @@ export namespace proto {
     interface IBotAgentDeepLinkMetadata {
         token?: (string|null);
         clientPublicKey?: (Uint8Array|null);
+        pqPairingCiphertext?: (Uint8Array|null);
+        pairingSuite?: (proto.WasaPairingSuite|null);
     }
 
     class BotAgentDeepLinkMetadata implements IBotAgentDeepLinkMetadata {
         constructor(p?: proto.IBotAgentDeepLinkMetadata);
         public token?: (string|null);
         public clientPublicKey?: (Uint8Array|null);
+        public pqPairingCiphertext?: (Uint8Array|null);
+        public pairingSuite?: (proto.WasaPairingSuite|null);
         public static create(properties?: proto.IBotAgentDeepLinkMetadata): proto.BotAgentDeepLinkMetadata;
         public static encode(m: proto.IBotAgentDeepLinkMetadata, w?: $protobuf.Writer): $protobuf.Writer;
         public static decode(r: ($protobuf.Reader|Uint8Array), l?: number): proto.BotAgentDeepLinkMetadata;
@@ -1316,7 +1320,12 @@ export namespace proto {
             AI_RICH_RESPONSE_A2UI_CARDS_ENABLED = 94,
             AI_RICH_RESPONSE_READ_ALOUD_LENGTH_APPROXIMATION_ENABLED = 95,
             AI_RICH_RESPONSE_READ_ALOUD_ACTION_TRAY_ENABLED = 96,
-            RICH_RESPONSE_SIDE_BY_SIDE_PARALLEL_STREAMING = 97
+            RICH_RESPONSE_SIDE_BY_SIDE_PARALLEL_STREAMING = 97,
+            AI_MUSE_WALLET_SETUP_UR_ENABLED = 98,
+            AI_MUSE_WALLET_SETUP_ADD_CARD_ENABLED = 99,
+            AI_MUSE_CONNECTOR_RECONNECT_CARD_ENABLED = 100,
+            HATCH_SECURE_CREDENTIAL_PROVIDERS_ENABLED = 101,
+            AI_MUSE_WALLET_CHECKOUT_APPROVAL_ENABLED = 102
         }
     }
 
@@ -1968,6 +1977,9 @@ export namespace proto {
         botHistoryShareMetadata?: (proto.IBotHistoryShareMetadata|null);
         responseStoppedByUser?: (boolean|null);
         interjectionMetadata?: (proto.IBotInterjectionMetadata|null);
+        responsePartMetadata?: (proto.IBotResponsePartMetadata|null);
+        promptTemplateMetadata?: (proto.IBotPromptTemplateMetadata|null);
+        streamPhase?: (proto.BotMetadata.StreamPhase|null);
         internalMetadata?: (Uint8Array|null);
     }
 
@@ -2017,6 +2029,9 @@ export namespace proto {
         public botHistoryShareMetadata?: (proto.IBotHistoryShareMetadata|null);
         public responseStoppedByUser?: (boolean|null);
         public interjectionMetadata?: (proto.IBotInterjectionMetadata|null);
+        public responsePartMetadata?: (proto.IBotResponsePartMetadata|null);
+        public promptTemplateMetadata?: (proto.IBotPromptTemplateMetadata|null);
+        public streamPhase?: (proto.BotMetadata.StreamPhase|null);
         public internalMetadata?: (Uint8Array|null);
         public static create(properties?: proto.IBotMetadata): proto.BotMetadata;
         public static encode(m: proto.IBotMetadata, w?: $protobuf.Writer): $protobuf.Writer;
@@ -2025,6 +2040,16 @@ export namespace proto {
         public static toObject(m: proto.BotMetadata, o?: $protobuf.IConversionOptions): { [k: string]: any };
         public toJSON(): { [k: string]: any };
         public static getTypeUrl(typeUrlPrefix?: string): string;
+    }
+
+    namespace BotMetadata {
+
+        enum StreamPhase {
+            UNSPECIFIED = 0,
+            FIRST = 1,
+            INNER = 2,
+            LAST = 3
+        }
     }
 
     enum BotMetricsEntryPoint {
@@ -2426,6 +2451,22 @@ export namespace proto {
         public static getTypeUrl(typeUrlPrefix?: string): string;
     }
 
+    interface IBotPromptTemplateMetadata {
+        promptKey?: (string|null);
+    }
+
+    class BotPromptTemplateMetadata implements IBotPromptTemplateMetadata {
+        constructor(p?: proto.IBotPromptTemplateMetadata);
+        public promptKey?: (string|null);
+        public static create(properties?: proto.IBotPromptTemplateMetadata): proto.BotPromptTemplateMetadata;
+        public static encode(m: proto.IBotPromptTemplateMetadata, w?: $protobuf.Writer): $protobuf.Writer;
+        public static decode(r: ($protobuf.Reader|Uint8Array), l?: number): proto.BotPromptTemplateMetadata;
+        public static fromObject(d: { [k: string]: any }): proto.BotPromptTemplateMetadata;
+        public static toObject(m: proto.BotPromptTemplateMetadata, o?: $protobuf.IConversionOptions): { [k: string]: any };
+        public toJSON(): { [k: string]: any };
+        public static getTypeUrl(typeUrlPrefix?: string): string;
+    }
+
     interface IBotPttPromptMetadata {
         transcript?: (string|null);
     }
@@ -2604,6 +2645,22 @@ export namespace proto {
         public static getTypeUrl(typeUrlPrefix?: string): string;
     }
 
+    interface IBotResponsePartMetadata {
+        morePartsExpected?: (boolean|null);
+    }
+
+    class BotResponsePartMetadata implements IBotResponsePartMetadata {
+        constructor(p?: proto.IBotResponsePartMetadata);
+        public morePartsExpected?: (boolean|null);
+        public static create(properties?: proto.IBotResponsePartMetadata): proto.BotResponsePartMetadata;
+        public static encode(m: proto.IBotResponsePartMetadata, w?: $protobuf.Writer): $protobuf.Writer;
+        public static decode(r: ($protobuf.Reader|Uint8Array), l?: number): proto.BotResponsePartMetadata;
+        public static fromObject(d: { [k: string]: any }): proto.BotResponsePartMetadata;
+        public static toObject(m: proto.BotResponsePartMetadata, o?: $protobuf.IConversionOptions): { [k: string]: any };
+        public toJSON(): { [k: string]: any };
+        public static getTypeUrl(typeUrlPrefix?: string): string;
+    }
+
     interface IBotSessionMetadata {
         sessionId?: (string|null);
         sessionSource?: (proto.BotSessionSource|null);
@@ -2681,7 +2738,8 @@ export namespace proto {
             WA_TEE_BOT_MSG = 2,
             P2P_PILLS = 3,
             WA_WAFFLE = 4,
-            WA_FEATURE_PKI = 5
+            WA_FEATURE_PKI = 5,
+            WA_CAPI_CARD = 6
         }
 
         interface ICertificateSKI {
@@ -2975,12 +3033,14 @@ export namespace proto {
         interface INoiseCertificate {
             details?: (Uint8Array|null);
             signature?: (Uint8Array|null);
+            altSignature?: (Uint8Array|null);
         }
 
         class NoiseCertificate implements INoiseCertificate {
             constructor(p?: proto.CertChain.INoiseCertificate);
             public details?: (Uint8Array|null);
             public signature?: (Uint8Array|null);
+            public altSignature?: (Uint8Array|null);
             public static create(properties?: proto.CertChain.INoiseCertificate): proto.CertChain.NoiseCertificate;
             public static encode(m: proto.CertChain.INoiseCertificate, w?: $protobuf.Writer): $protobuf.Writer;
             public static decode(r: ($protobuf.Reader|Uint8Array), l?: number): proto.CertChain.NoiseCertificate;
@@ -2998,6 +3058,8 @@ export namespace proto {
                 key?: (Uint8Array|null);
                 notBefore?: (number|Long|null);
                 notAfter?: (number|Long|null);
+                altKey?: (Uint8Array|null);
+                certificateProfile?: (proto.CertChain.NoiseCertificate.Details.CertificateProfile|null);
             }
 
             class Details implements IDetails {
@@ -3007,6 +3069,8 @@ export namespace proto {
                 public key?: (Uint8Array|null);
                 public notBefore?: (number|Long|null);
                 public notAfter?: (number|Long|null);
+                public altKey?: (Uint8Array|null);
+                public certificateProfile?: (proto.CertChain.NoiseCertificate.Details.CertificateProfile|null);
                 public static create(properties?: proto.CertChain.NoiseCertificate.IDetails): proto.CertChain.NoiseCertificate.Details;
                 public static encode(m: proto.CertChain.NoiseCertificate.IDetails, w?: $protobuf.Writer): $protobuf.Writer;
                 public static decode(r: ($protobuf.Reader|Uint8Array), l?: number): proto.CertChain.NoiseCertificate.Details;
@@ -3014,6 +3078,19 @@ export namespace proto {
                 public static toObject(m: proto.CertChain.NoiseCertificate.Details, o?: $protobuf.IConversionOptions): { [k: string]: any };
                 public toJSON(): { [k: string]: any };
                 public static getTypeUrl(typeUrlPrefix?: string): string;
+            }
+
+            namespace Details {
+
+                enum CertificateProfile {
+                    CERTIFICATE_PROFILE_UNSPECIFIED = 0,
+                    XED25519_X25519 = 1,
+                    P_384_X25519_ML_KEM_512 = 2,
+                    RSA_3072_X25519_ML_KEM_512 = 3,
+                    XED25519_ML_DSA_44_X25519_ML_KEM_512 = 4,
+                    XED25519_ML_DSA_65_X25519_ML_KEM_512 = 5,
+                    XED25519_X25519_ML_KEM_512 = 6
+                }
             }
         }
     }
@@ -3032,6 +3109,44 @@ export namespace proto {
         public static decode(r: ($protobuf.Reader|Uint8Array), l?: number): proto.ChatLockSettings;
         public static fromObject(d: { [k: string]: any }): proto.ChatLockSettings;
         public static toObject(m: proto.ChatLockSettings, o?: $protobuf.IConversionOptions): { [k: string]: any };
+        public toJSON(): { [k: string]: any };
+        public static getTypeUrl(typeUrlPrefix?: string): string;
+    }
+
+    interface IChatModeFutureProofRecord {
+        fpVersion?: (number|null);
+        fpType?: (number|null);
+        fpBlob?: (Uint8Array|null);
+    }
+
+    class ChatModeFutureProofRecord implements IChatModeFutureProofRecord {
+        constructor(p?: proto.IChatModeFutureProofRecord);
+        public fpVersion?: (number|null);
+        public fpType?: (number|null);
+        public fpBlob?: (Uint8Array|null);
+        public static create(properties?: proto.IChatModeFutureProofRecord): proto.ChatModeFutureProofRecord;
+        public static encode(m: proto.IChatModeFutureProofRecord, w?: $protobuf.Writer): $protobuf.Writer;
+        public static decode(r: ($protobuf.Reader|Uint8Array), l?: number): proto.ChatModeFutureProofRecord;
+        public static fromObject(d: { [k: string]: any }): proto.ChatModeFutureProofRecord;
+        public static toObject(m: proto.ChatModeFutureProofRecord, o?: $protobuf.IConversionOptions): { [k: string]: any };
+        public toJSON(): { [k: string]: any };
+        public static getTypeUrl(typeUrlPrefix?: string): string;
+    }
+
+    interface IChatModeFutureProofState {
+        chatId?: (string|null);
+        records?: (proto.IChatModeFutureProofRecord[]|null);
+    }
+
+    class ChatModeFutureProofState implements IChatModeFutureProofState {
+        constructor(p?: proto.IChatModeFutureProofState);
+        public chatId?: (string|null);
+        public records: proto.IChatModeFutureProofRecord[];
+        public static create(properties?: proto.IChatModeFutureProofState): proto.ChatModeFutureProofState;
+        public static encode(m: proto.IChatModeFutureProofState, w?: $protobuf.Writer): $protobuf.Writer;
+        public static decode(r: ($protobuf.Reader|Uint8Array), l?: number): proto.ChatModeFutureProofState;
+        public static fromObject(d: { [k: string]: any }): proto.ChatModeFutureProofState;
+        public static toObject(m: proto.ChatModeFutureProofState, o?: $protobuf.IConversionOptions): { [k: string]: any };
         public toJSON(): { [k: string]: any };
         public static getTypeUrl(typeUrlPrefix?: string): string;
     }
@@ -4169,11 +4284,13 @@ export namespace proto {
 
         interface IBusinessMessageForwardInfo {
             businessOwnerJid?: (string|null);
+            originalMessageId?: (string|null);
         }
 
         class BusinessMessageForwardInfo implements IBusinessMessageForwardInfo {
             constructor(p?: proto.ContextInfo.IBusinessMessageForwardInfo);
             public businessOwnerJid?: (string|null);
+            public originalMessageId?: (string|null);
             public static create(properties?: proto.ContextInfo.IBusinessMessageForwardInfo): proto.ContextInfo.BusinessMessageForwardInfo;
             public static encode(m: proto.ContextInfo.IBusinessMessageForwardInfo, w?: $protobuf.Writer): $protobuf.Writer;
             public static decode(r: ($protobuf.Reader|Uint8Array), l?: number): proto.ContextInfo.BusinessMessageForwardInfo;
@@ -4455,7 +4572,8 @@ export namespace proto {
             STREAMED_VIDEO_CHILD = 12,
             ORIGINAL_VIDEO_CHILD = 13,
             ORIGINAL_IMAGE_CHILD = 14,
-            STREAMED_HEVC_VIDEO_CHILD = 15
+            STREAMED_HEVC_VIDEO_CHILD = 15,
+            AVIF_IMAGE_CHILD = 16
         }
 
         interface IPartiallySelectedContent {
@@ -5007,6 +5125,7 @@ export namespace proto {
             effectiveMigrated?: (boolean|null);
             countdownEndsAt?: (number|Long|null);
             rolledBack?: (boolean|null);
+            channelsFolder?: (boolean|null);
         }
 
         class NewsletterChatsMigration implements INewsletterChatsMigration {
@@ -5014,6 +5133,7 @@ export namespace proto {
             public effectiveMigrated?: (boolean|null);
             public countdownEndsAt?: (number|Long|null);
             public rolledBack?: (boolean|null);
+            public channelsFolder?: (boolean|null);
             public static create(properties?: proto.DeviceCapabilities.INewsletterChatsMigration): proto.DeviceCapabilities.NewsletterChatsMigration;
             public static encode(m: proto.DeviceCapabilities.INewsletterChatsMigration, w?: $protobuf.Writer): $protobuf.Writer;
             public static decode(r: ($protobuf.Reader|Uint8Array), l?: number): proto.DeviceCapabilities.NewsletterChatsMigration;
@@ -5958,6 +6078,7 @@ export namespace proto {
             simulateXxkemFs?: (boolean|null);
             pqMode?: (proto.HandshakeMessage.HandshakePqMode|null);
             extendedEphemeral?: (Uint8Array|null);
+            serverAuthProfile?: (proto.CertChain.NoiseCertificate.Details.CertificateProfile|null);
         }
 
         class ClientHello implements IClientHello {
@@ -5972,6 +6093,7 @@ export namespace proto {
             public simulateXxkemFs?: (boolean|null);
             public pqMode?: (proto.HandshakeMessage.HandshakePqMode|null);
             public extendedEphemeral?: (Uint8Array|null);
+            public serverAuthProfile?: (proto.CertChain.NoiseCertificate.Details.CertificateProfile|null);
             public static create(properties?: proto.HandshakeMessage.IClientHello): proto.HandshakeMessage.ClientHello;
             public static encode(m: proto.HandshakeMessage.IClientHello, w?: $protobuf.Writer): $protobuf.Writer;
             public static decode(r: ($protobuf.Reader|Uint8Array), l?: number): proto.HandshakeMessage.ClientHello;
@@ -6066,6 +6188,7 @@ export namespace proto {
         omittedConversationMetadata?: (proto.IOmittedConversationMetadata|null);
         omittedConversationMetadataSnapshotId?: (string|null);
         spieKey?: (Uint8Array|null);
+        chatModeFutureProofStates?: (proto.IChatModeFutureProofState[]|null);
     }
 
     class HistorySync implements IHistorySync {
@@ -6094,6 +6217,7 @@ export namespace proto {
         public omittedConversationMetadata?: (proto.IOmittedConversationMetadata|null);
         public omittedConversationMetadataSnapshotId?: (string|null);
         public spieKey?: (Uint8Array|null);
+        public chatModeFutureProofStates: proto.IChatModeFutureProofState[];
         public static create(properties?: proto.IHistorySync): proto.HistorySync;
         public static encode(m: proto.IHistorySync, w?: $protobuf.Writer): $protobuf.Writer;
         public static decode(r: ($protobuf.Reader|Uint8Array), l?: number): proto.HistorySync;
@@ -6902,6 +7026,8 @@ export namespace proto {
         instantVideoMessage?: (proto.Message.IVideoMessage|null);
         paymentDetailsMessage?: (proto.Message.IPaymentDetailsMessage|null);
         audioStickerPackMessage?: (proto.Message.IFutureProofMessage|null);
+        upiQrImageMessage?: (proto.Message.IUpiQrImageMessage|null);
+        forwardedInteractiveA2UiMessage?: (proto.Message.IFutureProofMessage|null);
     }
 
     class Message implements IMessage {
@@ -7027,6 +7153,8 @@ export namespace proto {
         public instantVideoMessage?: (proto.Message.IVideoMessage|null);
         public paymentDetailsMessage?: (proto.Message.IPaymentDetailsMessage|null);
         public audioStickerPackMessage?: (proto.Message.IFutureProofMessage|null);
+        public upiQrImageMessage?: (proto.Message.IUpiQrImageMessage|null);
+        public forwardedInteractiveA2UiMessage?: (proto.Message.IFutureProofMessage|null);
         public static create(properties?: proto.IMessage): proto.Message;
         public static encode(m: proto.IMessage, w?: $protobuf.Writer): $protobuf.Writer;
         public static decode(r: ($protobuf.Reader|Uint8Array), l?: number): proto.Message;
@@ -7439,6 +7567,7 @@ export namespace proto {
             callEntryPoint?: (number|null);
             callReason?: (string|null);
             reasonForCalling?: (proto.Message.Call.IReasonForCalling|null);
+            serviceCallContext?: (proto.Message.Call.IServiceCallContext|null);
         }
 
         class Call implements ICall {
@@ -7456,6 +7585,7 @@ export namespace proto {
             public callEntryPoint?: (number|null);
             public callReason?: (string|null);
             public reasonForCalling?: (proto.Message.Call.IReasonForCalling|null);
+            public serviceCallContext?: (proto.Message.Call.IServiceCallContext|null);
             public static create(properties?: proto.Message.ICall): proto.Message.Call;
             public static encode(m: proto.Message.ICall, w?: $protobuf.Writer): $protobuf.Writer;
             public static decode(r: ($protobuf.Reader|Uint8Array), l?: number): proto.Message.Call;
@@ -7483,6 +7613,28 @@ export namespace proto {
                 public static decode(r: ($protobuf.Reader|Uint8Array), l?: number): proto.Message.Call.ReasonForCalling;
                 public static fromObject(d: { [k: string]: any }): proto.Message.Call.ReasonForCalling;
                 public static toObject(m: proto.Message.Call.ReasonForCalling, o?: $protobuf.IConversionOptions): { [k: string]: any };
+                public toJSON(): { [k: string]: any };
+                public static getTypeUrl(typeUrlPrefix?: string): string;
+            }
+
+            interface IServiceCallContext {
+                version?: (number|null);
+                businessLid?: (string|null);
+                callerDeviceJid?: (string|null);
+                nativeCallId?: (string|null);
+            }
+
+            class ServiceCallContext implements IServiceCallContext {
+                constructor(p?: proto.Message.Call.IServiceCallContext);
+                public version?: (number|null);
+                public businessLid?: (string|null);
+                public callerDeviceJid?: (string|null);
+                public nativeCallId?: (string|null);
+                public static create(properties?: proto.Message.Call.IServiceCallContext): proto.Message.Call.ServiceCallContext;
+                public static encode(m: proto.Message.Call.IServiceCallContext, w?: $protobuf.Writer): $protobuf.Writer;
+                public static decode(r: ($protobuf.Reader|Uint8Array), l?: number): proto.Message.Call.ServiceCallContext;
+                public static fromObject(d: { [k: string]: any }): proto.Message.Call.ServiceCallContext;
+                public static toObject(m: proto.Message.Call.ServiceCallContext, o?: $protobuf.IConversionOptions): { [k: string]: any };
                 public toJSON(): { [k: string]: any };
                 public static getTypeUrl(typeUrlPrefix?: string): string;
             }
@@ -7644,11 +7796,14 @@ export namespace proto {
 
         interface IChatModeFutureProof {
             chatMode?: (proto.Message.ChatModeFutureProof.ChatMode|null);
+            internalPilot?: (proto.Message.ChatModeFutureProof.IInternalPilotTrigger|null);
         }
 
         class ChatModeFutureProof implements IChatModeFutureProof {
             constructor(p?: proto.Message.IChatModeFutureProof);
             public chatMode?: (proto.Message.ChatModeFutureProof.ChatMode|null);
+            public internalPilot?: (proto.Message.ChatModeFutureProof.IInternalPilotTrigger|null);
+            public trigger?: "internalPilot";
             public static create(properties?: proto.Message.IChatModeFutureProof): proto.Message.ChatModeFutureProof;
             public static encode(m: proto.Message.IChatModeFutureProof, w?: $protobuf.Writer): $protobuf.Writer;
             public static decode(r: ($protobuf.Reader|Uint8Array), l?: number): proto.Message.ChatModeFutureProof;
@@ -7664,6 +7819,20 @@ export namespace proto {
                 NOTIFIED = 0,
                 READ_ONLY = 1,
                 BLOCKED = 2
+            }
+
+            interface IInternalPilotTrigger {
+            }
+
+            class InternalPilotTrigger implements IInternalPilotTrigger {
+                constructor(p?: proto.Message.ChatModeFutureProof.IInternalPilotTrigger);
+                public static create(properties?: proto.Message.ChatModeFutureProof.IInternalPilotTrigger): proto.Message.ChatModeFutureProof.InternalPilotTrigger;
+                public static encode(m: proto.Message.ChatModeFutureProof.IInternalPilotTrigger, w?: $protobuf.Writer): $protobuf.Writer;
+                public static decode(r: ($protobuf.Reader|Uint8Array), l?: number): proto.Message.ChatModeFutureProof.InternalPilotTrigger;
+                public static fromObject(d: { [k: string]: any }): proto.Message.ChatModeFutureProof.InternalPilotTrigger;
+                public static toObject(m: proto.Message.ChatModeFutureProof.InternalPilotTrigger, o?: $protobuf.IConversionOptions): { [k: string]: any };
+                public toJSON(): { [k: string]: any };
+                public static getTypeUrl(typeUrlPrefix?: string): string;
             }
         }
 
@@ -8090,6 +8259,7 @@ export namespace proto {
             locationName?: (string|null);
             lastUpdatedTsUsec?: (number|Long|null);
             status?: (proto.Message.EventInviteMessage.EventStatus|null);
+            coverImageOrigin?: (proto.Message.EventInviteMessage.CoverImageOrigin|null);
         }
 
         class EventInviteMessage implements IEventInviteMessage {
@@ -8107,6 +8277,7 @@ export namespace proto {
             public locationName?: (string|null);
             public lastUpdatedTsUsec?: (number|Long|null);
             public status?: (proto.Message.EventInviteMessage.EventStatus|null);
+            public coverImageOrigin?: (proto.Message.EventInviteMessage.CoverImageOrigin|null);
             public static create(properties?: proto.Message.IEventInviteMessage): proto.Message.EventInviteMessage;
             public static encode(m: proto.Message.IEventInviteMessage, w?: $protobuf.Writer): $protobuf.Writer;
             public static decode(r: ($protobuf.Reader|Uint8Array), l?: number): proto.Message.EventInviteMessage;
@@ -8117,6 +8288,13 @@ export namespace proto {
         }
 
         namespace EventInviteMessage {
+
+            enum CoverImageOrigin {
+                COVER_IMAGE_ORIGIN_UNKNOWN = 0,
+                COVER_IMAGE_ORIGIN_USER_IMAGE = 1,
+                COVER_IMAGE_ORIGIN_AI_GENERATED = 2,
+                COVER_IMAGE_ORIGIN_PRESET_LIBRARY = 3
+            }
 
             enum EventStatus {
                 UNKNOWN = 0,
@@ -11121,6 +11299,7 @@ export namespace proto {
             messageEditDisplayType?: (proto.Message.ProtocolMessage.MessageEditDisplayType|null);
             draftMessageSync?: (proto.IDraftMessageSync|null);
             companionRecoveryKeyDistribution?: (proto.Message.ICompanionRecoveryKeyDistribution|null);
+            wasaPairingConfirm?: (proto.IWasaPairingConfirm|null);
         }
 
         class ProtocolMessage implements IProtocolMessage {
@@ -11165,6 +11344,7 @@ export namespace proto {
             public messageEditDisplayType?: (proto.Message.ProtocolMessage.MessageEditDisplayType|null);
             public draftMessageSync?: (proto.IDraftMessageSync|null);
             public companionRecoveryKeyDistribution?: (proto.Message.ICompanionRecoveryKeyDistribution|null);
+            public wasaPairingConfirm?: (proto.IWasaPairingConfirm|null);
             public static create(properties?: proto.Message.IProtocolMessage): proto.Message.ProtocolMessage;
             public static encode(m: proto.Message.IProtocolMessage, w?: $protobuf.Writer): $protobuf.Writer;
             public static decode(r: ($protobuf.Reader|Uint8Array), l?: number): proto.Message.ProtocolMessage;
@@ -11221,7 +11401,8 @@ export namespace proto {
                 MEMBERSHIP_FORM_KEY_FINGERPRINT_VERIFICATION = 43,
                 GROUP_ROOT_KEY_SHARE = 44,
                 DRAFT_MESSAGE_SYNC = 45,
-                COMPANION_RECOVERY_KEY_DISTRIBUTION = 46
+                COMPANION_RECOVERY_KEY_DISTRIBUTION = 46,
+                WASA_PAIRING_CONFIRM = 47
             }
         }
 
@@ -12144,6 +12325,24 @@ export namespace proto {
             public static getTypeUrl(typeUrlPrefix?: string): string;
         }
 
+        interface IUpiQrImageMessage {
+            imageMessage?: (proto.Message.IImageMessage|null);
+            isPaymentRequest?: (boolean|null);
+        }
+
+        class UpiQrImageMessage implements IUpiQrImageMessage {
+            constructor(p?: proto.Message.IUpiQrImageMessage);
+            public imageMessage?: (proto.Message.IImageMessage|null);
+            public isPaymentRequest?: (boolean|null);
+            public static create(properties?: proto.Message.IUpiQrImageMessage): proto.Message.UpiQrImageMessage;
+            public static encode(m: proto.Message.IUpiQrImageMessage, w?: $protobuf.Writer): $protobuf.Writer;
+            public static decode(r: ($protobuf.Reader|Uint8Array), l?: number): proto.Message.UpiQrImageMessage;
+            public static fromObject(d: { [k: string]: any }): proto.Message.UpiQrImageMessage;
+            public static toObject(m: proto.Message.UpiQrImageMessage, o?: $protobuf.IConversionOptions): { [k: string]: any };
+            public toJSON(): { [k: string]: any };
+            public static getTypeUrl(typeUrlPrefix?: string): string;
+        }
+
         interface IVideoEndCard {
             username?: (string|null);
             caption?: (string|null);
@@ -12400,7 +12599,8 @@ export namespace proto {
             STREAMED_HD_VIDEO_DUAL_UPLOAD = 22,
             ORIGINAL_VIDEO_DUAL_UPLOAD = 23,
             ORIGINAL_IMAGE_DUAL_UPLOAD = 24,
-            STREAMED_HEVC_VIDEO_DUAL_UPLOAD = 25
+            STREAMED_HEVC_VIDEO_DUAL_UPLOAD = 25,
+            AVIF_IMAGE_DUAL_UPLOAD = 26
         }
     }
 
@@ -13021,6 +13221,9 @@ export namespace proto {
         SHARED_DEVICE_SECRET_ACTION = 100,
         HATCH_CVM_SECRET_ACTION = 101,
         BUSINESS_FOLDER_CHAT_PREFERENCE_ACTION = 102,
+        TEE_CLUSTER_ASSIGNMENT_ACTION = 103,
+        CHANNELS_FOLDER_CHAT_PREFERENCE_ACTION = 104,
+        LABEL_SCHEDULE_ACTION = 105,
         SHARE_OWN_PN = 10001,
         BUSINESS_BROADCAST_ACTION = 10002,
         AI_THREAD_DELETE_ACTION = 10003
@@ -14968,6 +15171,9 @@ export namespace proto {
         sharedDeviceSecretAction?: (proto.SyncActionValue.ISharedDeviceSecretAction|null);
         hatchCvmSecretAction?: (proto.SyncActionValue.IHatchCVMSecretAction|null);
         businessFolderChatPreferenceAction?: (proto.SyncActionValue.IBusinessFolderChatPreferenceAction|null);
+        teeClusterAssignmentAction?: (proto.SyncActionValue.ITeeClusterAssignmentAction|null);
+        channelsFolderChatPreferenceAction?: (proto.SyncActionValue.IChannelsFolderChatPreferenceAction|null);
+        labelScheduleAction?: (proto.SyncActionValue.ILabelScheduleAction|null);
     }
 
     class SyncActionValue implements ISyncActionValue {
@@ -15065,6 +15271,9 @@ export namespace proto {
         public sharedDeviceSecretAction?: (proto.SyncActionValue.ISharedDeviceSecretAction|null);
         public hatchCvmSecretAction?: (proto.SyncActionValue.IHatchCVMSecretAction|null);
         public businessFolderChatPreferenceAction?: (proto.SyncActionValue.IBusinessFolderChatPreferenceAction|null);
+        public teeClusterAssignmentAction?: (proto.SyncActionValue.ITeeClusterAssignmentAction|null);
+        public channelsFolderChatPreferenceAction?: (proto.SyncActionValue.IChannelsFolderChatPreferenceAction|null);
+        public labelScheduleAction?: (proto.SyncActionValue.ILabelScheduleAction|null);
         public static create(properties?: proto.ISyncActionValue): proto.SyncActionValue;
         public static encode(m: proto.ISyncActionValue, w?: $protobuf.Writer): $protobuf.Writer;
         public static decode(r: ($protobuf.Reader|Uint8Array), l?: number): proto.SyncActionValue;
@@ -15467,6 +15676,31 @@ export namespace proto {
             public static toObject(m: proto.SyncActionValue.CallLogAction, o?: $protobuf.IConversionOptions): { [k: string]: any };
             public toJSON(): { [k: string]: any };
             public static getTypeUrl(typeUrlPrefix?: string): string;
+        }
+
+        interface IChannelsFolderChatPreferenceAction {
+            preference?: (proto.SyncActionValue.ChannelsFolderChatPreferenceAction.ChannelsFolderChatPreference|null);
+        }
+
+        class ChannelsFolderChatPreferenceAction implements IChannelsFolderChatPreferenceAction {
+            constructor(p?: proto.SyncActionValue.IChannelsFolderChatPreferenceAction);
+            public preference?: (proto.SyncActionValue.ChannelsFolderChatPreferenceAction.ChannelsFolderChatPreference|null);
+            public static create(properties?: proto.SyncActionValue.IChannelsFolderChatPreferenceAction): proto.SyncActionValue.ChannelsFolderChatPreferenceAction;
+            public static encode(m: proto.SyncActionValue.IChannelsFolderChatPreferenceAction, w?: $protobuf.Writer): $protobuf.Writer;
+            public static decode(r: ($protobuf.Reader|Uint8Array), l?: number): proto.SyncActionValue.ChannelsFolderChatPreferenceAction;
+            public static fromObject(d: { [k: string]: any }): proto.SyncActionValue.ChannelsFolderChatPreferenceAction;
+            public static toObject(m: proto.SyncActionValue.ChannelsFolderChatPreferenceAction, o?: $protobuf.IConversionOptions): { [k: string]: any };
+            public toJSON(): { [k: string]: any };
+            public static getTypeUrl(typeUrlPrefix?: string): string;
+        }
+
+        namespace ChannelsFolderChatPreferenceAction {
+
+            enum ChannelsFolderChatPreference {
+                CHANNELS_FOLDER_CHAT_PREFERENCE_UNKNOWN = 0,
+                CHANNELS_FOLDER_CHAT_PREFERENCE_FOLDER_ONLY = 1,
+                CHANNELS_FOLDER_CHAT_PREFERENCE_ALL_CHATS = 2
+            }
         }
 
         interface IChatAssignmentAction {
@@ -16022,6 +16256,55 @@ export namespace proto {
             public static toObject(m: proto.SyncActionValue.LabelReorderingAction, o?: $protobuf.IConversionOptions): { [k: string]: any };
             public toJSON(): { [k: string]: any };
             public static getTypeUrl(typeUrlPrefix?: string): string;
+        }
+
+        interface ILabelScheduleAction {
+            notificationScheduleEnabled?: (boolean|null);
+            windows?: (proto.SyncActionValue.LabelScheduleAction.IScheduleWindow[]|null);
+            muteOutside?: (boolean|null);
+            hideOutside?: (boolean|null);
+            unmutedUntilMs?: (number|Long|null);
+            unhiddenUntilMs?: (number|Long|null);
+        }
+
+        class LabelScheduleAction implements ILabelScheduleAction {
+            constructor(p?: proto.SyncActionValue.ILabelScheduleAction);
+            public notificationScheduleEnabled?: (boolean|null);
+            public windows: proto.SyncActionValue.LabelScheduleAction.IScheduleWindow[];
+            public muteOutside?: (boolean|null);
+            public hideOutside?: (boolean|null);
+            public unmutedUntilMs?: (number|Long|null);
+            public unhiddenUntilMs?: (number|Long|null);
+            public static create(properties?: proto.SyncActionValue.ILabelScheduleAction): proto.SyncActionValue.LabelScheduleAction;
+            public static encode(m: proto.SyncActionValue.ILabelScheduleAction, w?: $protobuf.Writer): $protobuf.Writer;
+            public static decode(r: ($protobuf.Reader|Uint8Array), l?: number): proto.SyncActionValue.LabelScheduleAction;
+            public static fromObject(d: { [k: string]: any }): proto.SyncActionValue.LabelScheduleAction;
+            public static toObject(m: proto.SyncActionValue.LabelScheduleAction, o?: $protobuf.IConversionOptions): { [k: string]: any };
+            public toJSON(): { [k: string]: any };
+            public static getTypeUrl(typeUrlPrefix?: string): string;
+        }
+
+        namespace LabelScheduleAction {
+
+            interface IScheduleWindow {
+                days?: (number|null);
+                startMinutes?: (number|null);
+                endMinutes?: (number|null);
+            }
+
+            class ScheduleWindow implements IScheduleWindow {
+                constructor(p?: proto.SyncActionValue.LabelScheduleAction.IScheduleWindow);
+                public days?: (number|null);
+                public startMinutes?: (number|null);
+                public endMinutes?: (number|null);
+                public static create(properties?: proto.SyncActionValue.LabelScheduleAction.IScheduleWindow): proto.SyncActionValue.LabelScheduleAction.ScheduleWindow;
+                public static encode(m: proto.SyncActionValue.LabelScheduleAction.IScheduleWindow, w?: $protobuf.Writer): $protobuf.Writer;
+                public static decode(r: ($protobuf.Reader|Uint8Array), l?: number): proto.SyncActionValue.LabelScheduleAction.ScheduleWindow;
+                public static fromObject(d: { [k: string]: any }): proto.SyncActionValue.LabelScheduleAction.ScheduleWindow;
+                public static toObject(m: proto.SyncActionValue.LabelScheduleAction.ScheduleWindow, o?: $protobuf.IConversionOptions): { [k: string]: any };
+                public toJSON(): { [k: string]: any };
+                public static getTypeUrl(typeUrlPrefix?: string): string;
+            }
         }
 
         interface ILabelSublistAction {
@@ -17098,6 +17381,26 @@ export namespace proto {
             public static getTypeUrl(typeUrlPrefix?: string): string;
         }
 
+        interface ITeeClusterAssignmentAction {
+            clusterId?: (Uint8Array|null);
+            membershipPublicKey?: (Uint8Array|null);
+            tier?: (string|null);
+        }
+
+        class TeeClusterAssignmentAction implements ITeeClusterAssignmentAction {
+            constructor(p?: proto.SyncActionValue.ITeeClusterAssignmentAction);
+            public clusterId?: (Uint8Array|null);
+            public membershipPublicKey?: (Uint8Array|null);
+            public tier?: (string|null);
+            public static create(properties?: proto.SyncActionValue.ITeeClusterAssignmentAction): proto.SyncActionValue.TeeClusterAssignmentAction;
+            public static encode(m: proto.SyncActionValue.ITeeClusterAssignmentAction, w?: $protobuf.Writer): $protobuf.Writer;
+            public static decode(r: ($protobuf.Reader|Uint8Array), l?: number): proto.SyncActionValue.TeeClusterAssignmentAction;
+            public static fromObject(d: { [k: string]: any }): proto.SyncActionValue.TeeClusterAssignmentAction;
+            public static toObject(m: proto.SyncActionValue.TeeClusterAssignmentAction, o?: $protobuf.IConversionOptions): { [k: string]: any };
+            public toJSON(): { [k: string]: any };
+            public static getTypeUrl(typeUrlPrefix?: string): string;
+        }
+
         interface IThreadPinAction {
             pinned?: (boolean|null);
         }
@@ -17790,6 +18093,82 @@ export namespace proto {
         public static decode(r: ($protobuf.Reader|Uint8Array), l?: number): proto.WallpaperSettings;
         public static fromObject(d: { [k: string]: any }): proto.WallpaperSettings;
         public static toObject(m: proto.WallpaperSettings, o?: $protobuf.IConversionOptions): { [k: string]: any };
+        public toJSON(): { [k: string]: any };
+        public static getTypeUrl(typeUrlPrefix?: string): string;
+    }
+
+    interface IWasaPairingConfirm {
+        pairingSuite?: (proto.WasaPairingSuite|null);
+        pairingRoutingToken?: (string|null);
+        offerDigest?: (Uint8Array|null);
+        confirmTag?: (Uint8Array|null);
+    }
+
+    class WasaPairingConfirm implements IWasaPairingConfirm {
+        constructor(p?: proto.IWasaPairingConfirm);
+        public pairingSuite?: (proto.WasaPairingSuite|null);
+        public pairingRoutingToken?: (string|null);
+        public offerDigest?: (Uint8Array|null);
+        public confirmTag?: (Uint8Array|null);
+        public static create(properties?: proto.IWasaPairingConfirm): proto.WasaPairingConfirm;
+        public static encode(m: proto.IWasaPairingConfirm, w?: $protobuf.Writer): $protobuf.Writer;
+        public static decode(r: ($protobuf.Reader|Uint8Array), l?: number): proto.WasaPairingConfirm;
+        public static fromObject(d: { [k: string]: any }): proto.WasaPairingConfirm;
+        public static toObject(m: proto.WasaPairingConfirm, o?: $protobuf.IConversionOptions): { [k: string]: any };
+        public toJSON(): { [k: string]: any };
+        public static getTypeUrl(typeUrlPrefix?: string): string;
+    }
+
+    interface IWasaPairingOffer {
+        version?: (number|null);
+        pairingRoutingToken?: (string|null);
+        suites?: (proto.IWasaPairingSuiteOffer[]|null);
+    }
+
+    class WasaPairingOffer implements IWasaPairingOffer {
+        constructor(p?: proto.IWasaPairingOffer);
+        public version?: (number|null);
+        public pairingRoutingToken?: (string|null);
+        public suites: proto.IWasaPairingSuiteOffer[];
+        public static create(properties?: proto.IWasaPairingOffer): proto.WasaPairingOffer;
+        public static encode(m: proto.IWasaPairingOffer, w?: $protobuf.Writer): $protobuf.Writer;
+        public static decode(r: ($protobuf.Reader|Uint8Array), l?: number): proto.WasaPairingOffer;
+        public static fromObject(d: { [k: string]: any }): proto.WasaPairingOffer;
+        public static toObject(m: proto.WasaPairingOffer, o?: $protobuf.IConversionOptions): { [k: string]: any };
+        public toJSON(): { [k: string]: any };
+        public static getTypeUrl(typeUrlPrefix?: string): string;
+    }
+
+    enum WasaPairingSuite {
+        WASA_PAIRING_SUITE_UNSPECIFIED = 0,
+        WASA_PAIRING_SUITE_X25519 = 1,
+        WASA_PAIRING_SUITE_P384 = 2,
+        WASA_PAIRING_SUITE_MLKEM_768 = 3,
+        WASA_PAIRING_SUITE_MLKEM_1024 = 4,
+        WASA_PAIRING_SUITE_XWING_MLKEM768_X25519 = 5,
+        WASA_PAIRING_SUITE_MLKEM1024_P384 = 6,
+        WASA_PAIRING_SUITE_MLKEM768_P384 = 7,
+        WASA_PAIRING_SUITE_MLKEM1024_X25519 = 8
+    }
+
+    interface IWasaPairingSuiteOffer {
+        suite?: (proto.WasaPairingSuite|null);
+        classicalPublicKey?: (Uint8Array|null);
+        pqPublicKey?: (Uint8Array|null);
+        pqKeyHash?: (Uint8Array|null);
+    }
+
+    class WasaPairingSuiteOffer implements IWasaPairingSuiteOffer {
+        constructor(p?: proto.IWasaPairingSuiteOffer);
+        public suite?: (proto.WasaPairingSuite|null);
+        public classicalPublicKey?: (Uint8Array|null);
+        public pqPublicKey?: (Uint8Array|null);
+        public pqKeyHash?: (Uint8Array|null);
+        public static create(properties?: proto.IWasaPairingSuiteOffer): proto.WasaPairingSuiteOffer;
+        public static encode(m: proto.IWasaPairingSuiteOffer, w?: $protobuf.Writer): $protobuf.Writer;
+        public static decode(r: ($protobuf.Reader|Uint8Array), l?: number): proto.WasaPairingSuiteOffer;
+        public static fromObject(d: { [k: string]: any }): proto.WasaPairingSuiteOffer;
+        public static toObject(m: proto.WasaPairingSuiteOffer, o?: $protobuf.IConversionOptions): { [k: string]: any };
         public toJSON(): { [k: string]: any };
         public static getTypeUrl(typeUrlPrefix?: string): string;
     }

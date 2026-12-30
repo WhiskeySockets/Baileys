@@ -187,6 +187,24 @@ const makeHarness = (options: HarnessOptions = {}) => {
 jest.setTimeout(60_000)
 
 describe('getUSyncDevices session refresh', () => {
+	it('saves the device list and pair together on a lookup queued after a transaction', async () => {
+		const { sock, keys } = makeHarness()
+		try {
+			let start!: () => void
+			const ready = new Promise<void>(resolve => (start = resolve))
+			let lookup: Promise<unknown> | undefined
+			await sock.authState.keys.transaction(async () => {
+				lookup = ready.then(() => sock.getUSyncDevices([CONTACT_PN], false, false))
+			}, 'app')
+			start()
+			await lookup
+			expect(await keys.get('device-list', ['5511888888888'])).toEqual({ '5511888888888': ['0'] })
+			expect(await keys.get('lid-mapping', ['5511888888888'])).toEqual({ '5511888888888': '222222222222222' })
+		} finally {
+			await sock.end(undefined)
+		}
+	})
+
 	it('forces a session refresh only the first time a LID is mapped', async () => {
 		const { sock, keyFetches } = makeHarness()
 		try {
@@ -367,6 +385,30 @@ describe('device roster identity', () => {
 			expect(lookups).toEqual([[pn, lid]])
 			await sock.getUSyncDevices([lid], true, false)
 			expect(lookups).toEqual([[pn, lid], [lid]])
+		} finally {
+			await sock.end(undefined)
+		}
+	})
+})
+
+describe('assertSessions', () => {
+	it('asks for the keys of a phone number whose LID is unknown', async () => {
+		const { sock, keyFetches } = makeHarness({ includeMapping: false, sessionExists: () => false })
+		const device = CONTACT_PN.replace('@', ':3@')
+		try {
+			await sock.signalRepository.lidMapping.storeLIDPNMappings([{ lid: OTHER_LID, pn: OTHER_PN }])
+			await sock.assertSessions([OTHER_PN, CONTACT_PN, device])
+			expect(keyFetches.map(users => users.map(({ jid }) => jid))).toEqual([[OTHER_LID, CONTACT_PN, device]])
+		} finally {
+			await sock.end(undefined)
+		}
+	})
+
+	it('asks for the LID a lookup finds', async () => {
+		const { sock, keyFetches } = makeHarness({ sessionExists: () => false })
+		try {
+			await sock.assertSessions([CONTACT_PN.replace('@', ':3@')])
+			expect(keyFetches.map(users => users.map(({ jid }) => jid))).toEqual([[CONTACT_LID.replace('@', ':3@')]])
 		} finally {
 			await sock.end(undefined)
 		}

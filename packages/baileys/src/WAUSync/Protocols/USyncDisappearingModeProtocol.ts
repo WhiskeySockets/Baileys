@@ -1,11 +1,15 @@
 import type { USyncQueryProtocol } from '../../Types/USync'
 import { assertNodeErrorFree, type BinaryNode } from '../../WABinary'
 
+/** A user's default timer for new chats. */
 export type DisappearingModeData = {
+	/** How long messages last, in seconds. `0` means forever. */
 	duration: number
+	/** When they set it. */
 	setAt?: Date
 }
 
+/** Asks WhatsApp for users' default timer for new chats. Add it with `withDisappearingModeProtocol()`. */
 export class USyncDisappearingModeProtocol implements USyncQueryProtocol {
 	name = 'disappearing_mode'
 

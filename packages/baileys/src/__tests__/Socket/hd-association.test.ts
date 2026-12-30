@@ -5,8 +5,10 @@ import { setImmediate } from 'node:timers/promises'
 import P from 'pino'
 import { proto } from '../../../WAProto/index.js'
 import type { AnyMessageContent, MediaConnInfo, WAMessageKey } from '../../Types'
+import { makeEventBuffer } from '../../Utils/event-buffer'
 import { unpadRandomMax16 } from '../../Utils/generics'
 import { type BinaryNode, getBinaryNodeChild, getBinaryNodeChildBuffer } from '../../WABinary'
+import { uploadThroughFetch } from '../TestUtils/runtime'
 
 const me = '11111:1@s.whatsapp.net'
 const peer = '22222:0@s.whatsapp.net'
@@ -44,7 +46,7 @@ jest.unstable_mockModule('../../Socket/newsletter', () => ({
 			encryptGroupMessage: async ({ data }: { data: Uint8Array }) => ({ ciphertext: data })
 		},
 		serverProps: {},
-		ev: new EventEmitter(),
+		ev: makeEventBuffer(P({ level: 'silent' })),
 		ws: new EventEmitter(),
 		refreshMediaConn: async () => mediaConn,
 		registerSocketEndHandler,
@@ -61,7 +63,7 @@ const { downloadMediaMessage, getContentType, normalizeMessageContent } = await 
 describe('sending associated messages', () => {
 	let sock: ReturnType<typeof makeMessagesRecvSocket>
 	let fetchUpload: jest.SpiedFunction<typeof fetch>
-	let originalBunDescriptor: PropertyDescriptor | undefined
+	uploadThroughFetch()
 
 	const makeSocket = (defaultQueryTimeoutMs: number | undefined) =>
 		makeMessagesRecvSocket({
@@ -80,8 +82,6 @@ describe('sending associated messages', () => {
 
 	beforeEach(async () => {
 		sendNode.mockResolvedValue(undefined)
-		originalBunDescriptor = Object.getOwnPropertyDescriptor(process.versions, 'bun')
-		Object.defineProperty(process.versions, 'bun', { value: 'test-runtime', configurable: true })
 		fetchUpload = jest
 			.spyOn(globalThis, 'fetch')
 			.mockImplementation(async () => Response.json({ direct_path: '/test-media', handle: 'upload-handle' }))
@@ -94,11 +94,6 @@ describe('sending associated messages', () => {
 		jest.resetAllMocks()
 		jest.restoreAllMocks()
 		jest.useRealTimers()
-		if (originalBunDescriptor) {
-			Object.defineProperty(process.versions, 'bun', originalBunDescriptor)
-		} else {
-			delete (process.versions as { bun?: string }).bun
-		}
 	})
 
 	it.each([
@@ -366,6 +361,7 @@ describe('sending associated messages', () => {
 		['HD', { text: 'text' }, 'image or video'],
 		['HD_IMAGE_DUAL_UPLOAD', { video: hd }, 'image'],
 		['ORIGINAL_IMAGE_DUAL_UPLOAD', { video: hd }, 'image'],
+		['AVIF_IMAGE_DUAL_UPLOAD', { video: hd }, 'image'],
 		['HD_VIDEO_DUAL_UPLOAD', { image: hd }, 'video'],
 		['HEVC_VIDEO_DUAL_UPLOAD', { image: hd }, 'video'],
 		['AV1_VIDEO_DUAL_UPLOAD', { image: hd }, 'video'],

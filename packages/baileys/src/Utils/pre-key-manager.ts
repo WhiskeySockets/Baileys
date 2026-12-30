@@ -4,10 +4,9 @@ import type { ILogger } from './logger'
 /**
  * Pre-key validation + transactional-cache projection.
  *
- * Stage 1 dropped the per-instance `PQueue` map that used to live here. All
- * serialization now happens through the {@link LockManager} held by the
+ * All serialization happens through the {@link LockManager} held by the
  * caller (`auth-utils.addTransactionCapability`), so the validation read and
- * the durable write share one critical section (closes the H2 race).
+ * the durable write share one critical section.
  *
  * Methods here are pure data-mutation helpers — they assume the caller is
  * already holding any locks required by the store contract.
@@ -39,7 +38,7 @@ export class PreKeyManager {
 		// `SignalDataTypeMap[T] | null` value type instead of `any`. The
 		// SignalDataSet container is a distributed mapped type and assigning
 		// a non-distributed bucket back to it requires a narrow cast at the
-		// boundary (the only `as` cast remaining; pre-Stage-1 used `as any`).
+		// boundary (the only `as` cast remaining).
 		const cacheBucket: Bucket = (transactionCache[keyType] as Bucket | undefined) ?? {}
 		const mutationsBucket: Bucket = (mutations[keyType] as Bucket | undefined) ?? {}
 		// eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -74,7 +73,7 @@ export class PreKeyManager {
 	 * whose targets don't exist in the store. Mutates `data` in place. The
 	 * caller is expected to hold a lock that spans this validation read *and*
 	 * the subsequent durable write — otherwise a concurrent writer can flip
-	 * the existence state between our read and the caller's write (H2).
+	 * the existence state between our read and the caller's write.
 	 */
 	async validateDeletions<T extends keyof SignalDataTypeMap>(data: SignalDataSet, keyType: T): Promise<void> {
 		const keyData = data[keyType]

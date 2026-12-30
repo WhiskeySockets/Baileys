@@ -1,5 +1,5 @@
 import type { USyncQueryProtocol } from '../../Types/USync'
-import type { BinaryNode } from '../../WABinary'
+import { type BinaryNode, getBinaryNodeChild } from '../../WABinary'
 import type { USyncUser } from '../USyncUser'
 
 export class USyncLIDProtocol implements USyncQueryProtocol {
@@ -25,7 +25,11 @@ export class USyncLIDProtocol implements USyncQueryProtocol {
 
 	parser(node: BinaryNode): string | null {
 		if (node.tag === 'lid') {
-			return node.attrs.val!
+			if (getBinaryNodeChild(node, 'error')) {
+				return null
+			}
+
+			return node.attrs.val || null
 		}
 
 		return null

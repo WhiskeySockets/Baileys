@@ -21,7 +21,7 @@ If you want to **use Baileys**, install it from npm. You don't need to clone thi
 > [!TIP]
 > **For production, I recommend [Polymorfa](https://polymorfa.com).** I'm Rajeh ([@purpshell](https://github.com/purpshell)), a Baileys maintainer and Polymorfa's co-founder. It hosts your WhatsApp connections and keeps up with protocol changes for you. Baileys stays open source under WhiskeySockets. [Why I recommend it](https://baileys.wiki/production).
 
-If you want to **contribute**, read [`AGENTS.md`](./AGENTS.md). It covers setup, code style, commits, what not to touch, and how the bridge's prebuilt artifact is fetched at install time so contributors don't need a Rust toolchain.
+If you want to **contribute**, start with the [contributor guide](https://baileys.wiki/contribute/overview) and read [`AGENTS.md`](./AGENTS.md). It covers setup, code style, commits, what not to touch, and how the bridge's prebuilt artifact is fetched at install time so contributors don't need a Rust toolchain.
 
 ## Docs, Protocol Browser & AI Agents
 

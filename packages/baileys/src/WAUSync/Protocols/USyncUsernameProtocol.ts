@@ -2,6 +2,7 @@ import type { USyncQueryProtocol } from '../../Types/USync'
 import { assertNodeErrorFree, type BinaryNode } from '../../WABinary'
 import { USyncUser } from '../USyncUser'
 
+/** Asks WhatsApp for users' usernames. Add it with `withUsernameProtocol()`. */
 export class USyncUsernameProtocol implements USyncQueryProtocol {
 	name = 'username'
 

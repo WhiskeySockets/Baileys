@@ -129,7 +129,7 @@ import { UsernameErrorCode } from 'baileys'
 try {
 	await sock.setUsername('jane.doe')
 } catch (error) {
-	if (error.output?.statusCode === UsernameErrorCode.NOT_AVAILABLE) {
+	if ((error as { output?: { statusCode?: number } }).output?.statusCode === UsernameErrorCode.NOT_AVAILABLE) {
 		// pick another username
 	}
 }

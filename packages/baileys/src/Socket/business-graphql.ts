@@ -2,11 +2,18 @@ import { Boom } from '@hapi/boom'
 import type { EventEmitter } from 'node:events'
 import { DEFAULT_ORIGIN } from '../Defaults'
 import type { SocketConfig } from '../Types'
+import { httpFetch } from '../Utils/http-request'
 import type { ILogger } from '../Utils/logger'
 import { type BinaryNode, getBinaryNodeChild, jidDecode, S_WHATSAPP_NET } from '../WABinary'
 
 /** WAWebGraphQLConstants.generateFacebookGraphqlEndpoint */
 export const FACEBOOK_GRAPHQL_ENDPOINT = 'https://graph.facebook.com/graphql'
+
+/** WAWebGraphQLConstants.whatsappGraphqlEndpointCatalog */
+export const WHATSAPP_CATALOG_GRAPHQL_ENDPOINT = 'https://graph.whatsapp.com/graphql/catalog'
+
+/** WAWebGraphQLConstants.WHATSAPP_GRAPHQL_CATALOG_ACCESS_TOKEN */
+export const WHATSAPP_CATALOG_GRAPHQL_ACCESS_TOKEN = 'WA|787118555984857|7bb1544a3599aa180ac9a3f7688ba243'
 
 /** How long to wait for the `wa_ad_account_nonce` push after the silent nonce request */
 const NONCE_TIMEOUT_MS = 30_000
@@ -185,25 +192,36 @@ export const makeBusinessGraphQLClient = ({ query, ws, getMeId, logger, config }
 		}
 	}
 
-	/** WAWebRelayEnvironment's `facebook` network: JSON POST of access_token, doc_id, variables and locale */
-	const sendGraphQL = async <T>(docId: string, accessToken: string, variables: Record<string, unknown>) => {
+	/** WAWebRelayEnvironment's `facebook` and `whatsapp_catalog` networks */
+	const sendGraphQL = async <T>(
+		docId: string,
+		accessToken: string,
+		variables: Record<string, unknown>,
+		{
+			endpoint = FACEBOOK_GRAPHQL_ENDPOINT,
+			localeKey = 'locale',
+			includeDeviceId = true
+		}: { endpoint?: string; localeKey?: 'locale' | 'lang'; includeDeviceId?: boolean } = {}
+	) => {
 		const headers: Record<string, string> = {
 			Accept: 'application/json',
 			'Content-Type': 'application/json',
 			Origin: DEFAULT_ORIGIN,
 			Referer: `${DEFAULT_ORIGIN}/`
 		}
-		const device = jidDecode(getMeId())?.device
-		if (device) {
-			headers['X-WA-Device-ID'] = String(device)
+		if (includeDeviceId) {
+			const device = jidDecode(getMeId())?.device
+			if (device) {
+				headers['X-WA-Device-ID'] = String(device)
+			}
 		}
 
-		const agent = config.fetchAgent as { dispatch?: unknown } | undefined
-		const response = await fetch(FACEBOOK_GRAPHQL_ENDPOINT, {
+		const dispatcher = config.options?.dispatcher
+		const response = await httpFetch(endpoint, {
 			method: 'POST',
 			headers,
-			body: JSON.stringify({ access_token: accessToken, doc_id: docId, variables, locale: 'en_US' }),
-			dispatcher: config.options?.dispatcher ?? (typeof agent?.dispatch === 'function' ? agent : undefined),
+			body: JSON.stringify({ access_token: accessToken, doc_id: docId, variables, [localeKey]: 'en_US' }),
+			...(dispatcher ? { dispatcher } : { agent: config.fetchAgent ?? config.options?.agent }),
 			signal: AbortSignal.timeout(60_000)
 		})
 
@@ -230,12 +248,11 @@ export const makeBusinessGraphQLClient = ({ query, ws, getMeId, logger, config }
 		return body.data as T
 	}
 
-	/** Runs a catalog mutation, refreshing the token once on an auth failure like WA Web */
-	const executeCatalogMutation = async <T>(docId: string, input: Record<string, unknown>) => {
+	const withAccessTokenRetry = async <T>(docId: string, run: (token: BusinessAccessToken) => Promise<T>) => {
 		for (let attempt = 0; ; attempt++) {
 			const token = await getAccessToken()
 			try {
-				return await sendGraphQL<T>(docId, token.token, { input: { ...input, actor_id: token.actorId } })
+				return await run(token)
 			} catch (error) {
 				if (isFacebookGraphQLAuthError(error)) {
 					invalidateAccessToken(token)
@@ -250,5 +267,30 @@ export const makeBusinessGraphQLClient = ({ query, ws, getMeId, logger, config }
 		}
 	}
 
-	return { getAccessToken, invalidateAccessToken, executeCatalogMutation }
+	/** Runs a catalog mutation, refreshing the token once on an auth failure like WA Web */
+	const executeCatalogMutation = async <T>(docId: string, input: Record<string, unknown>) =>
+		withAccessTokenRetry(docId, token =>
+			sendGraphQL<T>(docId, token.token, { input: { ...input, actor_id: token.actorId } })
+		)
+
+	/** Runs an own-account catalog query over Facebook GraphQL with the ad account token */
+	const executeCatalogOwnerQuery = async <T>(docId: string, request: Record<string, unknown>) =>
+		withAccessTokenRetry(docId, token => sendGraphQL<T>(docId, token.token, { request }))
+
+	/** Runs a public catalog query over WhatsApp's catalog GraphQL endpoint (WAWebRelayEnvironment `whatsapp_catalog`) */
+	const executeCatalogQuery = async <T>(docId: string, request: Record<string, unknown>) =>
+		sendGraphQL<T>(
+			docId,
+			WHATSAPP_CATALOG_GRAPHQL_ACCESS_TOKEN,
+			{ request },
+			{ endpoint: WHATSAPP_CATALOG_GRAPHQL_ENDPOINT, localeKey: 'lang', includeDeviceId: false }
+		)
+
+	return {
+		getAccessToken,
+		invalidateAccessToken,
+		executeCatalogMutation,
+		executeCatalogOwnerQuery,
+		executeCatalogQuery
+	}
 }

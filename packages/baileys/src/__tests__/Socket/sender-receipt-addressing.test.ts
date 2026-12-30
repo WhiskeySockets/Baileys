@@ -179,3 +179,53 @@ describe('delivery receipts for fromMe messages sent from another device', () =>
 		})
 	})
 })
+
+it("moves the recipient's session before saving their mapping, without asking the server", async () => {
+	sent = []
+	const { state, clear } = await makeSession()
+	state.creds.me = { id: ME_PN_COMPANION, lid: ME_LID_COMPANION, name: 'Test User' }
+	const sock = makeWASocket({
+		...DEFAULT_CONNECTION_CONFIG,
+		logger: DEFAULT_CONNECTION_CONFIG.logger.child({}),
+		auth: state,
+		markOnlineOnConnect: false,
+		defaultQueryTimeoutMs: 200
+	})
+	const contactLid = '200000000000001@lid'
+	const contactPn = '15550000002@s.whatsapp.net'
+	const { signalRepository } = sock
+	const store = jest.spyOn(signalRepository.lidMapping, 'storeLIDPNMappings')
+	const migrate = jest.spyOn(signalRepository, 'migrateSession').mockRejectedValueOnce(new Error('interrupted'))
+	const deliver = async () => {
+		const [handle] = sock.ws.listeners('CB:message')
+		if (!handle) throw new Error('Missing message handler')
+		await handle({
+			tag: 'message',
+			attrs: {
+				id: 'RECIPIENT-ALT',
+				type: 'text',
+				t: String(unixTimestampSeconds()),
+				from: ME_LID_DEVICE,
+				recipient: contactLid,
+				recipient_pn: contactPn
+			},
+			content: plaintextContent()
+		})
+	}
+
+	try {
+		await deliver()
+		expect(migrate).toHaveBeenCalledWith(contactPn, contactLid)
+		expect(store).not.toHaveBeenCalled()
+
+		// the redelivery finishes what the first attempt could not
+		await deliver()
+		expect(migrate).toHaveBeenCalledTimes(2)
+		expect(store).toHaveBeenCalledWith([{ lid: contactLid, pn: contactPn }])
+		expect(sent.filter(node => node.tag === 'iq' && node.attrs.xmlns === 'usync')).toHaveLength(0)
+	} finally {
+		jest.restoreAllMocks()
+		await sock.end(undefined)
+		await clear()
+	}
+})

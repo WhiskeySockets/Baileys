@@ -80,6 +80,19 @@ describe('extractGroupMetadata', () => {
 		const captured = captureThrow(() => extractGroupMetadata(result))
 		expect((captured as Boom).output.statusCode).toBe(500)
 	})
+
+	it('leaves optional numeric timestamps undefined instead of NaN when omitted', () => {
+		const group: BinaryNode = {
+			tag: 'group',
+			attrs: { id: '120363000000000000', subject: 'No Timestamps' },
+			content: [{ tag: 'description', attrs: { id: 'd1' }, content: [{ tag: 'body', attrs: {}, content: 'Hi' }] }]
+		}
+
+		const meta = extractGroupMetadata({ tag: 'iq', attrs: { type: 'result' }, content: [group] })
+		expect(meta.subjectTime).toBeUndefined()
+		expect(meta.creation).toBeUndefined()
+		expect(meta.descTime).toBeUndefined()
+	})
 })
 
 describe('extractGroupMetadata member_share_group_history_mode', () => {
@@ -181,3 +194,31 @@ const captureThrow = (fn: () => unknown): unknown => {
 
 	throw new Error('expected function to throw')
 }
+
+describe('group child selection', () => {
+	it('keeps the first settings and the original participant order across repeated reads', () => {
+		const group = minimalGroupNode()
+		const children: BinaryNode[] = [
+			{ tag: 'ephemeral', attrs: { expiration: '12', trigger: '1' } },
+			{ tag: 'participant', attrs: { jid: '4:0@hosted.lid' } },
+			{ tag: 'member_link_mode', attrs: {}, content: Buffer.from('admin_link') },
+			{ tag: 'ephemeral', attrs: { expiration: '24', trigger: '2' } },
+			{ tag: 'participant', attrs: { jid: '5@hosted', lid: '6@lid' } },
+			{ tag: 'member_link_mode', attrs: {}, content: 'all_member_link' }
+		]
+		group.content = children
+		const result = { tag: 'iq', attrs: {}, content: [group] }
+		const first = extractGroupMetadata(result)
+		expect(first).toMatchObject({
+			size: 2,
+			ephemeralDuration: 12,
+			ephemeralTrigger: 1,
+			memberLinkMode: 'admin_link',
+			participants: [{ id: '4:0@hosted.lid' }, { id: '5@hosted', lid: '6@lid' }]
+		})
+		expect(first.participants[0]?.phoneNumber).toBeUndefined()
+		// Binary node accessors reuse the index of the original children.
+		children.reverse()
+		expect(extractGroupMetadata(result)).toStrictEqual(first)
+	})
+})

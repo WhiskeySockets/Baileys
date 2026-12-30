@@ -1,10 +1,12 @@
 import { jest } from '@jest/globals'
-import { proto, type WAMessage } from '../..'
-import { DEFAULT_CONNECTION_CONFIG } from '../../Defaults'
-import makeWASocket from '../../Socket'
-import { makeSession, mockWebSocket } from '../TestUtils/session'
+import type { WAMessage } from '../..'
+import { mockWebSocket } from '../TestUtils/mock-web-socket'
 
 mockWebSocket()
+const { proto } = await import('../..')
+const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
+const { default: makeWASocket } = await import('../../Socket')
+const { makeSession } = await import('../TestUtils/session')
 
 describe('Connection Deadlock Test', () => {
 	it('should not deadlock when history sync is disabled', async () => {
@@ -17,6 +19,8 @@ describe('Connection Deadlock Test', () => {
 			auth: state,
 			shouldSyncHistoryMessage: () => false
 		})
+		// only the mock can tell
+		expect(sock.ws.connect).toHaveBeenCalledTimes(1)
 
 		const regularMessageListener = jest.fn()
 		sock.ev.on('messages.upsert', regularMessageListener)

@@ -24,6 +24,7 @@ const RESERVED_WORDS = ['whatsapp', 'instagram', 'facebook', 'oculus']
 // Default of the username_key_regex AB prop (WAWebUsernameTypes.isUsernameKey)
 const USERNAME_KEY_REGEX = /^([0-9]{4}|[A-Z0-9]{6})$/
 
+/** Why WhatsApp doesn't accept a username. */
 export type UsernameValidationError =
 	| 'INVALID_CHARACTER'
 	| 'INVALID_LENGTH'
@@ -33,7 +34,12 @@ export type UsernameValidationError =
 	| 'INVALID_WWW_PREFIX'
 	| 'INVALID_WORD'
 
-/** Checks a username the way WhatsApp Web does before it is sent. Returns the first rule it breaks, if any */
+/**
+ * Checks a username like WhatsApp Web does before sending it.
+ *
+ * @param username - the username, without `@`
+ * @returns the first rule it breaks, or `undefined` if it is fine
+ */
 export const validateUsername = (username: string): UsernameValidationError | undefined => {
 	const lower = username.toLowerCase()
 	if (!/^[a-zA-Z0-9_.]*$/.test(username)) {
@@ -65,22 +71,43 @@ export const validateUsername = (username: string): UsernameValidationError | un
 	}
 }
 
-/** Whether a string has the shape of a username key (the optional PIN others need to find you by username) */
+/**
+ * Tells whether text looks like a username PIN: four digits, or six capital letters and digits.
+ *
+ * @param key - the text
+ * @returns whether it does
+ */
 export const isUsernameKey = (key: string) => USERNAME_KEY_REGEX.test(key)
 
-/** Usernames are shown as `@name` but sent and received without the `@` (WAWebUsernameTypes.asUsername) */
+/**
+ * Removes the `@` in front of a username. WhatsApp shows it but doesn't send it.
+ *
+ * @param username - the username
+ * @returns the username without `@`
+ */
 export const normalizeUsername = (username: string) => (username.startsWith('@') ? username.slice(1) : username)
 
 const preferLid = (jid: string | null | undefined, alt: string | null | undefined) =>
 	isLidUser(alt ?? undefined) ? alt : jid
 
-/** Usernames a message key carries, keyed by the LID when the key has one */
+/**
+ * Reads the usernames in a message key.
+ *
+ * @param key - the key
+ * @returns each username with its LID, or with its phone number JID if the key has no LID
+ */
 export const getMessageKeyUsernames = (key: WAMessageKey): UsernameUpdate[] => [
 	{ id: preferLid(key.remoteJid, key.remoteJidAlt), username: key.remoteJidUsername },
 	{ id: preferLid(key.participant, key.participantAlt), username: key.participantUsername }
 ]
 
-/** Usernames in group metadata: creator, subject and description owners, and participants (WAWebLidMappingUsernameLearnUtils) */
+/**
+ * Reads the usernames in a group's metadata: of its members, its creator, and who last changed the name and
+ * description.
+ *
+ * @param metadata - the metadata
+ * @returns each username with its JID
+ */
 export const getGroupMetadataUsernames = (metadata: GroupMetadata): UsernameUpdate[] => [
 	{ id: metadata.owner, username: metadata.ownerUsername },
 	{ id: metadata.subjectOwner, username: metadata.subjectOwnerUsername },

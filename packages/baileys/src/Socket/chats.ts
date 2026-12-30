@@ -1,18 +1,23 @@
-import NodeCache from '@cacheable/node-cache'
 import { Boom } from '@hapi/boom'
 import { randomUUID } from 'crypto'
-import { LRUCache } from 'lru-cache'
 import { proto } from 'protococktail'
-import { DEFAULT_CACHE_TTLS, HISTORY_SYNC_PAUSED_TIMEOUT_MS, PROCESSABLE_HISTORY_TYPES } from '../Defaults'
+import {
+	DEFAULT_CACHE_TTLS,
+	HISTORY_SYNC_PAUSED_TIMEOUT_MS,
+	PLACEHOLDER_MAX_AGE_SECONDS,
+	PROCESSABLE_HISTORY_TYPES
+} from '../Defaults'
 import type {
 	BotListInfo,
 	BusinessAgent,
 	CacheStore,
 	ChatModification,
 	ChatMutation,
+	ChatNoteInput,
 	LTHashState,
 	MessageUpsertType,
 	PresenceData,
+	PrivacyExceptions,
 	SocketConfig,
 	WABusinessHoursConfig,
 	WABusinessProfile,
@@ -22,11 +27,13 @@ import type {
 	WAPatchName,
 	WAPresence,
 	WAPrivacyCallValue,
+	WAPrivacyExceptionCategory,
 	WAPrivacyGroupAddValue,
 	WAPrivacyMessagesValue,
 	WAPrivacyOnlineValue,
 	WAPrivacyValue,
-	WAReadReceiptsValue
+	WAReadReceiptsValue,
+	WASocketChats
 } from '../Types'
 import type { ResolvedUsername, UsernameAvailability, UsernameInfo, UsernameUpdate } from '../Types'
 import { ALL_WA_PATCH_NAMES, DisconnectReason, QueryIds } from '../Types'
@@ -47,9 +54,15 @@ import {
 	newLTHashState,
 	normalizeUsername,
 	processSyncAction,
+	sha256,
+	unixTimestampSeconds,
 	validateUsername
 } from '../Utils'
-import { applyAppStatePage } from '../Utils/app-state'
+import { parseAccountDisclosures, parseDisappearingMode, withDisappearingMode } from '../Utils/account-notifications'
+import { makeNonAdminMessageCheck } from '../Utils/admin-only-groups'
+import { applyAppStatePage, requestAppStateKeys } from '../Utils/app-state'
+import { isBotJid } from '../Utils/bot-message'
+import { OnDemandLRU } from '../Utils/bounded-lru'
 import {
 	agentIdOf,
 	applyAssignments,
@@ -61,29 +74,51 @@ import {
 	emitAssignmentUpdate,
 	missingAfterSnapshot
 } from '../Utils/chat-assignment'
+import { describeError } from '../Utils/describe-error'
+import { startFirstSync } from '../Utils/first-sync-settings'
+import { flushEvents } from '../Utils/flush-events'
 import { decodeSyncActionData, encodeSyncActionData } from '../Utils/group-history-toggle'
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
+import { claimInboundMessage, makeHandledMessageCache } from '../Utils/message-claim'
 import { MessageSecretStore } from '../Utils/message-secret-store'
-import processMessage from '../Utils/process-message'
-import { buildTcTokenFromJid } from '../Utils/tc-token-utils'
 import {
+	applyPrivacyExceptionChanges,
+	buildPrivacyExceptionsQuery,
+	buildPrivacyExceptionsUpdate,
+	parsePrivacyExceptions,
+	type PrivacyExceptionChange,
+	readPrivacyExceptionChanges,
+	refusalCode
+} from '../Utils/privacy-exceptions'
+import processMessage from '../Utils/process-message'
+import { makeSmallNodeCache } from '../Utils/small-node-cache'
+import { buildTcTokenFromJid, readTcToken } from '../Utils/tc-token-utils'
+import { normalizeUserJid } from '../Utils/user-jid'
+import {
+	areJidsSameUser,
 	assertNodeErrorFree,
 	type BinaryNode,
 	getBinaryNodeChild,
 	getBinaryNodeChildren,
+	getBinaryNodeChildString,
 	isHostedLidUser,
 	isHostedPnUser,
+	isJidGroup,
 	isLidUser,
 	isPnUser,
 	jidDecode,
 	jidNormalizedUser,
+	OFFICIAL_BIZ_JID,
+	PSA_WID,
 	reduceBinaryNodeToDictionary,
 	S_WHATSAPP_NET
 } from '../WABinary'
-import { USyncQuery, USyncUser } from '../WAUSync'
+import { type StatusData, USyncQuery, type USyncQueryResultList, USyncUser } from '../WAUSync'
 import { executeWMexQuery } from './mex'
 import { makeSocket } from './socket.js'
 
+// WAWebMexFetchTextStatusListJobQuery
+const FETCH_TEXT_STATUS_QUERY_ID = '24072923595647473'
 // WAWebMexUpdateTextStatusJobMutation
 const UPDATE_TEXT_STATUS_QUERY_ID = '9152604461510864'
 // WAWebTextStatusUtils.TEXT_STATUS_DURATION_INFINITE: the About stays until it is changed
@@ -111,8 +146,10 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		shouldSyncHistoryMessage,
 		getMessage
 	} = config
-	const downloadOptions = config.fetchAgent ? { ...config.options, agent: config.fetchAgent } : config.options
+	const downloadOptions = config.fetchAgent ? { ...config.options, agent: config.fetchAgent } : (config.options ?? {})
 
+	// Each layer adds its methods to the one object that becomes the app's socket. The layers take what they call out of
+	// it right away, so a method that an app replaces on its socket never changes what Baileys itself calls.
 	const sock = makeSocket(config)
 	const {
 		ev,
@@ -126,12 +163,21 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		sendUnifiedSession,
 		registerSocketEndHandler,
 		registerConnectionEndHandler,
-		getMediaHost
+		getMediaHost,
+		learnLIDMappings,
+		executeUSyncQuery
 	} = sock
+	const isBlockedNonAdminMessage = makeNonAdminMessageCheck(config, signalRepository.lidMapping, logger)
 
 	const getLIDForPN = signalRepository.lidMapping.getLIDForPN.bind(signalRepository.lidMapping)
 
 	let privacySettings: { [_: string]: string } | undefined
+	/** goes up when the settings change, so the answer to an older question isn't kept */
+	let privacyGeneration = 0
+	const forgetPrivacySettings = () => {
+		privacySettings = undefined
+		privacyGeneration++
+	}
 
 	/** Server-assigned AB props for protocol behavior. */
 	const serverProps = {
@@ -140,18 +186,20 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		/** AB prop 9666: gate tctoken on profile picture IQs. WA Web default: true. */
 		profilePicPrivacyToken: true,
 		/** AB prop 14303: issue tctokens to LID instead of PN. WA Web default: false. */
-		lidTrustedTokenIssueToLid: false
+		lidTrustedTokenIssueToLid: false,
+		/** AB prop 3639: placeholder_message_resend_maximum_days_limit. WA Web default: 14 days. */
+		placeholderMessageResendMaxDays: PLACEHOLDER_MAX_AGE_SECONDS / (24 * 60 * 60),
+		/** AB prop 4746: gate username display and peer_recipient_username (WAWebUsernameGatingUtils). WA Web default: true. */
+		usernameContactDisplay: true
 	}
 
 	let syncState: SyncState = SyncState.Connecting
 
 	/**
 	 * Per-chat mutex around message decrypt + downstream side effects.
-	 * Stage 10: switched from a global `makeMutex()` to a keyed mutex
-	 * keyed on `remoteJid` so messages for different chats can decrypt
+	 * Keyed on `remoteJid` so messages for different chats can decrypt
 	 * and project to events in parallel; same-chat messages stay
-	 * strictly serialized (the order-within-a-chat contract the original
-	 * mutex was protecting). Same-chat ordering is still required:
+	 * strictly serialized. Same-chat ordering is required:
 	 * `messageRetryManager.addRecentMessage`, the per-chat history
 	 * append, and the downstream signal-layer side effects all assume
 	 * sequential application per chat.
@@ -162,12 +210,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	const receiptMutex = makeKeyedMutex()
 
 	/**
-	 * Per-`WAPatchName` app-state patch mutex (Stage 10 — closes the
-	 * deferred per-collection finding). Was a single global
-	 * `makeMutex()` that serialized every `appPatch` call across every
-	 * collection (`critical_block`, `regular`, `regular_low`,
-	 * `regular_high`, `critical_unblock_low`). Switched to a keyed
-	 * mutex on the patch name so two collections can apply patches in
+	 * Per-`WAPatchName` app-state patch mutex, keyed on the patch name so two collections can apply patches in
 	 * parallel; same-collection patches still strictly serialize
 	 * because their LTHash version chain requires sequential
 	 * application (`encodeSyncdPatch` reserves the next version off
@@ -187,30 +230,41 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		initialBootstrapComplete: false,
 		recentSyncComplete: false
 	}
+	let historyDownloads: AbortController | undefined
+	const historyDownloadOptions = () => {
+		if (!historyDownloads) {
+			const controller = (historyDownloads = new AbortController())
+			const { signal } = downloadOptions
+			// AbortSignal.any needs Node 20.3, and Baileys supports 20.0
+			const abort = () => controller.abort(signal?.reason)
+			if (signal?.aborted) abort()
+			else signal?.addEventListener('abort', abort, { once: true, signal: controller.signal })
+		}
+
+		return { ...downloadOptions, signal: historyDownloads.signal }
+	}
+
 	let historySyncPausedTimeout: NodeJS.Timeout | undefined
 
 	// Collections blocked on missing app state sync keys (mirrors WA Web's "Blocked" state).
 	// When a key arrives via APP_STATE_SYNC_KEY_SHARE, these are re-synced.
 	const blockedCollections = new Set<WAPatchName>()
+	// asked for once per connection, the phone gets the request even when it is offline now
+	const requestedAppStateKeys = new Set<string>()
 	let appStateConnection = 0
 
 	const placeholderResendCache =
-		config.placeholderResendCache ||
-		(new NodeCache<number>({
-			stdTTL: DEFAULT_CACHE_TTLS.MSG_RETRY, // 1 hour
-			useClones: false
-		}) as CacheStore)
+		config.placeholderResendCache || (makeSmallNodeCache<number>(DEFAULT_CACHE_TTLS.MSG_RETRY) as CacheStore) // 1 hour
 
 	/**
-	 * Idempotency cache for `processMessage` (M8 — Stage 8). TTL of 10 minutes
-	 * covers typical retry/redelivery windows without keeping entries forever.
-	 * Stored as `boolean` so the value's meaningless — presence alone signals
-	 * "already processed".
+	 * Idempotency cache. The receive path claims the
+	 * `(msgId, chat, sender)` key of an inbound message here before it emits
+	 * `messages.upsert`, so a redelivered stanza reaches no consumer.
+	 * `processMessage` claims the same key for callers that reach it directly. The TTL of 10 minutes covers
+	 * typical retry and redelivery windows without keeping entries forever.
+	 * The stored value is meaningless: presence alone marks the message as seen.
 	 */
-	const processedMessageCache: CacheStore = new NodeCache<boolean>({
-		stdTTL: 10 * 60,
-		useClones: false
-	}) as CacheStore
+	const processedMessageCache = makeHandledMessageCache(10 * 60)
 
 	/**
 	 * Secrets of messages we send, receive and sync, kept in the key store so
@@ -231,6 +285,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 	const fetchPrivacySettings = async (force = false) => {
 		if (!privacySettings || force) {
+			const generation = privacyGeneration
 			const reply = await query({
 				tag: 'iq',
 				attrs: {
@@ -242,7 +297,9 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			})
 			const privacy = getBinaryNodeChild(reply, 'privacy')
 			if (!privacy) throw new Boom('missing privacy settings in query response', { statusCode: 502 })
-			privacySettings = reduceBinaryNodeToDictionary(privacy, 'category')
+			const settings = reduceBinaryNodeToDictionary(privacy, 'category')
+			if (generation !== privacyGeneration) return settings
+			privacySettings = settings
 		}
 
 		return privacySettings
@@ -304,6 +361,99 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		await privacyQuery('groupadd', value)
 	}
 
+	const fetchPrivacyExceptions = async (category: WAPrivacyExceptionCategory): Promise<PrivacyExceptions> => {
+		const fetchList = (addressingMode: PrivacyExceptions['addressingMode']) =>
+			query({
+				tag: 'iq',
+				attrs: { xmlns: 'privacy', to: S_WHATSAPP_NET, type: 'get' },
+				content: [buildPrivacyExceptionsQuery(category, addressingMode)]
+			})
+
+		// WA Web asks by phone number when the LID form is refused (WAWebQueryPrivacyDisallowedListUtil)
+		const reply = await fetchList('lid').catch(err => {
+			const code = refusalCode(err)
+			if (code === undefined || code === 429) throw err
+			logger.debug({ err, category }, 'privacy exceptions refused by LID, asking by phone number')
+			return fetchList('pn')
+		})
+		const { exceptions, pairs } = parsePrivacyExceptions(reply, category)
+		learnUsernames(exceptions.users.map(({ lid, username }) => ({ id: lid, username })))
+		await learnLIDMappings(pairs).catch(err =>
+			logger.warn(
+				{ err: describeError(err), pairs: pairs.length },
+				'failed to store the LID mappings of the privacy exceptions'
+			)
+		)
+		return exceptions
+	}
+
+	const updatePrivacyExceptions = async (
+		current: PrivacyExceptions,
+		{ add = [], remove = [] }: { add?: string[]; remove?: string[] }
+	): Promise<PrivacyExceptions> => {
+		const { added, removed, lids, pns } = readPrivacyExceptionChanges(add, remove)
+		const { lidMapping } = signalRepository
+		// the list can be older than a number change, so what is stored now comes first
+		const lidOf = new Map<string, string>()
+		const numberOf = new Map<string, string>()
+		for (const { lid, phoneNumber } of current.users) {
+			if (!lid || !phoneNumber) continue
+			lidOf.set(phoneNumber, lid)
+			numberOf.set(lid, phoneNumber)
+		}
+
+		for (const pair of (pns.length && (await lidMapping.getLIDsForPNs(pns))) || []) {
+			lidOf.set(jidNormalizedUser(pair.pn), jidNormalizedUser(pair.lid))
+		}
+
+		const allLids = [...new Set([...lids, ...pns.flatMap(pn => lidOf.get(pn) ?? [])])]
+		for (const pair of (allLids.length && (await lidMapping.getPNsForLIDs(allLids))) || []) {
+			numberOf.set(jidNormalizedUser(pair.lid), jidNormalizedUser(pair.pn))
+		}
+
+		const describe = (jid: string, action: 'add' | 'remove'): [string, PrivacyExceptionChange] => {
+			const lid = lids.includes(jid) ? jid : lidOf.get(jid)
+			const phoneNumber = lid === jid ? numberOf.get(jid) : ((lid && numberOf.get(lid)) ?? jid)
+			const id = lid ?? jid
+			return [id, { action, id, ...(lid && { lid }), ...(phoneNumber && { phoneNumber }) }]
+		}
+
+		const additions = new Map([...added].map(jid => describe(jid, 'add')))
+		const removals = new Map([...removed].map(jid => describe(jid, 'remove')))
+		if ([...additions.keys()].some(id => removals.has(id))) {
+			throw new Boom('The same person is both added and removed', { statusCode: 400 })
+		}
+
+		const changes = [...additions.values(), ...removals.values()]
+		const conflict = () =>
+			new Boom('The privacy exceptions changed on another device, read them again', { statusCode: 409, data: 409 })
+		const reply = await query({
+			tag: 'iq',
+			attrs: { xmlns: 'privacy', to: S_WHATSAPP_NET, type: 'set' },
+			content: [buildPrivacyExceptionsUpdate(current, changes)]
+		}).catch(err => {
+			throw refusalCode(err) === 409 ? conflict() : err
+		})
+
+		// a refused category comes in a successful reply (WAWebSetPrivacyJob)
+		const category = getBinaryNodeChild(getBinaryNodeChild(reply, 'privacy'), 'category')
+		const error = getBinaryNodeChild(category, 'error')
+		if (error || category?.attrs.value === 'error') {
+			const code = Number(error?.attrs.code) || 500
+			throw code === 409
+				? conflict()
+				: new Boom(error?.attrs.text || 'WhatsApp refused the privacy exceptions', { statusCode: code, data: code })
+		}
+
+		const dhash = category?.attrs.dhash
+		privacyGeneration++
+		if (privacySettings) privacySettings = { ...privacySettings, [current.category]: 'contact_blacklist' }
+		if (!dhash)
+			throw new Boom('missing the new version of the privacy exceptions, read them again', { statusCode: 502 })
+
+		return { ...current, users: applyPrivacyExceptionChanges(current.users, changes), dhash }
+	}
+
 	const updateDefaultDisappearingMode = async (duration: number) => {
 		await query({
 			tag: 'iq',
@@ -321,6 +471,28 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				}
 			]
 		})
+	}
+
+	const fetchDefaultDisappearingMode = async () => {
+		const reply = await query({
+			tag: 'iq',
+			attrs: { xmlns: 'disappearing_mode', to: S_WHATSAPP_NET, type: 'get' }
+		})
+		const mode = parseDisappearingMode(getBinaryNodeChild(reply, 'disappearing_mode'))
+		if (!mode) throw new Boom('missing the disappearing mode in query response', { statusCode: 502 })
+
+		const accountSettings = withDisappearingMode(authState.creds.accountSettings, mode)
+		if (accountSettings) ev.emit('creds.update', { accountSettings })
+		return mode
+	}
+
+	const fetchAccountDisclosures = async () => {
+		const reply = await query({
+			tag: 'iq',
+			attrs: { xmlns: 'tos', to: S_WHATSAPP_NET, type: 'get' },
+			content: [{ tag: 'get_user_disclosures', attrs: { t: unixTimestampSeconds().toString() } }]
+		})
+		return parseAccountDisclosures(reply)
 	}
 
 	const getBotListV2 = async () => {
@@ -358,19 +530,102 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		return botList
 	}
 
-	const fetchStatus = async (...jids: string[]) => {
-		const usyncQuery = new USyncQuery().withStatusProtocol()
+	/** WAWebMexFetchTextStatusListJob: the privacy token lets contacts who haven't saved us share their About */
+	const fetchTextStatuses = async (jids: string[]) => {
+		const input = await Promise.all(
+			jids.map(async jid => {
+				// tokens come from chats, whose LID is known already, so don't look up the others one by one
+				const token = await readTcToken({ authState, signalRepository }, jid, logger, { useUSync: false })
+				return { jid, ...(token ? { privacy_token: { tctoken: Buffer.from(token).toString('base64') } } : {}) }
+			})
+		)
+		const entries = await executeWMexQuery<
+			| ({
+					jid: string
+					text?: string | null
+					emoji?: { content?: string | null } | null
+					ephemeral_duration_sec?: number | null
+					last_update_time?: string | number | null
+			  } | null)[]
+			| null
+		>({ input }, FETCH_TEXT_STATUS_QUERY_ID, 'xwa2_text_status_list', query, generateMessageTag)
 
-		for (const jid of jids) {
+		const statuses = new Map<string, StatusData>()
+		for (const entry of entries || []) {
+			if (!entry?.jid) {
+				continue
+			}
+
+			const duration = Number(entry.ephemeral_duration_sec)
+			const updatedAt = Number(entry.last_update_time)
+			statuses.set(jidNormalizedUser(entry.jid), {
+				status: entry.text || null,
+				// the same date the older query gives when there is none; negative values mean there never was an About
+				setAt: new Date(updatedAt > 0 ? updatedAt * 1000 : 0),
+				...(entry.emoji?.content ? { emoji: entry.emoji.content } : {}),
+				...(duration > 0 ? { duration } : {})
+			})
+		}
+
+		return statuses
+	}
+
+	/** get the About of one or more users */
+	const fetchStatus = async (...jids: string[]): Promise<USyncQueryResultList[] | undefined> => {
+		const users = [...new Set(jids.map(jid => jidNormalizedUser(jid) || jid))]
+		const found = new Map<string, USyncQueryResultList>()
+		const mexUsers = users.filter(
+			jid => !!isPnUser(jid) || !!isLidUser(jid) || !!isHostedPnUser(jid) || !!isHostedLidUser(jid)
+		)
+		if (mexUsers.length) {
+			try {
+				for (const [id, status] of await fetchTextStatuses(mexUsers)) {
+					found.set(id, { id, status })
+				}
+			} catch (err) {
+				logger.debug({ err }, 'could not fetch text statuses, using the older query')
+			}
+		}
+
+		const unanswered = users.filter(jid => {
+			const about = found.get(jid)?.status as StatusData | undefined
+			return !about?.status && !about?.emoji
+		})
+		if (!unanswered.length) {
+			return [...found.values()]
+		}
+
+		const usyncQuery = new USyncQuery().withStatusProtocol()
+		for (const jid of unanswered) {
 			usyncQuery.withUser(new USyncUser().withId(jid))
 		}
 
-		const result = await sock.executeUSyncQuery(usyncQuery)
-		if (result) {
-			return result.list
+		try {
+			const result = await executeUSyncQuery(usyncQuery)
+			for (const item of result?.list || []) {
+				const id = jidNormalizedUser(item.id)
+				if (!found.has(id) || (item.status as StatusData | undefined)?.status) {
+					found.set(id, item)
+				}
+			}
+
+			return result || found.size ? [...found.values()] : undefined
+		} catch (err) {
+			if (unanswered.some(jid => !found.has(jid))) {
+				throw err
+			}
+
+			logger.debug({ err }, 'older status query failed, keeping the empty answers')
+			return [...found.values()]
 		}
 	}
 
+	/**
+	 * Fetch each user's default disappearing-message mode from their account privacy settings
+	 * (USync `disappearing_mode`). This is the account default for new chats, not the active
+	 * per-chat timer of an existing conversation. Per-chat timers arrive on `chats.update`
+	 * (`ephemeralExpiration`) for 1:1 chats and on `groupMetadata(jid).ephemeralDuration` for groups.
+	 */
 	const fetchDisappearingDuration = async (...jids: string[]) => {
 		const usyncQuery = new USyncQuery().withDisappearingModeProtocol()
 
@@ -378,7 +633,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			usyncQuery.withUser(new USyncUser().withId(jid))
 		}
 
-		const result = await sock.executeUSyncQuery(usyncQuery)
+		const result = await executeUSyncQuery(usyncQuery)
 		if (result) {
 			return result.list
 		}
@@ -448,14 +703,23 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		})
 	}
 
-	/** update the profile status (About) for yourself */
-	const updateProfileStatus = async (status: string) => {
+	/** update the profile status (About) for yourself; `duration` is in seconds, without it the About stays */
+	const updateProfileStatus = async (
+		status: string,
+		{ emoji, duration }: { emoji?: string; duration?: number } = {}
+	) => {
+		if (duration !== undefined && !(Number.isInteger(duration) && duration > 0)) {
+			throw new Boom('The duration must be a whole number of seconds above 0', { statusCode: 400 })
+		}
+
 		const text = status === '' ? null : status
-		const ephemeralDurationSec = text === null ? 0 : TEXT_STATUS_DURATION_INFINITE
+		// WAWebTextStatusParseUtils: clearing the About sends 0
+		const ephemeralDurationSec = text === null && !emoji ? 0 : (duration ?? TEXT_STATUS_DURATION_INFINITE)
 		const result = await executeWMexQuery<{ result?: string }>(
 			{
 				input: {
 					text,
+					...(emoji ? { emoji: { content: emoji } } : {}),
 					ephemeral_duration_sec: ephemeralDurationSec
 				}
 			},
@@ -612,7 +876,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	}
 
 	// last username emitted per user, so a username repeated on every message is emitted once
-	const knownUsernames = new LRUCache<string, string>({ max: 5_000 })
+	const knownUsernames = new OnDemandLRU<string, string>(5_000)
 
 	/** emit `contacts.update` for usernames learned from WhatsApp, the way WA Web updates its contact records */
 	const learnUsernames = (updates: UsernameUpdate[]) => {
@@ -634,6 +898,18 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}
 	}
 
+	/** the username of a user (without `@`), if it is known */
+	const getKnownUsername = (jid: string): string | undefined => {
+		const id = jidNormalizedUser(jid)
+		const { me } = authState.creds
+		// setUsername and removeUsername only change the credentials
+		if (me?.lid && id === jidNormalizedUser(me.lid)) {
+			return me.username ? normalizeUsername(me.username) : undefined
+		}
+
+		return knownUsernames.get(id) || undefined
+	}
+
 	/** fetch the usernames of users. `null` means the user has no username */
 	const fetchUsernames = async (...jids: string[]) => {
 		const usyncQuery = new USyncQuery().withUsernameProtocol()
@@ -641,7 +917,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			usyncQuery.withUser(new USyncUser().withId(jid))
 		}
 
-		const result = await sock.executeUSyncQuery(usyncQuery)
+		const result = await executeUSyncQuery(usyncQuery)
 		const usernames = (result?.list ?? []).map(({ id, username }) => ({
 			id,
 			// an empty <username> means the user has none (WAWebHandleUsernameSync)
@@ -726,19 +1002,22 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 	const updateBlockStatus = async (jid: string, action: 'block' | 'unblock') => {
 		const normalizedJid = jidNormalizedUser(jid)
-		let lid: string
-		let pn_jid: string | undefined
+		const itemAttrs: BinaryNode['attrs'] = { action }
 
 		if (isLidUser(normalizedJid) || isHostedLidUser(normalizedJid)) {
-			lid = normalizedJid
+			itemAttrs.jid = normalizedJid
 
 			if (action === 'block') {
+				// a block names the person a second way, and WA Web says so when it has none (WAWebBlockUserJob)
 				const pn = await signalRepository.lidMapping.getPNForLID(normalizedJid)
-				if (!pn) {
-					throw new Boom(`Unable to resolve PN JID for LID: ${jid}`, { statusCode: 400 })
+				const username = pn ? undefined : getKnownUsername(normalizedJid)
+				if (pn) {
+					itemAttrs.pn_jid = jidNormalizedUser(pn)
+				} else if (username) {
+					itemAttrs.username = username
+				} else {
+					itemAttrs.unknown_identifier = 'true'
 				}
-
-				pn_jid = jidNormalizedUser(pn)
 			}
 		} else if (isPnUser(normalizedJid) || isHostedPnUser(normalizedJid)) {
 			const mapped = await signalRepository.lidMapping.getLIDForPN(normalizedJid)
@@ -746,30 +1025,13 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				throw new Boom(`Unable to resolve LID for PN JID: ${jid}`, { statusCode: 400 })
 			}
 
-			lid = mapped
+			itemAttrs.jid = jidNormalizedUser(mapped)
 
 			if (action === 'block') {
-				pn_jid = jidNormalizedUser(normalizedJid)
+				itemAttrs.pn_jid = normalizedJid
 			}
 		} else {
 			throw new Boom(`Invalid jid: ${jid}`, { statusCode: 400 })
-		}
-
-		const itemAttrs: {
-			action: 'block' | 'unblock'
-			jid: string
-			pn_jid?: string
-		} = {
-			action,
-			jid: lid
-		}
-
-		if (action === 'block') {
-			if (!pn_jid) {
-				throw new Boom(`pn_jid required for block: ${jid}`, { statusCode: 400 })
-			}
-
-			itemAttrs.pn_jid = pn_jid
 		}
 
 		await query({
@@ -813,24 +1075,64 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		const profileNode = getBinaryNodeChild(results, 'business_profile')
 		const profiles = getBinaryNodeChild(profileNode, 'profile')
 		if (profiles) {
-			const address = getBinaryNodeChild(profiles, 'address')
-			const description = getBinaryNodeChild(profiles, 'description')
-			const website = getBinaryNodeChild(profiles, 'website')
-			const email = getBinaryNodeChild(profiles, 'email')
-			const category = getBinaryNodeChild(getBinaryNodeChild(profiles, 'categories'), 'category')
+			const websites = getBinaryNodeChildren(profiles, 'website')
+				.map(site => {
+					const content = site.content
+					if (Buffer.isBuffer(content) || content instanceof Uint8Array) {
+						return Buffer.from(content).toString('utf-8')
+					}
+
+					return typeof content === 'string' ? content : ''
+				})
+				.filter(Boolean)
+			const categories = getBinaryNodeChild(profiles, 'categories')
+			const areas = getBinaryNodeChild(profiles, 'service_areas')
+			const cart = getBinaryNodeChildString(getBinaryNodeChild(profiles, 'profile_options'), 'cart_enabled')
+			const readNumber = (node: BinaryNode | undefined, tag: string) => {
+				const text = getBinaryNodeChildString(node, tag)
+				return text?.trim() && Number.isFinite(Number(text)) ? Number(text) : undefined
+			}
+
 			const businessHours = getBinaryNodeChild(profiles, 'business_hours')
 			const businessHoursConfig = businessHours
 				? getBinaryNodeChildren(businessHours, 'business_hours_config')
 				: undefined
-			const websiteStr = website?.content?.toString()
 			return {
+				latitude: readNumber(profiles, 'latitude'),
+				longitude: readNumber(profiles, 'longitude'),
+				priceTier: getBinaryNodeChild(profiles, 'price_tier')?.attrs.id,
+				cartEnabled: cart === undefined ? undefined : cart === 'true',
+				categories:
+					categories &&
+					getBinaryNodeChildren(categories, 'category').flatMap(({ attrs, content }) => {
+						const name =
+							typeof content === 'string'
+								? content
+								: content instanceof Uint8Array
+									? Buffer.from(content).toString('utf8')
+									: ''
+						return attrs.id ? [{ id: attrs.id, name }] : []
+					}),
+				serviceAreas:
+					areas &&
+					getBinaryNodeChildren(areas, 'service_area').flatMap(area => {
+						const center = getBinaryNodeChild(area, 'area_center')
+						const latitude = readNumber(center, 'latitude')
+						const longitude = readNumber(center, 'longitude')
+						const radius = readNumber(area, 'area_radius_meters')
+						if (latitude === undefined || longitude === undefined || radius === undefined) return []
+						return [
+							{ latitude, longitude, radius, areaDescription: getBinaryNodeChildString(area, 'area_description') ?? '' }
+						]
+					}),
 				wid: profiles.attrs?.jid,
-				address: address?.content?.toString(),
-				description: description?.content?.toString() || '',
-				website: websiteStr ? [websiteStr] : [],
-				email: email?.content?.toString(),
-				category: category?.content?.toString(),
+				address: getBinaryNodeChildString(profiles, 'address'),
+				description: getBinaryNodeChildString(profiles, 'description') || '',
+				website: websites,
+				email: getBinaryNodeChildString(profiles, 'email'),
+				category: getBinaryNodeChildString(categories, 'category'),
 				business_hours: {
+					note: getBinaryNodeChildString(businessHours, 'business_hours_note'),
 					timezone: businessHours?.attrs?.timezone,
 					business_config: businessHoursConfig?.map(({ attrs }) => attrs as unknown as WABusinessHoursConfig)
 				}
@@ -860,21 +1162,86 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		})
 	}
 
-	const newAppStateChunkHandler = (isInitialSync: boolean) => {
+	const statusMuteAliases = async (mutations: ChatMutation[]) => {
+		const pns: string[] = []
+		const lids: string[] = []
+		for (const { index, syncAction } of mutations) {
+			if (index[0] !== 'userStatusMute' || typeof syncAction.value?.userStatusMuteAction?.muted !== 'boolean') continue
+			const jid = normalizeUserJid(index[1])
+			if (!jid) continue
+			if (isPnUser(jid)) pns.push(jid)
+			if (isLidUser(jid)) lids.push(jid)
+		}
+
+		// A missing local alias must not prevent delivery of a synced preference.
+		const aliases = new Map<string, string>()
+		const { lidMapping } = signalRepository
+		try {
+			const pairs = await Promise.all([
+				pns.length ? lidMapping.getLIDsForPNs(pns, { useUSync: false }) : null,
+				lids.length ? lidMapping.getPNsForLIDs(lids) : null
+			])
+			for (const batch of pairs) {
+				for (const { pn, lid } of batch ?? []) {
+					aliases.set(jidNormalizedUser(pn), jidNormalizedUser(lid))
+					aliases.set(jidNormalizedUser(lid), jidNormalizedUser(pn))
+				}
+			}
+		} catch {
+			logger.warn('could not read local status poster aliases')
+		}
+
+		return aliases
+	}
+
+	const firstSync = authState.creds.accountSyncCounter ? undefined : startFirstSync(ev)
+	if (firstSync) {
+		ev.on('creds.update', ({ accountSyncCounter }) => {
+			if (accountSyncCounter) firstSync.finish()
+		})
+		registerSocketEndHandler(firstSync.stop)
+	}
+
+	const newAppStateChunkHandler = (isInitialSync: boolean, isFirstSync = false) => {
 		return {
-			onMutation(mutation: ChatMutation) {
+			onMutation(mutation: ChatMutation, aliases?: ReadonlyMap<string, string>) {
 				// WhatsApp Web drops the secrets of messages these actions delete
 				void messageSecretStore.applySyncAction(mutation)
+				// a collection synced for the first time holds past deletions, the chat may have new messages since
+				const { deleteChatAction, clearChatAction } = mutation.syncAction.value ?? {}
+				if (isFirstSync && (deleteChatAction || clearChatAction)) return
+
 				processSyncAction(
 					mutation,
-					ev,
+					firstSync?.sink ?? ev,
 					authState.creds.me!,
 					isInitialSync ? { accountSettings: authState.creds.accountSettings } : undefined,
-					logger
+					logger,
+					aliases
 				)
 			}
 		}
 	}
+
+	/** how many times another device changed who sees the account's statuses */
+	let remoteStatusAudienceChanges = 0
+	let remoteLabelOrderChanges = 0
+	let remoteFavoritesChanges = 0
+
+	const emitAppStateMutations = async (mutations: ChatMutation[], isInitialSync: boolean, isFirstSync: boolean) => {
+		const { onMutation } = newAppStateChunkHandler(isInitialSync, isFirstSync)
+		let aliases: Map<string, string> | undefined
+		for (const mutation of mutations) {
+			if (!aliases && mutation.index[0] === 'userStatusMute') aliases = await statusMuteAliases(mutations)
+			if (mutation.syncAction.value?.statusPrivacy) remoteStatusAudienceChanges++
+			if (mutation.syncAction.value?.labelReorderingAction) remoteLabelOrderChanges++
+			if (mutation.syncAction.value?.favoritesAction) remoteFavoritesChanges++
+			onMutation(mutation, aliases)
+		}
+	}
+
+	/** delivers a collection as one batch */
+	const emitAppStateBatch = ev.createBufferedFunction(emitAppStateMutations)
 
 	const appStateQuery = async (collection: BinaryNode) => {
 		const reply: BinaryNode = await query({
@@ -919,12 +1286,29 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 	const isAppStateConnectionActive = (connection: number) => connection === appStateConnection && ws.isOpen
 
+	/** WAWebSyncdHandleMissingKeys: asks the phone for the keys a collection is blocked on */
+	const requestMissingKeys = (err: unknown) => {
+		const { missingKeyIds = [] } = (err as Boom<{ missingKeyIds?: string[] }>).data ?? {}
+		const keyIds = missingKeyIds.filter(id => !requestedAppStateKeys.has(id))
+		if (!keyIds.length) return
+
+		const connection = appStateConnection
+		for (const id of keyIds) requestedAppStateKeys.add(id)
+		logger.info({ keyIds }, 'asking the phone for missing app state sync keys')
+		requestAppStateKeys(ev, keyIds).catch(error => {
+			// a later connection may have asked for the same keys already
+			if (connection === appStateConnection) for (const id of keyIds) requestedAppStateKeys.delete(id)
+			logger.warn({ err: describeError(error), keyIds }, 'failed to ask for missing app state sync keys')
+		})
+	}
+
 	// Hold the collection lock across sync and commit. A reconnect invalidates unfinished pages.
 	const syncAppStateCollection = async (
 		name: WAPatchName,
 		isInitialSync: boolean,
 		connection: number,
-		ensureAssignments = false
+		ensureAssignments = false,
+		onMutations?: (mutations: ChatMutation[]) => void
 	) => {
 		const saved = await readAppState(name)
 		const initialVersion = saved.version
@@ -934,7 +1318,22 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		const pending: AssignmentUpdate[] = []
 		let replaced = false
 		const mutations: ChatMutationMap = Object.create(null)
+		/** the mutations of pages that are not saved yet */
+		let unsaved: ChatMutationMap = Object.create(null)
 		let attempts = 0
+		let needsSnapshot = false
+		// a recovery snapshot can be older than what was synced before, only going past that is progress
+		let highestVersion = initialVersion
+		let savedVersion = initialVersion
+		/**
+		 * A normal sync saves every page that isn't older than the saved state, like WAWebSyncdCollectionHandler.
+		 * A rebuild keeps the old session until its last page.
+		 */
+		const canSave = (version: number, more: boolean) => (rebuild ? !more : version >= savedVersion)
+		/** the assignment changes that led to the saved directory, only these are reported */
+		let reported:
+			| { updates: AssignmentUpdate[]; replaced: boolean; directory: LTHashState['chatAssignments'] }
+			| undefined
 
 		let committed = false
 		const savePage = async (
@@ -943,16 +1342,15 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		) => {
 			if (name !== 'regular') {
 				if (snapshot || patches.length) {
-					await saveAppState(name, next.state)
+					if (canSave(next.state.version, more)) {
+						await saveAppState(name, next.state)
+						savedVersion = next.state.version
+					}
+
 					state = next.state
 				}
 
 				return true
-			}
-
-			// A rebuild must not replace a working session with a partial or missing snapshot.
-			if (rebuild && !more && next.state.version < initialVersion) {
-				throw new Boom('Incomplete regular app-state sync', { statusCode: 409 })
 			}
 
 			if (!snapshot && !patches.length && !rebuild && state === saved && saved.version) return true
@@ -967,8 +1365,12 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			)
 			if (!isAppStateConnectionActive(connection)) return false
 			next.state.chatAssignments = { agents, chats, complete: complete && !more }
-			// A normal sync saves every page. A rebuild keeps the old session until its last page.
-			if (!rebuild || !more) await saveAppState(name, next.state)
+			const save = canSave(next.state.version, more)
+			if (save) {
+				await saveAppState(name, next.state)
+				savedVersion = next.state.version
+			}
+
 			state = next.state
 			if (snapshot) {
 				// the snapshot covers every change since the sync started
@@ -977,18 +1379,21 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			}
 
 			for (const update of updates) pending.push(update)
+			if (save) reported = { updates: [...pending], replaced, directory: state.chatAssignments }
 			return true
 		}
 
 		try {
 			while (isAppStateConnectionActive(connection)) {
 				try {
+					const wantsSnapshot = needsSnapshot || !state.version
 					const reply = await appStateQuery({
 						tag: 'collection',
 						attrs: {
 							name,
-							version: String(state.version),
-							return_snapshot: String(attempts > 0 || !state.version)
+							// WhatsApp Web only asks for a snapshot with version 0 (WAWebSyncdRequestBuilderBuild)
+							version: wantsSnapshot ? '0' : String(state.version),
+							return_snapshot: String(wantsSnapshot)
 						}
 					})
 					const { [name]: page } = await extractSyncdPatches(reply, downloadOptions, getMediaHost())
@@ -1002,17 +1407,39 @@ export const makeChatsSocket = (config: SocketConfig) => {
 						downloadOptions,
 						getMediaHost(),
 						rebuild ? { snapshot: true, patch: true } : appStateMacVerification,
-						initialVersion
+						initialVersion,
+						// a page that fails is requested again
+						true,
+						() => isAppStateConnectionActive(connection)
 					)
 					if (!isAppStateConnectionActive(connection)) return undefined
-					if (page.hasMorePatches && next.state.version <= state.version) {
+					// a snapshot we asked for can be older than the damaged local state, the patches after it catch up
+					const previousVersion = wantsSnapshot && page.snapshot ? 0 : state.version
+					if (page.hasMorePatches && next.state.version <= previousVersion) {
 						throw new Boom('app-state pagination did not advance', { statusCode: 502 })
+					}
+
+					// a partial or missing snapshot must not replace a newer saved state
+					if (!page.hasMorePatches && next.state.version < savedVersion) {
+						throw new Boom(`Incomplete ${name} app-state sync`, { statusCode: 409 })
 					}
 
 					if (!(await savePage(next, page))) return undefined
 
-					Object.assign(mutations, next.mutations)
-					attempts = 0
+					// a snapshot covers the unsaved pages before it
+					if (page.snapshot) unsaved = Object.create(null)
+					Object.assign(unsaved, next.mutations)
+					if (canSave(state.version, page.hasMorePatches)) {
+						Object.assign(mutations, unsaved)
+						unsaved = Object.create(null)
+					}
+
+					needsSnapshot = false
+					if (state.version > highestVersion) {
+						highestVersion = state.version
+						attempts = 0
+					}
+
 					if (!page.hasMorePatches) {
 						blockedCollections.delete(name)
 						committed = true
@@ -1021,40 +1448,74 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				} catch (err) {
 					if (!isAppStateConnectionActive(connection)) return undefined
 					attempts += 1
-					logger.warn({ err, name, attempts, version: state.version }, 'app-state page failed')
+					needsSnapshot = true
+					logger.warn({ err: describeError(err), name, attempts, version: state.version }, 'app-state page failed')
 					if (!isAppStateSyncIrrecoverable(err, attempts)) continue
-					if (isMissingKeyError(err)) blockedCollections.add(name)
+					if (isMissingKeyError(err)) {
+						blockedCollections.add(name)
+						requestMissingKeys(err)
+					}
+
 					return undefined
 				}
 			}
 		} finally {
 			if (!rebuild || committed) {
-				const { onMutation } = newAppStateChunkHandler(isInitialSync)
-				for (const mutation of Object.values(mutations)) onMutation(mutation)
+				const synced = Object.values(mutations)
+				onMutations?.(synced)
+				// a directory rebuild answers a getter, so its events go out right away
+				await (ensureAssignments ? emitAppStateMutations : emitAppStateBatch)(synced, isInitialSync, !initialVersion)
 				// Compare with the final directory, as pages after the snapshot can restore what it lacks.
-				const missing = replaced
+				const { updates = [], replaced: fromSnapshot, directory } = reported ?? {}
+				const missing = fromSnapshot
 					? await missingAfterSnapshot(
 							saved.chatAssignments,
-							state.chatAssignments,
-							pending,
+							directory,
+							updates,
 							signalRepository.lidMapping,
 							authState.creds.me
 						)
 					: []
-				for (const update of [...missing, ...pending]) emitAssignmentUpdate(ev, update)
+				for (const update of [...missing, ...updates]) emitAssignmentUpdate(ev, update)
 			}
 		}
 	}
 
-	const resyncAppState = ev.createBufferedFunction(
-		async (collections: readonly WAPatchName[], isInitialSync: boolean) => {
-			const connection = appStateConnection
-			for (const name of new Set(collections)) {
-				if (!isAppStateConnectionActive(connection)) return
-				await appStatePatchMutex.mutex(name, () => syncAppStateCollection(name, isInitialSync, connection))
-			}
+	/** resolves to whether every collection is now up to date */
+	const syncAppStateCollections = async (collections: readonly WAPatchName[], isInitialSync: boolean) => {
+		const connection = appStateConnection
+		let complete = true
+		for (const name of new Set(collections)) {
+			if (!isAppStateConnectionActive(connection)) return false
+			const state = await appStatePatchMutex.mutex(name, () => syncAppStateCollection(name, isInitialSync, connection))
+			complete = !!state && complete
 		}
-	)
+
+		return complete
+	}
+
+	/** Holds no events back while it waits for the server: each collection is one batch, see `emitAppStateBatch` */
+	const resyncAppState = async (collections: readonly WAPatchName[], isInitialSync: boolean) => {
+		await syncAppStateCollections(collections, isInitialSync)
+	}
+
+	/**
+	 * The first sync of an account that gets no history. It leaves the event buffer alone, so messages keep
+	 * flowing, and it isn't marked as initial: chat settings would then wait for chats that never arrive.
+	 */
+	const syncAppStateInBackground = () => {
+		logger.info('No history sync to wait for, syncing app state in the background')
+		syncAppStateCollections(ALL_WA_PATCH_NAMES, false)
+			.then(complete => {
+				// an unfinished sync runs again on the next connection
+				if (complete && !authState.creds.accountSyncCounter) {
+					// deliver what was synced before the counter says there is nothing left to sync
+					flushEvents(ev, logger)
+					ev.emit('creds.update', { accountSyncCounter: 1 })
+				}
+			})
+			.catch(error => onUnexpectedError(error, 'initial app state sync'))
+	}
 
 	/**
 	 * fetch the profile picture of a user/group
@@ -1120,13 +1581,14 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		return child?.attrs?.token
 	}
 
-	const sendPresenceUpdate = async (type: WAPresence, toJid?: string) => {
+	const sendPresence = async (type: WAPresence, toJid?: string, onConnect = false) => {
 		const me = authState.creds.me!
 		const isAvailableType = type === 'available'
 		if (isAvailableType || type === 'unavailable') {
 			ev.emit('connection.update', { isOnline: isAvailableType })
 
-			if (isAvailableType) {
+			// The base socket already shares the session at open, including when automatic presence is off.
+			if (isAvailableType && !onConnect) {
 				void sendUnifiedSession()
 			}
 
@@ -1159,6 +1621,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			})
 		}
 	}
+
+	const sendPresenceUpdate: WASocketChats['sendPresenceUpdate'] = sendPresence
 
 	/**
 	 * @param toJid the jid to subscribe to
@@ -1219,13 +1683,20 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}
 	}
 
-	const appPatch = ev.createBufferedFunction(async (patchCreate: WAPatchCreate) => {
-		const { type: name, index, syncAction, apiVersion } = patchCreate
-		const myAppStateKeyId = authState.creds.myAppStateKeyId
-		if (!myAppStateKeyId) {
-			throw new Boom('App state key not present!', { statusCode: 400 })
+	/** sends one patch; the guards below look at the first change, so only archive and pin changes go together */
+	const sendAppPatch = ev.createBufferedFunction(async (first: WAPatchCreate, second?: WAPatchCreate) => {
+		const changes = second ? [first, second] : [first]
+		const { type: name } = first
+		const knownStatusAudienceChanges = remoteStatusAudienceChanges
+		const knownLabelOrderChanges = remoteLabelOrderChanges
+		const knownFavoritesChanges = remoteFavoritesChanges
+		const activeKeyId = () => {
+			const { myAppStateKeyId } = authState.creds
+			if (!myAppStateKeyId) throw new Boom('App state key not present!', { statusCode: 400 })
+			return myAppStateKeyId
 		}
 
+		activeKeyId()
 		const connection = appStateConnection
 		const assertConnection = () => {
 			if (!isAppStateConnectionActive(connection)) {
@@ -1234,35 +1705,86 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}
 
 		await appStatePatchMutex.mutex(name, async () => {
-			const assignment = name === 'regular' && (index[0] === 'agentChatAssignment' || index[0] === 'deviceAgent')
-			const initial = await syncAppStateCollection(name, false, connection, assignment)
-			assertConnection()
-			if (!initial) throw new Boom('app-state collection is not synchronized', { statusCode: 409 })
+			const assignment =
+				name === 'regular' && (first.index[0] === 'agentChatAssignment' || first.index[0] === 'deviceAgent')
+			/** the chat records an archive or pin change writes; empty for other changes */
+			const chatIndexes = changes
+				.filter(({ index }) => index[0] === 'archive' || index[0] === 'pin_v1')
+				.map(({ index }) => JSON.stringify(index))
+			let conflicted = false
+			let isContested = false
+			const upload = async () => {
+				const initial = await syncAppStateCollection(name, false, connection, assignment, mutations => {
+					// After a conflict, the decision of another device about this chat can be newer than ours. What the first
+					// sync brings was there before our change, which then wins, as in WAWebSyncdAction.resolveConflicts.
+					isContested ||= conflicted && mutations.some(({ index }) => chatIndexes.includes(JSON.stringify(index)))
+				})
+				assertConnection()
+				if (!initial) throw new Boom('app-state collection is not synchronized', { statusCode: 409 })
+				// the patch replaces the whole setting, so an older copy could put back people another device just removed
+				if (first.syncAction.statusPrivacy && remoteStatusAudienceChanges !== knownStatusAudienceChanges) {
+					throw new Boom(
+						'The status audience changed on another device, start again from the new settings.update value',
+						{
+							statusCode: 409
+						}
+					)
+				}
 
-			const { patch, state } = await encodeSyncdPatch(patchCreate, myAppStateKeyId, initial, getAppStateSyncKey)
-			assertConnection()
-			await appStateQuery({
-				tag: 'collection',
-				attrs: { name, version: String(initial.version), return_snapshot: 'false' },
-				content: [{ tag: 'patch', attrs: {}, content: proto.SyncdPatch.encode(patch).finish() }]
-			})
-			assertConnection()
-			const mutation: ChatMutation = {
-				index,
-				operation: patchCreate.operation,
-				// round trip through the wire format: SyncActionData.fromObject drops the hand-coded field 97
-				syncAction: decodeSyncActionData(
-					encodeSyncActionData({
-						index: Buffer.from(JSON.stringify(index)),
-						value: syncAction,
-						version: apiVersion
+				if (first.syncAction.labelReorderingAction && remoteLabelOrderChanges !== knownLabelOrderChanges) {
+					throw new Boom('Label order changed on another device. Retry from labels.reorder.', { statusCode: 409 })
+				}
+
+				if (first.syncAction.favoritesAction && remoteFavoritesChanges !== knownFavoritesChanges) {
+					throw favoritesConflict()
+				}
+
+				if (isContested) {
+					throw new Boom('Another device archived or pinned the chat at the same time', { data: 409, statusCode: 409 })
+				}
+
+				// a newer key can arrive while we wait for the lock and the sync
+				const { patch, state } = await encodeSyncdPatch(changes, activeKeyId(), initial, getAppStateSyncKey)
+				assertConnection()
+				try {
+					await appStateQuery({
+						tag: 'collection',
+						attrs: { name, version: String(initial.version), return_snapshot: 'false' },
+						content: [{ tag: 'patch', attrs: {}, content: proto.SyncdPatch.encode(patch).finish() }]
 					})
-				)
+				} catch (err) {
+					// another device changed the collection after our sync
+					if (!(err instanceof Boom) || err.data !== 409) throw err
+					conflicted = true
+					return undefined
+				}
+
+				assertConnection()
+				return { initial, state }
 			}
+
+			const uploaded = (await upload()) ?? (await upload()) ?? (await upload())
+			if (!uploaded) throw new Boom('conflict', { data: 409, statusCode: 409 })
+
+			const { initial, state } = uploaded
+			const mutations = changes.map(
+				({ index, operation, syncAction, apiVersion }): ChatMutation => ({
+					index,
+					operation,
+					// round trip through the wire format: SyncActionData.fromObject drops the hand-coded field 97
+					syncAction: decodeSyncActionData(
+						encodeSyncActionData({
+							index: Buffer.from(JSON.stringify(index)),
+							value: syncAction,
+							version: apiVersion
+						})
+					)
+				})
+			)
 			if (assignment) {
 				const { agents, chats, updates } = await applyAssignments(
 					initial.chatAssignments,
-					[mutation],
+					mutations,
 					signalRepository.lidMapping,
 					authState.creds.me
 				)
@@ -1279,12 +1801,16 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			await saveAppState(name, state)
 			if (config.emitOwnEvents) {
 				const { onMutation } = newAppStateChunkHandler(false)
-				onMutation(mutation)
+				const isStatusMute = mutations.some(({ index }) => index[0] === 'userStatusMute')
+				const aliases = isStatusMute ? await statusMuteAliases(mutations) : undefined
+				mutations.forEach(mutation => onMutation(mutation, aliases))
 			} else {
-				void messageSecretStore.applySyncAction(mutation)
+				for (const mutation of mutations) void messageSecretStore.applySyncAction(mutation)
 			}
 		})
 	})
+
+	const appPatch = (patchCreate: WAPatchCreate) => sendAppPatch(patchCreate)
 
 	/** fetch AB props */
 	const fetchProps = async () => {
@@ -1335,6 +1861,19 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			serverProps.lidTrustedTokenIssueToLid = lidIssueProp === 'true' || lidIssueProp === '1'
 		}
 
+		const placeholderMaxDaysProp = props['3639'] ?? props['placeholder_message_resend_maximum_days_limit']
+		if (placeholderMaxDaysProp !== undefined) {
+			const days = Number(placeholderMaxDaysProp)
+			if (Number.isFinite(days) && days >= 0) {
+				serverProps.placeholderMessageResendMaxDays = days
+			}
+		}
+
+		const usernameDisplayProp = props['4746'] ?? props['username_contact_display']
+		if (usernameDisplayProp !== undefined) {
+			serverProps.usernameContactDisplay = usernameDisplayProp === 'true' || usernameDisplayProp === '1'
+		}
+
 		logger.debug({ serverProps }, 'fetched props')
 
 		return props
@@ -1345,9 +1884,29 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	 * lastMessages must be sorted in reverse chronologically
 	 * requires the last messages till the last message received; required for archive & unread
 	 */
-	const chatModify = (mod: ChatModification, jid: string) => {
+	const chatModify = async (mod: ChatModification, jid: string) => {
+		if ('star' in mod) {
+			// an app state action covers one message
+			for (const message of mod.star.messages) {
+				await appPatch(chatModificationToAppPatch({ star: { ...mod.star, messages: [message] } }, jid))
+			}
+
+			return
+		}
+
 		const patch = chatModificationToAppPatch(mod, jid)
-		return appPatch(patch)
+		// A chat is never both archived and pinned, so WA Web sends both changes in one patch
+		// (WAWebArchiveChatSync.getMutationsForArchive, WAWebPinChatSync.getMutationsForPin)
+		let opposite: WAPatchCreate | undefined
+		if ('archive' in mod && mod.archive) {
+			opposite = chatModificationToAppPatch({ pin: false }, jid)
+		} else if ('pin' in mod && mod.pin) {
+			// without messages too: devices apply an unarchive whatever its message range is
+			opposite = chatModificationToAppPatch({ archive: false, lastMessages: mod.lastMessages ?? {} }, jid)
+		}
+
+		if (opposite) opposite.syncAction.timestamp = patch.syncAction.timestamp
+		return sendAppPatch(patch, opposite)
 	}
 
 	/**
@@ -1362,10 +1921,48 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		)
 	}
 
+	/** Replace who sees the account's statuses, and its custom lists */
+	const updateStatusAudience = (setting: proto.SyncActionValue.IStatusPrivacyAction) => {
+		return chatModify({ statusAudience: setting }, '')
+	}
+
+	const favoritesConflict = () =>
+		new Boom('Favorites changed on another device. Retry with the latest favorites.update list.', { statusCode: 409 })
+
+	const setFavorites = async (orderedJids: readonly string[]) => {
+		const version = remoteFavoritesChanges
+		const chats = orderedJids.map(raw => {
+			const jid = chatJid(raw)
+			if (!jid || !(isPnUser(jid) || isLidUser(jid) || isJidGroup(jid))) {
+				throw new Boom('Invalid favorite chat', { statusCode: 400 })
+			}
+
+			return jid
+		})
+		const phones = chats.filter(jid => isPnUser(jid))
+		const mappings = phones.length ? await signalRepository.lidMapping.getLIDsForPNs(phones, { useUSync: false }) : null
+		const aliases = new Map(mappings?.map(({ pn, lid }) => [jidNormalizedUser(pn), jidNormalizedUser(lid)]))
+		const ids = new Set(chats.map(jid => aliases.get(jid) ?? jid))
+		if (ids.size > 100) throw new Boom('At most 100 favorite chats are allowed', { statusCode: 400 })
+		if (version !== remoteFavoritesChanges) throw favoritesConflict()
+
+		return appPatch({
+			type: 'regular_high',
+			index: ['favorites'],
+			apiVersion: 1,
+			operation: proto.SyncdMutation.SyncdOperation.SET,
+			syncAction: { timestamp: Date.now(), favoritesAction: { favorites: Array.from(ids, id => ({ id })) } }
+		})
+	}
+
 	/**
 	 * Star or Unstar a message
 	 */
-	const star = (jid: string, messages: { id: string; fromMe?: boolean }[], star: boolean) => {
+	const star = (
+		jid: string,
+		messages: { id: string; fromMe?: boolean; participant?: string | null }[],
+		star: boolean
+	) => {
 		return chatModify(
 			{
 				star: {
@@ -1467,6 +2064,26 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		)
 	}
 
+	const reorderLabels = async (orderedIds: readonly number[]) => {
+		// WAWebListsActions keeps the Meta AI list's position on the device.
+		const sortedLabelIds = orderedIds.filter(id => id !== -1004)
+		if (
+			!sortedLabelIds.length ||
+			sortedLabelIds.some(id => !Number.isInteger(id) || id < -2147483648 || id > 2147483647) ||
+			new Set(sortedLabelIds).size !== sortedLabelIds.length
+		) {
+			throw new Boom('Expected distinct label IDs in display order', { statusCode: 400 })
+		}
+
+		return appPatch({
+			type: 'regular',
+			apiVersion: 3,
+			index: ['label_reordering'],
+			operation: proto.SyncdMutation.SyncdOperation.SET,
+			syncAction: { timestamp: Date.now(), labelReorderingAction: { sortedLabelIds } }
+		})
+	}
+
 	/**
 	 * Adds label for the chats
 	 */
@@ -1525,6 +2142,50 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		)
 	}
 
+	const upsertChatNote = async (jid: string, note: ChatNoteInput) => {
+		const chat = chatJid(jid)
+		if (
+			!chat ||
+			!(isLidUser(chat) || isPnUser(chat)) ||
+			isBotJid(chat) ||
+			(isPnUser(chat) && (areJidsSameUser(chat, PSA_WID) || areJidsSameUser(chat, OFFICIAL_BIZ_JID)))
+		) {
+			throw new Boom('Expected an individual customer chat', { statusCode: 400 })
+		}
+
+		const { content, id, createdAt = Date.now() } = note
+		if (
+			!content?.trim() ||
+			content.length > 5000 ||
+			(id !== undefined && !id.trim()) ||
+			!Number.isSafeInteger(createdAt) ||
+			createdAt < 0
+		) {
+			throw new Boom('Invalid note text, ID or creation time', { statusCode: 400 })
+		}
+
+		const mapped = isPnUser(chat) ? await getLIDForPN(chat, { useUSync: false }) : chat
+		if (!mapped) throw new Boom('No local LID for this chat', { statusCode: 400 })
+		const address = jidNormalizedUser(mapped)
+		const noteId = id ?? sha256(Buffer.from(address)).toString('base64')
+		await appPatch({
+			type: 'regular_low',
+			apiVersion: 7,
+			operation: proto.SyncdMutation.SyncdOperation.SET,
+			index: ['note_edit', noteId],
+			syncAction: {
+				timestamp: Date.now(),
+				noteEditAction: {
+					type: proto.SyncActionValue.NoteEditAction.NoteType.UNSTRUCTURED,
+					chatJid: address,
+					unstructuredContent: content,
+					createdAt
+				}
+			}
+		})
+		return noteId
+	}
+
 	/**
 	 * Add or Edit Quick Reply
 	 */
@@ -1557,7 +2218,12 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		await Promise.all([fetchProps(), fetchBlocklist(), fetchPrivacySettings()])
 	}
 
-	const upsertMessage = ev.createBufferedFunction(async (msg: WAMessage, type: MessageUpsertType) => {
+	/** `claim` comes from the receive path, `handedOver` turns true once processMessage owns the claimed key */
+	const applyUpsert = async (
+		msg: WAMessage,
+		type: MessageUpsertType,
+		claim?: { key?: string; handedOver: boolean }
+	) => {
 		ev.emit('messages.upsert', { messages: [msg], type })
 
 		if (!!msg.pushName) {
@@ -1631,7 +2297,12 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}
 
 		// State machine: decide on sync and flush
-		if (historyMsg && syncState === SyncState.AwaitingInitialSync) {
+		// only our own phone sends history, processMessage drops the notification from anyone else
+		// an answer to one of our own requests is not the initial sync
+		const isOnDemandHistory =
+			historyMsg?.syncType === proto.Message.HistorySyncType.ON_DEMAND ||
+			historyMsg?.syncType === proto.Message.HistorySyncType.RECENT_CONVERSATIONS_ON_DEMAND
+		if (historyMsg && !isOnDemandHistory && msg.key.fromMe && syncState === SyncState.AwaitingInitialSync) {
 			if (awaitingSyncTimeout) {
 				clearTimeout(awaitingSyncTimeout)
 				awaitingSyncTimeout = undefined
@@ -1644,7 +2315,10 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			} else {
 				syncState = SyncState.Online
 				logger.info('History sync skipped, transitioning to Online state and flushing buffer')
-				ev.flush()
+				flushEvents(ev, logger)
+				if (!authState.creds.accountSyncCounter) {
+					syncAppStateInBackground()
+				}
 			}
 		}
 
@@ -1660,12 +2334,14 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				// Sync is complete, go online and flush everything
 				syncState = SyncState.Online
 				logger.info('App state sync complete, transitioning to Online state and flushing buffer')
-				ev.flush()
+				flushEvents(ev, logger)
 
 				const accountSyncCounter = (authState.creds.accountSyncCounter || 0) + 1
 				ev.emit('creds.update', { accountSyncCounter })
 			}
 		}
+
+		if (claim) claim.handedOver = true
 
 		await Promise.all([
 			(async () => {
@@ -1678,17 +2354,22 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				shouldProcessHistoryMsg,
 				placeholderResendCache,
 				processedMessageCache,
+				claimedKey: claim?.key,
 				messageSecretStore,
 				ev,
 				creds: authState.creds,
 				keyStore: authState.keys,
 				logger,
-				options: downloadOptions,
+				options:
+					shouldProcessHistoryMsg && !historyMsg?.initialHistBootstrapInlinePayload
+						? historyDownloadOptions()
+						: downloadOptions,
 				getMessage,
-				// Stage 11: thread the per-socket media-CDN host into
+				// Thread the per-socket media-CDN host into
 				// history-sync downloads inside processMessage.
 				getMediaHost,
-				upsertType: type
+				upsertType: type,
+				isBlockedNonAdminMessage
 			})
 		])
 
@@ -1697,10 +2378,40 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			logger.info('App state sync key arrived, triggering app state sync')
 			await doAppStateSync()
 		}
+	}
+
+	const upsertMessage = ev.createBufferedFunction((msg: WAMessage, type: MessageUpsertType) => applyUpsert(msg, type))
+
+	/** upserts a message from a received stanza, a redelivered copy reaches no consumer */
+	const upsertInboundMessage = ev.createBufferedFunction(async (msg: WAMessage, type: MessageUpsertType) => {
+		// a stub shares the id of the event it describes, so it is not claimed
+		const claim = msg.message
+			? await claimInboundMessage(msg, processedMessageCache, authState.creds.me?.id, logger)
+			: { duplicate: false }
+		if (claim.duplicate) return
+
+		const handover = { key: claim.key, handedOver: false }
+		try {
+			await applyUpsert(msg, type, handover)
+		} catch (error) {
+			// processMessage releases a key it received, a key it never received is released here
+			if (handover.key !== undefined && !handover.handedOver) {
+				try {
+					await processedMessageCache.del(handover.key)
+				} catch (delErr) {
+					logger.warn({ err: delErr }, 'upsertInboundMessage: failed to release the M8 claim after error')
+				}
+			}
+
+			throw error
+		}
 	})
 
 	ws.on('CB:presence', handlePresenceUpdate)
 	ws.on('CB:chatstate', handlePresenceUpdate)
+
+	// another device changed a privacy setting: the next read asks again (WAWebPrivacyAccountSyncNotification)
+	ws.on('CB:notification,type:account_sync,privacy', forgetPrivacySettings)
 
 	ws.on('CB:ib,,dirty', async (node: BinaryNode) => {
 		const { attrs } = getBinaryNodeChild(node, 'dirty')!
@@ -1731,6 +2442,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		if (connection === 'close') {
 			messageSecretStore.close()
 			blockedCollections.clear()
+			requestedAppStateKeys.clear()
 			clearTimeout(historySyncPausedTimeout)
 			historySyncPausedTimeout = undefined
 		}
@@ -1740,7 +2452,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				executeInitQueries().catch(error => onUnexpectedError(error, 'init queries'))
 			}
 
-			sendPresenceUpdate(markOnlineOnConnect ? 'available' : 'unavailable').catch(error =>
+			sendPresence(markOnlineOnConnect ? 'available' : 'unavailable', undefined, true).catch(error =>
 				onUnexpectedError(error, 'presence update requests')
 			)
 		}
@@ -1755,6 +2467,15 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		historySyncPausedTimeout = undefined
 
 		syncState = SyncState.AwaitingInitialSync
+		// On reconnection (accountSyncCounter > 0), the server does not push
+		// history sync notifications — the device already has its data.
+		// Skip the 20s wait and go online immediately.
+		if (authState.creds.accountSyncCounter > 0) {
+			logger.info('Reconnection with existing sync data, skipping history sync wait. Transitioning to Online.')
+			syncState = SyncState.Online
+			return
+		}
+
 		logger.info('Connection is now AwaitingInitialSync, buffering events')
 		ev.buffer()
 
@@ -1767,17 +2488,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		if (!willSyncHistory) {
 			logger.info('History sync is disabled by config, not waiting for notification. Transitioning to Online.')
 			syncState = SyncState.Online
-			setTimeout(() => ev.flush(), 0)
-			return
-		}
-
-		// On reconnection (accountSyncCounter > 0), the server does not push
-		// history sync notifications — the device already has its data.
-		// Skip the 20s wait and go online immediately.
-		if (authState.creds.accountSyncCounter > 0) {
-			logger.info('Reconnection with existing sync data, skipping history sync wait. Transitioning to Online.')
-			syncState = SyncState.Online
-			setTimeout(() => ev.flush(), 0)
+			setTimeout(() => flushEvents(ev, logger), 0)
+			syncAppStateInBackground()
 			return
 		}
 
@@ -1791,13 +2503,12 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			if (syncState === SyncState.AwaitingInitialSync) {
 				logger.warn('Timeout in AwaitingInitialSync, forcing state to Online and flushing buffer')
 				syncState = SyncState.Online
-				ev.flush()
+				flushEvents(ev, logger)
 
-				// Increment so subsequent reconnections skip the 20s wait.
+				// Once complete, it raises accountSyncCounter so subsequent reconnections skip the 20s wait.
 				// Late-arriving history is still processed via processMessage
 				// regardless of the state machine phase.
-				const accountSyncCounter = (authState.creds.accountSyncCounter || 0) + 1
-				ev.emit('creds.update', { accountSyncCounter })
+				syncAppStateInBackground()
 			}
 		}, 20_000)
 	})
@@ -1823,14 +2534,6 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		resyncAppState(collections, false).catch(error => onUnexpectedError(error, 'blocked collections resync'))
 	})
 
-	ev.on('lid-mapping.update', async ({ lid, pn }) => {
-		try {
-			await signalRepository.lidMapping.storeLIDPNMappings([{ lid, pn }])
-		} catch (error) {
-			logger.warn({ lid, pn, error }, 'Failed to store LID-PN mapping')
-		}
-	})
-
 	registerConnectionEndHandler(() => {
 		appStateConnection += 1
 		if (awaitingSyncTimeout) {
@@ -1839,27 +2542,30 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}
 
 		syncState = SyncState.Connecting
-		privacySettings = undefined
+		forgetPrivacySettings()
 	})
 
 	registerSocketEndHandler(() => {
+		// A reconnect keeps the same socket and the phone has already received our history receipt.
+		historyDownloads?.abort()
+
 		if (!config.placeholderResendCache && placeholderResendCache.close) {
 			placeholderResendCache.close()
 		}
 
-		// `processedMessageCache` is always owned by this socket (we
-		// construct it locally; no config override accepts it), so close
-		// its NodeCache timers on teardown to avoid a leak across
-		// disconnect / reconnect cycles. Without this, every reconnect
-		// would allocate a new NodeCache with its own `setInterval`-based
-		// TTL sweeper and the old one would keep running forever.
+		// `processedMessageCache` is always owned by this socket: no config
+		// option takes its place. Closing it frees its entries now instead
+		// of when they expire.
 		if (processedMessageCache.close) {
 			processedMessageCache.close()
 		}
 	})
 
-	return {
-		...sock,
+	// an app that uses this layer or one above it can read, copy and set `user`; only `makeWASocket` makes it live again
+	Object.defineProperty(sock, 'user', { value: sock.user, writable: true, enumerable: true, configurable: true })
+	const settable = sock as Omit<typeof sock, 'user'> & { user: typeof sock.user }
+
+	return Object.assign(settable, {
 		serverProps,
 		messageSecretStore,
 		createCallLink,
@@ -1870,6 +2576,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		notificationMutex,
 		fetchPrivacySettings,
 		upsertMessage,
+		upsertInboundMessage,
 		appPatch,
 		sendPresenceUpdate,
 		presenceSubscribe,
@@ -1890,21 +2597,29 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		resolveUsername,
 		fetchUsernames,
 		learnUsernames,
+		getKnownUsername,
 		applySyncedOwnUsername,
 		updateBlockStatus,
 		updateDisableLinkPreviewsPrivacy,
+		updateStatusAudience,
+		updateStatusMute: (jid: string, muted: boolean) => chatModify({ statusMute: muted }, jid),
 		updateCallPrivacy,
 		updateMessagesPrivacy,
 		updateLastSeenPrivacy,
+		fetchPrivacyExceptions,
+		updatePrivacyExceptions,
 		updateOnlinePrivacy,
 		updateProfilePicturePrivacy,
 		updateStatusPrivacy,
 		updateReadReceiptsPrivacy,
 		updateGroupsAddPrivacy,
 		updateDefaultDisappearingMode,
+		fetchDefaultDisappearingMode,
+		fetchAccountDisclosures,
 		getBusinessProfile,
 		resyncAppState,
 		chatModify,
+		setFavorites,
 		cleanDirtyBits,
 		addOrEditContact,
 		removeContact,
@@ -1914,13 +2629,15 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		getAssignedChats,
 		assignChat,
 		unassignChat,
+		reorderLabels,
 		addLabel,
 		addChatLabel,
 		removeChatLabel,
 		addMessageLabel,
 		removeMessageLabel,
 		star,
+		upsertChatNote,
 		addOrEditQuickReply,
 		removeQuickReply
-	}
+	})
 }

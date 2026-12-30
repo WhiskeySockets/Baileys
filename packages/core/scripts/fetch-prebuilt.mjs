@@ -52,6 +52,8 @@ const CJS_ARTIFACT = 'dist/index.cjs'
 // Added in 0.6.2; an older pinned release does not have it.
 const BUN_ARTIFACT = 'dist/index.bun.js'
 const WASM_ARTIFACTS = ['dist/wasm/simd.wasm', 'dist/wasm/nosimd.wasm']
+// `dist/index.d.ts` takes types from these; releases before them don't have the files.
+const TYPE_MODULES = ['sender-keys', 'snapshot-operations']
 const LEGACY_LOCAL_ARTIFACTS = [...BASE_ARTIFACTS, CJS_ARTIFACT]
 const EXTERNAL_LOCAL_ARTIFACTS = [...LEGACY_LOCAL_ARTIFACTS, ...WASM_ARTIFACTS]
 
@@ -144,7 +146,8 @@ try {
 	// Validate against the SOURCE (the freshly-extracted tarball), not the destination: a
 	// stale artifact left in dist/ or pkg/ from an earlier build must not mask a truncated
 	// tarball and let a partial fetch report success.
-	const missing = BASE_ARTIFACTS.filter(file => !existsSync(join(pkgRoot, file)))
+	const typeArtifacts = typeModulesOf(pkgRoot)
+	const missing = [...BASE_ARTIFACTS, ...typeArtifacts].filter(file => !existsSync(join(pkgRoot, file)))
 	if (missing.length) {
 		throw new Error(`tarball did not contain expected artifact(s): ${missing.join(', ')}`)
 	}
@@ -163,8 +166,8 @@ try {
 	}
 
 	const artifactsToCopy = usesExternalWasm
-		? [...BASE_ARTIFACTS, ...WASM_ARTIFACTS]
-		: [...BASE_ARTIFACTS]
+		? [...BASE_ARTIFACTS, ...typeArtifacts, ...WASM_ARTIFACTS]
+		: [...BASE_ARTIFACTS, ...typeArtifacts]
 	if (existsSync(join(pkgRoot, BUN_ARTIFACT))) {
 		artifactsToCopy.push(BUN_ARTIFACT)
 	}
@@ -217,8 +220,19 @@ async function sha256File(path) {
 	return hash.digest('hex')
 }
 
+/** The declaration files that the `dist/index.d.ts` of a package refers to. */
+function typeModulesOf(packageRoot) {
+	const index = join(packageRoot, 'dist/index.d.ts')
+	if (!existsSync(index)) return []
+	const declarations = readFileSync(index, 'utf8')
+	return TYPE_MODULES.filter(name => declarations.includes(`./${name}.js`)).map(name => `dist/${name}.d.ts`)
+}
+
 function hasCompleteLocalArtifacts() {
 	if (!LEGACY_LOCAL_ARTIFACTS.every(file => existsSync(join(root, file)))) {
+		return false
+	}
+	if (!typeModulesOf(root).every(file => existsSync(join(root, file)))) {
 		return false
 	}
 	if (WASM_ARTIFACTS.every(file => existsSync(join(root, file)))) {

@@ -1,0 +1,120 @@
+---
+title: "Logging and features"
+description: "Send the logs of the core to your logger, and see what the build includes."
+---
+
+Guides: [Bundling and loading](/core/loading)
+
+## Functions
+
+<div className="ref-index">
+
+| Function | What it does |
+| --- | --- |
+| [`setLogger()`](#setlogger) | Sends the logs of the core to your logger. |
+| [`updateLogger()`](#updatelogger) | Replaces the logger that `setLogger()` installed. |
+| [`hasLogger()`](#haslogger) | Says whether a logger is set. |
+| [`logMessage()`](#logmessage) | Writes one line to the logger. |
+| [`getEnabledFeatures()`](#getenabledfeatures) | Returns which optional features are enabled in this build. |
+
+</div>
+
+### setLogger()
+
+Sends the logs of the core to your logger. A pino logger works as it is.
+
+```ts
+function setLogger(logger: ILogger): void
+```
+
+```ts Example
+import { setLogger } from 'baileys-core'
+import pino from 'pino'
+
+setLogger(pino({ level: 'debug' }))
+```
+
+<div className="ref-links">[Logs](/core/usage#logs) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/logger.rs#L121)</div>
+
+### updateLogger()
+
+Replaces the logger that `setLogger()` installed. Call `setLogger()` first.
+
+```ts
+function updateLogger(logger: ILogger): void
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/logger.rs#L137)</div>
+
+### hasLogger()
+
+Says whether a logger is set.
+
+```ts
+function hasLogger(): boolean
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/logger.rs#L144)</div>
+
+### logMessage()
+
+Writes one line to the logger. `level` is `trace`, `debug`, `info`, `warn` or `error`; anything else counts as `info`.
+
+```ts
+function logMessage(level: string, message: string): void
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/logger.rs#L159)</div>
+
+### getEnabledFeatures()
+
+Returns which optional features are enabled in this build.
+Use this to conditionally call feature-gated functions.
+
+```ts
+function getEnabledFeatures(): EnabledFeatures
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/lib.rs#L58)</div>
+
+## Types
+
+### ILogger
+
+The logger that `setLogger()` takes. pino loggers fit.
+
+```ts
+type ILogger = {
+  level: string
+  trace(obj: object, msg?: string): void
+  debug(obj: object, msg?: string): void
+  info(obj: object, msg?: string): void
+  warn(obj: object, msg?: string): void
+  error(obj: object, msg?: string): void
+}
+```
+
+### EnabledFeatures
+
+Enabled features in this build.
+Use this to check feature availability at runtime before calling feature-gated functions.
+
+<ResponseField name="audio" type="boolean" required>
+  Audio processing support (waveform generation, duration detection)
+</ResponseField>
+
+<ResponseField name="image" type="boolean" required>
+  Image processing support (thumbnails, profile pictures, format conversion)
+</ResponseField>
+
+<ResponseField name="sticker" type="boolean" required>
+  Sticker metadata support (WebP EXIF for WhatsApp stickers)
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/lib.rs#L47)</div>
+
+## Constants
+
+| Name | Value | Meaning |
+| --- | --- | --- |
+| `__wasmSimdActive` | `initializeWasm(resolveWasm)` | Whether the SIMD build of the WebAssembly module was loaded |

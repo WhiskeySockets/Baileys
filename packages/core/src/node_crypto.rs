@@ -51,8 +51,10 @@ impl SymmetricCryptoProvider for NodePayloadCrypto {
         plaintext: &[u8],
         out: &mut Vec<u8>,
     ) -> Result<(), CryptoProviderError> {
-        let cipher = create_cipher(AES_256_CBC, key, iv).map_err(backend_failed)?;
-        append_result(&cipher, plaintext, out, backend_failed)
+        // The IV is fixed by the caller, so a second run gives the same bytes.
+        or_wasm(node_cbc_encrypt(key, iv, plaintext, out), || {
+            RustCryptoProvider.aes_256_cbc_encrypt(key, iv, plaintext, out)
+        })
     }
 
     fn aes_256_cbc_decrypt(
@@ -65,8 +67,9 @@ impl SymmetricCryptoProvider for NodePayloadCrypto {
         if ciphertext.is_empty() || !ciphertext.len().is_multiple_of(16) {
             return Err(CryptoProviderError::BadInput);
         }
-        let cipher = create_decipher(AES_256_CBC, key, iv).map_err(backend_failed)?;
-        append_result(&cipher, ciphertext, out, decrypt_final_error)
+        or_wasm(node_cbc_decrypt(key, iv, ciphertext, out), || {
+            RustCryptoProvider.aes_256_cbc_decrypt(key, iv, ciphertext, out)
+        })
     }
 
     fn hmac_sha256(&self, key: &[u8], parts: &[&[u8]]) -> Result<[u8; 32], CryptoProviderError> {
@@ -74,18 +77,57 @@ impl SymmetricCryptoProvider for NodePayloadCrypto {
             return RustCryptoProvider.hmac_sha256(key, parts);
         }
 
-        let mac = create_hmac("sha256", key).map_err(backend_failed)?;
-        for part in parts {
-            mac.update_hmac(part).map_err(backend_failed)?;
-        }
-        let digest = mac.digest().map_err(backend_failed)?;
-        let mut out = [0; 32];
-        if digest.length() as usize != out.len() {
-            return Err(CryptoProviderError::BackendFailed);
-        }
-        digest.copy_to(&mut out);
-        Ok(out)
+        or_wasm(node_hmac_sha256(key, parts), || {
+            RustCryptoProvider.hmac_sha256(key, parts)
+        })
     }
+}
+
+/// node:crypto can refuse a call that WASM still handles, for example after
+/// `crypto.setFips(true)`. Only that error is retried. A failed authentication
+/// is final. The node functions leave `out` unchanged when they fail.
+fn or_wasm<T>(
+    native: Result<T, CryptoProviderError>,
+    wasm: impl FnOnce() -> Result<T, CryptoProviderError>,
+) -> Result<T, CryptoProviderError> {
+    match native {
+        Err(CryptoProviderError::BackendFailed) => wasm(),
+        result => result,
+    }
+}
+
+fn node_cbc_encrypt(
+    key: &[u8; 32],
+    iv: &[u8; 16],
+    plaintext: &[u8],
+    out: &mut Vec<u8>,
+) -> Result<(), CryptoProviderError> {
+    let cipher = create_cipher(AES_256_CBC, key, iv).map_err(backend_failed)?;
+    append_result(&cipher, plaintext, out, backend_failed)
+}
+
+fn node_cbc_decrypt(
+    key: &[u8; 32],
+    iv: &[u8; 16],
+    ciphertext: &[u8],
+    out: &mut Vec<u8>,
+) -> Result<(), CryptoProviderError> {
+    let cipher = create_decipher(AES_256_CBC, key, iv).map_err(backend_failed)?;
+    append_result(&cipher, ciphertext, out, decrypt_final_error)
+}
+
+fn node_hmac_sha256(key: &[u8], parts: &[&[u8]]) -> Result<[u8; 32], CryptoProviderError> {
+    let mac = create_hmac("sha256", key).map_err(backend_failed)?;
+    for part in parts {
+        mac.update_hmac(part).map_err(backend_failed)?;
+    }
+    let digest = mac.digest().map_err(backend_failed)?;
+    let mut out = [0; 32];
+    if digest.length() as usize != out.len() {
+        return Err(CryptoProviderError::BackendFailed);
+    }
+    digest.copy_to(&mut out);
+    Ok(out)
 }
 
 fn backend_failed(_: JsValue) -> CryptoProviderError {

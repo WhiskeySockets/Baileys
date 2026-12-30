@@ -1,0 +1,15 @@
+/** Import this before the core: it has to see the instance being created. */
+type Exports = { __wbindgen_add_to_stack_pointer: (bytes: number) => number };
+
+const { Instance } = WebAssembly;
+let exports: Exports | undefined;
+WebAssembly.Instance = class extends Instance {
+  constructor(module: WebAssembly.Module, imports?: WebAssembly.Imports) {
+    super(module, imports);
+    // ES imports run before a test file requires the CommonJS copy, so the first one is theirs.
+    exports ??= this.exports as unknown as Exports;
+  }
+};
+
+/** Where the stack of the first instance ends. It only moves between calls when one of them leaked. */
+export const wasmStack = (): number => exports!.__wbindgen_add_to_stack_pointer(0);

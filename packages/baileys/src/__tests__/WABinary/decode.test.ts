@@ -61,3 +61,37 @@ describe('decodeDecompressedBinaryNode', () => {
 		})
 	})
 })
+
+describe('NIBBLE_8 strings', () => {
+	// Packs nibble values the way the binary format does: two per byte, high nibble first,
+	// and the high bit of the start byte set when the last value is only padding (15)
+	const packed = (values: number[]) => {
+		const padded = values.length % 2 === 1 ? [...values, 15] : values
+		const bytes: number[] = []
+		for (let i = 0; i < padded.length; i += 2) {
+			bytes.push((padded[i]! << 4) | padded[i + 1]!)
+		}
+
+		return [TAGS.NIBBLE_8, (values.length % 2 === 1 ? 0x80 : 0) | bytes.length, ...bytes]
+	}
+
+	const decodeAttr = (values: number[]) =>
+		decode([TAGS.LIST_8, 3, ...binary8('receipt'), ...binary8('id'), ...packed(values)])
+
+	it('decodes digits, "-" and "."', () => {
+		expect(decodeAttr([1, 2, 10, 3, 11, 4]).attrs).toEqual({ id: '12-3.4' })
+	})
+
+	it('decodes nibble 12 as ":" in an odd-length value', () => {
+		// receipt IDs and <participants key> values with a ":0" suffix
+		expect(decodeAttr([3, 5, 7, 0, 1, 2, 9, 12, 0]).attrs).toEqual({ id: '3570129:0' })
+	})
+
+	it('decodes nibble 12 as ":" in an even-length value', () => {
+		expect(decodeAttr([1, 2, 12, 0]).attrs).toEqual({ id: '12:0' })
+	})
+
+	it('still rejects nibble values that have no character', () => {
+		expect(() => decodeAttr([1, 13])).toThrow('invalid nibble: 13')
+	})
+})

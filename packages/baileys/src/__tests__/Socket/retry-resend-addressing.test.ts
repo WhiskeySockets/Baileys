@@ -2,7 +2,7 @@ import { jest } from '@jest/globals'
 import P from 'pino'
 import { proto } from 'protococktail'
 import { AbstractSocketClient } from '../../Socket/Client/types'
-import type { SocketConfig } from '../../Types'
+import type { SignalKeyStore, SocketConfig } from '../../Types'
 import type { BinaryNode } from '../../WABinary'
 
 /** In-memory socket client: never connects, records every frame the socket sends */
@@ -67,12 +67,20 @@ const relayRetry = async (
 	const validated: string[] = []
 	const creds = initAuthCreds()
 	creds.me = { id: ME_PN, lid: ME_LID, name: 'Me' }
+	const keys: SignalKeyStore = {
+		// the device got our group key with the first send
+		get: async (type, ids) =>
+			(type === 'sender-key-memory'
+				? Object.fromEntries(ids.map(id => [id, { [participantJid]: true }]))
+				: {}) as never,
+		set: async () => {}
+	}
 	const sock = makeWASocket({
 		...DEFAULT_CONNECTION_CONFIG,
 		logger: P({ level: 'silent' }),
 		markOnlineOnConnect: false,
 		patchMessageBeforeSending: patch,
-		auth: { creds, keys: { get: async () => ({}), set: async () => {} } },
+		auth: { creds, keys },
 		// a session exists for every device; encryption itself is not under test
 		makeSignalRepository: (auth, logger, pnFromLIDUSync) => ({
 			...DEFAULT_CONNECTION_CONFIG.makeSignalRepository(auth, logger, pnFromLIDUSync),

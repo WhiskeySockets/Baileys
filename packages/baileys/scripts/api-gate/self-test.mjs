@@ -17,6 +17,7 @@ const { values: args } = parseArgs({ options: { 'work-dir': { type: 'string' } }
 const workDir = resolve(args['work-dir'] ?? join(pkgRoot, 'node_modules/.cache/api-gate'))
 const config = JSON.parse(readFileSync(join(scriptDir, 'config.json'), 'utf8'))
 const testDir = join(workDir, 'self-test')
+const baselineDir = join(workDir, 'baseline', config.baseline.replace(/[^\w.@-]+/g, '_'))
 
 // apply a regex to every .d.ts in a directory (socket types are inlined into several files)
 const replaceInDts = (root, dir, re, to) => {
@@ -98,12 +99,26 @@ const MUTATIONS = [
 	},
 	{
 		name: 'protobuf enum member removed',
-		apply: r => replaceIn(r, 'WAProto/index.js', 'values[valuesById[1] = "HOSTED"] = 1;', ''),
+		// the bindings come from protococktail, which both sides of the gate share, so take it away in the re-export
+		apply: r =>
+			writeFileSync(
+				join(r, 'WAProto/index.js'),
+				`import all, { proto as full } from 'protococktail'
+const { HOSTED, 1: name, ...ADVEncryptionType } = full.ADVEncryptionType
+export const proto = { ...full, ADVEncryptionType }
+export default all
+`
+			),
 		expect: { check: 'runtime', kind: 'export-removed', id: 'WAProto/index.js:proto.ADVEncryptionType.HOSTED' }
 	},
 	{
 		name: 'protobuf interface field removed (types)',
-		apply: r => replaceIn(r, 'WAProto/index.d.ts', '        keyIndex?: (number|null);\n', ''),
+		apply: r => {
+			const types = join(baselineDir, 'project/node_modules/protococktail/index.d.ts')
+			writeFileSync(join(r, 'WAProto/index.d.ts'), readFileSync(types, 'utf8'))
+			replaceIn(r, 'WAProto/index.d.ts', '        keyIndex?: (number|null);\n', '')
+			replaceIn(r, 'lib/index.d.ts', "export { proto } from 'protococktail'", "export { proto } from '../WAProto/index.js'")
+		},
 		expect: { check: 'types', kind: 'type-members-removed', id: '<root>:proto.IADVDeviceIdentity' }
 	},
 	{
@@ -167,7 +182,7 @@ const MUTATIONS = [
 			replaceIn(
 				r,
 				'lib/Defaults/index.js',
-				'const version = [2, 3000, 1056491763];',
+				'const version = [2, 3000, 1060042243];',
 				'const version = [2, 3000, 1999999999];'
 			),
 		expect: {
@@ -203,7 +218,6 @@ const main = async () => {
 	rmSync(testDir, { recursive: true, force: true })
 	mkdirSync(testDir, { recursive: true })
 	// make sure the baseline is fetched/installed
-	const baselineDir = join(workDir, 'baseline', config.baseline.replace(/[^\w.@-]+/g, '_'))
 	try {
 		readdirSync(baselineDir)
 	} catch {

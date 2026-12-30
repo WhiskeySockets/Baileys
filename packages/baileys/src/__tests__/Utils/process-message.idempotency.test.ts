@@ -18,6 +18,7 @@ import P from 'pino'
 import type { AuthenticationCreds, BaileysEventEmitter, CacheStore, WAMessage } from '../../Types'
 import { WAMessageStubType } from '../../Types'
 import { initAuthCreds } from '../../Utils/auth-utils'
+import { claimInboundMessage } from '../../Utils/message-claim'
 import processMessage from '../../Utils/process-message'
 
 const silent = P({ level: 'silent' })
@@ -88,7 +89,7 @@ describe('processMessage — idempotency guard (M8)', () => {
 		await processMessage(msg, ctx as any)
 
 		// The guard set the cache entry on the first pass.
-		const flag = await cache.get<boolean>('msg-1:sender@s.whatsapp.net')
+		const flag = await cache.get<boolean>('msg-1:chat@s.whatsapp.net:sender@s.whatsapp.net')
 		expect(flag).toBe(true)
 
 		// Behavioral contract: a second pass for the same (msgId, sender)
@@ -110,8 +111,8 @@ describe('processMessage — idempotency guard (M8)', () => {
 
 		await processMessage(realMessage('msg-2'), ctx as any)
 
-		expect(await cache.get<boolean>('msg-1:sender@s.whatsapp.net')).toBe(true)
-		expect(await cache.get<boolean>('msg-2:sender@s.whatsapp.net')).toBe(true)
+		expect(await cache.get<boolean>('msg-1:chat@s.whatsapp.net:sender@s.whatsapp.net')).toBe(true)
+		expect(await cache.get<boolean>('msg-2:chat@s.whatsapp.net:sender@s.whatsapp.net')).toBe(true)
 
 		// Different ids → each pass runs independently and produces its
 		// own emissions. Pins the dependency on the (msgId, sender) key
@@ -201,7 +202,7 @@ describe('processMessage — idempotency guard (M8)', () => {
 		await expect(processMessage(msg, ctx as any)).rejects.toThrow('synthetic post-set failure')
 
 		// The marker MUST be gone — otherwise the redelivery path would skip.
-		const flag = await cache.get<boolean>('rollback-target:sender@s.whatsapp.net')
+		const flag = await cache.get<boolean>('rollback-target:chat@s.whatsapp.net:sender@s.whatsapp.net')
 		expect(flag).toBeUndefined()
 	})
 })
@@ -269,5 +270,90 @@ describe('processMessage — idempotency guard and decrypt-failure stubs', () =>
 		// a stub emits nothing on its own, so check that the guard is what stopped it
 		expect(skipped()).toBe(1)
 		expect(emittedAll).toEqual([])
+	})
+})
+
+describe('claimInboundMessage — the receive path claims before it emits', () => {
+	const cache = () => new NodeCache<boolean>({ stdTTL: 600, useClones: false }) as unknown as CacheStore
+
+	it('claims a fresh message and returns the key it marked', async () => {
+		const store = cache()
+
+		const claim = await claimInboundMessage(realMessage('claim-1'), store, 'me@s.whatsapp.net')
+
+		expect(claim).toEqual({ duplicate: false, key: 'claim-1:chat@s.whatsapp.net:sender@s.whatsapp.net' })
+		expect(await store.get<boolean>('claim-1:chat@s.whatsapp.net:sender@s.whatsapp.net')).toBe(true)
+	})
+
+	it('reports a redelivered stanza as a duplicate so the caller can skip the emit', async () => {
+		const store = cache()
+
+		await claimInboundMessage(realMessage('claim-2'), store, 'me@s.whatsapp.net')
+		const second = await claimInboundMessage(realMessage('claim-2'), store, 'me@s.whatsapp.net')
+
+		expect(second).toEqual({ duplicate: true })
+	})
+
+	it('lets exactly one of two concurrent duplicates through', async () => {
+		const store = cache()
+
+		const claims = await Promise.all([
+			claimInboundMessage(realMessage('claim-3'), store, 'me@s.whatsapp.net'),
+			claimInboundMessage(realMessage('claim-3'), store, 'me@s.whatsapp.net')
+		])
+
+		expect(claims.filter(claim => !claim.duplicate)).toHaveLength(1)
+		expect(claims.filter(claim => claim.duplicate)).toHaveLength(1)
+	})
+
+	it('does not claim a CIPHERTEXT stub, so the resent copy still goes out', async () => {
+		const store = cache()
+		const stub = { ...realMessage('claim-4'), messageStubType: WAMessageStubType.CIPHERTEXT }
+
+		expect(await claimInboundMessage(stub, store, 'me@s.whatsapp.net')).toEqual({ duplicate: false })
+		expect(await store.get<boolean>('claim-4:chat@s.whatsapp.net:sender@s.whatsapp.net')).toBeUndefined()
+
+		const real = await claimInboundMessage(realMessage('claim-4'), store, 'me@s.whatsapp.net')
+
+		expect(real.duplicate).toBe(false)
+	})
+
+	it('claims nothing without a cache or a message id', async () => {
+		expect(await claimInboundMessage(realMessage('claim-5'), undefined, 'me@s.whatsapp.net')).toEqual({
+			duplicate: false
+		})
+
+		const store = cache()
+		const noId = { ...realMessage('claim-6'), key: { ...realMessage('claim-6').key, id: undefined } }
+
+		expect(await claimInboundMessage(noId, store, 'me@s.whatsapp.net')).toEqual({ duplicate: false })
+		expect(await store.get<boolean>('claim-6:chat@s.whatsapp.net:sender@s.whatsapp.net')).toBeUndefined()
+	})
+
+	it('processMessage does not re-claim a key its caller already claimed', async () => {
+		const store = cache()
+		const { ctx, emittedAll } = makeContext(store)
+		const msg = realMessage('claim-7')
+
+		// the receive path claimed it, so processMessage must still run the body
+		const claim = await claimInboundMessage(msg, store, 'me@s.whatsapp.net')
+		await processMessage(msg, { ...ctx, claimedKey: claim.key } as any)
+
+		expect(emittedAll.length).toBeGreaterThan(0)
+		expect(claim.key).toBe('claim-7:chat@s.whatsapp.net:sender@s.whatsapp.net')
+	})
+
+	it('releases a key that the caller claimed when the work fails', async () => {
+		const store = cache()
+		const { ctx } = makeContext(store)
+		const msg = realMessage('claim-8')
+		const claim = await claimInboundMessage(msg, store, 'me@s.whatsapp.net')
+		;(ctx.ev as any).emit = () => {
+			throw new Error('synthetic failure')
+		}
+
+		await expect(processMessage(msg, { ...ctx, claimedKey: claim.key } as any)).rejects.toThrow('synthetic failure')
+
+		expect(await store.get<boolean>('claim-8:chat@s.whatsapp.net:sender@s.whatsapp.net')).toBeUndefined()
 	})
 })
