@@ -31,6 +31,8 @@ export function makeOfflineNodeProcessor(
 ) {
 	let nodes: OfflineNode[] = []
 	let isProcessing = false
+	/** goes up when a connection ends, so a handler that is stuck doesn't hold up the nodes of the next one */
+	let run = 0
 
 	const enqueue = (type: MessageType, node: BinaryNode) => {
 		nodes.push({ type, node })
@@ -44,13 +46,14 @@ export function makeOfflineNodeProcessor(
 		}
 
 		isProcessing = true
+		const ownRun = run
 
 		const promise = async () => {
 			let processedInBatch = 0
 			let turnStartedAt = performance.now()
 
 			try {
-				while (nodes.length && deps.isWsOpen()) {
+				while (ownRun === run && nodes.length && deps.isWsOpen()) {
 					const { type, node } = nodes.shift()!
 
 					const nodeProcessor = nodeProcessorMap.get(type)
@@ -77,10 +80,10 @@ export function makeOfflineNodeProcessor(
 					}
 				}
 			} finally {
-				isProcessing = false
+				if (ownRun === run) isProcessing = false
 			}
 
-			if (!nodes.length) deps.onEmpty?.()
+			if (ownRun === run && !nodes.length) deps.onEmpty?.()
 		}
 
 		promise().catch(error => deps.onUnexpectedError(error, 'processing offline nodes'))
@@ -89,6 +92,8 @@ export function makeOfflineNodeProcessor(
 	/** Forgets the nodes of a connection that ended, except those to keep. The server sends them again, as nothing answered them */
 	const clear = (isKept: (node: BinaryNode) => boolean) => {
 		nodes = nodes.filter(({ node }) => isKept(node))
+		run++
+		isProcessing = false
 	}
 
 	return {

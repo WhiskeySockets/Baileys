@@ -314,7 +314,7 @@ const getChatKey = (jid: string | null | undefined) => {
 
 /** Maximum time that messages of a chat wait for earlier ones, counted once for all that wait together */
 const MAX_CHAT_ORDER_WAIT_MS = 1_000
-/** Maximum number of later messages allowed to queue behind a pre-turn head in one chat */
+/** Maximum number of later messages allowed to queue behind a lookup in one chat */
 const MAX_CHAT_ORDER_WAITERS = 32
 
 type ChatOrderSlot = {
@@ -322,6 +322,8 @@ type ChatOrderSlot = {
 	prev: ChatOrderSlot | undefined
 	next: ChatOrderSlot | undefined
 	done: boolean
+	/** its lookup is over, so it goes on by itself as soon as it is first */
+	isReady: boolean
 	waiter: (() => void) | undefined
 	waitForTurn(): Promise<void> | undefined
 	release(): void
@@ -384,9 +386,16 @@ const makeChatOrderQueue = () => {
 		const wake = slot.waiter
 		slot.waiter = undefined
 		wake?.()
+		if (chain) limitWaiters(chain)
+	}
+
+	/** A first message that is ready is left to go on, or a later one could overtake it. */
+	const limitWaiters = (chain: ChatOrderChain) => {
+		if (chain.length - 1 > MAX_CHAT_ORDER_WAITERS && !chain.head.isReady) releaseSlot(chain.head)
 	}
 
 	const waitForSlotTurn = (slot: ChatOrderSlot): Promise<void> | undefined => {
+		slot.isReady = true
 		if (slot.done || !slot.prev) return undefined
 		return (async () => {
 			while (!slot.done && slot.prev) {
@@ -404,6 +413,7 @@ const makeChatOrderQueue = () => {
 			prev: undefined,
 			next: undefined,
 			done: closed,
+			isReady: false,
 			waiter: undefined,
 			waitForTurn: () => waitForSlotTurn(slot),
 			release: () => releaseSlot(slot)
@@ -421,9 +431,7 @@ const makeChatOrderQueue = () => {
 		chain.tail = slot
 		chain.length++
 
-		while (chain.length - 1 > MAX_CHAT_ORDER_WAITERS) {
-			releaseSlot(chain.head)
-		}
+		limitWaiters(chain)
 
 		if (!chain.deadline) {
 			chain.deadline = setTimeout(() => releaseChain(chain), MAX_CHAT_ORDER_WAIT_MS)
@@ -3854,7 +3862,14 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			return
 		}
 
-		if (!inbound.isStopped) await signalRepository.lidMapping.storeLIDPNMappings([{ lid, pn }])
+		if (inbound.isStopped) return
+		// the pair may be out of date by now
+		if (inbound.isLeftToNextSocket()) {
+			inbound.isStopped = true
+			return
+		}
+
+		await signalRepository.lidMapping.storeLIDPNMappings([{ lid, pn }])
 	}
 
 	const sendHistoryReceipt = ({ key }: MinimalMessage) =>
@@ -3922,6 +3937,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			const alt = msg.key.participantAlt || msg.key.remoteJidAlt
 			// store new mappings we didn't have before
 			if (!!alt) {
+				// The server sends the message again on the next connection, which may learn a newer LID meanwhile.
+				const move: InboundDecryption = {
+					isLeftToNextSocket: () =>
+						inbound.isLeftToNextSocket() || (connection !== endedConnections && connection > loggedOutConnection)
+				}
 				// Serialize the look-up → store → migrate sequence per
 				// alt-jid. Concurrent inbound messages from the same participant
 				// would otherwise each observe a null mapping and each fire the
@@ -3940,16 +3960,17 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					if (isLidUser(alt) || isHostedLidUser(alt)) {
 						const existingPn = await signalRepository.lidMapping.getPNForLID(alt)
 						if (existingPn !== primaryJid) {
-							await moveSender(primaryJid, alt, sameAddress(existingPn ?? undefined, primaryJid), inbound)
+							await moveSender(primaryJid, alt, sameAddress(existingPn ?? undefined, primaryJid), move)
 						}
 					} else {
 						// a USync lookup would store the mapping itself, and the session would never move
 						const existingLid = await signalRepository.lidMapping.getLIDForPN(alt, { useUSync: false })
 						if (existingLid !== primaryJid) {
-							await moveSender(alt, primaryJid, sameAddress(existingLid ?? undefined, primaryJid), inbound)
+							await moveSender(alt, primaryJid, sameAddress(existingLid ?? undefined, primaryJid), move)
 						}
 					}
 				})
+				if (move.isStopped) inbound.isStopped = true
 				if (inbound.isStopped) return
 			}
 

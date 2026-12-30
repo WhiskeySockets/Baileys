@@ -334,6 +334,43 @@ describe('messages of one chat', () => {
 		expect(isFree(groupOf(0))).toBe(true)
 	})
 
+	// a message that is let go needs a few microtasks to go on, in which a later one can finish its lookup
+	it('keep the order of messages that are ready when too many wait', async () => {
+		const wrong: number[] = []
+		for (let gap = 0; gap < 80; gap++) {
+			received = []
+			const release = hold(gap)
+			arrive(inGroup('stuck', gap, gap), inGroup('ready', KNOWN, gap))
+			await turns(4)
+			arrive(inGroup('later', KNOWN, gap))
+			for (let i = 0; i < gap; i++) await undefined
+			const rest = Array.from({ length: 40 }, (_, i) => `rest-${i}`)
+			arrive(...rest.map(id => inGroup(id, KNOWN, gap)))
+			await settle()
+			if (received.join() !== ['ready', 'later', ...rest].join()) wrong.push(gap)
+			release()
+			await settle()
+			expect(received).toHaveLength(43)
+		}
+
+		expect(wrong).toEqual([])
+	})
+
+	it('let everything go on when many lookups are stuck behind messages that are ready', async () => {
+		const stuck = new Promise<void>(() => {})
+		holdMove = pn => (pn === pnOf(KNOWN) ? undefined : stuck)
+		arrive(inGroup('stuck', 1), inGroup('ready', KNOWN))
+		await turns(4)
+		for (let i = 0; i < 40; i++) arrive(inGroup(`stuck-${i}`, 100 + i))
+		arrive(inGroup('last', KNOWN))
+		await settle()
+		expect(received).toEqual(['ready'])
+		// 32 may wait behind the first lookup that is stuck
+		for (let i = 0; i < 32; i++) arrive(inGroup(`tail-${i}`, KNOWN))
+		await settle()
+		expect(received).toEqual(['ready', 'last', ...Array.from({ length: 32 }, (_, i) => `tail-${i}`)])
+	})
+
 	it('release a later message after the bounded wait if a sender lookup stays stuck', async () => {
 		const release = hold(1)
 		arrive(inGroup('stuck', 1), inGroup('after', KNOWN))

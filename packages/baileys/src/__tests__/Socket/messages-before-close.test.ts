@@ -1711,4 +1711,83 @@ describe('held sender lookup across reconnects', () => {
 			await teardown()
 		}
 	})
+
+	it.each(['getLIDForPN', 'migrateSession'] as const)(
+		'keeps the newer LID of a sender when %s of the last connection ends late',
+		async name => {
+			const { sock, ws, answersTo, finishDecryption, teardown, decrypted } = await setup({ autoConnect: false })
+			const pn = '15550000002@s.whatsapp.net'
+			const { lidMapping } = sock.signalRepository
+			let resume!: () => void
+			const held = new Promise<void>(resolve => (resume = resolve))
+			let isHeld = false
+			const holdOnce = async () => {
+				if (isHeld) return
+				isHeld = true
+				await held
+			}
+
+			if (name === 'getLIDForPN') {
+				const lookUp = lidMapping.getLIDForPN.bind(lidMapping)
+				lidMapping.getLIDForPN = async (...args) => {
+					if (isHeld) return lookUp(...args)
+					await holdOnce()
+					return null
+				}
+			} else {
+				const { migrateSession } = sock.signalRepository
+				sock.signalRepository.migrateSession = async (...args) => {
+					await holdOnce()
+					return migrateSession(...args)
+				}
+			}
+
+			try {
+				finishDecryption()
+				ws.emit('CB:message', textMessage('OLD', { sender_pn: pn }))
+				await until(() => isHeld)
+				await sock.disconnect()
+				sock.connect().catch(() => {})
+				await until(() => ws.frames >= 2)
+				await sleep(10)
+				ws.emit('CB:message', textMessage('NEW', { from: '9990003@lid', sender_pn: pn }))
+				await until(() => decrypted.includes('NEW'))
+				expect(await lidMapping.getLIDForPN(pn)).toBe('9990003@lid')
+
+				resume()
+				await sleep(50)
+				expect(await lidMapping.getLIDForPN(pn)).toBe('9990003@lid')
+				expect(decrypted).toEqual(['NEW'])
+				expect(answersTo('OLD')).toEqual([])
+			} finally {
+				resume()
+				await teardown()
+			}
+		}
+	)
+
+	it('does not hold up the offline messages of the new connection', async () => {
+		const { sock, ws, finishDecryption, teardown, decrypted } = await setup({ autoConnect: false })
+		let resume!: () => void
+		const held = new Promise<null>(resolve => (resume = () => resolve(null)))
+		const read = jest.spyOn(sock.signalRepository.lidMapping, 'getLIDForPN').mockReturnValueOnce(held)
+		try {
+			finishDecryption()
+			ws.emit('CB:message', textMessage('OLD', { offline: '0', sender_pn: '15550000002@s.whatsapp.net' }))
+			await until(() => read.mock.calls.length > 0)
+			await sock.disconnect()
+			sock.connect().catch(() => {})
+			await until(() => ws.frames >= 2)
+			await sleep(10)
+			ws.emit('CB:message', textMessage('NEW', { offline: '0' }))
+			ws.emit('CB:message', textMessage('LIVE'))
+			await until(() => decrypted.length === 2)
+			resume()
+			await sleep(50)
+			expect(decrypted).toEqual(['NEW', 'LIVE'])
+		} finally {
+			resume()
+			await teardown()
+		}
+	})
 })
