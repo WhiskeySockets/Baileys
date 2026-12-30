@@ -18,6 +18,7 @@ import type {
 	LIDMapping,
 	MessageReceiptType,
 	MessageRelayOptions,
+	MessageSendOverrides,
 	MinimalMessage,
 	NewChatMessageCapInfo,
 	SocketConfig,
@@ -3186,16 +3187,20 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 		// Try to get messages from cache first, then fallback to getMessage
 		const msgs: (proto.IMessage | undefined)[] = []
+		/** By position in `ids`, only for messages sent with overrides */
+		let overrides: Map<number, MessageSendOverrides> | undefined
 		const groupStatusIds = new Set<string>()
 		let deniedUnauthorized = false
 		for (const id of ids) {
 			let msg: proto.IMessage | undefined
+			let sendOverrides: MessageSendOverrides | undefined
 
 			// Try to get from retry cache first if enabled
 			if (messageRetryManager) {
 				const cachedMsg = messageRetryManager.getRecentMessage(remoteJid, id)
 				if (cachedMsg) {
 					msg = cachedMsg.message
+					sendOverrides = cachedMsg.sendOverrides
 					if (cachedMsg.groupStatus) {
 						groupStatusIds.add(id)
 					}
@@ -3222,9 +3227,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				deniedUnauthorized = true
 			} else if (msg && messageRetryManager && !isJidBroadcast(remoteJid)) {
 				// Keep broadcast/status payloads cached so other audience members can still retry.
-				messageRetryManager.markRetrySuccess(id, remoteJid)
+				// Another device can ask for the same patch, and getMessage only restores the content.
+				messageRetryManager.markRetrySuccess(id, remoteJid, !!sendOverrides)
 			}
 
+			if (msg && sendOverrides) (overrides ??= new Map()).set(msgs.length, sendOverrides)
 			msgs.push(msg)
 		}
 
@@ -3382,10 +3389,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 				if (msg) {
 					// only the device that asked gets the resend, a primary phone too (WAWebSendRetryMsgJob)
-					const msgRelayOpts: MessageRelayOptions = {
+					const msgRelayOpts: MessageRelayOptions & { sendOverrides?: MessageSendOverrides } = {
 						messageId: ids[i],
 						participant: { jid: participant, count: getCount(ids[i]) }
 					}
+					const sendOverrides = overrides?.get(i)
+					if (sendOverrides) msgRelayOpts.sendOverrides = sendOverrides
 					if (groupStatusIds.has(ids[i])) {
 						msgRelayOpts.groupStatus = true
 					}
