@@ -81,6 +81,7 @@ import { decodeSyncActionData, encodeSyncActionData } from '../Utils/group-histo
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
 import { claimInboundMessage, makeHandledMessageCache } from '../Utils/message-claim'
 import { MessageSecretStore } from '../Utils/message-secret-store'
+import type { HistoryChunk } from '../Utils/pending-history'
 import {
 	applyPrivacyExceptionChanges,
 	buildPrivacyExceptionsQuery,
@@ -149,6 +150,9 @@ const SERVER_PROP_KEYS = new Set([
 	'username_contact_display'
 ])
 
+/** `history` is set if the app was asked about a history notification: its chunk, or `false` if the app doesn't want it */
+type InboundUpsert = [msg: WAMessage, type: MessageUpsertType, history?: HistoryChunk | false]
+
 export const makeChatsSocket = (config: SocketConfig) => {
 	const {
 		logger,
@@ -157,7 +161,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		appStateMacVerification,
 		shouldIgnoreJid,
 		shouldSyncHistoryMessage,
-		getMessage
+		getMessage,
+		persistAllMessageSecrets
 	} = config
 	const downloadOptions = config.fetchAgent ? { ...config.options, agent: config.fetchAgent } : (config.options ?? {})
 
@@ -287,7 +292,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		authState.keys,
 		() => authState.creds.me?.id,
 		logger,
-		signalRepository.lidMapping
+		signalRepository.lidMapping,
+		persistAllMessageSecrets
 	)
 
 	/** helper function to fetch the given app state sync key */
@@ -1688,7 +1694,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 			presence = { lastKnownPresence: type }
 		} else {
-			logger.error({ tag, attrs, content }, 'recv invalid presence node')
+			logger.error({ tag }, 'recv invalid presence node')
 		}
 
 		if (presence) {
@@ -1872,9 +1878,9 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 		let props: { [_: string]: string } = {}
 		if (propsNode) {
-			if (propsNode.attrs?.hash) {
+			if (propsNode.attrs?.hash && propsNode.attrs.hash !== authState.creds.lastPropHash) {
 				// on some clients, the hash is returning as undefined
-				authState.creds.lastPropHash = propsNode?.attrs?.hash
+				authState.creds.lastPropHash = propsNode.attrs.hash
 				ev.emit('creds.update', authState.creds)
 			}
 
@@ -2258,9 +2264,11 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	const applyUpsert = async (
 		msg: WAMessage,
 		type: MessageUpsertType,
-		claim?: { key?: string; handedOver: boolean }
+		claim?: { key?: string; handedOver: boolean },
+		history?: HistoryChunk | false
 	) => {
-		ev.emit('messages.upsert', { messages: [msg], type })
+		const chunk = history || undefined
+		if (!chunk?.isResumed) ev.emit('messages.upsert', { messages: [msg], type })
 
 		if (!!msg.pushName) {
 			let jid = msg.key.fromMe ? authState.creds.me!.id : msg.key.participant || msg.key.remoteJid
@@ -2278,8 +2286,10 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 		const historyMsg = getHistoryMsg(msg.message!)
 		const shouldProcessHistoryMsg = historyMsg
-			? shouldSyncHistoryMessage(historyMsg) &&
-				PROCESSABLE_HISTORY_TYPES.includes(historyMsg.syncType! as proto.HistorySync.HistorySyncType)
+			? history === undefined
+				? shouldSyncHistoryMessage(historyMsg) &&
+					PROCESSABLE_HISTORY_TYPES.includes(historyMsg.syncType! as proto.HistorySync.HistorySyncType)
+				: !!history
 			: false
 
 		if (historyMsg && shouldProcessHistoryMsg) {
@@ -2392,6 +2402,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				processedMessageCache,
 				claimedKey: claim?.key,
 				messageSecretStore,
+				historyChunk: chunk,
 				ev,
 				creds: authState.creds,
 				keyStore: authState.keys,
@@ -2419,16 +2430,19 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	const upsertMessage = ev.createBufferedFunction((msg: WAMessage, type: MessageUpsertType) => applyUpsert(msg, type))
 
 	/** upserts a message from a received stanza, a redelivered copy reaches no consumer */
-	const upsertInboundMessage = ev.createBufferedFunction(async (msg: WAMessage, type: MessageUpsertType) => {
+	const upsertInboundMessage = ev.createBufferedFunction(async (...[msg, type, history]: InboundUpsert) => {
 		// a stub shares the id of the event it describes, so it is not claimed
 		const claim = msg.message
 			? await claimInboundMessage(msg, processedMessageCache, authState.creds.me?.id, logger)
 			: { duplicate: false }
-		if (claim.duplicate) return
+		if (claim.duplicate) {
+			if (history) history.onDuplicate()
+			return
+		}
 
 		const handover = { key: claim.key, handedOver: false }
 		try {
-			await applyUpsert(msg, type, handover)
+			await applyUpsert(msg, type, handover, history)
 		} catch (error) {
 			// processMessage releases a key it received, a key it never received is released here
 			if (handover.key !== undefined && !handover.handedOver) {
@@ -2439,6 +2453,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				}
 			}
 
+			if (history && !handover.handedOver) history.onFailed()
 			throw error
 		}
 	})
@@ -2469,7 +2484,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				// handled in groups.ts
 				break
 			default:
-				logger.info({ node }, 'received unknown sync')
+				logger.info({ type }, 'received unknown sync')
 				break
 		}
 	})
@@ -2484,6 +2499,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}
 
 		if (connection === 'open') {
+			messageSecretStore.reopen()
 			if (fireInitQueries) {
 				executeInitQueries().catch(error => onUnexpectedError(error, 'init queries'))
 			}
@@ -2577,13 +2593,23 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			awaitingSyncTimeout = undefined
 		}
 
+		if (historySyncPausedTimeout) {
+			clearTimeout(historySyncPausedTimeout)
+			historySyncPausedTimeout = undefined
+		}
+
 		syncState = SyncState.Connecting
 		forgetPrivacySettings()
 	})
 
 	registerSocketEndHandler(() => {
-		// A reconnect keeps the same socket and the phone has already received our history receipt.
+		// Not when only the connection ends: a reconnect keeps the same socket, which goes on with its chunks.
 		historyDownloads?.abort()
+		messageSecretStore.close()
+		if (historySyncPausedTimeout) {
+			clearTimeout(historySyncPausedTimeout)
+			historySyncPausedTimeout = undefined
+		}
 
 		if (!config.placeholderResendCache && placeholderResendCache.close) {
 			placeholderResendCache.close()

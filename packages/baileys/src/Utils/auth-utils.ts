@@ -1,19 +1,19 @@
 import { Boom } from '@hapi/boom'
-import { AsyncLocalStorage } from 'async_hooks'
-import { randomBytes } from 'crypto'
+import { randomBytes, randomUUID } from 'crypto'
 import { DEFAULT_CACHE_TTLS } from '../Defaults'
-import type {
-	AuthenticationCreds,
-	CacheStore,
-	RecordRef,
-	SignalDataSet,
-	SignalDataTypeMap,
-	SignalKeyStore,
-	SignalKeyStoreWithRecordTransaction,
-	TransactionCapabilityOptions,
-	TransactionScope
+import {
+	type AuthenticationCreds,
+	type CacheStore,
+	DisconnectReason,
+	type RecordRef,
+	type SignalDataSet,
+	type SignalDataTypeMap,
+	type SignalKeyStore,
+	type SignalKeyStoreWithRecordTransaction,
+	type TransactionCapabilityOptions,
+	type TransactionScope
 } from '../Types'
-import { runOutsideContext, transactionContexts } from './async-context'
+import { runOutsideContext, sharedTxStorage, transactionContexts, transactionOwners } from './async-context'
 import { Curve, signedKeyPair } from './crypto'
 import { describeError } from './describe-error'
 import { delay, generateRegistrationId } from './generics'
@@ -24,6 +24,7 @@ import {
 	type MappingTransaction,
 	mappingTransactions,
 	memberInsert,
+	sessionMoves,
 	withMemberInsert,
 	withSessionWatch
 } from './member-pairs'
@@ -109,8 +110,20 @@ export function makeCacheableSignalKeyStore(
 	logger?: ILogger,
 	_cache?: CacheStore
 ): SignalKeyStore {
+	return cacheKeys(store, logger, _cache)
+}
+
+/**
+ * What can change in a store with the layout of whatsmeow without a save under the same name, so that a copy would get
+ * outdated: records that have two names, and the LIDs, which other accounts save too.
+ */
+const isSharedKeyType = (type: string) => type === 'lid-mapping' || type === 'message-secret' || type === 'tctoken'
+
+/** @param prefix - comes before the names of all records in the cache */
+function cacheKeys(store: SignalKeyStore, logger?: ILogger, _cache?: CacheStore, prefix = ''): SignalKeyStore {
 	const builtIn = new SignalKeyCache(DEFAULT_CACHE_TTLS.SIGNAL_STORE)
 	const cache: CacheStore = _cache ?? builtIn
+	const hasLidLayout = !!store.lidLayout
 
 	// Reads from the built-in cache need no lock manager until the first write.
 	let cacheLocks: ReturnType<typeof makeLockManager> | undefined
@@ -126,7 +139,7 @@ export function makeCacheableSignalKeyStore(
 	const pairSaves: NonNullable<SignalDataSet['lid-mapping']>[] = []
 
 	function getUniqueId(type: string, id: string) {
-		return `${type}.${id}`
+		return prefix ? `${prefix}${type}.${id}` : `${type}.${id}`
 	}
 
 	/**
@@ -218,7 +231,16 @@ export function makeCacheableSignalKeyStore(
 	const updateBuiltIn = (data: SignalDataSet) => {
 		let updated = 0
 		for (const type in data) {
+			if (hasLidLayout && isSharedKeyType(type)) continue
 			const records: { [id: string]: unknown } = data[type as keyof SignalDataTypeMap]!
+			if (type === 'pre-key' && records) {
+				updated += builtIn.setPreKeys(
+					records as Record<string, SignalDataTypeMap['pre-key'] | null | undefined>,
+					outdated.size ? isOutdated : undefined
+				)
+				continue
+			}
+
 			for (const id in records) {
 				const key = getUniqueId(type, id)
 				if (isOutdated(key)) continue
@@ -236,6 +258,7 @@ export function makeCacheableSignalKeyStore(
 	const updateCache = async (data: SignalDataSet) => {
 		let updated = 0
 		for (const type in data) {
+			if (hasLidLayout && isSharedKeyType(type)) continue
 			const records: { [id: string]: unknown } = data[type as keyof SignalDataTypeMap]!
 			for (const id in records) {
 				const key = getUniqueId(type, id)
@@ -252,6 +275,7 @@ export function makeCacheableSignalKeyStore(
 
 	const cached: SignalKeyStore = {
 		async get(type, ids) {
+			if (hasLidLayout && isSharedKeyType(type)) return store.get(type, ids)
 			const data: { [_: string]: SignalDataTypeMap[typeof type] } = {}
 			const idsToFetch: string[] = []
 
@@ -359,6 +383,7 @@ export function makeCacheableSignalKeyStore(
 			const save = async () => {
 				const keys: string[] = []
 				for (const type in data) {
+					if (hasLidLayout && isSharedKeyType(type)) continue
 					for (const id in data[type as keyof SignalDataTypeMap]) keys.push(getUniqueId(type, id))
 				}
 
@@ -409,6 +434,19 @@ export function makeCacheableSignalKeyStore(
 				await cache.flushAll()
 			}
 		},
+		...(store.lidLayout ? { lidLayout: store.lidLayout } : {}),
+		...(store.claim
+			? {
+					claim: (onReplaced: (error: Error) => void) => {
+						const claimed = store.claim!(onReplaced)
+						if (!_cache) return cacheKeys(claimed, logger)
+						// Someone else can have changed the records since this cache was filled, and the socket before this one can
+						// still be writing to it. So this one uses names of its own. The others stay, as to empty the cache now could
+						// also remove what this one saves meanwhile, and what other accounts have in it.
+						return cacheKeys(claimed, logger, _cache, `${randomUUID()}.`)
+					}
+				}
+			: {}),
 		// Enumeration cannot be satisfied from the sparse in-memory cache — pass through.
 		// A long-running enumeration must not block point reads/writes for the
 		// duration of a full-store walk.
@@ -455,56 +493,60 @@ export function makeCacheableSignalKeyStore(
 /** How long a key store call may take before it is logged */
 const STORE_CALL_WARN_MS = 30_000
 
+type StoreCall = { op: 'get' | 'set'; types: string[]; startedAt: number }
+
 /**
- * Logs a warning once about each store call that hasn't finished after `STORE_CALL_WARN_MS`. It only reports: the
- * call, and whoever waits for its records, keep waiting. All calls share one timer, which stops when none is running
- * or all running ones were reported.
+ * Every store call in flight across all sockets. Sharing one timer means a short-lived socket
+ * does not leave a 5-second `setInterval` alive after it closes.
+ * The logger is the value here, not a field of the call: V8 allocates about 440 bytes more for each call with it.
  */
-const createStoreWatchdog = (logger: ILogger) => {
-	type StoreCall = { op: 'get' | 'set'; types: string[]; startedAt: number }
-	const running = new Set<StoreCall>()
-	let timer: ReturnType<typeof setInterval> | undefined
+const runningStoreCalls = new Map<StoreCall, ILogger>()
+let storeWatchdogTimer: ReturnType<typeof setInterval> | undefined
+let storeWatchdogSetInterval: typeof setInterval | undefined
 
-	const sweep = () => {
-		const now = performance.now()
-		for (const call of running) {
-			const elapsedMs = Math.round(now - call.startedAt)
-			if (elapsedMs < STORE_CALL_WARN_MS) continue
+const sweepStoreCalls = () => {
+	const now = performance.now()
+	for (const [call, logger] of runningStoreCalls) {
+		const elapsedMs = Math.round(now - call.startedAt)
+		if (elapsedMs < STORE_CALL_WARN_MS) continue
 
-			running.delete(call)
-			logger.warn({ op: call.op, types: call.types, elapsedMs }, 'key store call has not finished')
-		}
-
-		if (!running.size) {
-			clearInterval(timer)
-			timer = undefined
-		}
+		runningStoreCalls.delete(call)
+		logger.warn({ op: call.op, types: call.types, elapsedMs }, 'key store call has not finished')
 	}
 
-	return async <T>(op: StoreCall['op'], types: string[], result: T | Promise<T>): Promise<T> => {
-		const call: StoreCall = { op, types, startedAt: performance.now() }
-		running.add(call)
-		if (!timer) {
-			timer = runOutsideContext(() => setInterval(sweep, STORE_CALL_WARN_MS / 6))
-			timer.unref?.()
-		}
-
-		try {
-			return await result
-		} finally {
-			running.delete(call)
-		}
+	if (!runningStoreCalls.size) {
+		clearInterval(storeWatchdogTimer)
+		storeWatchdogTimer = undefined
+		storeWatchdogSetInterval = undefined
 	}
 }
 
 /**
- * A single AsyncLocalStorage shared by all stores, holding each store's transaction
- * context keyed by store. On Node versions where AsyncLocalStorage is built on
- * async_hooks, an instance that has run once stays registered for the life of
- * the process, so creating one per socket made every later async operation
- * pay for every socket ever created.
+ * Logs a warning once about each store call that hasn't finished after `STORE_CALL_WARN_MS`. It only reports: the
+ * call, and whoever waits for its records, keep waiting. All stores share one timer, which stops when none is running
+ * or all running ones were reported.
  */
-const sharedTxStorage = new AsyncLocalStorage<Map<object, TransactionContext>>()
+const watchStoreCall = async <T>(
+	logger: ILogger,
+	op: StoreCall['op'],
+	types: string[],
+	result: T | Promise<T>
+): Promise<T> => {
+	const call: StoreCall = { op, types, startedAt: performance.now() }
+	runningStoreCalls.set(call, logger)
+	if (!storeWatchdogTimer || storeWatchdogSetInterval !== setInterval) {
+		if (storeWatchdogTimer) clearInterval(storeWatchdogTimer)
+		storeWatchdogSetInterval = setInterval
+		storeWatchdogTimer = runOutsideContext(() => setInterval(sweepStoreCalls, STORE_CALL_WARN_MS / 6))
+		storeWatchdogTimer.unref?.()
+	}
+
+	try {
+		return await result
+	} finally {
+		runningStoreCalls.delete(call)
+	}
+}
 
 /**
  * Adds transactions to a key store. Changes made inside one are saved with a single `set()` at the end, and another
@@ -524,7 +566,7 @@ export const addTransactionCapability = (
 	// key into the shared transaction storage; contexts of other stores stay invisible here
 	const owner = {}
 	const txStorage = {
-		getStore: () => sharedTxStorage.getStore()?.get(owner),
+		getStore: () => sharedTxStorage.getStore()?.get(owner) as TransactionContext | undefined,
 		run: <T>(ctx: TransactionContext, work: () => Promise<T>) => {
 			const contexts = new Map(sharedTxStorage.getStore())
 			contexts.set(owner, ctx)
@@ -533,10 +575,10 @@ export const addTransactionCapability = (
 	}
 	let transactionLocks: ReturnType<typeof makeLockManager> | undefined
 	const locks = () => (transactionLocks ??= makeLockManager())
-	const watch = createStoreWatchdog(logger)
 	// 0 means without a retry. Without a single try the changes would be lost, and nobody would hear of it.
 	const commitAttempts = maxCommitRetries >= 1 ? Math.ceil(maxCommitRetries) : 1
-	const readStore: SignalKeyStore['get'] = async (type, ids) => watch('get', [type], state.get(type, ids))
+	const readStore: SignalKeyStore['get'] = async (type, ids) =>
+		watchStoreCall(logger, 'get', [type], state.get(type, ids))
 	const preKeyManager = new PreKeyManager({ get: readStore, set: data => state.set(data) }, logger)
 	/**
 	 * The locks of each `transactWith` and plain `set` that waits or runs right now. Every message adds and removes some, so
@@ -569,6 +611,8 @@ export const addTransactionCapability = (
 		return !!txStorage.getStore()
 	}
 
+	const hasClaim = !!state.claim
+
 	/**
 	 * Commit transaction with retries
 	 */
@@ -581,7 +625,7 @@ export const addTransactionCapability = (
 
 		logger.trace('committing transaction')
 		// Not awaited here, as this runs for every message and one async function around the save is enough.
-		return retryCommit(types.length, () => watch('set', types, state.set(mutations)))
+		return retryCommit(types.length, () => watchStoreCall(logger, 'set', types, state.set(mutations)))
 	}
 
 	async function retryCommit<T>(mutationCount: number, commit: () => Promise<T>): Promise<T | undefined> {
@@ -591,6 +635,8 @@ export const addTransactionCapability = (
 				logger.trace({ mutationCount }, 'committed transaction')
 				return saved
 			} catch (error) {
+				// The store belongs to another socket or process now, so trying again can only fail.
+				if (hasClaim && (error as Boom)?.output?.statusCode === DisconnectReason.connectionReplaced) throw error
 				const retriesLeft = commitAttempts - attempt - 1
 				logger.warn(`failed to commit mutations, retries left=${retriesLeft}`)
 
@@ -698,7 +744,7 @@ export const addTransactionCapability = (
 					}
 
 					if (hasAny) {
-						await watch('set', Object.keys(data), state.set(data))
+						await watchStoreCall(logger, 'set', Object.keys(data), state.set(data))
 					}
 				})
 				try {
@@ -732,7 +778,8 @@ export const addTransactionCapability = (
 
 				// Special handling for pre-keys
 				if (key === 'pre-key') {
-					await preKeyManager.processOperations(data, key, ctx.cache, ctx.mutations, true)
+					await preKeyManager.processOperations(data, key, ctx.cache, ctx.mutations, true, ctx)
+					if (ctx.sealed) return
 				} else {
 					// Normal key types
 					Object.assign(ctx.cache[key]!, data[key])
@@ -815,7 +862,8 @@ export const addTransactionCapability = (
 			const withLocks = <R>(refs: LockRef[], run: () => Promise<R>) =>
 				locks().withLocks(refs, run, { later: !!existing })
 
-			noteUse(lockRefs)
+			const notedRefs = sessionMoves.has(scope.records) ? [] : lockRefs
+			noteUse(notedRefs)
 			return withLocks(lockRefs, async () => {
 				if (existing) {
 					// Nested transaction — share outer's ctx, mark the newly held
@@ -824,7 +872,7 @@ export const addTransactionCapability = (
 					try {
 						return await work()
 					} finally {
-						noteEnd(lockRefs)
+						noteEnd(notedRefs)
 						for (const k of newLockKeys) existing.heldLocks.delete(k)
 					}
 				}
@@ -855,11 +903,14 @@ export const addTransactionCapability = (
 					throw err
 				} finally {
 					ctx.saving = undefined
-					noteEnd(lockRefs)
+					noteEnd(notedRefs)
 				}
 			})
 		},
 
+		...(state.lidLayout ? { lidLayout: state.lidLayout } : {}),
+		// The auth state of a socket can be used for the next one. That one adds transactions itself.
+		...(state.claim ? { claim: (onReplaced: (error: Error) => void) => state.claim!(onReplaced) } : {}),
 		// Enumeration pass-throughs. Transactions over `list`
 		// would require a holistic snapshot the cache layer can't provide — these
 		// reads bypass the per-key tx cache by design. The built-in adapters
@@ -876,6 +927,7 @@ export const addTransactionCapability = (
 				}
 			: {})
 	}
+	transactionOwners.set(keys, owner)
 	mappingTransactions.set(keys, txStorage.getStore)
 	transactionContexts.set(keys, () => {
 		const ctx = txStorage.getStore()

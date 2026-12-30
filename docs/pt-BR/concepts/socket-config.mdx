@@ -125,6 +125,7 @@ O Baileys envia essa presença a cada conexão, inclusive na primeira depois da 
 | `detectGroupDistributionMismatch` | `false` | Avisa quando uma mensagem de grupo foi para uma lista de membros antiga. Veja [`detectGroupDistributionMismatch`](/pt-BR/concepts/message-delivery#detectgroupdistributionmismatch). |
 | `recentMessageCache` | `{ maxMessages: 256 }` | O tamanho da memória de mensagens enviadas. Veja [`recentMessageCache`](/pt-BR/concepts/message-delivery#recentmessagecache). |
 | `enableRecentMessageCache` | `true` | Mantém em memória as mensagens enviadas recentemente para responder a pedidos de reenvio. Veja [`recentMessageCache`](/pt-BR/concepts/message-delivery#recentmessagecache). |
+| `persistAllMessageSecrets` | `true` | Guarda o segredo de todas as mensagens, não só de enquetes, eventos e perguntas a bots. Veja [Segredos das mensagens](/pt-BR/concepts/message-delivery#segredos-das-mensagens). |
 | `maxMsgRetryCount`, `msgRetryCounterCache` | `5`, em memória | Quantas vezes uma mensagem é tentada de novo. Veja [Limitar as tentativas](/pt-BR/concepts/message-delivery#limitar-as-tentativas). |
 | `retryRequestDelayMs` | `250` | Delay entre requisições sucessivas de reentrega. |
 | `enableAutoPlaceholderResend` | `true` | Pede ao seu celular as mensagens que não podem ser decifradas ou que só estão no celular. Veja [Pedir ao celular uma mensagem que falta](/pt-BR/concepts/message-delivery#pedir-ao-celular-uma-mensagem-que-falta). |

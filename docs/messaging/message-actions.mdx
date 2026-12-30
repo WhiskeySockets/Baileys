@@ -362,7 +362,7 @@ await sock.sendMessage(announcementGroupJid, {
 })
 ```
 
-Baileys encrypts the comment with the secret of the post. If it has not seen the post, `getMessage` can return it, or you can pass the secret as `messageSecret`. A comment names the author of the post by LID, so `sendMessage` throws a `Boom` error with status 400 if that LID is not known, or if the group is not the announcement group of a community. Comments can't be scheduled.
+Baileys encrypts the comment with the secret of the post. If it has not seen the post, or did not save its secret because of [`persistAllMessageSecrets: false`](/concepts/message-delivery#save-fewer-secrets), `getMessage` can return the post, or you can pass the secret as `messageSecret`. Without the secret, `sendMessage` throws a `Boom` error with status 400. A comment names the author of the post by LID, so you get the same error if that LID is not known, or if the group is not the announcement group of a community. Comments can't be scheduled.
 
 Comments from others arrive as new messages in `messages.upsert`. `commentMetadata.commentParentKey` is the key of the post:
 

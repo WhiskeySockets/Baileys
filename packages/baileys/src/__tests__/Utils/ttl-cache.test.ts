@@ -204,6 +204,51 @@ describe('TtlCache', () => {
 		expect(cache.size).toBe(0)
 	})
 
+	it('evicts the least-recently-used entry in O(1) when max is reached', () => {
+		const cache = new TtlCache<number>({ stdTTL: 60, max: 3 })
+		caches.push(cache)
+
+		cache.set('a', 1)
+		cache.set('b', 2)
+		cache.set('c', 3)
+		// Touch 'a' via get so 'b' becomes least recently used
+		expect(cache.get('a')).toBe(1)
+
+		cache.set('d', 4)
+		expect(cache.size).toBe(3)
+		expect(cache.get('b')).toBeUndefined()
+		expect(cache.get('a')).toBe(1)
+		expect(cache.get('c')).toBe(3)
+		expect(cache.get('d')).toBe(4)
+
+		// Updating an existing key refreshes its recency without evicting
+		cache.set('a', 10)
+		cache.set('e', 5)
+		expect(cache.get('c')).toBeUndefined()
+		expect(cache.get('a')).toBe(10)
+		expect(cache.keys().sort()).toEqual(['a', 'd', 'e'])
+	})
+
+	it('finishes a chunked expiry sweep even under heavy concurrent reads', () => {
+		const cache = new TtlCache<number>({ stdTTL: 60, max: 5_000 })
+		caches.push(cache)
+		for (let i = 0; i < 4_500; i++) cache.set(`k${i}`, i)
+
+		const budget = { remaining: 500 }
+		const sweep = cache.expire(performance.now(), budget)
+		expect(sweep).toBeDefined()
+		let steps = 0
+		while (steps < 100 && !sweep!.next().done) {
+			steps++
+			budget.remaining = 500
+			// Heavy reads touching entries during the sweep must not keep it from finishing
+			for (let i = 0; i < 4_500; i += 7) cache.get(`k${i}`)
+		}
+
+		expect(steps).toBeLessThan(20)
+		expect(cache.size).toBe(4_500)
+	})
+
 	// needs V8's garbage collector. With a module of its own, as it leaves a timer running on the real clock
 	const itOnNode = process.versions.bun === undefined ? it : it.skip
 

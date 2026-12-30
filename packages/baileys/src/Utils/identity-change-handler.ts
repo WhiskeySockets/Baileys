@@ -1,5 +1,12 @@
 import type NodeCache from '@cacheable/node-cache'
-import { areJidsSameUser, type BinaryNode, getBinaryNodeChild, jidDecode } from '../WABinary'
+import {
+	areJidsSameUser,
+	type BinaryNode,
+	getBinaryNodeChild,
+	isHostedLidUser,
+	isLidUser,
+	jidDecode
+} from '../WABinary'
 import { describeError } from './describe-error'
 import { isStringNullOrEmpty } from './generics'
 import type { ILogger } from './logger'
@@ -110,7 +117,11 @@ export async function handleIdentityChange(node: BinaryNode, ctx: HandlerContext
 		return { action: 'skipped_companion_device', device: decoded.device }
 	}
 
-	const isSelfPrimary = ctx.meId && (areJidsSameUser(from, ctx.meId) || (ctx.meLid && areJidsSameUser(from, ctx.meLid)))
+	// areJidsSameUser compares only the user part, and a phone number can share digits with a LID
+	const isLid = isLidUser(from) || isHostedLidUser(from)
+	const isSelfPrimary = isLid
+		? !!ctx.meLid && areJidsSameUser(from, ctx.meLid)
+		: !!ctx.meId && areJidsSameUser(from, ctx.meId)
 	if (isSelfPrimary) {
 		ctx.logger.info({ jid: from }, 'self primary identity changed')
 		return { action: 'skipped_self_primary' }

@@ -6,7 +6,8 @@ import { BlockList, isIP, type LookupFunction } from 'net'
 import { Readable, Transform } from 'stream'
 import zlib from 'zlib'
 import type { WAMediaUploadFunction, WAUrlInfo } from '../Types'
-import { toHeaderRecord } from './headers'
+import { describeError } from './describe-error'
+import { toHeaderRecord, withoutPrivateHeaders } from './headers'
 import { getCustomGlobalDispatcher, httpFetch, REDIRECT_STATUSES } from './http-request'
 import type { ILogger } from './logger'
 import { prepareWAMessageMedia } from './messages'
@@ -149,27 +150,8 @@ type PreviewResponse = {
 	body: Readable
 }
 
-/**
- * Headers sent to an origin other than the one the preview was requested for.
- * Any other header (Authorization, Cookie, an API key) may be a credential
- * for the requested origin, so it is not sent elsewhere.
- */
-const CROSS_ORIGIN_HEADERS = new Set([
-	'accept',
-	'accept-language',
-	'accept-encoding',
-	'user-agent',
-	'cache-control',
-	'pragma'
-])
-
-const headersForOrigin = (headers: Record<string, string>, credentialOrigin: string, url: URL) => {
-	if (url.origin === credentialOrigin) {
-		return headers
-	}
-
-	return Object.fromEntries(Object.entries(headers).filter(([name]) => CROSS_ORIGIN_HEADERS.has(name)))
-}
+const headersForOrigin = (headers: Record<string, string>, credentialOrigin: string, url: URL) =>
+	url.origin === credentialOrigin ? headers : withoutPrivateHeaders(headers)
 
 const createDecoder = (coding: string) => {
 	switch (coding) {
@@ -318,7 +300,7 @@ const resolveRedirect = (location: string, current: URL, proxyUrl: string | unde
 /**
  * Fetches a URL for a link preview. Every hop, redirects included, must be
  * http(s) and resolve to public addresses only. Headers other than
- * CROSS_ORIGIN_HEADERS are only sent to `credentialOrigin`, which defaults to
+ * PUBLIC_HEADERS are only sent to `credentialOrigin`, which defaults to
  * the origin of `url`.
  */
 const fetchPreviewResource = async (
@@ -443,7 +425,7 @@ export const getUrlInfo = async (
 	try {
 		const { getPreviewFromContent } = await import('link-preview-js')
 		let previewLink = text
-		if (!text.startsWith('https://') && !text.startsWith('http://')) {
+		if (!/^https?:\/\//i.test(text)) {
 			previewLink = 'https://' + previewLink
 		}
 
@@ -495,10 +477,10 @@ export const getUrlInfo = async (
 					urlInfo.jpegThumbnail = (await getCompressedJpegThumbnail(image, opts, pageOrigin)).buffer
 				}
 			} catch (error: any) {
-				opts.logger?.debug(
-					{ err: error instanceof Error ? error.stack : error, url: previewLink },
-					'error in generating thumbnail'
-				)
+				const { name, code, message, stack } = describeError(error)
+				// errors with a text code, such as ENOTFOUND, name the host of the link in their message
+				const err = typeof code === 'string' ? { name, code } : { name, code, message, stack }
+				opts.logger?.debug({ err }, 'error in generating thumbnail')
 			}
 
 			return urlInfo

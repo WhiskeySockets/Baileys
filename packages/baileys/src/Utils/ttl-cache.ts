@@ -3,10 +3,11 @@ import type { PossiblyExtendedCacheStore } from '../Types'
 import { runOutsideContext } from './async-context'
 
 type Entry<V> = {
+	key: string
 	value: V
 	expiresAt: number
-	/** in seconds; 0 for an entry that stays */
-	ttl: number
+	prev?: Entry<V>
+	next?: Entry<V>
 }
 
 /** Shared counter for a sweep pass so caches only yield once per batch instead of per entry. */
@@ -100,14 +101,44 @@ export const stopExpiring = (cache: Expiring) => {
  */
 export class TtlCache<V = unknown> implements PossiblyExtendedCacheStore, Expiring {
 	private entries: Map<string, Entry<V>> | undefined
+	/** Custom per-entry TTLs (in seconds) only when different from `stdTTL`, keeping `Entry` compact. */
+	private customTtls: Map<string, number> | undefined
+	/** Intrusive doubly-linked LRU list (most recent at `head`, least recent at `tail`), maintained only when `max > 0`. */
+	private head: Entry<V> | undefined
+	private tail: Entry<V> | undefined
 	/** Whether something here can expire. A sweep starts with `false` and finds out again. */
 	private canExpire = false
+	private readonly stdTTL: number
+	private readonly updateAgeOnGet: boolean
+	private readonly max: number
 
-	/** @param options - `stdTTL` in seconds (0 keeps entries until deleted); `updateAgeOnGet` starts the time of an entry again on reads */
-	constructor(private readonly options: { stdTTL: number; updateAgeOnGet?: boolean }) {}
+	/**
+	 * @param options - `stdTTL` in seconds (0 keeps entries until deleted); `updateAgeOnGet` starts the time of an entry
+	 *   again on reads; `max` caps the number of entries with O(1) LRU eviction
+	 */
+	constructor(options: { stdTTL: number; updateAgeOnGet?: boolean; max?: number }) {
+		this.stdTTL = options.stdTTL
+		this.updateAgeOnGet = !!options.updateAgeOnGet
+		this.max = options.max ?? 0
+	}
 
 	get size() {
 		return this.entries?.size ?? 0
+	}
+
+	/** Returns all currently live (non-expired) keys in the cache. */
+	keys(): string[] {
+		const entries = this.entries
+		if (!entries?.size) return []
+		const now = performance.now()
+		const live: string[] = []
+		for (const [key, entry] of entries) {
+			if (entry.expiresAt > now) live.push(key)
+			else this.removeEntry(key, entry)
+		}
+
+		this.releaseIfEmpty()
+		return live
 	}
 
 	get<T = V>(key: string): T | undefined {
@@ -115,10 +146,12 @@ export class TtlCache<V = unknown> implements PossiblyExtendedCacheStore, Expiri
 		if (!entry) return
 		const now = performance.now()
 		if (entry.expiresAt > now) {
-			if (this.options.updateAgeOnGet && entry.ttl > 0) {
-				entry.expiresAt = now + entry.ttl * 1000
+			if (this.updateAgeOnGet) {
+				const ttl = this.customTtls?.get(key) ?? this.stdTTL
+				if (ttl > 0) entry.expiresAt = Math.ceil(now + ttl * 1000)
 			}
 
+			if (this.max) this.moveToHead(entry)
 			return entry.value as unknown as T
 		}
 
@@ -126,13 +159,40 @@ export class TtlCache<V = unknown> implements PossiblyExtendedCacheStore, Expiri
 	}
 
 	/** @param ttl - how long this entry stays, in seconds, instead of `stdTTL` */
-	set<T = V>(key: string, value: T, ttl = this.options.stdTTL) {
-		this.entries ??= new Map()
-		this.entries.set(key, {
-			value: value as unknown as V,
-			expiresAt: ttl > 0 ? performance.now() + ttl * 1000 : Infinity,
-			ttl
-		})
+	set<T = V>(key: string, value: T, ttl = this.stdTTL) {
+		const entries = (this.entries ??= new Map())
+		const expiresAt = ttl > 0 ? Math.ceil(performance.now() + ttl * 1000) : Infinity
+		const max = this.max
+		const existing = entries.get(key)
+
+		if (existing) {
+			existing.value = value
+			existing.expiresAt = expiresAt
+			if (max) this.moveToHead(existing)
+		} else if (max && entries.size >= max && this.tail) {
+			// Reuse the evicted tail node in O(1): zero tombstone scan and zero allocation.
+			const victim = this.tail
+			const victimKey = victim.key
+			entries.delete(victimKey)
+			this.customTtls?.delete(victimKey)
+			this.unlink(victim)
+			victim.key = key
+			victim.value = value as unknown as V
+			victim.expiresAt = expiresAt
+			this.prepend(victim)
+			entries.set(key, victim)
+		} else {
+			const entry: Entry<V> = { key, value: value as unknown as V, expiresAt }
+			entries.set(key, entry)
+			if (max) this.prepend(entry)
+		}
+
+		if (ttl !== this.stdTTL) {
+			;(this.customTtls ??= new Map()).set(key, ttl)
+		} else {
+			this.customTtls?.delete(key)
+		}
+
 		if (ttl > 0) {
 			this.canExpire = true
 			startExpiring(this)
@@ -142,9 +202,19 @@ export class TtlCache<V = unknown> implements PossiblyExtendedCacheStore, Expiri
 	}
 
 	del(key: string) {
-		const deleted = this.entries?.delete(key) ? 1 : 0
+		const entry = this.entries?.get(key)
+		if (!entry) return 0
+		this.removeEntry(key, entry)
 		this.releaseIfEmpty()
-		return deleted
+		return 1
+	}
+
+	/** Deletes the entries whose key starts with `prefix`. */
+	delPrefix(prefix: string) {
+		this.entries?.forEach((entry, key) => {
+			if (key.startsWith(prefix)) this.removeEntry(key, entry)
+		})
+		this.releaseIfEmpty()
 	}
 
 	async mget<T = V>(keys: string[]) {
@@ -171,6 +241,9 @@ export class TtlCache<V = unknown> implements PossiblyExtendedCacheStore, Expiri
 
 	flushAll() {
 		this.entries?.clear()
+		this.customTtls?.clear()
+		this.head = undefined
+		this.tail = undefined
 		this.releaseIfEmpty()
 	}
 
@@ -184,9 +257,9 @@ export class TtlCache<V = unknown> implements PossiblyExtendedCacheStore, Expiri
 		const count = entries.size
 		this.canExpire = false
 		if (count <= budget.remaining) {
-			entries.forEach(({ expiresAt }, key) => {
-				if (expiresAt <= now) entries.delete(key)
-				else if (expiresAt !== Infinity) this.canExpire = true
+			entries.forEach((entry, key) => {
+				if (entry.expiresAt <= now) this.removeEntry(key, entry)
+				else if (entry.expiresAt !== Infinity) this.canExpire = true
 			})
 			budget.remaining -= count
 			this.stopIfDone()
@@ -199,14 +272,44 @@ export class TtlCache<V = unknown> implements PossiblyExtendedCacheStore, Expiri
 	private *expireChunked(now: number, budget: SweepBudget): Generator<void> {
 		const entries = this.entries
 		if (entries) {
-			for (const [key, { expiresAt }] of entries) {
-				if (expiresAt <= now) entries.delete(key)
-				else if (expiresAt !== Infinity) this.canExpire = true
+			for (const [key, entry] of entries) {
+				if (entry.expiresAt <= now) this.removeEntry(key, entry)
+				else if (entry.expiresAt !== Infinity) this.canExpire = true
 				if (--budget.remaining <= 0) yield
 			}
 		}
 
 		this.stopIfDone()
+	}
+
+	private removeEntry(key: string, entry: Entry<V>) {
+		this.entries!.delete(key)
+		this.customTtls?.delete(key)
+		if (this.max) this.unlink(entry)
+	}
+
+	private prepend(entry: Entry<V>) {
+		entry.prev = undefined
+		entry.next = this.head
+		if (this.head) this.head.prev = entry
+		else this.tail = entry
+		this.head = entry
+	}
+
+	private unlink(entry: Entry<V>) {
+		const { prev, next } = entry
+		if (prev) prev.next = next
+		else this.head = next
+		if (next) next.prev = prev
+		else this.tail = prev
+		entry.prev = undefined
+		entry.next = undefined
+	}
+
+	private moveToHead(entry: Entry<V>) {
+		if (this.head === entry) return
+		this.unlink(entry)
+		this.prepend(entry)
 	}
 
 	private stopIfDone() {
@@ -217,6 +320,9 @@ export class TtlCache<V = unknown> implements PossiblyExtendedCacheStore, Expiri
 	private releaseIfEmpty() {
 		if (this.entries?.size) return
 		this.entries = undefined
+		this.customTtls = undefined
+		this.head = undefined
+		this.tail = undefined
 		stopExpiring(this)
 	}
 }

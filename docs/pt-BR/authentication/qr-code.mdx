@@ -8,10 +8,10 @@ O QR code é a forma padrão de vincular o Baileys a uma conta do WhatsApp. O Ba
 ## Mostrar o código
 
 ```typescript
-import makeWASocket, { useMultiFileAuthState } from 'baileys'
+import makeWASocket, { useSqliteAuthState } from 'baileys'
 import qrcode from 'qrcode-terminal'
 
-const { state, saveCreds } = await useMultiFileAuthState('auth_info_baileys')
+const { state, saveCreds } = await useSqliteAuthState({ dbPath: './session.db' })
 const sock = makeWASocket({ auth: state, autoConnect: false })
 
 sock.ev.on('creds.update', saveCreds)

@@ -1,5 +1,5 @@
 import { describe, expect, it, jest } from '@jest/globals'
-import { GroupCipher } from 'baileys-core'
+import { GroupCipher, ProtocolAddress, SenderKeyName } from 'baileys-core'
 import {
 	createAddress,
 	createSenderKeyDistribution,
@@ -12,6 +12,37 @@ import { Party, read, text } from './helpers.js'
 
 const group = '123-456@g.us'
 const aliceAddress = createAddress('alice', 1)
+
+describe('senderKeyId', () => {
+	const outcome = (work: () => string) => {
+		try {
+			return work()
+		} catch (error) {
+			return { error }
+		}
+	}
+
+	it.each<[string, unknown, unknown]>([
+		[group, 'alice', 1],
+		[group, '', 0],
+		['', 'a::b_1é', 0xffff_ffff],
+		[group, 'alice', 2 ** 32],
+		[group, 'alice', -1],
+		[group, 'alice', 1.9],
+		[group, 'alice', NaN],
+		[group, 'alice', '1'],
+		[group, 'a.b', 1],
+		[group, undefined, 1],
+		[group, '😀\ud800', 1],
+		['\udc00@g.us', 'alice', 1]
+	])('is the id the core uses: %j %j %j', (groupId, name, deviceId) => {
+		const ours = outcome(() => senderKeyId(groupId as string, { name, deviceId } as typeof aliceAddress))
+		const core = outcome(() =>
+			new SenderKeyName(groupId as string, new ProtocolAddress(name as string, deviceId as number)).toString()
+		)
+		expect(ours).toEqual(core)
+	})
+})
 
 describe('sender keys', () => {
 	it('distributes, encrypts and decrypts', async () => {
@@ -130,6 +161,25 @@ describe('sender keys', () => {
 		await processSenderKeyDistribution(bob.store(), group, aliceAddress, distribution)
 		const { ciphertext } = await groupEncrypt(alice.store(), group, aliceAddress, text('same key'))
 		expect(read(await groupDecrypt(bob.store(), group, aliceAddress, ciphertext))).toBe('same key')
+	})
+
+	it.each(['legacy', 'native'] as const)('reports a missing %s sender key only on creation', async senderKeyFormat => {
+		const alice = new Party('alice')
+		const created = jest.fn<() => void>()
+		const replaced = jest.fn<() => void>()
+		const send = () =>
+			groupEncrypt(alice.store(), group, aliceAddress, text('message'), {
+				senderKeyFormat,
+				onSenderKeyCreated: created,
+				onSenderKeyReplaced: replaced
+			})
+		await send()
+		await send()
+		expect(created).toHaveBeenCalledTimes(1)
+		alice.senderKeys.delete(senderKeyId(group, aliceAddress))
+		await send()
+		expect(created).toHaveBeenCalledTimes(2)
+		expect(replaced).not.toHaveBeenCalled()
 	})
 
 	it.each(['legacy', 'native'] as const)(

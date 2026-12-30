@@ -308,6 +308,76 @@ describe('MessageSecretStore', () => {
 		)
 	})
 
+	describe('when it does not keep every secret', () => {
+		const META_AI = '867051314767696@bot'
+		const messageContextInfo = { messageSecret: secret }
+		const chat: WAMessageKey = { remoteJid: VOTER_LID, id: 'M1', fromMe: true }
+		const kept: [string, WAMessageKey, proto.IMessage][] = [
+			['a poll', parentKey, pollMessage(secret)],
+			['a newer poll', parentKey, { pollCreationMessageV3: { name: 'Lunch?' }, messageContextInfo }],
+			[
+				'a poll in a disappearing chat',
+				parentKey,
+				{ ephemeralMessage: { message: { pollCreationMessageV3: { name: 'Lunch?' }, messageContextInfo } } }
+			],
+			['an event', parentKey, { eventMessage: { name: 'Party' }, messageContextInfo }],
+			['a message to Meta AI', { ...chat, remoteJid: META_AI }, { conversation: 'Hi', messageContextInfo }],
+			[
+				'a message that mentions Meta AI',
+				parentKey,
+				{ extendedTextMessage: { text: '@Meta AI hi', contextInfo: { mentionedJid: [META_AI] } }, messageContextInfo }
+			],
+			[
+				'a photo that replies to Meta AI',
+				parentKey,
+				{ imageMessage: { contextInfo: { participant: META_AI } }, messageContextInfo }
+			],
+			['a text that names Meta AI', parentKey, { conversation: '@Meta AI hi', messageContextInfo }],
+			[
+				'a prompt in a bot wrapper',
+				parentKey,
+				{ botInvokeMessage: { message: { conversation: 'Hi', messageContextInfo } }, messageContextInfo }
+			],
+			['a poll from the phone', parentKey, { deviceSentMessage: { message: pollMessage(secret) }, messageContextInfo }],
+			[
+				'a message with bot details',
+				chat,
+				{ conversation: 'Hi', messageContextInfo: { ...messageContextInfo, botMetadata: { personaId: 'p' } } }
+			]
+		]
+		const dropped: [string, WAMessageKey, proto.IMessage][] = [
+			['a text', chat, { conversation: 'Hi', messageContextInfo }],
+			[
+				'a text that mentions a person',
+				parentKey,
+				{ extendedTextMessage: { text: '@you', contextInfo: { mentionedJid: [VOTER_LID] } }, messageContextInfo }
+			],
+			['a photo', parentKey, { imageMessage: {}, messageContextInfo }]
+		]
+
+		it.each(kept)('saves the secret of %s', async (_, key, message) => {
+			const { store, data } = memoryKeys()
+			const s = new MessageSecretStore(store, () => ME_ID, silent, undefined, false)
+			s.remember(key, message)
+			await settle()
+			expect(Object.keys(data['message-secret'] ?? {})).toEqual([getMessageSecretKeyId(key, ME_ID)])
+		})
+
+		it.each(dropped)('keeps the secret of %s neither in the key store nor in memory', async (_, key, message) => {
+			const { store, data } = memoryKeys()
+			const s = new MessageSecretStore(store, () => ME_ID, silent, undefined, false)
+			s.remember(key, message)
+			expect(await s.get(key)).toBeUndefined()
+			await settle()
+			expect(data['message-secret']).toBeUndefined()
+
+			const all = new MessageSecretStore(store, () => ME_ID, silent)
+			all.remember(key, message)
+			await settle()
+			expect(Object.keys(data['message-secret']!)).toHaveLength(1)
+		})
+	})
+
 	it('reads a secret that left memory before its write finished', async () => {
 		const { store } = memoryKeys()
 		const s = new MessageSecretStore(store, () => ME_ID, silent)
@@ -441,6 +511,80 @@ describe('MessageSecretStore', () => {
 		} finally {
 			jest.useRealTimers()
 		}
+	})
+
+	it('retries a retained write on reopen without another message', async () => {
+		const { store, data } = memoryKeys()
+		const { set } = store
+		const s = new MessageSecretStore(store, () => ME_ID, silent)
+		store.set = async () => {
+			throw new Error('offline')
+		}
+
+		s.remember(parentKey, pollMessage(secret))
+		await settle()
+		await settle()
+		s.close()
+		expect(data['message-secret']).toBeUndefined()
+		store.set = set
+		s.reopen()
+		await settle()
+		await settle()
+		expect(data['message-secret']).toBeDefined()
+		expect(s.whenSaved()).toBeUndefined()
+		s.close()
+	})
+
+	it('ends whenSaved() with the secrets queued before it, while a later one still waits', async () => {
+		const { store } = memoryKeys()
+		const { set } = store
+		const writes: (() => void)[] = []
+		store.set = async changes => {
+			await new Promise<void>(resolve => writes.push(resolve))
+			await set(changes)
+		}
+
+		const s = new MessageSecretStore(store, () => ME_ID, silent)
+		const done: string[] = []
+		expect(s.whenSaved()).toBeUndefined()
+		// the first write has 500 of them
+		for (let i = 0; i < 501; i++) s.remember({ ...parentKey, id: `M${i}` }, pollMessage(secret))
+		await settle()
+		void s.whenSaved()!.then(() => done.push('all'))
+		writes[0]!()
+		await settle()
+		expect(done).toEqual([])
+		// comes during the second write
+		void s.whenSaved()!.then(() => done.push('second'))
+		s.remember({ ...parentKey, id: 'LATER' }, pollMessage(secret))
+		writes[1]!()
+		await settle()
+		expect(done).toEqual(['all', 'second'])
+		expect(writes).toHaveLength(3)
+		writes[2]!()
+		await settle()
+		expect(s.whenSaved()).toBeUndefined()
+	})
+
+	it('ends whenSaved() when a secret is deleted, and not when its write fails', async () => {
+		const { store } = memoryKeys()
+		const { set } = store
+		store.set = async () => {
+			throw new Error('write failed')
+		}
+
+		const s = new MessageSecretStore(store, () => ME_ID, silent)
+		let isDone = false
+		s.remember(parentKey, pollMessage(secret))
+		void s.whenSaved()!.then(() => (isDone = true))
+		await settle()
+		await settle()
+		expect(isDone).toBe(false)
+		store.set = set
+		await s.forget([parentKey])
+		await settle()
+		expect(isDone).toBe(true)
+		s.close()
 	})
 
 	it('adds a send time and expiry a later pass of the same message carries', async () => {

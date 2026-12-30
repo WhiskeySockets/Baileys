@@ -221,7 +221,7 @@ it("moves the recipient's session before saving their mapping, without asking th
 		// the redelivery finishes what the first attempt could not
 		await deliver()
 		expect(migrate).toHaveBeenCalledTimes(2)
-		expect(store).toHaveBeenCalledWith([{ lid: contactLid, pn: contactPn }])
+		expect(store).toHaveBeenCalledWith([{ lid: contactLid, pn: contactPn }], { checkConnection: expect.any(Function) })
 		expect(sent.filter(node => node.tag === 'iq' && node.attrs.xmlns === 'usync')).toHaveLength(0)
 	} finally {
 		jest.restoreAllMocks()

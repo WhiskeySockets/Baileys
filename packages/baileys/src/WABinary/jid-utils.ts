@@ -41,6 +41,14 @@ export enum WAJIDDomains {
 	HOSTED_LID = 129
 }
 
+/** The device numbers with a fixed meaning. Compare them with `msg.key.device` or the `device` of a decoded JID. */
+export enum WADeviceId {
+	/** The main device of the account, which is the phone. */
+	PRIMARY = 0,
+	/** The WhatsApp Business Platform, for a business that uses it together with the WhatsApp Business app. */
+	COEXISTENCE = 99
+}
+
 /** Whose device it is. */
 export type JidWithDevice = {
 	/** The part of the JID before the `@`, without the device. */

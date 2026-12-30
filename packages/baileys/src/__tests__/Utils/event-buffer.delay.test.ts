@@ -1,6 +1,6 @@
 import { jest } from '@jest/globals'
 import P from 'pino'
-import { sendDueEvents } from '../../Utils/due-events'
+import { sendDueEvents, whenEventSent } from '../../Utils/due-events'
 import { makeEventBuffer } from '../../Utils/event-buffer'
 
 const setup = () => {
@@ -228,6 +228,32 @@ describe('the delay after a buffered function', () => {
 		expect(seen).toEqual(['other', 'first'])
 		ev.flush()
 		expect(seen).toEqual(['other', 'first', 'held'])
+	})
+
+	it('ends whenEventSent() with the flush that sends the event', async () => {
+		const { ev, emit } = setup()
+		const order: string[] = []
+		const wait = (name: string) => whenEventSent(ev)?.then(() => order.push(name))
+		ev.on('chats.update', chats => {
+			if (chats[0]!.id !== 'first') return
+			ev.buffer()
+			emit('second')
+			void wait('second')
+		})
+		expect(whenEventSent(ev)).toBeUndefined()
+		ev.buffer()
+		emit('first')
+		const first = wait('first')
+		// this one is never held back
+		ev.emit('creds.update', {})
+		await Promise.resolve()
+		expect(order).toEqual([])
+		ev.flush()
+		await first
+		expect(order).toEqual(['first'])
+		ev.flush()
+		await Promise.resolve()
+		expect(order).toEqual(['first', 'second'])
 	})
 
 	it.each([

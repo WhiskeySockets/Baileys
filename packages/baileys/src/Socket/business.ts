@@ -630,7 +630,7 @@ export const makeBusinessSocket = (config: SocketConfig) => {
 
 	/** Edits a product with WAWebBizCatalogManagementEditProductMutation over Facebook's GraphQL API */
 	const productUpdate = async (productId: string, update: ProductUpdate) => {
-		update = await uploadingNecessaryImagesOfProduct(update, waUploadToServer)
+		update = await uploadingNecessaryImagesOfProduct(update, waUploadToServer, undefined, config.logger)
 		const response = await businessGraphQL.executeCatalogMutation<GraphQLProductMutationResponse>(
 			QueryIds.CATALOG_EDIT_PRODUCT,
 			{
@@ -652,7 +652,7 @@ export const makeBusinessSocket = (config: SocketConfig) => {
 	const productCreate = async (create: ProductCreate) => {
 		// ensure isHidden is defined
 		create.isHidden = !!create.isHidden
-		create = await uploadingNecessaryImagesOfProduct(create, waUploadToServer)
+		create = await uploadingNecessaryImagesOfProduct(create, waUploadToServer, undefined, config.logger)
 		const response = await businessGraphQL.executeCatalogMutation<GraphQLProductMutationResponse>(
 			QueryIds.CATALOG_ADD_PRODUCT,
 			{
