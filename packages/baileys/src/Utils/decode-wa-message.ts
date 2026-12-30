@@ -17,7 +17,8 @@ import {
 	isLidUser,
 	isPnUser,
 	jidDecode,
-	jidNormalizedUser
+	jidNormalizedUser,
+	WADeviceId
 	//	transferDevice
 } from '../WABinary'
 import { isBotJid } from './bot-message'
@@ -201,6 +202,15 @@ export const unwrapDeviceSentMessage = (msg: proto.IMessage): proto.IMessage => 
 	return inner
 }
 
+/** WhatsApp writes the phone, device 0, without a device number. Channels and bots have no devices. */
+const getSenderDevice = (author: string) => {
+	if (isJidNewsletter(author) || isBotJid(author)) {
+		return undefined
+	}
+
+	return jidDecode(author)?.device ?? WADeviceId.PRIMARY
+}
+
 /**
  * Reads who sent a message, where, and when. Doesn't decrypt it.
  *
@@ -341,6 +351,7 @@ export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: strin
 				(isJidStatusBroadcast(chatId) && !fromMe ? stanza.attrs.username : undefined)
 			: undefined,
 		addressingMode: addressingContext.addressingMode,
+		device: getSenderDevice(author),
 		...(msgType === 'newsletter' && stanza.attrs.server_id ? { server_id: stanza.attrs.server_id } : {})
 	}
 
@@ -367,8 +378,6 @@ export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: strin
 
 	if (key.fromMe) {
 		fullMessage.status = proto.WebMessageInfo.Status.SERVER_ACK
-		// WhatsApp writes the phone, device 0, without a device number
-		fullMessage.fromDevice = jidDecode(author)?.device ?? 0
 	}
 
 	return {

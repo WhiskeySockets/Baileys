@@ -200,6 +200,13 @@ Every option of `makeWASocket()`. All of them have a default except `auth`.
   Remembers uploaded files, so sending the same `{ url }` again skips the upload. The values are binary. None by default.
 </ResponseField>
 
+<ResponseField name="reuseUploads" type="boolean" default="true">
+  Uploads a file once and points to that upload in later messages with the same file, for up to two days, as WhatsApp
+  Web does. Only the location, the keys and the thumbnail of the last 32 files are kept in memory. View-once media,
+  channels, bots, businesses hosted by Meta, documents with a `previewImage` and your own `upload` function always
+  upload.
+</ResponseField>
+
 <ResponseField name="msgRetryCounterCache" type="CacheStore">
   Counts how often each message was retried. Pass your own to keep the counts when you create a new socket. In memory by
   default.
@@ -347,7 +354,7 @@ Returns the delay in ms before reconnecting, or `false` to stay disconnected.
 type ReconnectPolicy = (context: ReconnectContext) => number | false
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Socket.ts#L440)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Socket.ts#L450)</div>
 
 ### ReconnectContext
 
@@ -373,7 +380,11 @@ What a [`ReconnectPolicy`](/api-reference/socket-options#reconnectpolicy) knows 
   Whether the account is paired (`creds.me` is set).
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Socket.ts#L426)</div>
+<ResponseField name="openForMs" type="number">
+  How long the connection was open in ms. Not set if it closed before it opened.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Socket.ts#L434)</div>
 
 ### BrowsersMap
 
@@ -516,14 +527,14 @@ See `SocketConfig.recentMessageCache`.
 How often a transaction is saved again when the store fails.
 
 <ResponseField name="maxCommitRetries" type="number" required>
-  How many times to try saving.
+  How many times to try saving. There is always one try, also with 0.
 </ResponseField>
 
 <ResponseField name="delayBetweenTriesMs" type="number" required>
   How long to wait between tries, in milliseconds.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L316)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L379)</div>
 
 ### HttpRequestOptions
 
@@ -581,7 +592,8 @@ The reconnect policy sockets created with `autoConnect: false` use by default.
 - logged out, forbidden, replaced by another client, multi-device mismatch: stop
 - closed by `disconnect()` or `logout()`: stop
 - not paired yet (for example the QR codes ran out): stop, so a QR loop does not run forever
-- anything else: back off 1 s, 2 s, 4 s ... up to 30 s, plus up to 250 ms of jitter
+- anything else: back off 1 s, 2 s, 4 s ... up to 30 s, plus up to 250 ms of jitter. The first attempt doesn't wait
+  that 1 s if the connection was lost (408, 428) after it was open for 10 s
 
 ```ts
 function defaultReconnectPolicy(context: ReconnectContext): number | false
@@ -597,7 +609,7 @@ function defaultReconnectPolicy(context: ReconnectContext): number | false
 return defaultReconnectPolicy(ctx)
 ```
 
-<div className="ref-links">[Reconnect policy](/concepts/connection#reconnect-policy) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/reconnect.ts#L25)</div>
+<div className="ref-links">[Reconnect policy](/concepts/connection#reconnect-policy) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/reconnect.ts#L32)</div>
 
 ### fetchLatestWaWebVersion()
 
@@ -618,7 +630,7 @@ function fetchLatestWaWebVersion(
 
 **Returns** the version. If the request fails, the one of this release with `isLatest: false` and the `error`
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L472)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L495)</div>
 
 ### fetchLatestBaileysVersion()
 
@@ -640,7 +652,7 @@ function fetchLatestBaileysVersion(
 
 **Returns** the version. If the request fails, the one of this release with `isLatest: false` and the `error`
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L427)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L450)</div>
 
 ## Constants
 

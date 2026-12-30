@@ -162,14 +162,10 @@ describe('socket cleanup and leak prevention', () => {
 		readIndex?: () => Promise<void>,
 		saveToken?: () => Promise<void>
 	) => {
-		let initial = true
 		const data = new Map<string, unknown>()
 		const keys: SignalKeyStore = {
 			async get(type, ids) {
-				if (type === 'tctoken' && ids.includes('__index')) {
-					if (!initial) await readIndex?.()
-					initial = false
-				}
+				if (type === 'tctoken' && ids.includes('__index')) await readIndex?.()
 
 				return Object.fromEntries(ids.filter(id => data.has(type + id)).map(id => [id, data.get(type + id)])) as never
 			},
