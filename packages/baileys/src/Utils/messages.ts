@@ -25,7 +25,9 @@ import type {
 	MessageGenerationOptions,
 	MessageGenerationOptionsFromContent,
 	MessageUserReceipt,
+	MiscMessageGenerationOptions,
 	PollAddOptionMessage,
+	RawMessage,
 	StickerReaction,
 	StickerReactionContent,
 	WAMediaUpload,
@@ -51,7 +53,7 @@ import {
 import { prepareChatThemeMessage } from './chat-theme'
 import { validateEvent, validatePoll } from './content-checks'
 import { sha256 } from './crypto'
-import { startDocumentPreview } from './document-preview'
+import { largeThumbnailFields, makeThumbnail, startDocumentPreview } from './document-preview'
 import { getFutureProofMessage, isViewOnceContent, wrapContent } from './future-proof-message'
 import { generateMessageIDV2, getKeyAuthor, toNumber, unixTimestampSeconds } from './generics'
 import { hasGroupStatusWrapper, isGroupStatusAddon, wrapGroupStatusMessage } from './group-status'
@@ -65,6 +67,7 @@ import {
 	replyButtonsToInteractive
 } from './interactive-messages'
 import type { ILogger } from './logger'
+import { hasContent } from './message-fields'
 import {
 	downloadContentFromMessage,
 	encryptedStream,
@@ -80,7 +83,9 @@ import {
 	type MediaDownloadOptions
 } from './messages-media'
 import { registerNewsletterMediaHandle } from './newsletter-media'
+import { parseRawMessage } from './raw-message'
 import { needsMessageSecret } from './reporting-utils'
+import { getUnschedulableReason } from './scheduled-messages'
 import { getSentUploads, type SentUpload } from './sent-uploads'
 import { getStatusAudienceMetadata } from './status-audience'
 import { prepareStickerPackMessage } from './sticker-pack'
@@ -308,11 +313,7 @@ export const prepareWAMessageMedia = async (
 		// WA Web sends no thumbnail with view-once media; one would preview
 		// the content before the recipient opens it
 		delete uploadData.jpegThumbnail
-		delete uploadData.thumbnailDirectPath
-		delete uploadData.thumbnailSha256
-		delete uploadData.thumbnailEncSha256
-		delete uploadData.thumbnailWidth
-		delete uploadData.thumbnailHeight
+		for (const field of largeThumbnailFields) delete uploadRecord[field]
 	}
 
 	// a voice note always goes out as Ogg Opus; other audio gets the type of the file
@@ -448,11 +449,7 @@ export const prepareWAMessageMedia = async (
 
 		if (isViewOnce) {
 			delete cached.jpegThumbnail
-			delete cached.thumbnailDirectPath
-			delete cached.thumbnailSha256
-			delete cached.thumbnailEncSha256
-			delete cached.thumbnailWidth
-			delete cached.thumbnailHeight
+			for (const field of largeThumbnailFields) delete cached[field]
 		}
 
 		Object.assign(cached, { ...uploadData, media: undefined })
@@ -1096,6 +1093,103 @@ const getContextInfoCarrier = (content: WAMessageContent) => {
 	return payload && typeof payload === 'object' ? (payload as { contextInfo?: proto.IContextInfo | null }) : undefined
 }
 
+/** The larger image of a link preview, as the fields of the text */
+const toLargeThumbnail = (img: proto.Message.IImageMessage) => ({
+	thumbnailDirectPath: img.directPath,
+	mediaKey: img.mediaKey,
+	mediaKeyTimestamp: img.mediaKeyTimestamp,
+	thumbnailWidth: img.width,
+	thumbnailHeight: img.height,
+	thumbnailSha256: img.fileSha256,
+	thumbnailEncSha256: img.fileEncSha256
+})
+
+/**
+ * Makes `jpegThumbnail` and, where a message has one, the larger version that is uploaded. Channels get no larger one.
+ * As with `previewImage`, a message is sent without its thumbnail if that fails.
+ */
+const prepareRawThumbnail = async (
+	image: WAMediaUpload,
+	message: object,
+	options: MessageContentGenerationOptions
+): Promise<Record<string, unknown> | undefined> => {
+	const isNewsletter = isJidNewsletter(options.jid)
+	if (message instanceof WAProto.Message.DocumentMessage && message.mediaKey?.length && !isNewsletter) {
+		return startDocumentPreview(image, Buffer.from(message.mediaKey), options).result
+	}
+
+	if (!(message instanceof WAProto.Message.ExtendedTextMessage) || isNewsletter) {
+		const jpegThumbnail = await makeThumbnail(image, options)
+		return jpegThumbnail ? { jpegThumbnail } : undefined
+	}
+
+	try {
+		// like the image of a link preview that Baileys makes: no jid and no cache, as its key is for thumbnails only
+		const { imageMessage } = await prepareWAMessageMedia(
+			{ image },
+			{ ...options, jid: undefined, mediaCache: undefined, mediaTypeOverride: 'thumbnail-link' }
+		)
+		return imageMessage?.jpegThumbnail?.length
+			? { jpegThumbnail: imageMessage.jpegThumbnail, ...toLargeThumbnail(imageMessage) }
+			: undefined
+	} catch (err) {
+		options.logger?.warn({ err }, 'failed to prepare the thumbnail of a link preview')
+	}
+}
+
+const prepareRawMessage = async (
+	message: RawMessage,
+	options: MessageContentGenerationOptions & MiscMessageGenerationOptions
+) => {
+	const { message: raw, uploads } = parseRawMessage(
+		message,
+		media => prepareWAMessageMedia(media, options),
+		(image, target) => prepareRawThumbnail(image, target, options)
+	)
+	const inner = normalizeMessageContent(raw)
+	if (!inner || !hasContent(inner)) throw new Boom('Raw message has no content', { statusCode: 400 })
+	const { jid, scheduledTimestamp, quoted, statusAudience, groupStatus } = options
+	if (quoted && !quoted.key) throw new Boom('A quote needs a message key', { statusCode: 400 })
+	if ((groupStatus || hasGroupStatusWrapper(raw)) && ((jid && !isJidGroup(jid)) || scheduledTimestamp !== undefined)) {
+		throw new Boom('A group status needs a group and cannot be scheduled', { statusCode: 400 })
+	}
+
+	if (scheduledTimestamp !== undefined) {
+		const reason = getUnschedulableReason(raw)
+		if (reason || raw.messageContextInfo?.messageAssociation) {
+			throw new Boom(`This message cannot be scheduled: ${reason ?? 'message association'}`, { statusCode: 400 })
+		}
+	}
+
+	if (inner.protocolMessage || inner.reactionMessage || inner.encReactionMessage) {
+		if (isJidNewsletter(jid)) {
+			throw new Boom('Use edit, delete or react for channel changes', { statusCode: 400 })
+		}
+
+		if (statusAudience) throw new Boom('Only a status post can carry statusAudience', { statusCode: 400 })
+	}
+
+	if (needsMessageSecret(inner) && !raw.messageContextInfo?.messageSecret) {
+		raw.messageContextInfo = { ...raw.messageContextInfo, messageSecret: randomBytes(32) }
+	}
+
+	const { backgroundColor, font } = options
+	if (hasBackgroundColor(options) || font) {
+		if (typeof inner.conversation === 'string') {
+			inner.extendedTextMessage = { text: inner.conversation }
+			delete inner.conversation
+		}
+
+		if (inner.extendedTextMessage) {
+			if (hasBackgroundColor(options)) inner.extendedTextMessage.backgroundArgb = assertColor(backgroundColor!)
+			if (font) inner.extendedTextMessage.font = font
+		}
+	}
+
+	await Promise.all(uploads.map(upload => upload()))
+	return raw
+}
+
 /**
  * Turns what you pass to `sendMessage()` into WhatsApp's own format. Uploads media on the way.
  *
@@ -1107,6 +1201,8 @@ export const generateWAMessageContent = async (
 	message: AnyMessageContent,
 	options: MessageContentGenerationOptions
 ) => {
+	if ('raw' in message) return prepareRawMessage(message.raw, options)
+
 	let m: WAMessageContent = {}
 	const isViewOnce = hasOptionalProperty(message, 'viewOnce') && !!message.viewOnce
 	const prepareInteractiveMedia: InteractiveMediaPreparer = media => prepareWAMessageMedia(media, options)
@@ -1146,13 +1242,7 @@ export const generateWAMessageContent = async (
 
 			const img = urlInfo.highQualityThumbnail
 			if (img) {
-				extContent.thumbnailDirectPath = img.directPath
-				extContent.mediaKey = img.mediaKey
-				extContent.mediaKeyTimestamp = img.mediaKeyTimestamp
-				extContent.thumbnailWidth = img.width
-				extContent.thumbnailHeight = img.height
-				extContent.thumbnailSha256 = img.fileSha256
-				extContent.thumbnailEncSha256 = img.fileEncSha256
+				Object.assign(extContent, toLargeThumbnail(img))
 			}
 		}
 

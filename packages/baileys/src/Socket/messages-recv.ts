@@ -18,9 +18,11 @@ import type {
 	LIDMapping,
 	MessageReceiptType,
 	MessageRelayOptions,
+	MessageSendOverrides,
 	MinimalMessage,
 	NewChatMessageCapInfo,
 	SocketConfig,
+	UsernameUpdate,
 	WACallEvent,
 	WAMessage,
 	WAMessageKey,
@@ -107,6 +109,7 @@ import { nextTurn } from '../Utils/map-yielding'
 import type { RetryReason } from '../Utils/message-retry-manager'
 import { makeOfflineNodeProcessor, type MessageType } from '../Utils/offline-node-processor'
 import { PendingHistory } from '../Utils/pending-history'
+import { preKeyAllocation } from '../Utils/pre-key-manager'
 import { getPreKeyUploadWait } from '../Utils/prekey-digest'
 import {
 	cancelledScheduledMessageCacheKey,
@@ -154,7 +157,14 @@ import {
 	S_WHATSAPP_NET
 } from '../WABinary'
 import { contactHash, deviceCacheKey, matchesDeviceRoster } from './device-cache'
-import { addLIDMapping, collectGroupMetadataLidMappings, extractGroupMetadata, isLidJid, isPnJid } from './groups'
+import {
+	addLIDMapping,
+	collectGroupMetadataLidMappings,
+	extractGroupMetadata,
+	getParticipantUsernames,
+	isLidJid,
+	isPnJid
+} from './groups'
 import { makeMessagesSocket, messageAckKey, type PendingNewsletterAck, rememberGroupStatusId } from './messages-send'
 import { aggregateReceipts, receiptTimestampField } from './receipt'
 
@@ -995,7 +1005,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				case 'UsernameDeleteNotification':
 				case 'AccountSyncUsernameNotification':
 				case 'UsernameUpdateNotification':
-					await handleUsernameNotification(opName, data)
+					await handleUsernameNotification(opName, data, node.attrs.t)
 					break
 
 				case 'NotificationScheduledMessageReveal':
@@ -1128,7 +1138,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 	}
 
-	const handleAccountSyncNotification = (child: BinaryNode | undefined) => {
+	const handleAccountSyncNotification = (child: BinaryNode | undefined, timestamp?: string) => {
 		switch (child?.tag) {
 			case 'disappearing_mode': {
 				const mode = parseDisappearingMode(child)
@@ -1146,14 +1156,23 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				break
 			}
 
-			case 'blocklist':
-				for (const { attrs } of getBinaryNodeChildren(child, 'item')) {
+			case 'blocklist': {
+				const blocklists = getBinaryNodeChildren(child, 'item')
+				let usernames: UsernameUpdate[] | undefined
+				for (const { attrs } of blocklists) {
+					if (attrs.username) (usernames ??= []).push({ id: attrs.jid, username: attrs.username })
+				}
+
+				if (usernames) learnUsernames(usernames, timestamp)
+				for (const { attrs } of blocklists) {
 					const blocklist = [attrs.jid!]
 					const type = attrs.action === 'block' ? 'add' : 'remove'
 					ev.emit('blocklist.update', { blocklist, type })
 				}
 
 				break
+			}
+
 			case 'notice':
 			case 'tos': {
 				const notices = parseAccountNotices(child)
@@ -1163,17 +1182,17 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 	}
 
-	const handleUsernameNotification = async (opName: string, data: MexGqlData) => {
+	const handleUsernameNotification = async (opName: string, data: MexGqlData, timestamp?: string) => {
 		switch (opName) {
 			case 'UsernameSetNotification': {
 				const payload = data.xwa2_notify_username_on_change as { username?: string; lid?: string } | undefined
-				learnUsernames([{ id: payload?.lid, username: payload?.username }])
+				learnUsernames([{ id: payload?.lid, username: payload?.username }], timestamp, true)
 				break
 			}
 
 			case 'UsernameDeleteNotification': {
 				const payload = data.xwa2_notify_username_delete as { lid?: string } | undefined
-				learnUsernames([{ id: payload?.lid, username: null }])
+				learnUsernames([{ id: payload?.lid, username: null }], timestamp, true)
 				break
 			}
 
@@ -1194,8 +1213,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				}
 
 				const username = payload.username_info.username || null
-				learnUsernames([{ id: payload.lid_jid, username }])
-				await applySyncedOwnUsername(username)
+				learnUsernames([{ id: payload.lid_jid, username }], timestamp, true)
+				await applySyncedOwnUsername(username, timestamp)
 
 				break
 			}
@@ -1998,7 +2017,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			const runOutside = captureContext()
 			try {
 				// saved before the receipt is sent: without the key, the resent message can't be decrypted
-				await authState.keys.transaction(async () => {
+				const allocate = async () => {
 					// a socket that replaced this one may use the same key ID by now
 					assertConnected()
 					// always a new key: the unconfirmed ones may be in an upload, and a one-time key must have one reader
@@ -2026,7 +2045,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 					runOutside(() => ev.emit('creds.update', update))
 					prepared = true
-				}, authState?.creds?.me?.id || 'sendRetryRequest')
+				}
+
+				await authState.keys.transaction(
+					preKeyAllocation({ assertNeeded: assertConnected }, allocate),
+					authState.creds.me?.id || 'sendRetryRequest'
+				)
 			} catch (err) {
 				if (!prepared) throw err
 				// the sender can still resend the message, as it does for a first retry receipt, which has no keys
@@ -2295,7 +2319,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 			case 'create':
 				const metadata = extractGroupMetadata(child)
-				learnUsernames(getGroupMetadataUsernames(metadata))
+				learnUsernames(getGroupMetadataUsernames(metadata), timestamp)
 				await storeGroupMappings(collectGroupMetadataLidMappings(metadata))
 
 				msg.messageStubType = WAMessageStubType.GROUP_CREATE
@@ -2355,8 +2379,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						}
 					})
 
-				// keyed by the LID when the stanza gives one, like message keys
-				learnUsernames(participants.map(({ id, lid, username }) => ({ id: lid || id, username })))
+				learnUsernames(getParticipantUsernames(getBinaryNodeChildren(child, 'participant')), timestamp)
 
 				if (child.tag === 'linked_group_promote' || child.tag === 'linked_group_demote') {
 					if (participants.length)
@@ -2388,6 +2411,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				msg.messageStubParameters = participants.map(a => JSON.stringify(a))
 				break
 			case 'subject':
+				if (child.attrs.s_o && child.attrs.s_o_username) {
+					learnUsernames([{ id: child.attrs.s_o, username: child.attrs.s_o_username }], timestamp)
+				}
+
 				if (child.attrs.s_o || child.attrs.s_t)
 					update({
 						// WhatsApp can leave the owner out (WASmaxGroupsSubjectChangeNotificationRPC). An empty field would
@@ -2478,9 +2505,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					})
 				}
 
+				learnUsernames(getParticipantUsernames(entries), timestamp)
 				for (const { attrs } of entries) {
 					if (!attrs.jid) continue
-					if (attrs.username) learnUsernames([{ id: attrs.jid, username: attrs.username }])
 					const actor = isActor(attrs.jid) || isActor(attrs.phone_number) || isActor(attrs.lid)
 					const parameters = [
 						JSON.stringify({
@@ -2758,7 +2785,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 				break
 			case 'account_sync':
-				handleAccountSyncNotification(child)
+				handleAccountSyncNotification(child, node.attrs.t)
 				break
 			case 'contacts':
 				await handleContactsNotification(node)
@@ -3180,16 +3207,20 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 		// Try to get messages from cache first, then fallback to getMessage
 		const msgs: (proto.IMessage | undefined)[] = []
+		/** By position in `ids`, only for messages sent with overrides */
+		let overrides: Map<number, MessageSendOverrides> | undefined
 		const groupStatusIds = new Set<string>()
 		let deniedUnauthorized = false
 		for (const id of ids) {
 			let msg: proto.IMessage | undefined
+			let sendOverrides: MessageSendOverrides | undefined
 
 			// Try to get from retry cache first if enabled
 			if (messageRetryManager) {
 				const cachedMsg = messageRetryManager.getRecentMessage(remoteJid, id)
 				if (cachedMsg) {
 					msg = cachedMsg.message
+					sendOverrides = cachedMsg.sendOverrides
 					if (cachedMsg.groupStatus) {
 						groupStatusIds.add(id)
 					}
@@ -3216,9 +3247,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				deniedUnauthorized = true
 			} else if (msg && messageRetryManager && !isJidBroadcast(remoteJid)) {
 				// Keep broadcast/status payloads cached so other audience members can still retry.
-				messageRetryManager.markRetrySuccess(id, remoteJid)
+				// Another device can ask for the same patch, and getMessage only restores the content.
+				messageRetryManager.markRetrySuccess(id, remoteJid, !!sendOverrides)
 			}
 
+			if (msg && sendOverrides) (overrides ??= new Map()).set(msgs.length, sendOverrides)
 			msgs.push(msg)
 		}
 
@@ -3376,10 +3409,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 				if (msg) {
 					// only the device that asked gets the resend, a primary phone too (WAWebSendRetryMsgJob)
-					const msgRelayOpts: MessageRelayOptions = {
+					const msgRelayOpts: MessageRelayOptions & { sendOverrides?: MessageSendOverrides } = {
 						messageId: ids[i],
 						participant: { jid: participant, count: getCount(ids[i]) }
 					}
+					const sendOverrides = overrides?.get(i)
+					if (sendOverrides) msgRelayOpts.sendOverrides = sendOverrides
 					if (groupStatusIds.has(ids[i])) {
 						msgRelayOpts.groupStatus = true
 					}
@@ -3417,8 +3452,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			participant: attrs.participant
 		}
 
-		// group receipts carry the reader's username (WAWebHandleMsgReceiptParser)
-		learnUsernames([{ id: attrs.participant, username: attrs.participant_username }])
+		// group and status receipts carry the reader's username (WAWebHandleMsgReceiptParser, WAWebHandleStatusReceipt)
+		if (attrs.participant && attrs.participant_username) {
+			learnUsernames([{ id: attrs.participant, username: attrs.participant_username }], attrs.t)
+		}
 
 		const ids = [attrs.id!]
 		if (Array.isArray(content)) {
@@ -3443,7 +3480,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					if (participants) {
 						if (remoteJid && (isJidGroup(remoteJid) || isJidStatusBroadcast(remoteJid))) {
 							const { updates, usernames } = aggregateReceipts(remoteJid, participants, attrs.type)
-							if (usernames.length) learnUsernames(usernames)
+							if (usernames.length) learnUsernames(usernames, attrs.t)
 							if (updates.length) ev.emit('message-receipt.update', updates)
 						}
 
@@ -3571,7 +3608,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 		msg.participant ??= participant
 		msg.messageTimestamp = Number(node.attrs.t)
-		learnUsernames(getMessageKeyUsernames(msg.key))
+		if (msg.key.remoteJidUsername || msg.key.participantUsername) {
+			learnUsernames(getMessageKeyUsernames(msg.key), node.attrs.t)
+		}
+
 		const fullMsg = proto.WebMessageInfo.fromObject(msg) as WAMessage
 		// The protobuf key does not carry Baileys' alternate addresses.
 		if (node.attrs.type === 'w:gp2') fullMsg.key = msg.key
@@ -3841,6 +3881,28 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 	}
 
+	/** learn the usernames an incoming message carries (WAWebLearnUsernamesFromIncomingMsg) */
+	const learnMessageUsernames = (node: BinaryNode, key: WAMessageKey) => {
+		if (key.remoteJidUsername || key.participantUsername) {
+			learnUsernames(getMessageKeyUsernames(key), node.attrs.t)
+		}
+
+		// our own broadcasts name each recipient
+		if (key.fromMe && isJidBroadcast(node.attrs.from) && !isJidStatusBroadcast(node.attrs.from!)) {
+			let recipients: UsernameUpdate[] | undefined
+			for (const { attrs } of getBinaryNodeChildren(getBinaryNodeChild(node, 'participants'), 'to')) {
+				if (attrs.peer_recipient_username) {
+					;(recipients ??= []).push({
+						id: attrs.peer_recipient_lid || attrs.jid,
+						username: attrs.peer_recipient_username
+					})
+				}
+			}
+
+			if (recipients) learnUsernames(recipients, node.attrs.t)
+		}
+	}
+
 	// A different device can still have a usable session at the known LID. A failed move
 	// must not bypass normal decryption and retry, unless the sender's mapping is uncertain.
 	const moveSender = async (
@@ -3894,7 +3956,6 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 	/** per connection: messages that are being handled, and those left for the next socket */
 	const handledMessages = new Map<number, { open: number; stopped: number }>()
-
 	const handleMessage = async (node: BinaryNode) => {
 		// a live message is still in the same turn of the event loop as its arrival, so it can take its place here
 		let slot = offlineSlots.get(node)
@@ -3933,7 +3994,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				inbound
 			)
 
-			learnUsernames(getMessageKeyUsernames(msg.key))
+			learnMessageUsernames(node, msg.key)
 
 			const alt = msg.key.participantAlt || msg.key.remoteJidAlt
 			if (!slot) {
@@ -4282,6 +4343,22 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			}
 
 			const status = getCallStatusFromNode(infoChild)
+
+			// calls carry the usernames of the caller and of the people in a group call (WAWebVoipLidUtils)
+			if (infoChild.attrs.username && isLidJid(attrs.from)) {
+				learnUsernames([{ id: attrs.from, username: infoChild.attrs.username }], attrs.t)
+			}
+
+			const groupInfo = getBinaryNodeChild(infoChild, 'group_info')
+			if (groupInfo) {
+				const entries = getParticipantUsernames(getAllBinaryNodeChildren(groupInfo))
+				if (entries.length) {
+					learnUsernames(
+						entries.filter(({ id }) => isLidJid(id ?? undefined)),
+						attrs.t
+					)
+				}
+			}
 
 			const callId = infoChild.attrs['call-id']!
 			const from = infoChild.attrs.from! || infoChild.attrs['call-creator']!

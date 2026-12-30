@@ -157,6 +157,9 @@ const DIRTY_BITS = new Map<BaileysEvent, number>(Object.entries(BUFFERABLE_EVENT
 /** Buffers that a `conditional` callback got. It can change any part of them. */
 const shownData = new WeakSet<BufferedEventData>()
 
+/** Held history whose sync chunks all came without `isLatest`, as the answers to a request for history do */
+const historyWithoutIsLatest = new WeakSet<BufferedEventData['historySets']>()
+
 type BaileysBufferableEventEmitter = BaileysEventEmitter & {
 	/** Calls your handler with all events that happened together, in one object. */
 	process(handler: (events: BaileysEventData) => void | Promise<void>): () => void
@@ -341,44 +344,16 @@ export const makeEventBufferWith = (
 		bufferCount++
 	}
 
-	function flush() {
-		if (!isBuffering) {
-			return false
-		}
-
-		logger.debug({ bufferCount }, 'Flushing event buffer')
-		isBuffering = false
-		bufferCount = 0
-		bufferGeneration++
-		isHeld = false
-
-		// Clear timeout
-		if (bufferTimeout) {
-			clearTimeout(bufferTimeout)
-			bufferTimeout = null
-		}
-
-		if (flushPendingTimeout) {
-			clearTimeout(flushPendingTimeout)
-			flushPendingTimeout = null
-		}
-
+	/** Sends what is held and empties the buffer */
+	function sendHeld() {
 		// Clear history cache if it exceeds the max size
 		if (historyCache.size > MAX_HISTORY_CACHE_SIZE) {
 			logger.debug({ cacheSize: historyCache.size }, 'Clearing history cache')
 			historyCache.clear()
 		}
 
-		let conditionalChatUpdatesLeft = 0
-		for (const updates of pendingChatUpdates.values()) {
-			conditionalChatUpdatesLeft += updates.length
-		}
-
 		// Fast path: nothing was buffered during this window
-		if (!isHolding()) {
-			logger.trace({ conditionalChatUpdatesLeft }, 'released buffered events')
-			return true
-		}
+		if (!isHolding()) return
 
 		const pendingSingleEvents = singleEvents
 		singleEvents = []
@@ -424,7 +399,57 @@ export const makeEventBufferWith = (
 		} finally {
 			waiters?.forEach(onSent => onSent())
 		}
+	}
 
+	/** History of different requests can't be joined, so what is held goes out first, as with a flush. */
+	function sendOtherHistory({ syncType, peerDataRequestSessionId }: BaileysEventMap['messaging-history.set']) {
+		// Imported history has no syncType and can join any other. A listener can add other history again.
+		while (
+			isBuffering &&
+			typeof syncType === 'number' &&
+			typeof data.historySets.syncType === 'number' &&
+			(data.historySets.peerDataRequestSessionId || undefined) !== (peerDataRequestSessionId || undefined)
+		) {
+			const held = data
+			try {
+				sendHeld()
+			} catch (err) {
+				// nothing was sent, so this would never end
+				if (data === held) throw err
+				// a listener failed, the new history has nothing to do with it
+				logger.error({ err }, 'a listener failed on held events')
+			}
+		}
+	}
+
+	function flush() {
+		if (!isBuffering) {
+			return false
+		}
+
+		logger.debug({ bufferCount }, 'Flushing event buffer')
+		isBuffering = false
+		bufferCount = 0
+		bufferGeneration++
+		isHeld = false
+
+		// Clear timeout
+		if (bufferTimeout) {
+			clearTimeout(bufferTimeout)
+			bufferTimeout = null
+		}
+
+		if (flushPendingTimeout) {
+			clearTimeout(flushPendingTimeout)
+			flushPendingTimeout = null
+		}
+
+		let conditionalChatUpdatesLeft = 0
+		for (const updates of pendingChatUpdates.values()) {
+			conditionalChatUpdatesLeft += updates.length
+		}
+
+		sendHeld()
 		logger.trace({ conditionalChatUpdatesLeft }, 'released buffered events')
 
 		return true
@@ -442,6 +467,8 @@ export const makeEventBufferWith = (
 			}
 		},
 		emit<T extends BaileysEvent>(event: BaileysEvent, evData: BaileysEventMap[T]) {
+			if (event === 'messaging-history.set') sendOtherHistory(evData as BaileysEventMap['messaging-history.set'])
+
 			// Messages the phone sent back for a request (placeholder resend) carry its requestId. They go out
 			// at once as their own event, so they keep the requestId and never mix with buffered messages.
 			// They never added to the unread count, so nothing buffered needs them later.
@@ -865,6 +892,8 @@ function append<E extends BufferableEvent>(
 			// a set without a syncType (an imported group history bundle) must not reset the sync state
 			const isSyncChunk = eventData.syncType !== undefined && eventData.syncType !== null
 			if (isSyncChunk) {
+				if (eventData.isLatest !== undefined) historyWithoutIsLatest.delete(data.historySets)
+				else if ((data.historySets.syncType ?? null) === null) historyWithoutIsLatest.add(data.historySets)
 				data.historySets.syncType = eventData.syncType
 			}
 
@@ -1304,7 +1333,7 @@ function consolidateEvents(
 			pastParticipants: data.historySets.pastParticipants,
 			syncType: data.historySets.syncType,
 			progress: data.historySets.progress,
-			isLatest: data.historySets.isLatest,
+			isLatest: historyWithoutIsLatest.has(data.historySets) ? undefined : data.historySets.isLatest,
 			chunkOrder: data.historySets.chunkOrder,
 			peerDataRequestSessionId: data.historySets.peerDataRequestSessionId
 		}
