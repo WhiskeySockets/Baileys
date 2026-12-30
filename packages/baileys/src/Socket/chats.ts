@@ -2497,6 +2497,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}
 
 		if (connection === 'open') {
+			messageSecretStore.reopen()
 			if (fireInitQueries) {
 				executeInitQueries().catch(error => onUnexpectedError(error, 'init queries'))
 			}

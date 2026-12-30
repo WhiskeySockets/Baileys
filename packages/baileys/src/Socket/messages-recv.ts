@@ -4594,7 +4594,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	return Object.assign(sock, {
 		logout: (msg?: string) => {
 			pendingHistory.stop()
-			return logout(msg)
+			return logout(msg).catch(err => {
+				if (ws.isOpen) pendingHistory.onLogin()
+				throw err
+			})
 		},
 		sendMessageAck,
 		sendRetryRequest,

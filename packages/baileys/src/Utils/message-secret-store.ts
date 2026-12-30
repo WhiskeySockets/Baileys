@@ -356,6 +356,11 @@ export class MessageSecretStore {
 		}
 	}
 
+	/** A reusable socket can retry failed writes again once it reconnects. */
+	reopen() {
+		this.closed = false
+	}
+
 	/** Stop retrying failed writes, e.g. when the socket ends. Queued writes still go out with a flush. */
 	close() {
 		this.closed = true

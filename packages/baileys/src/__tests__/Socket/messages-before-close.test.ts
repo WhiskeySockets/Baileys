@@ -630,6 +630,33 @@ describe('a message that is being processed when the connection ends', () => {
 			}
 		})
 
+		it('retries a secret write that fails after a reconnect of the same socket', async () => {
+			const test = await start({ autoConnect: false })
+			const { sock, ws } = test
+			const { set } = sock.authState.keys
+			let attempts = 0
+			sock.authState.keys.set = async changes => {
+				if (changes['message-secret'] && ++attempts === 1) throw new Error('temporarily offline')
+				await set(changes)
+			}
+
+			try {
+				login(test)
+				await sock.disconnect()
+				ws.frames = 0
+				sock.connect().catch(() => {})
+				await until(() => ws.frames >= 2)
+				login(test)
+				receive(test)
+				await until(() => attempts > 0)
+				await until(() => pending(test).length === 0)
+				expect(attempts).toBe(2)
+				expect(test.sizes).toEqual([20])
+			} finally {
+				await test.teardown()
+			}
+		})
+
 		it('stays when its receipt fails, and only the next login sends that again', async () => {
 			const test = await start()
 			const { ws, sizes, answersTo } = test
@@ -942,6 +969,27 @@ describe('a message that is being processed when the connection ends', () => {
 				download.mockRestore()
 				await test.teardown()
 				await first?.teardown()
+			}
+		})
+
+		it('still processes new history when sending the logout fails', async () => {
+			const test = await start()
+			const send = test.ws.send.bind(test.ws)
+			try {
+				login(test)
+				test.ws.send = (_, callback) => {
+					callback?.(new Error('not writable'))
+					return true
+				}
+
+				await expect(test.sock.logout()).rejects.toThrow()
+				test.ws.send = send
+				receive(test)
+				await until(() => test.sizes.length > 0)
+				expect(test.sizes).toEqual([20])
+			} finally {
+				test.ws.send = send
+				await test.teardown()
 			}
 		})
 
