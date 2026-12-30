@@ -339,7 +339,8 @@ const useClock = () => {
 	let now = Date.now()
 	const start = now
 	const realPerformanceNow = performance.now
-	const performanceStart = performance.now()
+	// a whole number, so that the differences of two times are exact
+	const performanceStart = Math.ceil(performance.now())
 	performance.now = () => performanceStart + (now - start)
 	class ClockDate extends Date {
 		constructor(value?: number | string | Date) {
