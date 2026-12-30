@@ -1,4 +1,6 @@
 import { jest } from '@jest/globals'
+import { stat } from 'fs'
+import { nextTurn } from '../../Utils/map-yielding'
 import { makeOfflineNodeProcessor, type MessageType } from '../../Utils/offline-node-processor'
 import { type BinaryNode } from '../../WABinary'
 
@@ -217,6 +219,15 @@ describe('makeOfflineNodeProcessor', () => {
 	})
 
 	describe('batch yielding', () => {
+		// the time limit of a turn would add breaks on a busy computer
+		beforeEach(() => {
+			jest.spyOn(performance, 'now').mockReturnValue(0)
+		})
+
+		afterEach(() => {
+			jest.restoreAllMocks()
+		})
+
 		it('should yield to event loop after batchSize nodes', async () => {
 			const handler = jest.fn<(node: BinaryNode) => Promise<void>>().mockResolvedValue(undefined)
 			const batchSize = 3
@@ -245,6 +256,32 @@ describe('makeOfflineNodeProcessor', () => {
 			expect(yieldCalls).toBe(0)
 		})
 
+		it('yields before the batch is full when the nodes take long', async () => {
+			let now = 0
+			const clock = jest.spyOn(performance, 'now').mockImplementation(() => now)
+			let processed = 0
+			const yieldedAt: number[] = []
+			const handler = async () => {
+				processed++
+				// the first ones are slow
+				now += processed <= 4 ? 6 : 0.5
+			}
+
+			try {
+				const processor = makeOfflineNodeProcessor(new Map([['message', handler]]), {
+					isWsOpen: () => true,
+					onUnexpectedError: mockOnUnexpectedError,
+					yieldToEventLoop: async () => void yieldedAt.push(processed)
+				})
+				for (let i = 0; i < 30; i++) processor.enqueue('message', makeNode(`msg-${i}`))
+				await new Promise(r => setTimeout(r, 10))
+			} finally {
+				clock.mockRestore()
+			}
+
+			expect(yieldedAt.slice(0, 4)).toEqual([2, 4, 14, 24])
+		})
+
 		it('should yield exactly at batchSize boundary', async () => {
 			const handler = jest.fn<(node: BinaryNode) => Promise<void>>().mockResolvedValue(undefined)
 			const processor = createProcessor(new Map([['message', handler]]), 3)
@@ -256,6 +293,94 @@ describe('makeOfflineNodeProcessor', () => {
 			await new Promise(r => setTimeout(r, 10))
 			expect(handler).toHaveBeenCalledTimes(3)
 			expect(yieldCalls).toBe(1)
+		})
+
+		it('waits a full turn again when a later batch resumes from a store read', async () => {
+			jest.restoreAllMocks()
+			let handled = 0
+			const turns: string[] = []
+			const handler = async () => {
+				if (++handled === 4) {
+					await new Promise<void>((resolve, reject) => {
+						stat(process.execPath, err => (err ? reject(err) : resolve()))
+					})
+				}
+			}
+
+			await new Promise<void>(resolve => {
+				const processor = makeOfflineNodeProcessor(
+					new Map([['message', handler]]),
+					{
+						isWsOpen: () => true,
+						onUnexpectedError: mockOnUnexpectedError,
+						yieldToEventLoop: async () => {
+							turns.push('full')
+							await nextTurn()
+						},
+						yieldAgain: async () => {
+							turns.push('short')
+							await new Promise<void>(r => setImmediate(r))
+						},
+						onEmpty: resolve
+					},
+					2
+				)
+				for (let i = 0; i < 7; i++) processor.enqueue('message', makeNode(String(i)))
+			})
+			expect(turns).toEqual(['full', 'full', 'short'])
+		})
+
+		it('uses yieldAgain after the first yield and still lets due timers run after a poll callback', async () => {
+			jest.restoreAllMocks()
+			let firstYields = 0
+			let laterYields = 0
+			let timerRanOnFirst = false
+			let timerRanOnSecond = false
+			let handled = 0
+
+			await new Promise<void>(resolve => {
+				stat(process.execPath, () => {
+					const handler = async () => {
+						handled++
+						if (handled === 3) {
+							setTimeout(() => (timerRanOnFirst = true), 1)
+							const until = performance.now() + 5
+							while (performance.now() < until);
+						} else if (handled === 6) {
+							setTimeout(() => (timerRanOnSecond = true), 1)
+							const until = performance.now() + 5
+							while (performance.now() < until);
+						}
+					}
+
+					const processor = makeOfflineNodeProcessor(
+						new Map([['message', handler]]),
+						{
+							isWsOpen: () => true,
+							onUnexpectedError: mockOnUnexpectedError,
+							yieldToEventLoop: async () => {
+								firstYields++
+								await nextTurn()
+							},
+							yieldAgain: async () => {
+								laterYields++
+								await new Promise<void>(r => setImmediate(r))
+							},
+							onEmpty: () => resolve()
+						},
+						3
+					)
+
+					for (let i = 1; i <= 7; i++) {
+						processor.enqueue('message', makeNode(`msg-${i}`))
+					}
+				})
+			})
+
+			expect(firstYields).toBe(1)
+			expect(laterYields).toBe(1)
+			expect(timerRanOnFirst).toBe(true)
+			expect(timerRanOnSecond).toBe(true)
 		})
 	})
 
@@ -411,5 +536,38 @@ describe('makeOfflineNodeProcessor', () => {
 			await new Promise(r => setTimeout(r, 10))
 			expect(processed).toEqual(['msg-1', 'msg-2'])
 		})
+	})
+
+	it('forgets the nodes of an ended connection, except those to keep', async () => {
+		const processed: string[] = []
+		const processor = createProcessor(new Map([['message', async node => void processed.push(node.attrs.id!)]]))
+		isWsOpen = false
+		for (const id of ['old-1', 'kept', 'old-2']) processor.enqueue('message', makeNode(id))
+		processor.clear(node => node.attrs.id === 'kept')
+		isWsOpen = true
+		processor.enqueue('message', makeNode('new'))
+		await new Promise(r => setTimeout(r, 10))
+		expect(processed).toEqual(['kept', 'new'])
+	})
+
+	it('tells when no node waits any more, and takes new ones from there', async () => {
+		const seen: string[] = []
+		const processor = makeOfflineNodeProcessor(
+			new Map([['message', async node => void seen.push(node.attrs.id!)]]),
+			{
+				isWsOpen: () => true,
+				onUnexpectedError: mockOnUnexpectedError,
+				yieldToEventLoop: async () => {},
+				onEmpty: () => {
+					seen.push('empty')
+					if (seen.length < 4) processor.enqueue('message', makeNode('msg-3'))
+				}
+			},
+			1
+		)
+		processor.enqueue('message', makeNode('msg-1'))
+		processor.enqueue('message', makeNode('msg-2'))
+		await new Promise(r => setTimeout(r, 10))
+		expect(seen).toEqual(['msg-1', 'msg-2', 'empty', 'msg-3', 'empty'])
 	})
 })

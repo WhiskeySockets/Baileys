@@ -1,9 +1,9 @@
 ---
 title: "Privacy"
-description: "Block users, control last-seen, read receipts, and default disappearing mode."
+description: "Block people, choose who sees your last seen, picture and About, and report chats."
 ---
 
-Baileys gives you programmatic access to the same privacy controls available in the WhatsApp app. You can block and unblock contacts, fetch your current privacy configuration, and update individual visibility settings for your account.
+These are the privacy settings of the WhatsApp app. A change here applies to your account on every device. For the default timer of new chats, see [Disappearing messages](/messaging/disappearing-messages#set-the-default-for-new-chats).
 
 ## Block and unblock users
 
@@ -218,35 +218,6 @@ const updated = await sock.updatePrivacyExceptions(current, {
 The update also sets the privacy setting to `'contact_blacklist'`. Pass `updated` to the next change.
 
 If another device changed the list after you read it, nothing is saved and Baileys throws a `Boom` error with status code 409. Fetch the list again and retry.
-
-## Update default disappearing message mode
-
-Sets the default timer applied to new chats you start. Pass `0` to disable disappearing messages by default.
-
-```typescript
-const ephemeral = 86400
-await sock.updateDefaultDisappearingMode(ephemeral)
-```
-
-| Duration | Seconds   |
-| -------- | --------- |
-| Off      | `0`       |
-| 24 hours | `86400`   |
-| 7 days   | `604800`  |
-| 90 days  | `7776000` |
-
-<Tip>
-  This default applies to new chats only. It does not retroactively change existing conversations.
-</Tip>
-
-To read the current default, use `fetchDefaultDisappearingMode`. A `duration` of `0` means off:
-
-```typescript
-const { duration, timestamp } = await sock.fetchDefaultDisappearingMode()
-console.log('timer in seconds:', duration, 'set at:', timestamp)
-```
-
-Baileys saves the answer in the credentials as `accountSettings.defaultDisappearingMode`. It also does this when you change the timer on another device.
 
 ## Update who can message you
 

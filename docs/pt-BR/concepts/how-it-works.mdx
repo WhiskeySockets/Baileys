@@ -1,0 +1,84 @@
+---
+title: "Como o Baileys funciona"
+description: "Dispositivos vinculados, criptografia, IDs, eventos e dados salvos, explicados antes de você precisar."
+---
+
+O Baileys faz o que o WhatsApp Web faz, sem o navegador. Algumas ideias explicam quase tudo o que aparece nesta documentação.
+
+## Um dispositivo vinculado
+
+O Baileys entra na sua conta como um dispositivo vinculado, ao lado do celular. Você o vincula uma vez com um [QR code](/pt-BR/authentication/qr-code) ou um [código de pareamento](/pt-BR/authentication/pairing-code), e ele aparece na lista **Dispositivos conectados** do celular. A partir daí ele se conecta ao WhatsApp sozinho e recebe as mensagens diretamente, sem passar pelo celular.
+
+O celular ainda importa para três coisas. Ele envia o [histórico de conversas](/pt-BR/concepts/history-sync) depois da vinculação, compartilha as chaves que decifram as suas [configurações sincronizadas](/pt-BR/concepts/app-state) e pode [reenviar uma mensagem](/pt-BR/concepts/message-delivery#pedir-ao-celular-uma-mensagem-que-falta) que nunca chegou ao Baileys.
+
+## A conexão
+
+`makeWASocket` abre um WebSocket para o WhatsApp, cria um canal criptografado com o protocolo Noise e faz login com as suas credenciais salvas. Depois disso, os dois lados trocam pequenas mensagens binárias chamadas nós ou stanzas. Uma mensagem de conversa, uma confirmação e uma mudança em um grupo são, cada uma, um nó.
+
+Você raramente os vê. O Baileys transforma os nós recebidos em eventos, e os seus métodos em nós enviados. Se o WhatsApp tem algo que o Baileys ainda não cobre, você pode [trabalhar com os nós por conta própria](/pt-BR/advanced/custom-functionality).
+
+A conexão cai de vez em quando. Isso é normal, e o [Baileys pode reconectar sozinho](/pt-BR/concepts/connection).
+
+## Chaves e sessões
+
+As mensagens são criptografadas de ponta a ponta com o protocolo Signal, para cada dispositivo e não para cada pessoa. O Baileys tem a própria chave de identidade e uma sessão de criptografia com cada dispositivo para o qual escreve ou do qual recebe. Em um grupo, ele também tem uma sender key que os dispositivos dos membros compartilham.
+
+Essas chaves mudam a cada mensagem. Por isso a [sessão salva](/pt-BR/authentication/session-management) é mais que um token de login: ela guarda as credenciais e todas essas chaves. Se você perder algumas, ou se dois processos usarem as mesmas, as mensagens deixam de ser decifradas. [Entrega e reenvios](/pt-BR/concepts/message-delivery) mostra o que o Baileys faz nesse caso.
+
+## Dois IDs por pessoa
+
+Tudo tem um ID, chamado JID: pessoas, grupos, canais e Status. Uma pessoa tem dois. Um é feito a partir do número de telefone (`@s.whatsapp.net`), o outro é um LID (`@lid`) que esconde o número. O WhatsApp usa LIDs cada vez mais, sobretudo em grupos. Salve o LID e procure o número de telefone só quando precisar dele. Veja [JIDs e LIDs](/pt-BR/concepts/jids).
+
+## Eventos, não armazenamento
+
+O Baileys conta o que acontece por meio de [eventos](/pt-BR/concepts/events): uma mensagem nova, uma confirmação, um grupo alterado. Ele guarda só a sessão. Conversas, mensagens e contatos ficam por sua conta, em [qualquer armazenamento que você quiser](/pt-BR/concepts/data-store).
+
+Isso importa para mais do que o seu aplicativo. Para reenviar uma mensagem antiga ou contar os votos de uma enquete, o Baileys precisa da original e a pede a você.
+
+## O que as pessoas veem
+
+Você envia a descrição de uma mensagem, e cada aplicativo a desenha do seu jeito. Android, iPhone e WhatsApp Web não mostram todos os tipos de mensagem, e alguns só aparecem quando vêm de certas contas. Onde isso importa, os guias dizem o que cada aplicativo faz. [Mensagens interativas](/pt-BR/messaging/interactive-messages#onde-cada-tipo-aparece) é onde há mais diferenças.
+
+## O socket
+
+Tudo o que você pode fazer é um método do socket que `makeWASocket` retorna. O seu editor mostra a descrição, os parâmetros e os erros de cada um. O tipo `WASocket` é formado por estas partes:
+
+| Tipo | O que contém |
+|---|---|
+| `WASocketConnection` | Conexão, login e eventos |
+| `WASocketMessages` | Mensagens, confirmações, mídia e histórico |
+| `WASocketChats` | Configurações de conversa, presença e busca de pessoas |
+| `WASocketGroups` | Grupos |
+| `WASocketCommunities` | Comunidades |
+| `WASocketNewsletters` | Canais |
+| `WASocketAccount` | Seu perfil, nome de usuário e privacidade |
+| `WASocketBusiness` | Catálogo, etiquetas, respostas rápidas e atribuição de conversas |
+| `WASocketCalls` | Links de chamada e chamadas recebidas |
+| `WASocketAdvanced` | Stanzas brutas, sessões de criptografia, app state e caches |
+
+Importe os tipos para passar o socket às suas próprias funções:
+
+```typescript
+import type { WASocket, WASocketGroups } from 'baileys'
+
+// the whole socket
+function register(sock: WASocket) {
+    sock.ev.on('messages.upsert', ({ messages }) => console.log(messages.length))
+}
+
+// only the methods this function uses, so a test can pass a small fake
+async function greet(sock: Pick<WASocket, 'sendMessage'>, jid: string) {
+    await sock.sendMessage(jid, { text: 'Hello!' })
+}
+
+// every group method
+async function rename(groups: WASocketGroups, jid: string) {
+    await groups.groupUpdateSubject(jid, 'New name')
+}
+```
+
+## Relacionado
+
+- [Eventos](/pt-BR/concepts/events): escute o que acontece
+- [Opções do socket](/pt-BR/concepts/socket-config): tudo o que você pode passar para `makeWASocket`
+- [Encontre-se no código](/pt-BR/contribute/codebase): as mesmas ideias no código-fonte

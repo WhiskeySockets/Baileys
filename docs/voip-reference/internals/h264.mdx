@@ -1,0 +1,172 @@
+---
+title: "H.264"
+description: "Split an H.264 stream into frames."
+boost: 0.3
+---
+
+<Note>
+  `baileys-voip` uses these itself. They can change in any release, and most apps never need them.
+</Note>
+
+Guides: [Video](/calls/video)
+
+## Functions
+
+<div className="ref-index">
+
+| Function | What it does |
+| --- | --- |
+| [`nalType()`](#naltype) | The type of a NAL unit, one of `NalUnitType` or another number from the H.264 standard. |
+| [`splitNalUnits()`](#splitnalunits) | Splits a complete Annex-B buffer into NAL units (start codes removed). |
+| [`joinNalUnits()`](#joinnalunits) | Joins NAL units into Annex-B with 4-byte start codes. |
+| [`splitAccessUnits()`](#splitaccessunits) | Splits a complete Annex-B buffer into access units. |
+| [`spsCodec()`](#spscodec) | Profile, constraint flags and level from an SPS, as in an `avc1.PPCCLL` codec string. |
+
+</div>
+
+### nalType()
+
+The type of a NAL unit, one of `NalUnitType` or another number from the H.264 standard.
+
+```ts
+function nalType(nal: Uint8Array): number
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/annexb.ts#L35)</div>
+
+### splitNalUnits()
+
+Splits a complete Annex-B buffer into NAL units (start codes removed). Bytes before the first start code are dropped.
+
+```ts
+function splitNalUnits(data: Uint8Array): Buffer<ArrayBufferLike>[]
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/annexb.ts#L59)</div>
+
+### joinNalUnits()
+
+Joins NAL units into Annex-B with 4-byte start codes.
+
+```ts
+function joinNalUnits(nals: readonly Uint8Array[]): Buffer
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/annexb.ts#L75)</div>
+
+### splitAccessUnits()
+
+Splits a complete Annex-B buffer into access units.
+
+```ts
+function splitAccessUnits(
+  data: Uint8Array,
+  options?: AnnexBSplitterOptions
+): AccessUnit[]
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/annexb.ts#L214)</div>
+
+### spsCodec()
+
+Profile, constraint flags and level from an SPS, as in an `avc1.PPCCLL` codec string.
+
+```ts
+function spsCodec(sps: Uint8Array): {
+  codec: string
+  constraints: number
+  level: number
+  profile: number
+}
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/annexb.ts#L220)</div>
+
+## Classes
+
+### AnnexBSplitter
+
+Streaming Annex-B parser: push arbitrary chunks, get whole access units back.
+
+A new access unit starts (H.264 7.4.1.2.3) at an access unit delimiter, SPS, PPS, SEI or
+NAL types 14 to 18, or at a slice with `first_mb_in_slice == 0`, once the current one holds a
+slice. Slices of one picture (several per frame with sliced threads) stay together. Pictures in
+arbitrary slice order are not supported, which Constrained Baseline encoders do not produce.
+
+```ts
+new AnnexBSplitter(options?: AnnexBSplitterOptions): AnnexBSplitter
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/annexb.ts#L97)</div>
+
+#### AnnexBSplitter.push
+
+Feeds bytes and returns the access units completed by them.
+
+```ts
+.push(chunk: Uint8Array): AccessUnit[]
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/annexb.ts#L113)</div>
+
+#### AnnexBSplitter.flush
+
+Ends the stream: returns the last NAL's access unit, if any, and resets the splitter.
+
+```ts
+.flush(): AccessUnit[]
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/annexb.ts#L144)</div>
+
+## Types
+
+### NalUnitType
+
+H.264 `nal_unit_type` values this package looks at (ITU-T H.264 table 7-1).
+
+| Name | Value |
+| --- | --- |
+| `Slice` | `1` |
+| `SliceDataA` | `2` |
+| `SliceDataB` | `3` |
+| `SliceDataC` | `4` |
+| `Idr` | `5` |
+| `Sei` | `6` |
+| `Sps` | `7` |
+| `Pps` | `8` |
+| `AccessUnitDelimiter` | `9` |
+| `EndOfSequence` | `10` |
+| `EndOfStream` | `11` |
+| `Filler` | `12` |
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/annexb.ts#L7)</div>
+
+### AccessUnit
+
+One coded picture.
+
+<ResponseField name="nals" type="Buffer<ArrayBufferLike>[]" required>
+  NAL units without start codes, in stream order.
+</ResponseField>
+
+<ResponseField name="data" type="Buffer" required>
+  The access unit as Annex-B, every NAL behind a 4-byte start code.
+</ResponseField>
+
+<ResponseField name="keyframe" type="boolean" required>
+  True when it holds an IDR slice.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/annexb.ts#L23)</div>
+
+### AnnexBSplitterOptions
+
+Options of `AnnexBSplitter`.
+
+<ResponseField name="repeatParameterSets" type="boolean">
+  Puts the last seen SPS and PPS in front of an IDR access unit that lacks them, so every
+  keyframe can be decoded on its own. Defaults to true.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/annexb.ts#L81)</div>

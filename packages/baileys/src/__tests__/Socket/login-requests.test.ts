@@ -1,6 +1,13 @@
 import { jest } from '@jest/globals'
 import { AbstractSocketClient } from '../../Socket/Client/types'
-import type { KeyPair, ReconnectContext, SignalDataSet, SignalKeyStore, UserFacingSocketConfig } from '../../Types'
+import type {
+	AuthenticationCreds,
+	KeyPair,
+	ReconnectContext,
+	SignalDataSet,
+	SignalKeyStore,
+	UserFacingSocketConfig
+} from '../../Types'
 import type { BinaryNode } from '../../WABinary'
 
 /** In-memory socket client: never connects, passes on every frame the socket sends */
@@ -37,7 +44,16 @@ jest.unstable_mockModule('../../Socket/Client/index', () => ({
 	WebSocketClient: FakeSocketClient
 }))
 
-const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
+const validation = await import('../../Utils/validate-connection')
+jest.unstable_mockModule('../../Utils/validate-connection', () => ({
+	...validation,
+	configureSuccessfulPairing: () => ({
+		creds: { account: {}, me: { id: '1234567890:1@s.whatsapp.net' } },
+		reply: { tag: 'iq', attrs: { id: 'pair', type: 'result' } }
+	})
+}))
+
+const { DEFAULT_CONNECTION_CONFIG, INITIAL_PREKEY_COUNT } = await import('../../Defaults')
 const { default: makeWASocket } = await import('../../Socket')
 const { Curve, DEF_MEDIA_HOST, initAuthCreds } = await import('../../Utils')
 const { decodeBinaryNode, getAllBinaryNodeChildren, S_WHATSAPP_NET } = await import('../../WABinary')
@@ -108,6 +124,8 @@ describe('the requests after a login', () => {
 	})
 
 	const setup = ({
+		creds = initAuthCreds(),
+		markOnlineOnConnect = false,
 		uploaded = true,
 		keySaved = true,
 		answers = {},
@@ -116,6 +134,8 @@ describe('the requests after a login', () => {
 		onActive,
 		config
 	}: {
+		creds?: AuthenticationCreds
+		markOnlineOnConnect?: boolean
 		uploaded?: boolean
 		keySaved?: boolean
 		answers?: Partial<Record<Request, Answer>>
@@ -125,7 +145,6 @@ describe('the requests after a login', () => {
 		onActive?: (sock: ReturnType<typeof makeWASocket>) => Promise<unknown>
 		config?: Partial<UserFacingSocketConfig>
 	} = {}) => {
-		const creds = initAuthCreds()
 		creds.me = { id: '1234567890:1@s.whatsapp.net', name: 'Test User' }
 		const saved = new Map<string, KeyPair>()
 		if (uploaded) {
@@ -148,13 +167,14 @@ describe('the requests after a login', () => {
 		const sock = makeWASocket({
 			...DEFAULT_CONNECTION_CONFIG,
 			auth: { creds, keys },
-			markOnlineOnConnect: false,
+			markOnlineOnConnect,
 			defaultQueryTimeoutMs: defaultQueryTimeoutMs ?? undefined,
 			...config
 		})
 		teardown = () => sock.end(undefined)
 
 		const log: string[] = []
+		const sessions: BinaryNode[] = []
 		sock.ev.on('connection.update', ({ connection }) => {
 			if (connection === 'open') log.push('open')
 		})
@@ -164,6 +184,7 @@ describe('the requests after a login', () => {
 		ws.onSend = data => {
 			void (async () => {
 				const node = await decodeSentFrame(data)
+				if (node.tag === 'ib' && getAllBinaryNodeChildren(node)[0]?.tag === 'unified_session') sessions.push(node)
 				const request = REQUESTS[getAllBinaryNodeChildren(node)[0]?.tag ?? '']
 				if (node.tag !== 'iq' || !request) return
 				log.push(request)
@@ -185,8 +206,10 @@ describe('the requests after a login', () => {
 		return {
 			sock,
 			log,
+			sessions,
 			creds,
-			login: () => sock.ws.emit('CB:success', { tag: 'success', attrs: {} }),
+			saved,
+			login: (attrs: Record<string, string> = {}) => sock.ws.emit('CB:success', { tag: 'success', attrs }),
 			/** Keeps the answers back from now on. Returns a function that gives them. */
 			hold: (...requests: Request[]) => {
 				holding = requests.length ? requests : (Object.keys(ANSWERS) as Request[])
@@ -200,6 +223,122 @@ describe('the requests after a login', () => {
 			steps: () => log.filter(entry => entry in ANSWERS && entry !== 'media_conn')
 		}
 	}
+
+	const pair = async () => {
+		const { sock, creds } = setup({ uploaded: false })
+		creds.me = undefined
+		sock.ws.emit('CB:iq,,pair-success', { tag: 'iq', attrs: {} })
+		await waitFor(() => !!creds.account)
+		await sock.end(undefined)
+		return creds
+	}
+
+	it('uploads without asking for the count on the first login after pairing, and asks for it on the next one', async () => {
+		const creds = await pair()
+		const { login, hold, log, steps, opened, sock } = setup({ creds, uploaded: false })
+		const release = hold('upload')
+		login()
+		await waitFor(() => log.includes('upload') || log.includes('open'))
+		expect(steps()).toEqual(['upload'])
+		expect(log).not.toContain('open')
+		release()
+		await opened()
+		expect(steps()).toEqual(['upload', 'active'])
+		expect(creds.nextPreKeyId).toBe(1 + INITIAL_PREKEY_COUNT)
+
+		await sock.disconnect()
+		log.length = 0
+		void sock.connect().catch(() => {})
+		login()
+		await opened()
+		expect(steps()).toEqual(['count', 'active'])
+	})
+
+	it('asks for the count when the paired account was restored from a store', async () => {
+		const creds = await pair()
+		creds.account = { ...creds.account }
+		const { login, steps, opened } = setup({ creds, uploaded: false, answers: { count: countOf(0) } })
+		login()
+		await opened()
+		expect(steps()).toEqual(['count', 'upload', 'active'])
+	})
+
+	it('saves the keys before the upload goes out, and asks for the count on the next connection', async () => {
+		const creds = await pair()
+		const { login, hold, log, steps, saved, sock } = setup({ creds, uploaded: false })
+		const release = hold('upload')
+		login()
+		await waitFor(() => log.includes('upload'))
+
+		expect(saved.size).toBe(INITIAL_PREKEY_COUNT)
+		expect(creds.pendingPreKeyUpload).toBeTruthy()
+		expect(log).not.toContain('open')
+
+		await sock.disconnect()
+		release()
+		await pause()
+		expect(log).not.toContain('open')
+		expect(creds.pendingPreKeyUpload).toBeTruthy()
+
+		log.length = 0
+		void sock.connect().catch(() => {})
+		login()
+		await waitFor(() => log.includes('open'))
+		expect(steps()).toEqual(['count', 'active'])
+	})
+
+	it('keeps the keys and pendingPreKeyUpload when the server refuses the upload', async () => {
+		const creds = await pair()
+		const { login, log, steps, saved, opened } = setup({
+			creds,
+			uploaded: false,
+			answers: { upload: 'error' }
+		})
+		login()
+		await opened()
+		expect(steps()).toEqual(['upload', 'active'])
+		expect(saved.size).toBe(INITIAL_PREKEY_COUNT)
+		expect(creds.pendingPreKeyUpload).toBeTruthy()
+		expect(log.filter(entry => entry === 'open')).toHaveLength(1)
+	})
+
+	it.each([true, false])('shares one session on open with markOnlineOnConnect set to %s', async markOnlineOnConnect => {
+		const { login, opened, sessions, sock } = setup({ markOnlineOnConnect })
+		login()
+		await opened()
+		await new Promise(resolve => setImmediate(resolve))
+		expect(sessions).toHaveLength(1)
+
+		await sock.sendPresenceUpdate('available')
+		expect(sessions).toHaveLength(2)
+	})
+
+	it('emits creds.update for the LID only when it differs, and always for uploaded keys', async () => {
+		const { sock, creds, login, opened } = setup()
+		creds.me = { id: '15550001111@s.whatsapp.net', lid: '12345@lid' }
+		const updates: Array<Partial<AuthenticationCreds>> = []
+		sock.ev.on('creds.update', update => updates.push(update))
+
+		login({ lid: '12345@lid' })
+		await opened()
+		expect(updates).toEqual([])
+
+		await sock.disconnect()
+		void sock.connect().catch(() => {})
+		login({ lid: '99999@lid' })
+		await waitFor(() => updates.length === 1)
+		expect(updates[0]).toEqual({ me: { id: '15550001111@s.whatsapp.net', lid: '99999@lid' } })
+		await sock.end(undefined)
+
+		const fresh = setup({ uploaded: false, answers: { count: countOf(0) } })
+		fresh.creds.me = { id: '15550001111@s.whatsapp.net', lid: '12345@lid' }
+		const freshUpdates: Array<Partial<AuthenticationCreds>> = []
+		fresh.sock.ev.on('creds.update', update => freshUpdates.push(update))
+		fresh.login({ lid: '12345@lid' })
+		await fresh.opened()
+		expect(freshUpdates.some(u => u.nextPreKeyId !== undefined)).toBe(true)
+		expect(freshUpdates.some(u => u.me !== undefined)).toBe(false)
+	})
 
 	it('include the media servers while the pre-keys are still being checked', async () => {
 		const { login, hold, log, opened } = setup()
@@ -329,6 +468,95 @@ describe('the requests after a login', () => {
 		}
 
 		expect(attempts).toEqual(expected)
+	})
+
+	it('do not reset the reconnect count when a drop right after `open` aborts `active` with a longer backoff', async () => {
+		const attempts: number[] = []
+		const reconnect = ({ attempt }: ReconnectContext) => {
+			attempts.push(attempt)
+			return 25
+		}
+
+		const { sock, login, hold, log, opened } = setup({ config: { autoConnect: false, reconnect } })
+		hold('active')
+		const ws = sock.ws as unknown as FakeSocketClient
+		const connect = jest.spyOn(ws, 'connect')
+		void sock.connect().catch(() => {})
+
+		for (const round of [0, 1, 2]) {
+			await waitFor(() => connect.mock.calls.length === round + 1)
+			log.length = 0
+			login()
+			await opened()
+			await waitFor(() => log.includes('active'))
+			ws.close()
+			ws.emit('close')
+			await waitFor(() => attempts.length === round + 1)
+		}
+
+		expect(attempts).toEqual([1, 2, 3])
+	})
+
+	it('deliver a message exactly once when the connection drops right after `open` before `active` is answered', async () => {
+		const { proto } = await import('../../../WAProto/index.js')
+		const { sock, login, hold, log, opened } = setup({
+			config: { autoConnect: false, reconnect: false }
+		})
+		hold('active')
+		const ws = sock.ws as unknown as FakeSocketClient
+		let releaseDecrypt!: () => void
+		const decryptGate = new Promise<void>(resolve => (releaseDecrypt = resolve))
+		let decryptedCount = 0
+		sock.signalRepository.decryptMessage = async ({ ciphertext }) => {
+			decryptedCount++
+			if (decryptedCount === 1) await decryptGate
+			return Buffer.concat([
+				proto.Message.encode({ conversation: Buffer.from(ciphertext).toString() }).finish(),
+				Buffer.from([1])
+			])
+		}
+
+		const delivered: string[] = []
+		const updates: string[] = []
+		sock.ev.on('messages.upsert', ({ messages }) => {
+			for (const msg of messages) {
+				if (msg.key.id) delivered.push(msg.key.id)
+			}
+		})
+		sock.ev.on('connection.update', ({ connection }) => {
+			if (connection === 'open' || connection === 'close') updates.push(connection)
+		})
+
+		const msg1: BinaryNode = {
+			tag: 'message',
+			attrs: { id: 'DROP-AFTER-OPEN-1', from: '200000000000001@lid', type: 'text', t: '1700000000' },
+			content: [{ tag: 'enc', attrs: { type: 'msg', v: '2' }, content: Buffer.from('hello-1') }]
+		}
+		const msg2: BinaryNode = {
+			tag: 'message',
+			attrs: { id: 'DROP-AFTER-OPEN-2', from: '200000000000001@lid', type: 'text', t: '1700000001' },
+			content: [{ tag: 'enc', attrs: { type: 'msg', v: '2' }, content: Buffer.from('hello-2') }]
+		}
+
+		void sock.connect().catch(() => {})
+		login()
+		await opened()
+		await waitFor(() => log.includes('active'))
+
+		// Two messages arrive right after `open` while `active` is still unanswered; drop mid-decrypt of msg1
+		ws.emit('CB:message', msg1)
+		ws.emit('CB:message', msg2)
+		await waitFor(() => decryptedCount === 1)
+		ws.close()
+		ws.emit('close')
+		releaseDecrypt()
+		await waitFor(() => updates.includes('close'))
+		sock.ev.flush()
+
+		// msg1 was already decrypting and must reach the app before close; msg2 is left for the server to redeliver
+		expect(updates).toEqual(['open', 'close'])
+		expect(delivered).toEqual(['DROP-AFTER-OPEN-1'])
+		expect(decryptedCount).toBe(1)
 	})
 
 	it('reads only the upload range when the server already needs more keys', async () => {
@@ -525,5 +753,16 @@ describe('the requests after a login', () => {
 		expect(retried).toHaveBeenCalledTimes(1)
 		expect(steps()).toEqual(['count', 'upload', 'active'])
 		expect(log.indexOf('upload answered')).toBeLessThan(log.indexOf('active'))
+	})
+
+	it('shares on login even if an application open listener throws', async () => {
+		const { login, opened, sessions, sock } = setup({ markOnlineOnConnect: true })
+		sock.ev.on('connection.update', ({ connection }) => {
+			if (connection === 'open') throw new Error('application failed')
+		})
+		login()
+		await opened()
+		await new Promise(resolve => setImmediate(resolve))
+		expect(sessions).toHaveLength(1)
 	})
 })

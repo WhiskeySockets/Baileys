@@ -1,0 +1,46 @@
+name: Benchmark comment
+
+# Writes the result of the Benchmarks workflow into one comment on the pull request, and updates that comment after
+# each run.
+#
+# Benchmarks runs code from forks, so it can't have a token that writes. This workflow has one, so it must never check
+# out, build or run anything of a pull request. GitHub always takes it from the default branch, and so does the
+# checkout. What the benchmarks saved is untrusted: comment.mjs lets only numbers and narrow names through.
+# Only the number of the run comes from the event. Branch names and the like are for GitHub's API, never for `run:`.
+
+on:
+  workflow_run:
+    workflows: [Benchmarks]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  comment:
+    name: Comment on the pull request
+    if: github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      pull-requests: write
+    # one after the other for each branch, so that two runs never write two comments
+    concurrency:
+      group: benchmark-comment-${{ github.event.workflow_run.head_repository.id }}-${{ github.event.workflow_run.head_branch }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: packages/baileys/benchmarks
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24.x
+
+      - name: Write the comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.event.workflow_run.id }}
+        run: node packages/baileys/benchmarks/post-comment.mjs --run "$RUN"

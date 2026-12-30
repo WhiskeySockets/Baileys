@@ -302,6 +302,39 @@ describe('retry recipient authorization', () => {
 			}
 		})
 
+		it('does not reuse lastRecipients when a group swaps one member for another of the same set size', async () => {
+			let currentRoster: GroupMetadata = {
+				id: GROUP,
+				owner: undefined,
+				subject: 'Swap Group',
+				participants: [{ id: ALICE_LID }, { id: '123456789012345@lid' }]
+			}
+			const client = await setup({
+				cachedGroupMetadata: async jid => (jid === GROUP ? currentRoster : undefined)
+			})
+			try {
+				await client.sock.userDevicesCache.set(EVE_LID, [{ user: '999999999999999', server: 'lid', device: 0 }])
+				await client.sock.relayMessage(GROUP, { conversation: 'first' }, { messageId: 'GRP_SWAP_1' })
+				currentRoster = {
+					id: GROUP,
+					owner: undefined,
+					subject: 'Swap Group',
+					participants: [{ id: EVE_LID }, { id: '123456789012345@lid' }]
+				}
+				const msgId2 = await client.sock.relayMessage(GROUP, { conversation: 'second' }, { messageId: 'GRP_SWAP_2' })
+				await client.clearSent()
+
+				await client.receive(retryReceipt(GROUP, ALICE_LID, msgId2))
+				expect(await client.resent()).toHaveLength(0)
+
+				await client.receive(retryReceipt(GROUP, EVE_LID, msgId2))
+				const resent = await client.resent()
+				expect(resent.map(m => m.attrs.participant)).toEqual([EVE_LID])
+			} finally {
+				await client.end()
+			}
+		})
+
 		it('refuses a group reaction retry from a non-member', async () => {
 			const client = await setup({
 				cachedGroupMetadata: async jid => (jid === GROUP ? groupRoster : undefined)

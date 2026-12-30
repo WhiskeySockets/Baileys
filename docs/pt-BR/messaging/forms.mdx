@@ -92,6 +92,21 @@ Um formulário pode ter até três dessas etapas, em qualquer ordem.
 
 A pessoa escolhe uma opção. Com `default`, uma já vem marcada.
 
+<div className="wa-pictures wa-more">
+  <Frame caption="Uma resposta">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/form-choice-single/android-light-open.webp" alt="Uma pergunta em que se escolhe uma de três respostas" width="360" height="349" />
+        <img className="hidden dark:block" src="/images/messages/form-choice-single/android-dark-open.webp" alt="Uma pergunta em que se escolhe uma de três respostas" width="360" height="349" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/form-choice-single/web-light-open.webp" alt="Uma pergunta em que se escolhe uma de três respostas" width="455" height="248" />
+        <img className="hidden dark:block" src="/images/messages/form-choice-single/web-dark-open.webp" alt="Uma pergunta em que se escolhe uma de três respostas" width="455" height="248" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 await sock.sendMessage(jid, {
 	interactive: {
@@ -115,9 +130,41 @@ await sock.sendMessage(jid, {
 })
 ```
 
+<Accordion title="Variações">
+<div className="wa-pictures">
+  <Frame caption="Resposta própria">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/form-choice-custom/android-light-open.webp" alt="Uma pergunta com um campo para uma resposta própria" width="360" height="355" />
+        <img className="hidden dark:block" src="/images/messages/form-choice-custom/android-dark-open.webp" alt="Uma pergunta com um campo para uma resposta própria" width="360" height="355" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/form-choice-custom/web-light-open.webp" alt="Uma pergunta com um campo para uma resposta própria" width="455" height="249" />
+        <img className="hidden dark:block" src="/images/messages/form-choice-custom/web-dark-open.webp" alt="Uma pergunta com um campo para uma resposta própria" width="455" height="249" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+</Accordion>
+
 ### Várias respostas
 
 Com `multiple`, a pessoa pode escolher mais de uma opção. Com `allowCustomAnswer`, ela também pode escrever a própria resposta. Os dois funcionam em qualquer pergunta com opções.
+
+<div className="wa-pictures wa-more">
+  <Frame caption="Várias respostas">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/form-choice-multi/android-light-open.webp" alt="Uma pergunta em que se escolhe mais de uma resposta" width="360" height="349" />
+        <img className="hidden dark:block" src="/images/messages/form-choice-multi/android-dark-open.webp" alt="Uma pergunta em que se escolhe mais de uma resposta" width="360" height="349" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/form-choice-multi/web-light-open.webp" alt="Uma pergunta em que se escolhe mais de uma resposta" width="455" height="248" />
+        <img className="hidden dark:block" src="/images/messages/form-choice-multi/web-dark-open.webp" alt="Uma pergunta em que se escolhe mais de uma resposta" width="455" height="248" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(jid, {
@@ -148,6 +195,33 @@ await sock.sendMessage(jid, {
 ### Opções em linha e perguntas extras
 
 `pills` mostra as opções em uma linha. Cada opção pode ter até três `followUps`, perguntas que aparecem embaixo quando alguém a escolhe. Aqui, quem escolhe a camiseta vê os tamanhos, e quem escolhe a caneca vê as cores:
+
+<div className="wa-pictures wa-more">
+  <Frame caption="Botões em linha">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/form-pills/android-light-open.webp" alt="Uma pergunta com três botões em linha para escolher" width="360" height="253" />
+        <img className="hidden dark:block" src="/images/messages/form-pills/android-dark-open.webp" alt="Uma pergunta com três botões em linha para escolher" width="360" height="253" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/form-pills/web-light-open.webp" alt="Uma pergunta com três botões em linha para escolher" width="455" height="152" />
+        <img className="hidden dark:block" src="/images/messages/form-pills/web-dark-open.webp" alt="Uma pergunta com três botões em linha para escolher" width="455" height="152" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Pergunta seguinte">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/form-pills-followup/android-light-open.webp" alt="Um botão escolhido com uma segunda pergunta abaixo" width="360" height="395" />
+        <img className="hidden dark:block" src="/images/messages/form-pills-followup/android-dark-open.webp" alt="Um botão escolhido com uma segunda pergunta abaixo" width="360" height="395" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/form-pills-followup/web-light-open.webp" alt="Um botão escolhido com uma segunda pergunta abaixo" width="455" height="284" />
+        <img className="hidden dark:block" src="/images/messages/form-pills-followup/web-dark-open.webp" alt="Um botão escolhido com uma segunda pergunta abaixo" width="455" height="284" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(jid, {
@@ -198,6 +272,35 @@ await sock.sendMessage(jid, {
 })
 ```
 
+<Accordion title="Variações">
+<div className="wa-pictures">
+  <Frame caption="Vários botões">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/form-pills-multi/android-light-open.webp" alt="Dois botões escolhidos" width="360" height="253" />
+        <img className="hidden dark:block" src="/images/messages/form-pills-multi/android-dark-open.webp" alt="Dois botões escolhidos" width="360" height="253" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/form-pills-multi/web-light-open.webp" alt="Dois botões escolhidos" width="455" height="204" />
+        <img className="hidden dark:block" src="/images/messages/form-pills-multi/web-dark-open.webp" alt="Dois botões escolhidos" width="455" height="204" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Resposta própria">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/form-pills-custom/android-light-open.webp" alt="Botões com um campo para uma resposta própria" width="360" height="307" />
+        <img className="hidden dark:block" src="/images/messages/form-pills-custom/android-dark-open.webp" alt="Botões com um campo para uma resposta própria" width="360" height="307" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/form-pills-custom/web-light-open.webp" alt="Botões com um campo para uma resposta própria" width="455" height="201" />
+        <img className="hidden dark:block" src="/images/messages/form-pills-custom/web-dark-open.webp" alt="Botões com um campo para uma resposta própria" width="455" height="201" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+</Accordion>
+
 Você só recebe respostas das perguntas extras que a pessoa viu: `{ item: 'shirt', size: 'm' }`. Sem `default`, o WhatsApp Web começa com a primeira opção que tem perguntas extras.
 
 Uma opção não pode ter perguntas extras se a etapa usar `multiple`.
@@ -205,6 +308,21 @@ Uma opção não pode ter perguntas extras se a etapa usar `multiple`.
 ### Campos de texto
 
 Uma etapa pode ter até cinco campos de texto. A pessoa só avança quando todos os campos com `required` tiverem texto. `button` muda o texto do botão que sai da etapa.
+
+<div className="wa-pictures wa-more">
+  <Frame caption="Campos de texto">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/form-text/android-light-open.webp" alt="Uma etapa com campos de texto para preencher" width="360" height="384" />
+        <img className="hidden dark:block" src="/images/messages/form-text/android-dark-open.webp" alt="Uma etapa com campos de texto para preencher" width="360" height="384" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/form-text/web-light-open.webp" alt="Uma etapa com campos de texto para preencher" width="455" height="276" />
+        <img className="hidden dark:block" src="/images/messages/form-text/web-dark-open.webp" alt="Uma etapa com campos de texto para preencher" width="455" height="276" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(jid, {
@@ -254,6 +372,7 @@ sock.ev.on('messages.upsert', ({ messages }) => {
 - Uma pergunta com `multiple` traz uma lista. Alguns clientes enviam um texto só quando a pessoa apenas escreveu uma resposta própria, então leia com `[topics ?? []].flat()`.
 - Com `allowCustomAnswer`, você recebe o que a pessoa escreveu em vez do ID de uma opção. Confira as respostas antes de usá-las, como em qualquer outra mensagem.
 - Alguns clientes não citam o formulário na resposta, então `quotedId` pode faltar. Se você envia vários formulários para a mesma pessoa, coloque algo seu nos IDs, por exemplo `rating_1042`.
+- Se você envia um formulário para um grupo, o WhatsApp Web responde no grupo, mas o Android envia a resposta para você em uma conversa privada. Leia as respostas dos dois lugares e coloque nos IDs algo que diga para qual grupo era o formulário.
 
 ## Um formulário do início ao fim
 

@@ -1,0 +1,207 @@
+---
+title: "Group invites"
+description: "Share invite links, invite someone you can't add, join groups, and approve requests."
+---
+
+## Get the invite code
+
+An admin can get the code of the group. Put `https://chat.whatsapp.com/` in front of it to make a link:
+
+<div className="wa-pictures">
+  <Frame caption="Invite link">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-group-invite/web-light.webp" alt="The invite link of a group, with options to send, copy or reset it" width="478" height="480" />
+        <img className="hidden dark:block" src="/images/messages/screen-group-invite/web-dark.webp" alt="The invite link of a group, with options to send, copy or reset it" width="478" height="480" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+const code = await sock.groupInviteCode(jid)
+console.log('group code: ' + code)
+// shareable link:
+const link = 'https://chat.whatsapp.com/' + code
+```
+
+### Revoke the invite code
+
+This makes a new code, and links with the old one stop working:
+
+```typescript
+const code = await sock.groupRevokeInvite(jid)
+console.log('New group code: ' + code)
+```
+
+## Join with a code
+
+Pass only the code, without `https://chat.whatsapp.com/`. Look at the group first if you like:
+
+```typescript
+const response = await sock.groupGetInviteInfo(code)
+console.log(response.subject, response.size)
+```
+
+Then join it. `outcome` is `'pending'` when an admin has to approve you first:
+
+```typescript
+const { jid, outcome } = await sock.groupJoinByCode(code)
+if (outcome === 'pending') console.log('an admin of', jid, 'has to approve you first')
+```
+
+`groupAcceptInvite(code)` also joins and returns the JID of the group, but doesn't tell whether you are in or still waiting. `groupInvitePicture` returns the link of the group's picture:
+
+```typescript
+const info = await sock.groupGetInviteInfo(code)
+const url = await sock.groupInvitePicture({ jid: info.id, code }) // or 'image' as the second argument
+```
+
+## Invite someone you can't add
+
+Some people don't let others add them to groups. `groupParticipantsUpdate` then answers with `status: '403'`, and with an `add_request` that holds a personal invite code. Send it to them as an invite card:
+
+<div className="wa-pictures">
+  <Frame caption="Group invite">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/group-invite/web-light.webp" alt="An invitation with the name of the group and a button to join" width="440" height="169" />
+        <img className="hidden dark:block" src="/images/messages/group-invite/web-dark.webp" alt="An invitation with the name of the group and a button to join" width="440" height="169" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+import { getBinaryNodeChild } from 'baileys'
+
+const results = await sock.groupParticipantsUpdate(groupJid, [userJid], 'add')
+const { subject } = await sock.groupMetadata(groupJid)
+
+for (const result of results) {
+    if (result.status !== '403' || !result.jid) {
+        continue
+    }
+
+    const addRequest = getBinaryNodeChild(result.content, 'add_request')
+    const inviteCode = addRequest?.attrs.code
+    const inviteExpiration = Number(addRequest?.attrs.expiration)
+
+    if (!inviteCode || !inviteExpiration) {
+        continue
+    }
+
+    await sock.sendMessage(result.jid, {
+        groupInvite: {
+            jid: groupJid,
+            subject,
+            inviteCode,
+            inviteExpiration,
+            text: 'Join my WhatsApp group'
+        }
+    })
+}
+```
+
+The `groupInvite` payload (`GroupInviteInfo`) takes these fields:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `jid` | `string` | Group JID (`groupInviteMessage.groupJid`) |
+| `subject` | `string` | Group name (`groupInviteMessage.groupName`) |
+| `inviteCode` | `string` | Code from `<add_request code="..." />` |
+| `inviteExpiration` | `number` | Expiration time in Unix seconds from `<add_request expiration="..." />` |
+| `text` | `string` | Caption shown on the invite card (`groupInviteMessage.caption`) |
+| `jpegThumbnail` | `Buffer \| Uint8Array \| string` | Optional picture for the card, as JPEG bytes or a base64 string |
+| `groupType` | `GroupType` | Optional. Use `proto.Message.GroupInviteMessage.GroupType.PARENT` when inviting to a community |
+
+Without a `jpegThumbnail`, Baileys looks up the group's preview picture with `profilePictureUrl(jid, 'preview')`. If the group has no picture, the invite is sent without one.
+
+Without an `add_request` in the answer, WhatsApp gave no code for that person. To cancel an invite you sent, call `groupRevokeInviteV4(groupJid, invitedJid)`.
+
+## Answer an invite card
+
+When someone sends you an invite card, look at the group and decide:
+
+```typescript
+sock.ev.on('messages.upsert', async ({ messages }) => {
+    for (const msg of messages) {
+        const invite = msg.message?.groupInviteMessage
+        const inviter = msg.key.remoteJid
+        if (!invite || !inviter || msg.key.fromMe) continue
+
+        const info = await sock.groupGetInviteInfoV4(invite, inviter)
+        const picture = await sock.groupInvitePicture({ invite, inviter })
+        console.log(info.subject, info.size, picture)
+
+        // decide here whether you want to join
+        const { outcome } = await sock.groupJoinByInvite(invite, msg.key)
+        console.log(outcome) // 'joined' or 'pending'
+    }
+})
+```
+
+- Pass the full key of the message, as here, and Baileys also emits a `messages.update` that marks the invite as used. The sender's JID works too.
+- An expired or canceled invite makes these calls throw a `Boom` with WhatsApp's status code, such as `410`. `group.invite-revoked` fires when an admin cancels an invite.
+- `groupAcceptInviteV4(key, invite)` is the older call. It adds a "you were added" message to the chat even while you wait for approval. `groupJoinByInvite` adds it only when you are in.
+
+## Approve who joins
+
+With join approval on, an admin has to accept new members.
+
+### Turn join approval on or off
+
+```typescript
+await sock.groupJoinApprovalMode(jid, 'on') // or 'off'
+```
+
+New and withdrawn requests arrive on the `group.join-request` event. `action` is `created`, `revoked` or `rejected`, and `method` says how the person asked to join: `invite_link`, `linked_group_join` or `non_admin_add`. For `revoked` and `rejected`, `method` is `undefined`.
+
+```typescript
+sock.ev.on('group.join-request', ({ id, participant, action, method }) => {
+  console.log(`${participant} ${action} a request to join ${id} via ${method}`)
+})
+```
+
+### List pending join requests
+
+```typescript
+const response = await sock.groupRequestParticipantsList(jid)
+console.log(response)
+```
+
+`groupMembershipRequests` returns the same requests as objects with fixed fields. `addedBy` is the person who sent the request, which can be another member.
+
+```typescript
+const requests = await sock.groupMembershipRequests(jid)
+for (const { jid: member, addedBy, method, requestTime } of requests) {
+    console.log(member, method, addedBy, new Date(requestTime * 1000))
+}
+```
+
+### Withdraw a request
+
+`groupCancelMembershipRequests` takes back requests you sent, for yourself or for someone you suggested. `group.membership-request` fires when your account asks to join a group.
+
+```typescript
+const results = await sock.groupCancelMembershipRequests(jid, [sock.user!.lid!])
+console.log(results[0]?.status) // '200' when it worked
+```
+
+Someone missing from `results` got no answer from WhatsApp. Check the pending list before you try again.
+
+### Approve or reject requests
+
+Pass the JIDs from the pending list. The result has one `status` per person.
+
+```typescript
+const pending = await sock.groupRequestParticipantsList(jid)
+const results = await sock.groupRequestParticipantsUpdate(
+    jid,
+    pending.map(request => request.jid!),
+    'approve' // or 'reject'
+)
+for (const { jid: member, status } of results) {
+    console.log(member, status) // '200' when it worked
+}
+```

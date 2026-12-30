@@ -190,9 +190,11 @@ impl RelayTransportFactory for JsRelayFactory {
 #[async_trait(?Send)]
 impl RelayTransport for JsRelayTransport {
     async fn send(&self, data: Bytes) -> RelayResult<()> {
-        js::call(&self.channel, "send", &[js::bytes(&data)])
+        js::method(&self.channel, "send")
+            .map_err(relay_error)?
+            .call1(&self.channel, &js::bytes(&data))
             .map(drop)
-            .map_err(relay_error)
+            .map_err(|error| relay_error(js::describe(&error)))
     }
 
     async fn disconnect(&self) {
@@ -202,8 +204,9 @@ impl RelayTransport for JsRelayTransport {
     /// The data channel's `bufferedAmount`, so the driver drops queued video whole once the link
     /// falls behind; 0 for a channel that does not report it.
     fn send_backlog(&self) -> usize {
-        js::call(&self.channel, "bufferedAmount", &[])
+        js::method(&self.channel, "bufferedAmount")
             .ok()
+            .and_then(|method| method.call0(&self.channel).ok())
             .and_then(|value| value.as_f64())
             .filter(|bytes| bytes.is_finite() && *bytes > 0.0)
             .map_or(0, |bytes| bytes as usize)

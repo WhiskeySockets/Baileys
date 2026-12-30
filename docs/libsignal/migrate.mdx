@@ -1,0 +1,78 @@
+---
+title: "Migrate from 6.x"
+description: "Move from libsignal-node to libsignal 7, with the sessions you have."
+---
+
+Your stored sessions keep working. Version 7 reads the JSON that 6.x wrote, and writes the same JSON, so you can also go back. The functions are new, so your code changes.
+
+If you use Baileys, do nothing here. It made this move for you.
+
+## Sessions
+
+| 6.x | 7.x |
+| --- | --- |
+| `new SessionBuilder(storage, addr).initOutgoing(device)` | `processPreKeyBundle(store, address, bundle)` |
+| `new SessionCipher(storage, addr).encrypt(buffer)`, returns `{ type: 3 \| 1, body }` | `encrypt(store, address, bytes)`, returns `{ type: 'pkmsg' \| 'msg', ciphertext }` |
+| `cipher.decryptPreKeyWhisperMessage(body)` | `decrypt(store, address, { type: 'pkmsg', ciphertext })` |
+| `cipher.decryptWhisperMessage(body)` | `decrypt(store, address, { type: 'msg', ciphertext })` |
+| `cipher.hasOpenSession()` | `hasSession(store, address)` |
+| `cipher.closeOpenSession()` | `deleteSession(store, address)` |
+| `new ProtocolAddress(id, deviceId)` | `createAddress(name, deviceId)` |
+| `address.toString()` | `addressToString(address)` |
+| `keyhelper.generateIdentityKeyPair()` and the others | `generateIdentityKeyPair()` and the others, from `libsignal` |
+
+`closeOpenSession()` kept the closed session in the record. `deleteSession()` deletes the row.
+
+## Your store
+
+| 6.x | 7.x |
+| --- | --- |
+| `loadSession()`, `storeSession()` with a `SessionRecord` | `loadSession()`, `commit({ sessions })` with the JSON row |
+| `getOurIdentity()`, `getOurRegistrationId()` | `getLocalIdentity()` |
+| `loadPreKey(id)`, `removePreKey(id)` | `loadPreKey(id)`, `commit({ preKeys: { [id]: null } })` |
+| `loadSignedPreKey(id)`, returns `{ pubKey, privKey }` | `loadSignedPreKey(id)`, returns `{ keyPair, signature }` |
+| `isTrustedIdentity(id, key)` | `isTrustedIdentity(address, key, direction)`, optional |
+
+You no longer need `SessionRecord.serialize()` and `deserialize()`: the store holds the JSON row as it is. Everything an operation changed now arrives in one [`commit()`](/libsignal/store#commit).
+
+Key pairs are `{ public, private }` instead of `{ pubKey, privKey }`, and bytes are `Uint8Array` instead of `Buffer`. 6.x did not say how to store identities and pre-keys, so convert yours if you kept the old names.
+
+## Crypto and curve
+
+These have their own entry points, [`libsignal/crypto`](/libsignal-reference/crypto) and [`libsignal/curve`](/libsignal-reference/curve).
+
+| 6.x | 7.x |
+| --- | --- |
+| `crypto.encrypt()`, `crypto.decrypt()` | `aesCbcEncrypt()`, `aesCbcDecrypt()` |
+| `crypto.calculateMAC()`, `crypto.verifyMAC()` | `hmacSha256()`, `verifyMac()` |
+| `crypto.hash()` | `sha512()` |
+| `crypto.deriveSecrets()` | `deriveSecrets()` |
+| `curve.getPublicFromPrivateKey()` | `getPublicKey()` |
+
+`generateKeyPair()`, `calculateAgreement()`, `calculateSignature()` and `verifySignature()` keep their names, in `libsignal/curve`.
+
+## Errors
+
+The error classes became [codes](/libsignal/errors).
+
+| 6.x | 7.x |
+| --- | --- |
+| `SessionError` | `NO_SESSION` |
+| `MessageCounterError` | `DUPLICATE_MESSAGE` |
+| `PreKeyError` | `MISSING_PRE_KEY` |
+| `UntrustedIdentityKeyError` | `UNTRUSTED_IDENTITY` |
+
+## What behaves differently
+
+- The signature of a pre-key bundle is checked. 6.x did not check it, so a bundle that worked before can now fail with `INVALID_BUNDLE`.
+- When the identity key of a device changes, the old session is deleted and the next pre-key message starts a new one.
+- A repeated message always fails with `DUPLICATE_MESSAGE`. 6.x used a different error for each message type.
+- Nothing is written to the console.
+
+## What was removed
+
+- The classes `SessionCipher`, `SessionBuilder`, `SessionRecord` and `ProtocolAddress`, and every `libsignal/src/...` path.
+- `FingerprintGenerator`. There is no replacement.
+- The dependencies `protobufjs` and `curve25519-js`.
+
+The license changed too. Version 7 is a new implementation under MIT, with no code from libsignal-node, which is GPL-3.0.

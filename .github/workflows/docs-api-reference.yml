@@ -1,23 +1,30 @@
 name: Docs API reference
 
 # Regenerates the API references of the documentation site
-# (docs/, deployed by Mintlify) from packages/baileys and packages/voip (baileys-voip),
-# and opens a PR when they change. Runs after changes to their sources reach master,
-# and on demand.
+# (docs/, deployed by Mintlify) from packages/baileys, packages/voip, packages/core and
+# packages/libsignal, and opens a PR when they change. Runs after changes to their sources
+# or to the generator reach master, and on demand.
 
 on:
   push:
     branches: [master]
     paths:
       - 'packages/baileys/src/**'
+      - 'packages/baileys/package.json'
       # Protobuf declarations can still affect inferred Baileys signatures.
       - 'packages/proto/WAProto.proto'
       - 'packages/voip/src/**'
       - 'packages/voip/package.json'
-      - 'docs/scripts/sync-api-reference.mjs'
-      - 'docs/scripts/typedoc-mintlify.mjs'
-      - 'docs/scripts/typedoc.baileys.json'
-      - 'docs/scripts/typedoc.voip.json'
+      - 'packages/core/src/**'
+      - 'packages/core/ts/**'
+      - 'packages/core/package.json'
+      - 'packages/libsignal/src/**'
+      - 'packages/libsignal/package.json'
+      # The reference shows examples from the guides and links to their sections.
+      - 'docs/**/*.mdx'
+      - '!docs/pt-BR/**'
+      - '!docs/*-reference/**'
+      - 'docs/scripts/**'
   workflow_dispatch:
 
 permissions:
@@ -56,16 +63,16 @@ jobs:
         if: steps.sync.outputs.changed == 'true'
         uses: peter-evans/create-pull-request@v8
         with:
-          commit-message: 'docs: sync the API reference from packages/baileys and packages/voip'
+          commit-message: 'docs: sync the API reference'
           title: 'docs: sync the API reference'
           branch: 'docs/sync-api-reference'
           delete-branch: true
-          # The glob matches api-reference-source.json, and voip-reference-source.json
-          # once packages/voip exists.
           add-paths: |
             docs/api-reference
             docs/voip-reference
+            docs/core-reference
+            docs/libsignal-reference
             docs/docs.json
-            docs/scripts/*-reference-source.json
+            docs/reference-links.js
           body: |
-            Automated: the generated API reference in `docs/` is out of date with `packages/baileys` or `packages/voip`.
+            Automated: the generated API reference in `docs/` is out of date with the packages or the guides.

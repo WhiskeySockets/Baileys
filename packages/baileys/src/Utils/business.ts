@@ -16,7 +16,9 @@ import type {
 	WAMediaUploadFunction
 } from '../Types'
 import { type BinaryNode, getBinaryNodeChild, getBinaryNodeChildren, getBinaryNodeChildString } from '../WABinary'
+import { describeError } from './describe-error'
 import { generateMessageIDV2 } from './generics'
+import type { ILogger } from './logger'
 import { getStream, getUrlFromDirectPath } from './messages-media'
 
 export const parseCatalogNode = (node: BinaryNode) => {
@@ -471,12 +473,13 @@ export const parseProductNode = (productNode: BinaryNode) => {
 export async function uploadingNecessaryImagesOfProduct<T extends ProductUpdate | ProductCreate>(
 	product: T,
 	waUploadToServer: WAMediaUploadFunction,
-	timeoutMs = 30_000
+	timeoutMs = 30_000,
+	logger?: ILogger
 ) {
 	product = {
 		...product,
 		images: product.images
-			? await uploadingNecessaryImages(product.images, waUploadToServer, timeoutMs)
+			? await uploadingNecessaryImages(product.images, waUploadToServer, timeoutMs, logger)
 			: product.images
 	}
 	return product
@@ -488,7 +491,8 @@ export async function uploadingNecessaryImagesOfProduct<T extends ProductUpdate 
 export const uploadingNecessaryImages = async (
 	images: WAMediaUpload[],
 	waUploadToServer: WAMediaUploadFunction,
-	timeoutMs = 30_000
+	timeoutMs = 30_000,
+	logger?: ILogger
 ) => {
 	const results = await Promise.all(
 		images.map<Promise<{ url: string }>>(async img => {
@@ -529,7 +533,7 @@ export const uploadingNecessaryImages = async (
 			} finally {
 				await fs.unlink(filePath).catch(err => {
 					if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
-						console.log('Error deleting temp file ', err)
+						logger?.warn({ err: describeError(err) }, 'failed to delete temp product image file')
 					}
 				})
 			}

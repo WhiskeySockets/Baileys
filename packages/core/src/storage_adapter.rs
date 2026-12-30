@@ -86,6 +86,13 @@ impl JsStorageAdapter {
             return Ok(None);
         }
 
+        match legacy_sender_key::parse(json_str) {
+            Some(states) => Ok(Some(encode_sender_states(states))),
+            None => Self::migrate_sender_states(json_str),
+        }
+    }
+
+    fn migrate_sender_states(json_str: &str) -> SignalResult<Option<Vec<u8>>> {
         // the same error with every engine
         let js_val = js_sys::JSON::parse(json_str)
             .map_err(|_| invalid_js_data("migrate_sender_key", "the row is not valid JSON"))?;
@@ -152,28 +159,49 @@ impl JsStorageAdapter {
                 log::warn!("some skipped message keys of a stored sender key can't be read");
             }
 
-            let mut signing_key = SenderSigningKey::default().with_public(public_key);
-            signing_key.private = private_key.map(Into::into);
-
-            let chain_key = SenderChainKey::default()
-                .with_iteration(iteration)
-                .with_seed(seed);
-
-            let mut state = SenderKeyStateStructure::default();
-            state.sender_key_id = Some(sender_key_id);
-            state.sender_chain_key = MessageField::some(chain_key);
-            state.sender_signing_key = MessageField::some(signing_key);
-            state.sender_message_keys = sender_message_keys;
-            sender_key_states.push(state);
+            sender_key_states.push(sender_state(
+                sender_key_id,
+                iteration,
+                seed,
+                public_key,
+                private_key,
+                sender_message_keys,
+            ));
         }
 
         // Legacy records keep the current state last; the core keeps it first.
         sender_key_states.reverse();
-        let mut record = SenderKeyRecordStructure::default();
-        record.sender_key_states = sender_key_states;
-
-        Ok(Some(record.encode_to_vec()))
+        Ok(Some(encode_sender_states(sender_key_states)))
     }
+}
+
+fn sender_state(
+    sender_key_id: u32,
+    iteration: u32,
+    seed: Vec<u8>,
+    public_key: Vec<u8>,
+    private_key: Option<Vec<u8>>,
+    sender_message_keys: Vec<SenderMessageKey>,
+) -> SenderKeyStateStructure {
+    let mut signing_key = SenderSigningKey::default().with_public(public_key);
+    signing_key.private = private_key.map(Into::into);
+
+    let chain_key = SenderChainKey::default()
+        .with_iteration(iteration)
+        .with_seed(seed);
+
+    let mut state = SenderKeyStateStructure::default();
+    state.sender_key_id = Some(sender_key_id);
+    state.sender_chain_key = MessageField::some(chain_key);
+    state.sender_signing_key = MessageField::some(signing_key);
+    state.sender_message_keys = sender_message_keys;
+    state
+}
+
+fn encode_sender_states(sender_key_states: Vec<SenderKeyStateStructure>) -> Vec<u8> {
+    let mut record = SenderKeyRecordStructure::default();
+    record.sender_key_states = sender_key_states;
+    record.encode_to_vec()
 }
 
 fn invalid_js_data(context: &'static str, message: impl Into<String>) -> SignalProtocolError {
@@ -392,6 +420,9 @@ pub mod legacy_sender_key {
         SenderKeyRecord as CoreSenderKeyRecord, SenderKeyStateComponents,
         SenderMessageKeyComponents,
     };
+    use waproto::whatsapp::{
+        SenderKeyStateStructure, sender_key_state_structure::SenderMessageKey,
+    };
 
     // Older readers revive only base64 Buffer payloads before consuming skipped seeds.
     #[derive(Serialize)]
@@ -491,6 +522,236 @@ pub mod legacy_sender_key {
                 format!("could not write the legacy shape: {error}"),
             )
         })
+    }
+
+    struct Cursor<'a>(&'a [u8]);
+
+    impl<'a> Cursor<'a> {
+        fn skip_ws(&mut self) {
+            while let Some(&b) = self.0.first() {
+                if matches!(b, b' ' | b'\t' | b'\n' | b'\r') {
+                    self.0 = &self.0[1..];
+                } else {
+                    break;
+                }
+            }
+        }
+
+        fn eat(&mut self, byte: u8) -> bool {
+            self.skip_ws();
+            if self.0.first() == Some(&byte) {
+                self.0 = &self.0[1..];
+                true
+            } else {
+                false
+            }
+        }
+
+        fn str(&mut self) -> Option<&'a str> {
+            self.skip_ws();
+            if *self.0.first()? != b'"' {
+                return None;
+            }
+            let rest = &self.0[1..];
+            let mut i = 0;
+            while i < rest.len() {
+                let b = rest[i];
+                if b == b'"' {
+                    let s = std::str::from_utf8(&rest[..i]).ok()?;
+                    self.0 = &rest[i + 1..];
+                    return Some(s);
+                }
+                if b == b'\\' || b < 0x20 {
+                    return None;
+                }
+                i += 1;
+            }
+            None
+        }
+
+        fn u32(&mut self) -> Option<u32> {
+            self.skip_ws();
+            let first = *self.0.first()?;
+            if !first.is_ascii_digit() {
+                return None;
+            }
+            let mut n = (first - b'0') as u32;
+            let mut i = 1;
+            if first == b'0' {
+                if self.0.get(1).is_some_and(u8::is_ascii_digit) {
+                    return None;
+                }
+            } else {
+                while let Some(&b) = self.0.get(i) {
+                    if !b.is_ascii_digit() {
+                        break;
+                    }
+                    n = n.checked_mul(10)?.checked_add((b - b'0') as u32)?;
+                    i += 1;
+                }
+            }
+            self.0 = &self.0[i..];
+            Some(n)
+        }
+
+        fn next_field(&mut self, first: &mut bool) -> Option<Option<&'a str>> {
+            if *first {
+                *first = false;
+                if !self.eat(b'{') {
+                    return None;
+                }
+                if self.eat(b'}') {
+                    return Some(None);
+                }
+            } else if self.eat(b'}') {
+                return Some(None);
+            } else if !self.eat(b',') {
+                return None;
+            }
+            let key = self.str()?;
+            if !self.eat(b':') {
+                return None;
+            }
+            Some(Some(key))
+        }
+
+        fn next_elem(&mut self, first: &mut bool) -> Option<bool> {
+            if *first {
+                *first = false;
+                if !self.eat(b'[') {
+                    return None;
+                }
+                return Some(!self.eat(b']'));
+            }
+            if self.eat(b']') {
+                return Some(false);
+            }
+            self.eat(b',').then_some(true)
+        }
+    }
+
+    fn set_once<T>(slot: &mut Option<T>, value: T) -> Option<()> {
+        if slot.is_some() {
+            return None;
+        }
+        *slot = Some(value);
+        Some(())
+    }
+
+    fn parse_bytes(cursor: &mut Cursor<'_>) -> Option<Vec<u8>> {
+        let mut is_buffer = None;
+        let mut data = None;
+        let mut first = true;
+        while let Some(key) = cursor.next_field(&mut first)? {
+            match key {
+                "type" => {
+                    if cursor.str()? != "Buffer" {
+                        return None;
+                    }
+                    set_once(&mut is_buffer, ())?;
+                }
+                "data" => set_once(&mut data, cursor.str()?)?,
+                _ => return None,
+            }
+        }
+        is_buffer?;
+        BASE64_STANDARD.decode(data?).ok()
+    }
+
+    fn parse_key(cursor: &mut Cursor<'_>) -> Option<(u32, Vec<u8>)> {
+        let mut iteration = None;
+        let mut seed = None;
+        let mut first = true;
+        while let Some(key) = cursor.next_field(&mut first)? {
+            match key {
+                "iteration" => set_once(&mut iteration, cursor.u32()?)?,
+                "seed" => set_once(&mut seed, parse_bytes(cursor)?)?,
+                _ => return None,
+            }
+        }
+        Some((iteration?, seed?))
+    }
+
+    fn parse_signing_key(cursor: &mut Cursor<'_>) -> Option<(Vec<u8>, Vec<u8>)> {
+        let mut public = None;
+        let mut private = None;
+        let mut first = true;
+        while let Some(key) = cursor.next_field(&mut first)? {
+            match key {
+                "public" => set_once(&mut public, parse_bytes(cursor)?)?,
+                "private" => set_once(&mut private, parse_bytes(cursor)?)?,
+                _ => return None,
+            }
+        }
+        Some((public?, private?))
+    }
+
+    fn parse_state(cursor: &mut Cursor<'_>) -> Option<SenderKeyStateStructure> {
+        let mut key_id = None;
+        let mut chain_key = None;
+        let mut signing_key = None;
+        let mut message_keys = None;
+        let mut first = true;
+        while let Some(key) = cursor.next_field(&mut first)? {
+            match key {
+                "senderKeyId" => set_once(&mut key_id, cursor.u32()?)?,
+                "senderChainKey" => set_once(&mut chain_key, parse_key(cursor)?)?,
+                "senderSigningKey" => set_once(&mut signing_key, parse_signing_key(cursor)?)?,
+                "senderMessageKeys" => {
+                    if message_keys.is_some() {
+                        return None;
+                    }
+                    let mut skipped = Vec::new();
+                    let mut first_elem = true;
+                    while cursor.next_elem(&mut first_elem)? {
+                        let (iteration, seed) = parse_key(cursor)?;
+                        if seed.len() != 32 {
+                            return None;
+                        }
+                        skipped.push(
+                            SenderMessageKey::default()
+                                .with_iteration(iteration)
+                                .with_seed(seed),
+                        );
+                    }
+                    message_keys = Some(skipped);
+                }
+                _ => return None,
+            }
+        }
+        let (iteration, seed) = chain_key?;
+        let (public, private) = signing_key?;
+        if seed.is_empty() || public.is_empty() {
+            return None;
+        }
+        Some(super::sender_state(
+            key_id?,
+            iteration,
+            seed,
+            public,
+            (!private.is_empty()).then_some(private),
+            message_keys?,
+        ))
+    }
+
+    /// The states of a row that `serialize` wrote, read without a JS object
+    /// tree. Damaged fields and the layouts of older versions give `None`: the
+    /// JS reader knows what to do with those.
+    #[inline(never)]
+    pub fn parse(row: &str) -> Option<Vec<SenderKeyStateStructure>> {
+        let mut cursor = Cursor(row.as_bytes());
+        let mut states = Vec::new();
+        let mut first = true;
+        while cursor.next_elem(&mut first)? {
+            states.push(parse_state(&mut cursor)?);
+        }
+        cursor.skip_ws();
+        if !cursor.0.is_empty() {
+            return None;
+        }
+        // The row keeps the current state last; the core keeps it first.
+        states.reverse();
+        Some(states)
     }
 }
 
@@ -608,9 +869,128 @@ mod js_value_tests {
 
 #[cfg(test)]
 mod legacy_sender_key_tests {
-    use super::legacy_sender_key;
+    use super::{JsStorageAdapter, encode_sender_states, legacy_sender_key};
     use wacore_libsignal::protocol::{KeyPair, SenderKeyRecord};
     use wasm_bindgen_test::wasm_bindgen_test as test;
+
+    const KEY: &str = r#"{"iteration":2,"seed":{"type":"Buffer","data":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="}}"#;
+
+    /// Our own key and one of a contact who changed it once, with late messages.
+    fn rows() -> [String; 2] {
+        let text = |record| String::from_utf8(legacy_sender_key::serialize(record).unwrap());
+        let mut rng = rand::make_rng::<rand::rngs::StdRng>();
+        let mut received = SenderKeyRecord::new_empty();
+        for id in [7, 8] {
+            let signing = KeyPair::generate(&mut rng).public_key;
+            received
+                .add_sender_key_state(3, id, 42, &[9u8; 32], signing, None)
+                .expect("valid state");
+        }
+        let late = format!("[{KEY},{}]", KEY.replace(":2,", ":4294967295,"));
+        [
+            text(record()).unwrap(),
+            text(received).unwrap().replacen("[]", &late, 1),
+        ]
+    }
+
+    #[test]
+    fn escaped_fields_and_damaged_rows_keep_the_js_result() {
+        use wasm_bindgen::JsCast;
+        let adapter = JsStorageAdapter::new(js_sys::Object::new().unchecked_into());
+        for row in rows() {
+            let original = JsStorageAdapter::migrate_sender_states(&row).unwrap();
+            for escaped in [
+                row.replace("senderKeyId", r"sender\u004beyId"),
+                row.replace("iteration", r"iter\u0061tion"),
+                row.replace("Buffer", r"Bu\u0066fer"),
+            ] {
+                assert!(legacy_sender_key::parse(&escaped).is_none());
+                assert_eq!(
+                    adapter
+                        .migrate_legacy_sender_key(escaped.as_bytes())
+                        .unwrap(),
+                    original
+                );
+            }
+            let read = |s: &str| {
+                let actual = adapter.migrate_legacy_sender_key(s.as_bytes());
+                let expected = JsStorageAdapter::migrate_sender_states(s);
+                assert_eq!(
+                    actual.map_err(|e| e.to_string()),
+                    expected.map_err(|e| e.to_string())
+                );
+            };
+            for end in 1..row.len() {
+                read(&row[..end]);
+            }
+            for v in ["01", "-0", "1e2", "4294967296", "null", "[]", "1.5"] {
+                read(&row.replace(":42,", &format!(":{v},")));
+            }
+            for v in [r"\ud800", r"\udfff", r"\ud800\udfff", "Other"] {
+                read(&row.replace("Buffer", v));
+            }
+            read(&format!("{row} null"));
+            read(&row.replace("[{", r#"[{"senderKeyId":0,"#));
+        }
+    }
+
+    #[test]
+    fn reads_its_own_rows_like_the_js_reader() {
+        let [own, received] = rows();
+        for row in [
+            &own,
+            &received,
+            &own.replace(":7,", ":0,").replace(":42,", ":4294967295,"),
+            &own.replace(',', " ,\n"),
+            &"[]".to_string(),
+        ] {
+            let states = legacy_sender_key::parse(row).expect("own row");
+            let expected = JsStorageAdapter::migrate_sender_states(row).unwrap();
+            assert!(Some(encode_sender_states(states)) == expected, "{row}");
+        }
+    }
+
+    #[test]
+    fn leaves_damaged_and_unusual_rows_to_the_js_reader() {
+        let [own, received] = rows();
+        let seed = r#""data":"CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk=""#;
+        let public = own.split(r#""public":"#).nth(1).unwrap();
+        let public = &public[..=public.find('}').unwrap()];
+        let as_list = KEY
+            .replace(r#"{"iteration":"#, "[")
+            .replace(r#""seed":"#, "");
+        for row in [
+            own.replace(":7,", ":4294967296,"),
+            own.replace(":42,", ":1.5,"),
+            own.replace(":42,", ":-1,"),
+            own.replace(":42,", ":null,"),
+            own.replacen("Buffer", "Other", 1),
+            own.replace(seed, r#""data":"""#),
+            own.replace(seed, r#""data":"!!!!""#),
+            own.replace(seed, r#""data":[9,9,9]"#),
+            own.replace(public, r#"{"type":"Buffer","data":""}"#),
+            own.replace(r#","senderMessageKeys":[]"#, ""),
+            own.replace("[]", "[{}]"),
+            own.replace("[]", "{}"),
+            own.replace(
+                "[]",
+                &format!("[{}]", KEY.replace("AQEBAQEBAQE=", "AQEBAQE=")),
+            ),
+            own.replace("[]", &format!("[{}]", as_list.replace("}}", "}]"))),
+            own.replace("[{", r#"[{"more":0,"#),
+            own.replace(r#""iteration""#, r#""more":0,"iteration""#),
+            own.replace(r#""public""#, r#""more":0,"public""#),
+            own.replacen(r#""type""#, r#""more":0,"type""#, 1),
+            own.replace("[{", r#"[{"senderKeyId":1,"#),
+            own.replace("}]", "}"),
+            format!("{own}]"),
+            received.replace("},{", "}{"),
+            received.replace(&KEY[..15], "{"),
+        ] {
+            assert!(row != own && row != received, "nothing changed: {row}");
+            assert!(legacy_sender_key::parse(&row).is_none(), "{row}");
+        }
+    }
 
     fn record() -> SenderKeyRecord {
         let mut rng = rand::make_rng::<rand::rngs::StdRng>();

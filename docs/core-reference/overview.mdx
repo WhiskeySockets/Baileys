@@ -1,0 +1,27 @@
+---
+title: "baileys-core reference"
+sidebarTitle: "baileys-core"
+description: "Every function and type of the Rust and WebAssembly core."
+---
+
+New to the core? Read [what it is](/core/overview) first. Bots use [`baileys`](/api-reference/overview) and not this package.
+
+| You want to | Page |
+| --- | --- |
+| Encode or decode a node | [Binary nodes](/core-reference/binary-nodes) |
+| Open the encrypted connection | [Noise session](/core-reference/noise) |
+| Create keys, sign, and derive secrets | [Keys and hashes](/core-reference/keys) |
+| Encrypt for a device | [Signal sessions](/core-reference/signal-sessions) |
+| Encrypt for a group | [Group encryption](/core-reference/group-encryption) |
+| Read chat and settings patches | [App state](/core-reference/app-state) |
+| Decrypt votes, reactions and edits | [Message secrets](/core-reference/message-secrets) |
+| Convert records of older libraries | [Legacy records](/core-reference/legacy-records) |
+| Get logs | [Logging and features](/core-reference/runtime) |
+
+[All names](/api-reference/names) lists every export.
+
+The classes hold WebAssembly memory and have a `free()` method. See [Memory](/core/usage#memory).
+
+## If something is wrong here
+
+These pages come from the comments in the sources. [Work on the docs](/contribute/documentation) says how to fix them.

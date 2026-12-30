@@ -1,0 +1,519 @@
+---
+title: "Call"
+description: "One call: its state, its media and what you can do in it."
+---
+
+Guides: [Answer and place calls](/calls/answering-and-placing)
+
+## Functions
+
+### entersState()
+
+Resolves with `target` once it is in `status`, or rejects after `timeoutOrSignal` (milliseconds
+or an AbortSignal). Same contract as discord.js' entersState.
+
+```ts
+function entersState<T extends Call>(
+  target: T,
+  status: CallStatus,
+  timeoutOrSignal: number | AbortSignal
+): Promise<T>
+```
+
+```ts
+function entersState<T extends AudioPlayer>(
+  target: T,
+  status: AudioPlayerStatus,
+  timeoutOrSignal: number | AbortSignal
+): Promise<T>
+```
+
+```ts
+function entersState<T extends VideoPlayer>(
+  target: T,
+  status: VideoPlayerStatus,
+  timeoutOrSignal: number | AbortSignal
+): Promise<T>
+```
+
+```ts Example
+try {
+	await entersState(call, CallStatus.Active, 30_000)
+} catch {
+	await call.hangup()
+}
+```
+
+<div className="ref-links">[Wait for a status](/calls/answering-and-placing#wait-for-a-status) [Place a call](/calls/answering-and-placing#place-a-call) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/util.ts#L10)</div>
+
+## Classes
+
+### Call
+
+A WhatsApp call: 1:1 or group, voice or video. Mirrors discord.js' VoiceConnection: a status with
+`stateChange`, a player subscription for outgoing audio (and video) and a receiver for incoming
+media.
+
+Events:
+- `stateChange(oldState, newState)`, and one event per status name with the same arguments
+- `error(error)`, `debug(event)` for every engine event
+- video: `videoUpgradeRequest(jid)` when the peer asks to turn video on (answer with
+  `acceptVideo()`), `peerVideo(state, jid)` when a peer's video state changes,
+  `keyframeNeeded()` when the engine wants an IDR from us
+- group: `rosterUpdate(roster)`, `participantJoin(participant)`, `participantLeave(participant)`,
+  `handRaised(jid, raised)`, `reaction(reaction)`, `screenShare(jid, state)`,
+  `waitingRoom(room)`
+
+Extends `EventEmitter`.
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L106)</div>
+
+<ResponseField name="receiver" type="CallReceiver">
+
+</ResponseField>
+
+<ResponseField name="videoReceiver" type="VideoReceiver">
+  Incoming video, per sender. Also reachable as `call.receiver.video(jid)`.
+</ResponseField>
+
+<ResponseField name="direction" type="'outgoing' | 'incoming'">
+
+</ResponseField>
+
+<ResponseField name="id" type="string">
+
+</ResponseField>
+
+<ResponseField name="peer" type="string">
+  The other side: the answering device (or the user, before one answered) of a 1:1 call, and
+  `<call-id>@call` for a group call.
+</ResponseField>
+
+<ResponseField name="creator" type="string">
+  Who started the call.
+</ResponseField>
+
+<ResponseField name="kind" type="CallKind">
+
+</ResponseField>
+
+<ResponseField name="isGroup" type="boolean">
+
+</ResponseField>
+
+<ResponseField name="state" type="CallState">
+
+</ResponseField>
+
+<ResponseField name="status" type="CallStatus">
+
+</ResponseField>
+
+<ResponseField name="muted" type="boolean">
+
+</ResponseField>
+
+<ResponseField name="videoEnabled" type="boolean">
+  True while we send video.
+</ResponseField>
+
+<ResponseField name="videoStates" type="{ local: VideoState; peer: VideoState } | undefined">
+  WhatsApp's video state of each direction, or undefined once the call ended.
+</ResponseField>
+
+<ResponseField name="groupState" type="GroupCallState | undefined">
+  Roster, waiting room, raised hands and screen shares. Undefined for a 1:1 call.
+</ResponseField>
+
+<ResponseField name="participants" type="GroupCallParticipant[]">
+  Everyone connected to a group call (you included), from the latest roster. Empty for a 1:1 call.
+</ResponseField>
+
+<ResponseField name="waitingRoom" type="WaitingRoom | undefined">
+  The waiting room of a call-link call, when it has one.
+</ResponseField>
+
+#### Call.subscribe
+
+Plays `player` into this call: an AudioPlayer for the microphone side, a VideoPlayer for the
+camera side. A call has at most one of each; subscribing replaces it. A VideoPlayer only
+sends while video is on (`startVideo()`, an accepted upgrade or a video call).
+
+```ts
+.subscribe(player: AudioPlayer): { player: AudioPlayer; unsubscribe(): void }
+```
+
+```ts
+.subscribe(player: VideoPlayer): { player: VideoPlayer; unsubscribe(): void }
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L243)</div>
+
+#### Call.setMuted
+
+Mutes the microphone side and tells the other side, like the mute button in the app.
+
+```ts
+.setMuted(muted: boolean): Promise<void>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L279)</div>
+
+#### Call.startVideo
+
+Turns our video on. In a 1:1 call this asks the peer to upgrade to video; in a group call
+whose media is video it starts sending. Frames come from the subscribed VideoPlayer.
+
+```ts
+.startVideo(options?: VideoOptions): Promise<void>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L287)</div>
+
+#### Call.acceptVideo
+
+Accepts the peer's request to upgrade to video (`videoUpgradeRequest`), sending ours too.
+
+```ts
+.acceptVideo(options?: VideoOptions): Promise<void>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L294)</div>
+
+#### Call.resumeVideo
+
+Turns our video back on after `stopVideo()` in a call that is already video.
+
+```ts
+.resumeVideo(options?: VideoOptions): Promise<void>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L301)</div>
+
+#### Call.stopVideo
+
+Stops sending video. The other side's video keeps arriving.
+
+```ts
+.stopVideo(): Promise<void>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L318)</div>
+
+#### Call.reRequestVideoUpgrade
+
+Re-sends a video upgrade request the peer has not answered yet.
+
+```ts
+.reRequestVideoUpgrade(): Promise<void>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L335)</div>
+
+#### Call.setVideoOrientation
+
+Rotation of our camera in quarter turns clockwise (0 to 3).
+
+```ts
+.setVideoOrientation(quarterTurns: 0 | 1 | 2 | 3): Promise<void>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L340)</div>
+
+#### Call.requestKeyframe
+
+Asks the other side (every video sender, in a group) for a keyframe. Throttled.
+
+```ts
+.requestKeyframe(): void
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L345)</div>
+
+#### Call.setVideoFec
+
+Forward error correction on our video in a 1:1 call. On by default.
+
+```ts
+.setVideoFec(enabled: boolean): void
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L350)</div>
+
+#### Call.invite
+
+Invites `jid` (a user not in the call yet). A 1:1 call becomes a group call.
+
+```ts
+.invite(jid: string): Promise<void>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L355)</div>
+
+#### Call.ring
+
+Rings `jid` again, a roster member who is not connected.
+
+```ts
+.ring(jid: string): Promise<void>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L361)</div>
+
+#### Call.raiseHand
+
+Raises (or lowers) our hand in a group call.
+
+```ts
+.raiseHand(raised?: boolean): Promise<void>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L366)</div>
+
+#### Call.react
+
+Sends an emoji reaction in a group call; an empty string removes ours.
+
+```ts
+.react(emoji: string): void
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L371)</div>
+
+#### Call.startScreenShare
+
+Marks our video as a screen share, or back as camera with `stopScreenShare()`.
+
+```ts
+.startScreenShare(screenShareId?: number): Promise<void>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L376)</div>
+
+#### Call.stopScreenShare
+
+```ts
+.stopScreenShare(): Promise<void>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L380)</div>
+
+#### Call.setApprovalRequired
+
+Call links: require (or stop requiring) an admin to admit people.
+
+```ts
+.setApprovalRequired(required: boolean): Promise<void>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L385)</div>
+
+#### Call.admit
+
+Call links: lets `jid` in from the waiting room.
+
+```ts
+.admit(jid: string): Promise<void>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L390)</div>
+
+#### Call.deny
+
+Call links: turns `jid` away from the waiting room.
+
+```ts
+.deny(jid: string): Promise<void>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L395)</div>
+
+#### Call.stats
+
+```ts
+.stats(): CallStats
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L399)</div>
+
+#### Call.hangup
+
+Hangs up (leaves, in a group call). Safe to call more than once, also concurrently.
+
+```ts
+.hangup(): Promise<void>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L409)</div>
+
+#### Call.destroy
+
+Alias of `hangup()`, for discord.js muscle memory.
+
+```ts
+.destroy(): Promise<void>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L420)</div>
+
+## Types
+
+### CallStatus
+
+The states a call goes through, from the offer to the end.
+
+| Name | Value | Meaning |
+| --- | --- | --- |
+| `Offering` | `'offering'` | Outgoing: the offer is out, no device is ringing yet. |
+| `Ringing` | `'ringing'` | Outgoing: the peer's devices are ringing. |
+| `Waiting` | `'waiting'` | Call link: waiting in the waiting room for an admin to admit us. |
+| `Connecting` | `'connecting'` | Answered; the media relay is being set up. |
+| `Active` | `'active'` | Media flows. |
+| `Ended` | `'ended'` | The call is over. `call.state.endReason` says why. |
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L18)</div>
+
+### CallEndReason
+
+Who or what ended the call: you, the other side, the media link, or the connection to WhatsApp.
+
+```ts
+type CallEndReason =
+  | { by: 'local' }
+  | { by: 'peer'; reason?: string }
+  | { by: 'media'; detail?: string; reason: string }
+  | { by: 'connection' }
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L32)</div>
+
+### CallState
+
+What `call.state` holds.
+
+<ResponseField name="status" type="CallStatus" required>
+  Where the call is now
+</ResponseField>
+
+<ResponseField name="endReason" type="CallEndReason">
+  Set once `status` is `Ended`.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L39)</div>
+
+### CallStats
+
+Counters for debugging a call that sounds or looks bad.
+
+<ResponseField name="codec" type="'mlow'" required>
+  The audio codec of the call
+</ResponseField>
+
+<ResponseField name="rtpReceived" type="number" required>
+  Media packets received
+</ResponseField>
+
+<ResponseField name="audioFramesDecoded" type="number" required>
+  Audio frames decoded
+</ResponseField>
+
+<ResponseField name="audioFramesDelivered" type="number" required>
+  Audio frames handed to your code
+</ResponseField>
+
+<ResponseField name="audioFramesConcealed" type="number" required>
+  Audio frames made up to hide a lost packet
+</ResponseField>
+
+<ResponseField name="foreignFramesDecoded" type="number" required>
+  Frames decoded by the Opus decoder (participants that send standard Opus).
+</ResponseField>
+
+<ResponseField name="audioFramesWithoutDecoder" type="number" required>
+  Frames dropped because no decoder for their codec was available.
+</ResponseField>
+
+<ResponseField name="srtpUnprotectFailed" type="number" required>
+  Packets that could not be decrypted
+</ResponseField>
+
+<ResponseField name="inboundDropped" type="number" required>
+  Received packets that were dropped
+</ResponseField>
+
+<ResponseField name="sinkDropped" type="number" required>
+  Audio frames dropped before your code read them
+</ResponseField>
+
+<ResponseField name="videoRtpReceived" type="number" required>
+  Video packets received
+</ResponseField>
+
+<ResponseField name="videoAccessUnitsCompleted" type="number" required>
+  Complete video frames put together
+</ResponseField>
+
+<ResponseField name="videoSinkDropped" type="number" required>
+  Video frames dropped before your code read them
+</ResponseField>
+
+<ResponseField name="videoRtpLost" type="number" required>
+  Video packets lost on the way
+</ResponseField>
+
+<ResponseField name="peerKeyframeRequests" type="number" required>
+  Times the other side asked you for a keyframe
+</ResponseField>
+
+<ResponseField name="framesDropped" type="number" required>
+  Microphone frames dropped because the engine queue was full.
+</ResponseField>
+
+<ResponseField name="videoFramesDropped" type="number" required>
+  Video access units dropped because the engine queue was full.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L45)</div>
+
+### CallKind
+
+What kind of call this is. A 1:1 call becomes `group` once someone else is invited.
+
+```ts
+type CallKind = 'direct' | 'group'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L70)</div>
+
+### VideoOptions
+
+Options for the video you send.
+
+<ResponseField name="fps" type="number">
+  Frame rate of the access units you send, which sets the RTP clock step between them.
+  Defaults to the subscribed VideoPlayer's resource rate, or 15.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L72)</div>
+
+### CallReaction
+
+A reaction someone sent in a group call.
+
+<ResponseField name="participant" type="string" required>
+
+</ResponseField>
+
+<ResponseField name="device" type="string" required>
+
+</ResponseField>
+
+<ResponseField name="emoji" type="string">
+  The emoji, absent when `removed`.
+</ResponseField>
+
+<ResponseField name="removed" type="boolean" required>
+
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L81)</div>
