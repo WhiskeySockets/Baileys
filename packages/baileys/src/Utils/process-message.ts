@@ -48,6 +48,7 @@ import { decryptMessageAddon, getMessageAddonKind, makeAddonParentLookup, SECRET
 import { claimInboundMessage } from './message-claim'
 import { messageSecretCrypto } from './message-secret-crypto'
 import type { MessageSecretStore } from './message-secret-store'
+import type { HistoryChunk } from './pending-history'
 import { buildMergedTcTokenIndexWrite, resolveTcTokenJid } from './tc-token-utils'
 
 type ProcessMessageContext = {
@@ -91,6 +92,8 @@ type ProcessMessageContext = {
 	 * parent up here before `getMessage`.
 	 */
 	messageSecretStore?: MessageSecretStore
+	/** Set for a history chunk whose notification is kept until it is finished. Otherwise it counts as processed at once. */
+	historyChunk?: HistoryChunk
 }
 
 /**
@@ -125,7 +128,8 @@ async function storeTcTokensFromHistorySync(
 	chats: Chat[],
 	signalRepository: SignalRepositoryWithLIDStore,
 	keyStore: SignalKeyStoreWithTransaction,
-	logger?: ILogger
+	logger?: ILogger,
+	chunk?: HistoryChunk
 ) {
 	const { lidMapping } = signalRepository
 	const candidates: { storageJid: string; token: Buffer; ts: number; senderTs?: number }[] = []
@@ -178,6 +182,7 @@ async function storeTcTokensFromHistorySync(
 		try {
 			// Include updated __index so cross-session pruning picks these JIDs up.
 			const indexWrite = await buildMergedTcTokenIndexWrite(keyStore, Object.keys(entries))
+			chunk?.assertActive()
 			// a copy of an object with a thousand keys takes megabytes
 			await keyStore.set({ tctoken: Object.assign(entries, indexWrite) })
 		} catch (err) {
@@ -697,7 +702,8 @@ const readHistoryChunk = async (
 	options: RequestInit,
 	ev: CoreEventSink,
 	logger?: ILogger,
-	host?: string
+	host?: string,
+	chunk?: HistoryChunk
 ) => {
 	const { syncType, chunkOrder, peerDataRequestSessionId } = msg
 	const bootstrap =
@@ -717,6 +723,7 @@ const readHistoryChunk = async (
 				}
 			}
 
+			chunk?.assertActive()
 			;(ev as BaileysEventEmitter).emit('messaging-history.error', {
 				syncType,
 				chunkOrder,
@@ -746,6 +753,7 @@ const processMessage = async (
 		getMediaHost,
 		upsertType,
 		messageSecretStore,
+		historyChunk,
 		isBlockedNonAdminMessage
 	}: ProcessMessageContext
 ) => {
@@ -900,7 +908,8 @@ const processMessage = async (
 					)
 
 					if (process) {
-						const data = await readHistoryChunk(histNotification, options, ev, logger, getMediaHost?.())
+						const data = await readHistoryChunk(histNotification, options, ev, logger, getMediaHost?.(), historyChunk)
+						historyChunk?.assertActive()
 
 						if (data.lidPnMappings?.length) {
 							logger?.debug({ count: data.lidPnMappings.length }, 'processing LID-PN mappings from history sync')
@@ -913,7 +922,9 @@ const processMessage = async (
 								)
 						}
 
-						await storeTcTokensFromHistorySync(data.chats, signalRepository, keyStore, logger)
+						historyChunk?.assertActive()
+						await storeTcTokensFromHistorySync(data.chats, signalRepository, keyStore, logger, historyChunk)
+						historyChunk?.assertActive()
 						messageSecretStore?.rememberMessages(data.messages)
 						if (data.statuses) messageSecretStore?.rememberMessages(data.statuses)
 
@@ -921,8 +932,8 @@ const processMessage = async (
 						// at the same time can't take or repeat the flag
 						const isLatest = isOnDemand
 							? undefined
-							: isConversationHistorySync && !creds.processedHistoryMessages?.length
-						if (isConversationHistorySync) {
+							: isConversationHistorySync && !creds.processedHistoryMessages?.length && !historyChunk?.hasReported()
+						if (isConversationHistorySync && !historyChunk) {
 							ev.emit('creds.update', {
 								processedHistoryMessages: [
 									...(creds.processedHistoryMessages || []),
@@ -938,6 +949,7 @@ const processMessage = async (
 							chunkOrder: histNotification.chunkOrder,
 							peerDataRequestSessionId: histNotification.peerDataRequestSessionId
 						})
+						historyChunk?.onReported(isConversationHistorySync)
 						getFirstSync(ev)?.addChats(data.chats)
 					}
 
@@ -1317,6 +1329,7 @@ const processMessage = async (
 			}
 		}
 
+		historyChunk?.onFailed()
 		throw err
 	})
 }

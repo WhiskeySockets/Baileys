@@ -144,6 +144,8 @@ export class MessageSecretStore {
 	private retryTimer: ReturnType<typeof setTimeout> | undefined
 	private retryDelayMs = RETRY_MIN_MS
 	private closed = false
+	/** the records that each caller of `whenSaved` still waits for */
+	private saveWaiters?: { ids: Set<string>; resolve: () => void }[]
 	/** runs key store writes in the context the store was created in, so a write never joins a caller's transaction */
 	private readonly runDetached = AsyncLocalStorage.snapshot()
 	/** key store writes and deletes run one at a time, so a delete is never overtaken by an older write */
@@ -272,6 +274,22 @@ export class MessageSecretStore {
 		})
 	}
 
+	/** Waits until the secrets queued so far are in the key store or deleted, however long the store fails. */
+	whenSaved(): Promise<void> | undefined {
+		if (!this.pending.size && !this.inFlight.size) return
+		const ids = new Set([...this.inFlight.keys(), ...this.pending.keys()])
+		return new Promise(resolve => (this.saveWaiters ??= []).push({ ids, resolve }))
+	}
+
+	private settle(settled: string[]) {
+		this.saveWaiters = this.saveWaiters?.filter(({ ids, resolve }) => {
+			// a newer record of the same message is still to be written
+			for (const id of settled) if (!this.pending.has(id)) ids.delete(id)
+			if (!ids.size) resolve()
+			return ids.size
+		})
+	}
+
 	private async flushPending() {
 		const failed = new Map<string, MessageSecretRecord>()
 		try {
@@ -328,6 +346,9 @@ export class MessageSecretStore {
 			}
 
 			await this.keys.set({ 'message-secret': records })
+			// a waiter that comes during the next write must not wait for these
+			for (let i = start; i < end; i++) this.inFlight.delete(entries[i]![0])
+			this.settle(Object.keys(records))
 			return true
 		} catch (err) {
 			this.logger?.warn({ err: describeError(err), count: end - start }, 'failed to store message secrets')
@@ -531,6 +552,8 @@ export class MessageSecretStore {
 			this.inFlight.delete(id)
 			for (const read of this.reads) if (read.id === id) read.isDeleted = true
 		}
+
+		this.settle(ids)
 	}
 
 	/** Delete records now. Ids whose delete failed or was not attempted are kept for a retry */

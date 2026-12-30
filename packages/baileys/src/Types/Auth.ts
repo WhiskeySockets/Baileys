@@ -86,6 +86,14 @@ export type AccountSettings = {
 	defaultDisappearingMode?: Pick<proto.IConversation, 'ephemeralExpiration' | 'ephemeralSettingTimestamp'>
 }
 
+/** A notification of a history chunk, with what is needed to process the chunk again. */
+export type PendingHistoryMessage = MinimalMessage & {
+	/** The encoded `HistorySyncNotification`. */
+	notification: Uint8Array
+	/** How many times the chunk was started. */
+	starts: number
+}
+
 /**
  * The credentials of a linked device. Save them on every `creds.update`: with them you stay logged in, and anyone
  * who has them can use the account.
@@ -141,6 +149,8 @@ export type AuthenticationCreds = SignalCreds & {
 
 	/** The history chunks that were already handled. */
 	processedHistoryMessages: MinimalMessage[]
+	/** The history chunks that are not finished. The next login goes on with them. */
+	pendingHistoryMessages?: PendingHistoryMessage[]
 	/** How many times the history and synced settings were synced. */
 	accountSyncCounter: number
 	/** Settings of the account that affect new messages and chats. */

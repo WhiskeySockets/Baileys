@@ -443,6 +443,58 @@ describe('MessageSecretStore', () => {
 		}
 	})
 
+	it('ends whenSaved() with the secrets queued before it, while a later one still waits', async () => {
+		const { store } = memoryKeys()
+		const { set } = store
+		const writes: (() => void)[] = []
+		store.set = async changes => {
+			await new Promise<void>(resolve => writes.push(resolve))
+			await set(changes)
+		}
+
+		const s = new MessageSecretStore(store, () => ME_ID, silent)
+		const done: string[] = []
+		expect(s.whenSaved()).toBeUndefined()
+		// the first write has 500 of them
+		for (let i = 0; i < 501; i++) s.remember({ ...parentKey, id: `M${i}` }, pollMessage(secret))
+		await settle()
+		void s.whenSaved()!.then(() => done.push('all'))
+		writes[0]!()
+		await settle()
+		expect(done).toEqual([])
+		// comes during the second write
+		void s.whenSaved()!.then(() => done.push('second'))
+		s.remember({ ...parentKey, id: 'LATER' }, pollMessage(secret))
+		writes[1]!()
+		await settle()
+		expect(done).toEqual(['all', 'second'])
+		expect(writes).toHaveLength(3)
+		writes[2]!()
+		await settle()
+		expect(s.whenSaved()).toBeUndefined()
+	})
+
+	it('ends whenSaved() when a secret is deleted, and not when its write fails', async () => {
+		const { store } = memoryKeys()
+		const { set } = store
+		store.set = async () => {
+			throw new Error('write failed')
+		}
+
+		const s = new MessageSecretStore(store, () => ME_ID, silent)
+		let isDone = false
+		s.remember(parentKey, pollMessage(secret))
+		void s.whenSaved()!.then(() => (isDone = true))
+		await settle()
+		await settle()
+		expect(isDone).toBe(false)
+		store.set = set
+		await s.forget([parentKey])
+		await settle()
+		expect(isDone).toBe(true)
+		s.close()
+	})
+
 	it('adds a send time and expiry a later pass of the same message carries', async () => {
 		const { store, data } = memoryKeys()
 		const s = new MessageSecretStore(store, () => ME_ID, silent)
