@@ -143,6 +143,29 @@ describe('LIDMappingStore', () => {
 			expect(get).toHaveBeenCalledTimes(2)
 		})
 
+		it('reads again when it joined a lookup that asked before the last save', async () => {
+			const { store, rows, hooks, get } = setup()
+			let answer!: () => void
+			get.mockImplementationOnce(() => new Promise(resolve => (answer = () => resolve({}))))
+			const older = store.getPNForLID(pair.lid)
+			hooks.afterSet = () => Promise.reject(new Error('connection lost'))
+			await expect(store.storeLIDPNMappings([pair])).rejects.toThrow('connection lost')
+			expect(rows['900_reverse']).toBe('111')
+
+			const lookup = store.startPNLookup!(pair.lid)
+			answer()
+			expect(await older).toBeNull()
+			expect(await lookup()).toBe(found)
+		})
+
+		it('does not ask for a number that is cached', async () => {
+			const { store, get } = setup()
+			await store.storeLIDPNMappings([pair])
+			get.mockClear()
+			expect(await store.startPNLookup!(pair.lid)()).toBe(found)
+			expect(get).not.toHaveBeenCalled()
+		})
+
 		it('finds a number that another lookup read in the meantime', async () => {
 			const { store, rows } = setup()
 			const lookup = store.startPNLookup!(pair.lid)

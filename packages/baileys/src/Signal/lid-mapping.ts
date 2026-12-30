@@ -730,17 +730,19 @@ export class LIDMappingStore {
 	 * Optional, because repositories written for earlier versions don't have it.
 	 */
 	startPNLookup?(lid: string): () => Promise<string | null> {
-		// reads of a transaction keep their order
-		if (this.keys.isInTransaction?.()) return () => this.getPNForLID(lid)
+		const cacheKey = `lid:${jidDecode(lid)?.user}`
+		// reads of a transaction keep their order, and a cached number needs no early read
+		if (this.keys.isInTransaction?.() || this.mappingCache.get(cacheKey)) return () => this.getPNForLID(lid)
 
-		const saveCount = this.saving.size ? undefined : this.saveCount
+		// a lookup that is already running may have read the store before the last save
+		const saveCount = this.saving.size || this.inflightPNLookups?.has(lid) ? undefined : this.saveCount
 		const isMissing = this.getPNForLID(lid).then(
 			pn => pn === null,
 			() => false
 		)
 		return async () => {
 			// A number that was found is cached now. Read again if that failed or if a save may have added the number.
-			if ((await isMissing) && saveCount === this.saveCount && !this.mappingCache.get(`lid:${jidDecode(lid)?.user}`)) {
+			if ((await isMissing) && saveCount === this.saveCount && !this.mappingCache.get(cacheKey)) {
 				return null
 			}
 
