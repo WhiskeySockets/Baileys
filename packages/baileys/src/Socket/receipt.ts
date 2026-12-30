@@ -20,7 +20,7 @@ export function aggregateReceipts(remoteJid: string, participants: BinaryNode, o
 	const byMessage = participants.attrs.message_id !== undefined
 	const id = participants.attrs.message_id ?? participants.attrs.key
 	const updates: MessageUserReceiptUpdate[] = []
-	const usernames: { id: string; username: string }[] = []
+	const usernames: { id: string; username: string; timestamp: number }[] = []
 	if (id) {
 		for (const { attrs } of getBinaryNodeChildren(participants, 'user')) {
 			const { jid, participant_username: username } = attrs
@@ -32,7 +32,7 @@ export function aggregateReceipts(remoteJid: string, participants: BinaryNode, o
 			if (!device?.user || (device.device !== undefined && (!Number.isSafeInteger(device.device) || device.device < 0)))
 				continue
 			const userJid = jidNormalizedUser(jid)
-			if (username) usernames.push({ id: userJid, username })
+			if (username) usernames.push({ id: userJid, username, timestamp })
 			updates.push({
 				key: { remoteJid, fromMe: true, id },
 				receipt: { userJid, [field]: timestamp }
