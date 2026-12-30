@@ -12,12 +12,20 @@ const X25519_DER_OPTIONS = {
 	privateKeyEncoding: { type: 'pkcs8', format: 'der' }
 } as const
 
-const toDer = (prefix: string, key: Uint8Array) => {
-	const start = prefix.length / 2
-	const der = Buffer.alloc(start + 32)
-	der.write(prefix, 'hex')
-	der.set(key, start)
+const toDer = (prefix: Buffer, key: Uint8Array) => {
+	const der = Buffer.allocUnsafe(prefix.length + 32)
+	prefix.copy(der)
+	der.set(key, prefix.length)
 	return der
+}
+
+const isAllZero = (buf: Uint8Array) => {
+	let acc = 0
+	for (let i = 0; i < buf.length; i++) {
+		acc |= buf[i]!
+	}
+
+	return acc === 0
 }
 
 const hasPrefix = (buf: Uint8Array, prefix: Uint8Array) => {
@@ -85,6 +93,10 @@ export const generateNativeX25519KeyPair = (
 }
 
 const rawPublicKey32 = (publicKey: Uint8Array): Uint8Array | undefined => {
+	if (!(publicKey instanceof Uint8Array)) {
+		return undefined
+	}
+
 	if (publicKey.byteLength === 32) {
 		return publicKey
 	}
@@ -97,11 +109,11 @@ const rawPublicKey32 = (publicKey: Uint8Array): Uint8Array | undefined => {
 }
 
 export const toX25519PrivateKey = (privateKey: Uint8Array): KeyObject | undefined => {
-	if (!hasNativeX25519 || privateKey.byteLength !== 32) {
+	if (!hasNativeX25519 || !(privateKey instanceof Uint8Array) || privateKey.byteLength !== 32) {
 		return undefined
 	}
 
-	const der = toDer(PKCS8_X25519_PREFIX, privateKey)
+	const der = toDer(PKCS8_X25519_PREFIX_BYTES, privateKey)
 	try {
 		return crypto.createPrivateKey({ key: der, format: 'der', type: 'pkcs8' })
 	} catch {
@@ -122,19 +134,35 @@ export const toX25519PublicKey = (publicKey: Uint8Array): KeyObject | undefined 
 	}
 
 	try {
-		return crypto.createPublicKey({ key: toDer(SPKI_X25519_PREFIX, raw), format: 'der', type: 'spki' })
+		return crypto.createPublicKey({ key: toDer(SPKI_X25519_PREFIX_BYTES, raw), format: 'der', type: 'spki' })
 	} catch {
 		return undefined
 	}
 }
 
 // Providers can expose the crypto API without supporting X25519. Let the core
-// handle failures so invalid inputs still produce the same errors.
-export const nativeX25519SharedKey = (privateKey?: KeyObject, publicKey?: KeyObject): Buffer | undefined => {
+// handle failures and all-zero outputs so invalid inputs still produce the same errors.
+export const nativeX25519SharedKey = (
+	privateKey?: KeyObject,
+	publicKey?: KeyObject
+): Buffer<ArrayBuffer> | undefined => {
 	if (!privateKey || !publicKey) return undefined
 	try {
-		return crypto.diffieHellman({ privateKey, publicKey })
+		const shared = crypto.diffieHellman({ privateKey, publicKey })
+		if (!Buffer.isBuffer(shared) || shared.byteLength !== 32 || isAllZero(shared)) {
+			return undefined
+		}
+
+		return shared
 	} catch {
 		return undefined
 	}
+}
+
+export const sharedX25519Key = (privateKey: Uint8Array, publicKey: Uint8Array): Buffer<ArrayBuffer> | undefined => {
+	const priv = toX25519PrivateKey(privateKey)
+	if (!priv) return undefined
+	const pub = toX25519PublicKey(publicKey)
+	if (!pub) return undefined
+	return nativeX25519SharedKey(priv, pub)
 }

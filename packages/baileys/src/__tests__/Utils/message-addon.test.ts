@@ -199,6 +199,113 @@ describe('message secret crypto backends agree', () => {
 			expect(hex(fromWasm)).toBe(hex(fromNode))
 		}
 	})
+
+	it('works when destructured and matches the core on unusual inputs', () => {
+		if (!process.versions.bun) {
+			expect(messageSecretCrypto).toBe(wasmMessageSecretCrypto ?? nodeMessageSecretCrypto)
+		}
+
+		const { deriveAddonKey, encryptAddon, decryptAddon, deriveBotMessageKey, encryptBotMessage, decryptBotMessage } =
+			messageSecretCrypto
+		const secret = randomBytes(32)
+		const iv = randomBytes(12)
+		const plaintext = randomBytes(48)
+		const pair = { originalSender: CREATOR_LID, addonSender: VOTER_LID }
+		const bot = { msgId: PARENT_ID, targetSender: CREATOR_LID, botJid: '13135550002@s.whatsapp.net' }
+
+		const addonKey = deriveAddonKey(secret, PARENT_ID, pair.originalSender, pair.addonSender, 'Poll Vote')
+		expect(addonKey.constructor).toBe(Uint8Array)
+		expect(addonKey.buffer.byteLength).toBe(32)
+		const addonCt = encryptAddon(plaintext, secret, iv, PARENT_ID, pair, 'Poll Vote')
+		expect(decryptAddon(addonCt, iv, secret, PARENT_ID, [pair], 'Poll Vote')).toEqual({ plaintext, index: 0 })
+
+		const botKey = deriveBotMessageKey(secret, bot)
+		expect(botKey.constructor).toBe(Uint8Array)
+		expect(botKey.buffer.byteLength).toBe(32)
+		const botCt = encryptBotMessage(plaintext, secret, iv, bot)
+		expect(decryptBotMessage(botCt, iv, secret, [bot])).toEqual({ plaintext, index: 0 })
+
+		if (!wasmMessageSecretCrypto) return
+
+		// Oversized HKDF info (> 1,024 bytes), directly and ahead of a valid candidate.
+		const huge = 'a'.repeat(1200)
+		const hugePair = { originalSender: huge, addonSender: VOTER_LID }
+		expect(hex(deriveAddonKey(secret, PARENT_ID, huge, VOTER_LID, 'Poll Vote'))).toBe(
+			hex(wasmMessageSecretCrypto.deriveAddonKey(secret, PARENT_ID, huge, VOTER_LID, 'Poll Vote'))
+		)
+		expect(hex(encryptAddon(plaintext, secret, iv, PARENT_ID, hugePair, 'Poll Vote'))).toBe(
+			hex(wasmMessageSecretCrypto.encryptAddon(plaintext, secret, iv, PARENT_ID, hugePair, 'Poll Vote'))
+		)
+		expect(decryptAddon(addonCt, iv, secret, PARENT_ID, [hugePair, pair], 'Poll Vote')).toEqual({ plaintext, index: 1 })
+
+		const hugeBot = { msgId: huge, targetSender: CREATOR_LID, botJid: bot.botJid }
+		expect(hex(deriveBotMessageKey(secret, hugeBot))).toBe(
+			hex(wasmMessageSecretCrypto.deriveBotMessageKey(secret, hugeBot))
+		)
+		expect(hex(encryptBotMessage(plaintext, secret, iv, hugeBot))).toBe(
+			hex(wasmMessageSecretCrypto.encryptBotMessage(plaintext, secret, iv, hugeBot))
+		)
+		expect(decryptBotMessage(botCt, iv, secret, [hugeBot, bot])).toEqual({ plaintext, index: 1 })
+
+		// A list with a hole is refused, as the core does, even when another candidate would fit.
+		const withHole = <T>(candidate: T) => Object.assign(new Array<T>(2), { 0: candidate })
+		expect(() => decryptAddon(addonCt, iv, secret, PARENT_ID, withHole(pair), 'Poll Vote')).toThrow()
+		expect(() => decryptBotMessage(botCt, iv, secret, withHole(bot))).toThrow()
+
+		// Detached buffers throw TypeError via the core.
+		const detached = (len: number) => {
+			const arr = new Uint8Array(len)
+			structuredClone(arr.buffer, { transfer: [arr.buffer] })
+			return arr
+		}
+
+		const expectTypeError = (fn: () => unknown) => {
+			try {
+				fn()
+				throw new Error('expected TypeError')
+			} catch (error) {
+				expect((error as { name?: string })?.name).toBe('TypeError')
+			}
+		}
+
+		expectTypeError(() => deriveAddonKey(detached(32), PARENT_ID, pair.originalSender, pair.addonSender, 'Poll Vote'))
+		expectTypeError(() => encryptAddon(detached(16), secret, iv, PARENT_ID, pair, 'Poll Vote'))
+		expectTypeError(() => decryptAddon(addonCt, detached(12), secret, PARENT_ID, [pair], 'Poll Vote'))
+		expectTypeError(() => deriveBotMessageKey(detached(32), bot))
+
+		// Unknown use cases throw via the core.
+		const badUseCase = 'Report Token' as AddonUseCase
+		expect(() => deriveAddonKey(secret, PARENT_ID, pair.originalSender, pair.addonSender, badUseCase)).toThrow(
+			/unknown addon use case/
+		)
+		expect(() => encryptAddon(plaintext, secret, iv, PARENT_ID, pair, badUseCase)).toThrow(/unknown addon use case/)
+		expect(() => decryptAddon(addonCt, iv, secret, PARENT_ID, [pair], badUseCase)).toThrow(/unknown addon use case/)
+
+		// Surrogate characters across neighboring fields match the core byte-for-byte.
+		const surId = 'stanza\ud800'
+		const surPair = { originalSender: '\udc00orig\ud800', addonSender: '\udc00addon' }
+		const surBot = { msgId: 'msg\ud800', targetSender: '\udc00target\ud800', botJid: '\udc00bot' }
+		expect(hex(deriveAddonKey(secret, surId, surPair.originalSender, surPair.addonSender, 'Enc Comment'))).toBe(
+			hex(
+				wasmMessageSecretCrypto.deriveAddonKey(
+					secret,
+					surId,
+					surPair.originalSender,
+					surPair.addonSender,
+					'Enc Comment'
+				)
+			)
+		)
+		expect(hex(encryptAddon(plaintext, secret, iv, surId, surPair, 'Poll Vote'))).toBe(
+			hex(wasmMessageSecretCrypto.encryptAddon(plaintext, secret, iv, surId, surPair, 'Poll Vote'))
+		)
+		expect(hex(deriveBotMessageKey(secret, surBot))).toBe(
+			hex(wasmMessageSecretCrypto.deriveBotMessageKey(secret, surBot))
+		)
+		expect(hex(encryptBotMessage(plaintext, secret, iv, surBot))).toBe(
+			hex(wasmMessageSecretCrypto.encryptBotMessage(plaintext, secret, iv, surBot))
+		)
+	})
 })
 
 describe('legacy poll vote and event response helpers', () => {
