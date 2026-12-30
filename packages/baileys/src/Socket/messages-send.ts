@@ -157,7 +157,8 @@ import {
 	jidDecode,
 	jidEncode,
 	jidNormalizedUser,
-	S_WHATSAPP_NET
+	S_WHATSAPP_NET,
+	WADeviceId
 } from '../WABinary'
 import { USyncQuery, USyncUser } from '../WAUSync'
 import { deviceCacheKey, type DeviceWithJid, refusedCompanionRosters, resolveCachedDevices } from './device-cache'
@@ -2099,7 +2100,7 @@ export const makeMessagesSocket = (
 							isJidBot(deviceJid) ||
 							isHostedLidUser(deviceJid) ||
 							isHostedPnUser(deviceJid) ||
-							device.device === 99
+							device.device === WADeviceId.COEXISTENCE
 						) {
 							continue
 						}
@@ -2271,7 +2272,7 @@ export const makeMessagesSocket = (
 							!isJidBot(deviceJid) &&
 							!isHostedLidUser(deviceJid) &&
 							!isHostedPnUser(deviceJid) &&
-							device.device !== 99
+							device.device !== WADeviceId.COEXISTENCE
 						) {
 							//todo: revamp all this logic
 							// the goal is to follow with what I said above for each group, and instead of a true false map of ids, we can set an array full of those the app has already sent pkmsgs
@@ -2897,7 +2898,13 @@ export const makeMessagesSocket = (
 		scheduledTimestamp: number
 	) => {
 		const pending: PendingScheduledMessage = {
-			key: { remoteJid: key.remoteJid, fromMe: true, id: key.id, participant: key.participant },
+			key: {
+				remoteJid: key.remoteJid,
+				fromMe: true,
+				id: key.id,
+				participant: key.participant,
+				device: jidDecode(authState.creds.me?.id)?.device
+			},
 			encIv: Buffer.from(scheduled.encIv).toString('base64'),
 			encPayload: Buffer.from(scheduled.encPayload).toString('base64'),
 			outerMessageSecret: Buffer.from(scheduled.messageSecret).toString('base64'),
@@ -3301,6 +3308,7 @@ export const makeMessagesSocket = (
 	})
 
 	const emitOwnMessage = (fullMsg: WAMessage) => {
+		fullMsg.key.device = jidDecode(authState.creds.me?.id)?.device
 		if (config.emitOwnEvents) {
 			// Detached on purpose — `relayMessage` already returned. The
 			// upsert is a best-effort projection into the local event
