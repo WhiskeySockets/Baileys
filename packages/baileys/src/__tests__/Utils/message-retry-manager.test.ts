@@ -23,6 +23,31 @@ const advance = async (ms: number) => {
 	await new Promise(resolve => setTimeout(resolve, 5))
 }
 
+/** Holds all new timers until the returned function moves the clock past their time */
+const holdTimers = () => {
+	const timers = new Map<object, { at: number; run: () => void }>()
+	jest.spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void, ms = 0) => {
+		const timer = { unref: () => timer }
+		timers.set(timer, { at: now + ms, run })
+		return timer
+	}) as never)
+	jest.spyOn(globalThis, 'clearTimeout').mockImplementation(timer => void timers.delete(timer as object))
+
+	return (ms: number) => {
+		const end = now + ms
+		for (;;) {
+			const next = [...timers].filter(([, { at }]) => at <= end).sort(([, a], [, b]) => a.at - b.at)[0]
+			if (!next) break
+			const [timer, { at, run }] = next
+			timers.delete(timer)
+			now = Math.max(now, at)
+			run()
+		}
+
+		now = end
+	}
+}
+
 beforeEach(() => {
 	now = Date.now()
 	jest.spyOn(performance, 'now').mockImplementation(() => now)
@@ -230,19 +255,19 @@ describe('MessageRetryManager groupReconnectScope edge cases', () => {
 		expect(unlimited.getRecentMessage('1@g.us', 'B')).toBeDefined()
 	})
 
-	it('frees the place of a carried entry once its remaining time is over', async () => {
-		// the place is freed by a real timer in lru-cache, so this one runs on the real clock
-		jest.restoreAllMocks()
+	it('frees the place of a carried entry once its remaining time is over', () => {
+		// the place is freed by a timer in lru-cache, so the timers move with the clock here
+		const pass = holdTimers()
 		const scope = {}
-		const first = new MessageRetryManager(silent, 5, { groupReconnectScope: scope, ttlMs: 600 })
+		const first = new MessageRetryManager(silent, 5, { groupReconnectScope: scope, ttlMs: 1500 })
 		first.addRecentMessage('1@g.us', 'A', {})
-		await new Promise(resolve => setTimeout(resolve, 350))
+		pass(1000)
 		first.addRecentMessage('1@g.us', 'B', {})
 
-		const second = new MessageRetryManager(silent, 5, { groupReconnectScope: scope, ttlMs: 610, maxMessages: 2 })
+		const second = new MessageRetryManager(silent, 5, { groupReconnectScope: scope, ttlMs: 1510, maxMessages: 2 })
 		// using A makes B the oldest entry, so B would go first if A still held a place after it expired
 		second.getRecentMessage('1@g.us', 'A')
-		await new Promise(resolve => setTimeout(resolve, 350))
+		pass(550)
 		second.addRecentMessage('1@g.us', 'C', {})
 
 		expect(second.getRecentMessage('1@g.us', 'A')).toBeUndefined()

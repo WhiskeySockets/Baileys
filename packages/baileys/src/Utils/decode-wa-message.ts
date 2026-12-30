@@ -230,16 +230,18 @@ export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: strin
 
 	const addressingContext = extractAddressingContext(stanza)
 
-	// areJidsSameUser compares only the user part, and a phone number can share its digits with a LID
-	const isLidAddress = (jid: string) => Boolean(isLidUser(jid) || isHostedLidUser(jid))
-	const isMe = (jid: string) => !isLidAddress(jid) && areJidsSameUser(jid, meId)
-	const isMeLid = (jid: string) => isLidAddress(jid) && !!meLid && areJidsSameUser(jid, meLid)
+	// A phone number and a LID can have the same digits.
+	const isMe = (jid: string) =>
+		isLidUser(jid) || isHostedLidUser(jid) ? !!meLid && areJidsSameUser(jid, meLid) : areJidsSameUser(jid, meId)
 
 	const metaAttrs = getBinaryNodeChild(stanza, 'meta')?.attrs
 	const targetChatJid = metaAttrs?.target_chat_jid_lid || metaAttrs?.target_chat_jid
+	const fromIsMetaAI = isJidMetaAI(from)
 	const isInlinePnBotReply =
-		!isJidMetaAI(from) && isBotJid(from) && Boolean(getBinaryNodeChild(stanza, 'bot')) && Boolean(targetChatJid)
+		!fromIsMetaAI && isBotJid(from) && Boolean(getBinaryNodeChild(stanza, 'bot')) && Boolean(targetChatJid)
 
+	const fromIsStatusBroadcast = isJidStatusBroadcast(from)
+	const fromIsBroadcast = isJidBroadcast(from)
 	if (isInlinePnBotReply && targetChatJid) {
 		// Inline legacy PN bot reply in a 1:1 chat (WAWebHandleMsgParser): route to target_chat_jid_lid / target_chat_jid
 		msgType = 'chat'
@@ -247,32 +249,22 @@ export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: strin
 		participant = from
 		author = from
 	} else if (isPnUser(from) || isLidUser(from) || isHostedLidUser(from) || isHostedPnUser(from)) {
+		fromMe = isMe(from)
 		// A stanza from someone else can name a bot as recipient (Meta AI trigger
 		// messages); our own devices' copies of what we sent a bot belong to the bot's chat.
-		if (recipient && (!isJidMetaAI(recipient) || isMe(from) || isMeLid(from))) {
-			if (!isMe(from) && !isMeLid(from)) {
+		if (recipient && (!isJidMetaAI(recipient) || fromMe)) {
+			if (!fromMe) {
 				throw new Boom('receipient present, but msg not from me', { data: stanza })
-			}
-
-			if (isMe(from) || isMeLid(from)) {
-				fromMe = true
 			}
 
 			chatId = recipient
 		} else {
-			// Peer-routed self stanzas (history sync, app-state sync, etc.) arrive
-			// with `from` set to our own device but no `recipient` attribute —
-			// still mark as fromMe so self-only protocolMessage handlers run.
-			if (isMe(from) || isMeLid(from)) {
-				fromMe = true
-			}
-
 			chatId = from
 		}
 
 		msgType = 'chat'
 		author = from
-	} else if (isJidMetaAI(from)) {
+	} else if (fromIsMetaAI) {
 		msgType = 'chat'
 		if (targetChatJid) {
 			// Inline bot reply in a 1:1 chat (WAWebHandleMsgParser): route to target_chat_jid_lid / target_chat_jid with bot as participant
@@ -288,20 +280,18 @@ export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: strin
 			throw new Boom('No participant in group message')
 		}
 
-		if (isMe(participant) || isMeLid(participant)) {
-			fromMe = true
-		}
+		fromMe = isMe(participant)
 
 		msgType = 'group'
 		author = participant
 		chatId = from
-	} else if (isJidBroadcast(from)) {
+	} else if (fromIsBroadcast) {
 		if (!participant) {
 			throw new Boom('No participant in group message')
 		}
 
-		const isParticipantMe = isMe(participant) || isMeLid(participant)
-		if (isJidStatusBroadcast(from)) {
+		const isParticipantMe = isMe(participant)
+		if (fromIsStatusBroadcast) {
 			msgType = isParticipantMe ? 'direct_peer_status' : 'other_status'
 		} else {
 			msgType = isParticipantMe ? 'peer_broadcast' : 'other_broadcast'
@@ -315,45 +305,36 @@ export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: strin
 		chatId = from
 		author = from
 
-		if (isMe(from) || isMeLid(from)) {
-			fromMe = true
-		}
+		fromMe = isMe(from)
 	} else {
 		throw new Boom('Unknown message type', { data: stanza })
 	}
 
 	const pushname = stanza?.attrs?.notify
+	const chatIsGroup = isJidGroup(chatId)
+	const chatIsBroadcast = isJidBroadcast(chatId)
+	const hasDirectAlt = !chatIsGroup && !chatIsBroadcast && !isJidMetaAI(chatId) && !fromIsMetaAI && !isInlinePnBotReply
 
 	const key: WAMessageKey = {
 		remoteJid: chatId,
 		// a bot has no PN/LID alternate or username; never map our own or bot attrs onto the chat
-		remoteJidAlt:
-			!isJidGroup(chatId) &&
-			!isJidBroadcast(chatId) &&
-			!isJidMetaAI(chatId) &&
-			!isJidMetaAI(from) &&
-			!isInlinePnBotReply
-				? fromMe && recipient && chatId === recipient
-					? addressingContext.recipientAlt
-					: addressingContext.senderAlt
-				: undefined,
+		remoteJidAlt: hasDirectAlt
+			? fromMe && recipient && chatId === recipient
+				? addressingContext.recipientAlt
+				: addressingContext.senderAlt
+			: undefined,
 		// Incoming 1:1 messages carry the sender's username in `username`, while peer-sent `fromMe`
 		// messages carry the recipient's username in `peer_recipient_username` / `recipient_username`
 		// (WAWebHandleMsgParser, WAWebHandleMsgProcess, WAWebLearnUsernamesFromIncomingMsg).
-		remoteJidUsername:
-			!isJidGroup(chatId) &&
-			!isJidBroadcast(chatId) &&
-			!isJidMetaAI(chatId) &&
-			!isJidMetaAI(from) &&
-			!isInlinePnBotReply
-				? fromMe
-					? stanza.attrs.peer_recipient_username || stanza.attrs.recipient_username
-					: stanza.attrs.username || stanza.attrs.peer_recipient_username || stanza.attrs.recipient_username
-				: undefined,
+		remoteJidUsername: hasDirectAlt
+			? fromMe
+				? stanza.attrs.peer_recipient_username || stanza.attrs.recipient_username
+				: stanza.attrs.username || stanza.attrs.peer_recipient_username || stanza.attrs.recipient_username
+			: undefined,
 		fromMe,
 		id: msgId,
 		participant,
-		participantAlt: isJidGroup(chatId) || isJidBroadcast(chatId) ? addressingContext.senderAlt : undefined,
+		participantAlt: chatIsGroup || chatIsBroadcast ? addressingContext.senderAlt : undefined,
 		participantUsername: stanza.attrs.participant
 			? stanza.attrs.participant_username ||
 				(isJidStatusBroadcast(chatId) && !fromMe ? stanza.attrs.username : undefined)
@@ -367,16 +348,16 @@ export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: strin
 		category: stanza.attrs.category,
 		messageTimestamp: +stanza.attrs.t!,
 		pushName: pushname,
-		statusKind: isJidStatusBroadcast(from)
+		statusKind: fromIsStatusBroadcast
 			? 'personal'
 			: stanza.tag === 'status'
-				? isJidGroup(from)
+				? msgType === 'group'
 					? 'group'
-					: isJidNewsletter(from)
+					: msgType === 'newsletter'
 						? 'channel'
 						: undefined
 				: undefined,
-		broadcast: isJidBroadcast(from)
+		broadcast: fromIsBroadcast
 	}
 
 	if (isGroupStatusStanza(stanza)) {
@@ -496,18 +477,21 @@ export const decryptMessageNode = (
 								)
 								break
 							case 'pkmsg':
-							case 'msg':
-								assertStatusSessionSupport(repository, getStatusSessionScope(stanza, statusSessionMode))
+							case 'msg': {
+								const sessionScope = getStatusSessionScope(stanza, statusSessionMode)
+								assertStatusSessionSupport(repository, sessionScope)
 								msgBuffer = await open(
 									{
 										jid: decryptionJid,
 										type: e2eType,
 										ciphertext: content,
-										sessionScope: getStatusSessionScope(stanza, statusSessionMode)
+										sessionScope
 									},
 									options => repository.decryptMessage(options)
 								)
 								break
+							}
+
 							case 'plaintext':
 								msgBuffer = content
 								break

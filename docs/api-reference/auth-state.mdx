@@ -47,7 +47,7 @@ function useSqliteAuthState(
 const { state, saveCreds, close } = await useSqliteAuthState({ dbPath: './session.db' })
 ```
 
-<div className="ref-links">[SQLite sessions](/authentication/session-management#sqlite-sessions) [Socket options](/concepts/socket-config) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L576)</div>
+<div className="ref-links">[SQLite sessions](/authentication/session-management#sqlite-sessions) [Socket options](/concepts/socket-config) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L575)</div>
 
 ### migrateAuthState()
 
@@ -134,7 +134,7 @@ const sock = makeWASocket({
 })
 ```
 
-<div className="ref-links">[SQLite sessions](/authentication/session-management#sqlite-sessions) [SQLite](/authentication/sql-auth-store#sqlite) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/auth-utils.ts#L96)</div>
+<div className="ref-links">[SQLite sessions](/authentication/session-management#sqlite-sessions) [SQLite](/authentication/sql-auth-store#sqlite) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/auth-utils.ts#L109)</div>
 
 ### initAuthCreds()
 
@@ -150,7 +150,7 @@ function initAuthCreds(): AuthenticationCreds
 const creds: AuthenticationCreds = saved ? JSON.parse(saved, BufferJSON.reviver) : initAuthCreds()
 ```
 
-<div className="ref-links">[Example](/authentication/custom-auth-store#example) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/auth-utils.ts#L948)</div>
+<div className="ref-links">[Example](/authentication/custom-auth-store#example) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/auth-utils.ts#L950)</div>
 
 ### openSqliteAuthStore()
 
