@@ -16,14 +16,16 @@ import { makeLockManager } from '../lock-manager'
 import type { ILogger } from '../logger'
 import type { AuthStore, AuthStoreState } from '../open-auth-store'
 import { isStorable } from '../use-sqlite-auth-state'
-import type { Sql, SqlDatabase, SqlValue, TransactionOptions } from './database'
+import type { Sql, SqlDatabase, SqlRow, SqlValue, TransactionOptions } from './database'
 import {
 	addDevice,
 	addressOf,
+	applyCatchUp,
 	catchUp,
 	credsFromDevice,
 	decodeCreds,
 	deleteDevice,
+	deviceMatches,
 	encodeCreds,
 	hasDevice,
 	isPaired,
@@ -33,7 +35,7 @@ import {
 } from './device'
 import { importLids, readAll } from './import'
 import { clearKeys, encodeKeys, type KeyOwner, listKeyIds, readKeys, type Save } from './keys'
-import { moveAllToLid } from './lid-rows'
+import { addPhoneAddress, moveAllToLid } from './lid-rows'
 import { isOnlyOurs, prepareSchema } from './schema'
 
 type LockedRow = { id: string; jid: string | null; owner: string; next_pre_key_id: number }
@@ -117,6 +119,98 @@ const findRow = async (sql: Sql, id: string, lock = true): Promise<AccountRow | 
 
 const readDevice = async (sql: Sql, jid: string) =>
 	(await sql.all('SELECT * FROM whatsmeow_device WHERE jid = ?', [jid]))[0]
+
+/** Everything else that opening an account reads. The device is in the first row, which is always there. */
+const PG_OPEN_READS_SQL =
+	'SELECT d.*, r.src, r.val, r.bytes FROM (' +
+	'SELECT 0 AS src, CAST(MAX(key_id) AS TEXT) AS val, NULL AS bytes FROM whatsmeow_pre_keys WHERE jid = ? ' +
+	'UNION ALL SELECT 1 AS src, NULL AS val, key_id AS bytes FROM whatsmeow_app_state_sync_keys WHERE jid = ? ' +
+	'UNION ALL SELECT 2 AS src, name AS val, NULL AS bytes FROM (SELECT name FROM whatsmeow_app_state_version WHERE jid = ? LIMIT 1) v ' +
+	"UNION ALL SELECT 3 AS src, '1' AS val, NULL AS bytes FROM whatsmeow_version JOIN baileys_sql_version ON made_at = whatsmeow_version.version " +
+	"UNION ALL SELECT 4 AS src, '1' AS val, NULL AS bytes FROM (SELECT 1 FROM whatsmeow_sender_keys WHERE our_jid = ? AND sender_id = ? LIMIT 1) m " +
+	"UNION ALL SELECT 5 AS src, their_id AS val, NULL AS bytes FROM whatsmeow_sessions WHERE our_jid = ? AND their_id <> ? AND replace(their_id, '_1:', '') = their_id " +
+	"UNION ALL SELECT 6 AS src, their_id AS val, NULL AS bytes FROM whatsmeow_identity_keys WHERE our_jid = ? AND their_id <> ? AND replace(their_id, '_1:', '') = their_id " +
+	"UNION ALL SELECT 7 AS src, sender_id AS val, NULL AS bytes FROM (SELECT DISTINCT sender_id FROM whatsmeow_sender_keys WHERE our_jid = ? AND sender_id <> ? AND replace(sender_id, '_1:', '') = sender_id) s" +
+	') r LEFT JOIN whatsmeow_device d ON r.src = 0 AND d.jid = ?'
+
+const loadPostgresOpenReads = async (sql: Sql, jid: string) => {
+	const address = addressOf(jid)
+	const rows = await sql.all(PG_OPEN_READS_SQL, [
+		...[jid, jid, jid],
+		...[jid, address, jid, address, jid, address, jid, address],
+		jid
+	])
+	let device: SqlRow | undefined
+	let highestId = 0
+	const keyIds: string[] = []
+	let hasVersion = false
+	let onlyOurs = false
+	let movedOwnSenderKey = false
+	const found: [Map<string, string[]>, Map<string, string[]>, Map<string, string[]>] = [new Map(), new Map(), new Map()]
+	for (const row of rows) {
+		const src = Number(row.src)
+		if (src === 0) {
+			if (row.jid) device = row
+			if (row.val !== null) highestId = Number(row.val)
+		} else if (src === 1) {
+			const bytes = row.bytes as Uint8Array
+			keyIds.push(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64'))
+		} else if (src === 2) {
+			hasVersion = true
+		} else if (src === 3) {
+			onlyOurs = true
+		} else if (src === 4) {
+			movedOwnSenderKey = true
+		} else {
+			addPhoneAddress(found[src - 5]!, row.val as string)
+		}
+	}
+
+	return { device, highestId, keyIds, hasVersion, onlyOurs, movedOwnSenderKey, found }
+}
+
+const accountRowOf = (row: SqlRow): AccountRow => ({
+	id: row._a_id as string,
+	jid: row._a_jid as string | null,
+	owner: row._a_owner as string,
+	next_pre_key_id: Number(row._a_next_pre_key_id),
+	creds: row._a_creds as string
+})
+
+/** What an account is opened from. */
+type Opened = {
+	row?: AccountRow
+	device?: SqlRow
+	/** The rest, if it was read in the same go. */
+	reads?: Awaited<ReturnType<typeof loadPostgresOpenReads>>
+}
+
+/** The row of an account and its device. Writers lock the row until commit. */
+const readAccount = async (sql: Sql, id: string, lock: boolean): Promise<Opened> => {
+	if (lock && sql.dialect === 'postgres') {
+		// Only a statement that starts once the row is locked sees all that the owner before saved. In one statement that
+		// waits for the lock, Postgres reads the row again after the wait, but not the device that is joined to it.
+		const row = await findRow(sql, id)
+		if (!row?.jid) return { row, device: await readDevice(sql, id) }
+		const reads = await loadPostgresOpenReads(sql, row.jid)
+		return { row, device: reads.device, reads }
+	}
+
+	const rows = await sql.all(
+		'SELECT a.id AS _a_id, a.jid AS _a_jid, a.owner AS _a_owner, a.next_pre_key_id AS _a_next_pre_key_id, ' +
+			'a.creds AS _a_creds, d.* FROM baileys_sql_accounts a ' +
+			'LEFT JOIN whatsmeow_device d ON d.jid = a.jid WHERE a.id = ? OR a.jid = ? ORDER BY a.id',
+		[id, id]
+	)
+	const found = rows.find(row => row._a_id === id) ?? rows[0]
+	if (!found?._a_jid) {
+		const device = await readDevice(sql, id)
+		if (!found) return { device }
+		return { row: accountRowOf(found), device }
+	}
+
+	return { row: accountRowOf(found), device: found.jid ? found : undefined }
+}
 
 /** One key that is saved by one statement. */
 type Upsert = {
@@ -335,16 +429,33 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 		sql: Sql,
 		id: string,
 		storedNextId: number,
-		{ text, nextPreKeyId, device }: SavedCreds
+		{ text, nextPreKeyId, device }: SavedCreds,
+		owner?: string,
+		existingDevice?: { row: SqlRow; jid: string | null }
 	) => {
-		if (device) await saveDevice(sql, device, id)
+		const unchangedDevice =
+			!!device &&
+			!!existingDevice &&
+			existingDevice.jid === device.jid &&
+			deviceMatches(existingDevice.row, device.values)
+		if (device && !unchangedDevice) await saveDevice(sql, device, id)
 
-		await sql.run('UPDATE baileys_sql_accounts SET jid = ?, creds = ?, next_pre_key_id = ? WHERE id = ?', [
-			device?.jid ?? null,
-			text,
-			Math.max(storedNextId, nextPreKeyId),
-			id
-		])
+		if (owner !== undefined) {
+			await sql.run('UPDATE baileys_sql_accounts SET jid = ?, creds = ?, next_pre_key_id = ?, owner = ? WHERE id = ?', [
+				device?.jid ?? null,
+				text,
+				Math.max(storedNextId, nextPreKeyId),
+				owner,
+				id
+			])
+		} else {
+			await sql.run('UPDATE baileys_sql_accounts SET jid = ?, creds = ?, next_pre_key_id = ? WHERE id = ?', [
+				device?.jid ?? null,
+				text,
+				Math.max(storedNextId, nextPreKeyId),
+				id
+			])
+		}
 	}
 
 	const takeCreds = (handle: Handle) => {
@@ -361,8 +472,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 
 	/** Reads an account. With a token, it is taken over from whoever had it, and made ready for Baileys. */
 	const load = async (sql: Sql, id: string, token: string | undefined) => {
-		let row = await findRow(sql, id, !!token)
-		let device = await readDevice(sql, row?.jid ?? id)
+		let { row, device, reads } = await readAccount(sql, id, !!token)
 		if (!row && !device && id.includes('@')) {
 			throw new Error('There is no such device in the database. To pair a new one, choose an ID without `@`.')
 		}
@@ -380,8 +490,10 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 					'ON CONFLICT DO NOTHING'
 				)
 				// another process can have been faster, and have saved a device too
-				row = (await findRow(sql, id))!
-				device = await readDevice(sql, row.jid ?? id)
+				const reloaded = await readAccount(sql, id, true)
+				row = reloaded.row!
+				device = reloaded.device
+				reads = reloaded.reads
 			}
 		}
 
@@ -394,28 +506,41 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 		const unsaved = hasAccount && before.closed ? credsToSave(before) : undefined
 		if (unsaved) {
 			await saveAccount(sql, row.id, row.next_pre_key_id, unsaved)
-			row = (await findRow(sql, row.id))!
-			device = await readDevice(sql, row.jid ?? id)
+			const reloaded = await readAccount(sql, row.id, true)
+			row = reloaded.row!
+			device = reloaded.device
+			reads = reloaded.reads
 		}
 
 		const creds = isLive ? live.creds : device ? credsFromDevice(device, row.creds) : decodeCreds(row.creds)
 		const jid = isPaired(creds) && (isLive || device) ? creds.me!.id : undefined
 		let layout: LidLayout = { sessions: new Map(), senderKeys: new Set() }
 		let latestCreds: SavedCreds | undefined
-		if (jid && !isLive) await catchUp(sql, creds, jid, row.next_pre_key_id)
+		const existingDevice = device ? { row: device, jid: row.jid } : undefined
+
+		// what is open can have another device by now, or save rows that were not there yet
+		if (isLive) reads = undefined
+		if (jid && reads) {
+			applyCatchUp(creds, row.next_pre_key_id, reads.highestId, reads.keyIds, reads.hasVersion)
+		} else if (jid && !isLive) {
+			await catchUp(sql, creds, jid, row.next_pre_key_id)
+		}
+
 		// keys can have been saved, and even used up, before the credentials say so
 		if (isLive && row.next_pre_key_id > creds.nextPreKeyId) {
 			creds.nextPreKeyId = creds.firstUnuploadedPreKeyId = row.next_pre_key_id
 		}
 
 		if (token) {
-			await sql.run('UPDATE baileys_sql_accounts SET owner = ? WHERE id = ?', [token, row.id])
 			latestCreds = live?.latestCreds
-			await saveAccount(sql, row.id, row.next_pre_key_id, snapshotCreds(creds))
+			await saveAccount(sql, row.id, row.next_pre_key_id, snapshotCreds(creds), token, existingDevice)
 			if (jid) {
 				const own = { jid, lid: creds.me!.lid }
-				if (!(await canKeepOwnSenderKeys(sql, row.owner, own))) await forgetOwnSenderKeys(sql, own)
-				layout = await moveAllToLid(sql, { jid, address: addressOf(jid) }, logger)
+				const canKeep = reads
+					? row.owner === RELEASED && reads.onlyOurs && (!own.lid || !reads.movedOwnSenderKey)
+					: await canKeepOwnSenderKeys(sql, row.owner, own)
+				if (!canKeep) await forgetOwnSenderKeys(sql, own)
+				layout = await moveAllToLid(sql, { jid, address: addressOf(jid) }, logger, reads?.found)
 				// A fork looks for sessions to turn into post-quantum ones only until this says that it is done.
 				if (hasKyberState) await sql.run('UPDATE whatsmeow_kyber_state SET migrated = ? WHERE jid = ?', [false, jid])
 			}

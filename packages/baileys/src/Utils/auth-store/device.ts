@@ -111,21 +111,77 @@ export const credsFromDevice = (device: SqlRow, text: string | undefined): Authe
 	}
 }
 
-/** Completes credentials with what the keys in the database say, as Go may have used the account since. */
-export const catchUp = async (sql: Sql, creds: AuthenticationCreds, jid: string, storedNextId: number) => {
-	const [highest] = await sql.all('SELECT MAX(key_id) AS id FROM whatsmeow_pre_keys WHERE jid = ?', [jid])
-	const keys = await sql.all('SELECT key_id FROM whatsmeow_app_state_sync_keys WHERE jid = ?', [jid])
-	const [version] = await sql.all('SELECT name FROM whatsmeow_app_state_version WHERE jid = ? LIMIT 1', [jid])
+const CATCH_UP_SQL =
+	'SELECT 0 AS src, CAST(MAX(key_id) AS TEXT) AS val, NULL AS bytes FROM whatsmeow_pre_keys WHERE jid = ? ' +
+	'UNION ALL SELECT 1 AS src, NULL AS val, key_id AS bytes FROM whatsmeow_app_state_sync_keys WHERE jid = ? ' +
+	'UNION ALL SELECT 2 AS src, name AS val, NULL AS bytes FROM (SELECT name FROM whatsmeow_app_state_version WHERE jid = ? LIMIT 1) v'
+
+/** Applies catch-up values read from the database to `creds`. */
+export const applyCatchUp = (
+	creds: AuthenticationCreds,
+	storedNextId: number,
+	highestId: number,
+	keyIds: string[],
+	hasVersion: boolean
+) => {
 	// An ID that was used before would replace a key that someone may still use.
-	creds.nextPreKeyId = Math.max(creds.nextPreKeyId, storedNextId, Number(highest?.id ?? 0) + 1)
+	creds.nextPreKeyId = Math.max(creds.nextPreKeyId, storedNextId, highestId + 1)
 	// Whether keys below this one reached the server is not known here, so they are not offered to it again.
 	creds.firstUnuploadedPreKeyId = creds.nextPreKeyId
-	creds.myAppStateKeyId = newestAppStateSyncKeyId(
-		creds.myAppStateKeyId,
-		keys.map(row => bytesOf(row.key_id).toString('base64'))
-	)
+	creds.myAppStateKeyId = newestAppStateSyncKeyId(creds.myAppStateKeyId, keyIds)
 	// With 0, the first login waits for a history sync that Go already had.
-	if (version) creds.accountSyncCounter ||= 1
+	if (hasVersion) creds.accountSyncCounter ||= 1
+}
+
+/** Completes credentials with what the keys in the database say, as Go may have used the account since. */
+export const catchUp = async (sql: Sql, creds: AuthenticationCreds, jid: string, storedNextId: number) => {
+	if (sql.dialect === 'sqlite') {
+		const [highest] = await sql.all('SELECT MAX(key_id) AS id FROM whatsmeow_pre_keys WHERE jid = ?', [jid])
+		const keys = await sql.all('SELECT key_id FROM whatsmeow_app_state_sync_keys WHERE jid = ?', [jid])
+		const [version] = await sql.all('SELECT name FROM whatsmeow_app_state_version WHERE jid = ? LIMIT 1', [jid])
+		applyCatchUp(
+			creds,
+			storedNextId,
+			Number(highest?.id ?? 0),
+			keys.map(row => bytesOf(row.key_id).toString('base64')),
+			!!version
+		)
+		return
+	}
+
+	const rows = await sql.all(CATCH_UP_SQL, [jid, jid, jid])
+	let highestId = 0
+	const keyIds: string[] = []
+	let hasVersion = false
+	for (const row of rows) {
+		const src = Number(row.src)
+		if (src === 0) {
+			if (row.val !== null) highestId = Number(row.val)
+		} else if (src === 1) {
+			keyIds.push(bytesOf(row.bytes).toString('base64'))
+		} else {
+			hasVersion = true
+		}
+	}
+
+	applyCatchUp(creds, storedNextId, highestId, keyIds, hasVersion)
+}
+
+/** Whether a `whatsmeow_device` row already has the exact column values of `values` (`IS NOT DISTINCT FROM`). */
+export const deviceMatches = (row: SqlRow, values: SqlValue[]): boolean => {
+	for (let i = 0; i < COLUMNS.length; i++) {
+		const actual = row[COLUMNS[i]!]
+		const expected = values[i]
+		if (expected instanceof Uint8Array) {
+			if (!(actual instanceof Uint8Array) || !bytesOf(actual).equals(expected)) return false
+		} else if (typeof expected === 'number') {
+			if (actual === null || actual === undefined || Number(actual) !== expected) return false
+		} else if ((actual ?? null) !== expected) {
+			return false
+		}
+	}
+
+	return true
 }
 
 const requireBytes = (value: Uint8Array | null | undefined, length?: number) => {
