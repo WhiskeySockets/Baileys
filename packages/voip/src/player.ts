@@ -66,7 +66,9 @@ export class AudioPlayer extends EventEmitter {
 
 	/** Calls subscribed to this player that are connected and receiving audio. */
 	get playable(): number {
-		return [...this.sinks].filter(sink => sink.ready()).length
+		let count = 0
+		for (const sink of this.sinks) if (sink.ready()) count++
+		return count
 	}
 
 	/** Starts `resource`, replacing whatever was playing. */
@@ -182,13 +184,26 @@ export class AudioPlayer extends EventEmitter {
 		if (state.status === AudioPlayerStatus.Idle) return
 		const { resource } = state
 
-		const ready = [...this.sinks].filter(sink => sink.ready())
-		if (state.status === AudioPlayerStatus.AutoPaused && ready.length) {
+		let singleReady: FrameSink | undefined
+		let multiReady: FrameSink[] | undefined
+		let readyCount = 0
+		for (const sink of this.sinks) {
+			if (!sink.ready()) continue
+			readyCount++
+			if (readyCount === 1) {
+				singleReady = sink
+			} else {
+				multiReady ??= [singleReady!]
+				multiReady.push(sink)
+			}
+		}
+
+		if (state.status === AudioPlayerStatus.AutoPaused && readyCount) {
 			this.setState({ status: AudioPlayerStatus.Playing, resource })
 			return
 		}
 
-		if (!ready.length && (state.status === AudioPlayerStatus.Playing || state.status === AudioPlayerStatus.Buffering)) {
+		if (!readyCount && (state.status === AudioPlayerStatus.Playing || state.status === AudioPlayerStatus.Buffering)) {
 			if (this.noSubscriber === 'stop') {
 				this.stop()
 				return
@@ -231,7 +246,11 @@ export class AudioPlayer extends EventEmitter {
 		}
 
 		// A listener may also have moved a call to another player.
-		for (const sink of ready) if (this.sinks.has(sink)) sink.writeFrame(frame)
+		if (multiReady) {
+			for (const sink of multiReady) if (this.sinks.has(sink)) sink.writeFrame(frame)
+		} else if (singleReady && this.sinks.has(singleReady)) {
+			singleReady.writeFrame(frame)
+		}
 	}
 }
 

@@ -125,16 +125,18 @@ Baileys sends this presence on every connect, including the first one after link
 | `detectGroupDistributionMismatch` | `false` | Tells you when a group message went to an old member list. See [`detectGroupDistributionMismatch`](/concepts/message-delivery#detectgroupdistributionmismatch). |
 | `recentMessageCache` | `{ maxMessages: 256 }` | The size of the memory for sent messages. See [`recentMessageCache`](/concepts/message-delivery#recentmessagecache). |
 | `enableRecentMessageCache` | `true` | Keep recently sent messages in memory to answer retry receipts. See [`recentMessageCache`](/concepts/message-delivery#recentmessagecache). |
+| `persistAllMessageSecrets` | `true` | Save the secret of every message, not only of polls, events and bot prompts. See [Message secrets](/concepts/message-delivery#message-secrets). |
 | `maxMsgRetryCount`, `msgRetryCounterCache` | `5`, in memory | How often a message is tried again. See [Limit the retries](/concepts/message-delivery#limit-the-retries). |
 | `retryRequestDelayMs` | `250` | Delay between successive retry requests for failed messages. |
 | `enableAutoPlaceholderResend` | `true` | Ask your phone for messages that can't be decrypted or that are only on the phone. See [Ask your phone for a missing message](/concepts/message-delivery#ask-your-phone-for-a-missing-message). |
 | `placeholderResendCache` | in memory, 1 hour | A `CacheStore` for messages Baileys asked your phone to resend. |
-| `enableAutoSessionRecreation` | `true` | Recreate the Signal session with a contact after repeated decryption retries. |
+| `enableAutoSessionRecreation` | `true` | Recreate the Signal session with a contact after repeated decryption retries, or after the first one if the contact reports that it can't use the session. |
 | `patchMessageBeforeSending` | returns the message unchanged | Changes a message before it is encrypted. See [`patchMessageBeforeSending`](#patchmessagebeforesending). |
 | `scheduledMessageCache` | in memory, 30 days | Scheduled messages that wait for their key. See [`scheduledMessageCache`](#scheduledmessagecache). |
 | `generateHighQualityLinkPreview` | `false` | Sends link previews with a large picture. See [Link previews](/messaging/sending-messages#link-previews). |
 | `linkPreviewImageThumbnailWidth` | `192` | Width in pixels of link preview thumbnails Baileys generates. |
 | `mediaCache` | none | A `CacheStore` for uploaded media, so sending the same file again skips the upload. It works for media you send as `{ url }`, not for buffers, streams or channels. Files are told apart by their link or path, so use a new one when the content changes. The values are binary. |
+| `reuseUploads` | `true` | Upload a file once and point to it in later messages with the same file, for up to two days. `false` switches this off; `mediaCache` works on its own either way. |
 | `customUploadHosts` | `[]` | Extra media upload hosts, tried before the ones WhatsApp assigns. |
 | `getStatusSessionMode` | none | Returns the status session mode (`0` to `3`). Without it, Baileys only follows the mode a status says it uses. |
 
@@ -156,6 +158,8 @@ const sock = makeWASocket({
 ```
 
 Return one message or, in direct chats, one per device with `recipientJid` set. Returning an array for a group throws an error.
+
+To change a single message, [pass it to `sendMessage`](/advanced/raw-messages#change-one-message-before-it-is-encrypted) instead.
 
 Comments, poll votes and event answers are already encrypted at this point, so this function can't see what they say. Check that before you call `sendMessage`.
 

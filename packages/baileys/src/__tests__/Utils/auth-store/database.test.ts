@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals'
 import { mkdtempSync, rmSync } from 'fs'
+import { type AddressInfo, createServer } from 'net'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { openPostgresDatabase, openSqliteDatabase, type SqlValue } from '../../../Utils/auth-store/database'
@@ -103,6 +104,21 @@ describe.each(drivers)('a SQLite connection (%s)', driver => {
 		await store.close()
 	})
 
+	it('has the disk write a new device whose credentials were incomplete when its account was closed', async () => {
+		const { store, commits } = await open()
+		const { state, saveCreds, close } = await store.account('alice')
+		pair(state.creds, JID, LID)
+		state.creds.account!.deviceSignature = null
+		await expect(saveCreds()).rejects.toThrow('incomplete')
+		await expect(close()).rejects.toThrow('incomplete')
+		state.creds.account!.deviceSignature = Buffer.alloc(64)
+		commits.length = 0
+		const { state: next } = await store.account('alice')
+		expect(next.creds.me!.id).toBe(JID)
+		expect(commits).toEqual([FULL])
+		await store.close()
+	})
+
 	it('has the disk write a copied account before it counts as saved', async () => {
 		const { store, commits } = await open()
 		const creds = pair(initAuthCreds(), JID, LID)
@@ -202,6 +218,60 @@ describe.each(drivers)('a SQLite connection (%s)', driver => {
 		await close()
 		await expect(store.deleteAccount('alice')).rejects.toThrow('closed')
 	})
+
+	it('sees a column added after a cached SELECT *', async () => {
+		const sqlite = openSqliteDatabase(db)
+		db.exec('CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)')
+		db.exec("INSERT INTO items (id, name) VALUES (1, 'first')")
+		const before = await sqlite.autocommit(sql => sql.all('SELECT * FROM items WHERE id = ?', [1]))
+		expect(before).toEqual([{ id: 1, name: 'first' }])
+
+		db.exec("ALTER TABLE items ADD COLUMN extra TEXT NOT NULL DEFAULT 'added'")
+		const after = await sqlite.autocommit(sql => sql.all('SELECT * FROM items WHERE id = ?', [1]))
+		expect(after).toEqual([{ id: 1, name: 'first', extra: 'added' }])
+		await sqlite.close()
+	})
+})
+
+it('survives a Postgres connection that is lost in the moment it opens', async () => {
+	const message = (type: string, body: Buffer) => {
+		const length = Buffer.alloc(4)
+		length.writeUInt32BE(body.length + 4)
+		return Buffer.concat([Buffer.from(type), length, body])
+	}
+
+	let connections = 0
+	const server = createServer(socket => {
+		connections++
+		socket.on('error', () => {})
+		// logged in, ready and shut down, all in one piece of data
+		socket.once('data', () =>
+			socket.end(
+				Buffer.concat([
+					message('R', Buffer.alloc(4)),
+					message('Z', Buffer.from('I')),
+					message('E', Buffer.from('SFATAL\0C57P01\0Mterminating connection\0\0'))
+				])
+			)
+		)
+	})
+	await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+	const { Pool } = (await import('pg')).default
+	const pool = new Pool({ host: '127.0.0.1', port: (server.address() as AddressInfo).port, user: 'test' })
+	const listeners = pool.listenerCount('acquire')
+	const postgres = openPostgresDatabase(pool, silent)
+	try {
+		for (const count of [1, 2]) {
+			await expect(postgres.autocommit(sql => sql.all('SELECT 1'))).rejects.toThrow()
+			expect(connections).toBe(count)
+		}
+	} finally {
+		await postgres.close()
+		await pool.end()
+		await new Promise(resolve => server.close(resolve))
+	}
+
+	expect(pool.listenerCount('acquire')).toBe(listeners)
 })
 
 if (process.env.TEST_POSTGRES) {

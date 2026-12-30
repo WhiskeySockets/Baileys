@@ -53,6 +53,17 @@ Seja qual for o botão, coloque o código ou o link em `body` também. Assim a p
 
 Passe a sua chave Pix e o total. O Baileys gera o código Pix (copia e cola) já com o valor, e o botão copia esse código. A pessoa cola no aplicativo do banco.
 
+<div className="wa-pictures wa-more">
+  <Frame caption="Pix">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/payment-request-pix/android-light.webp" alt="Uma cobrança com um botão que copia o código Pix" width="360" height="116" />
+        <img className="hidden dark:block" src="/images/messages/payment-request-pix/android-dark.webp" alt="Uma cobrança com um botão que copia o código Pix" width="360" height="116" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 await sock.sendMessage(jid, {
 	interactive: {
@@ -79,6 +90,17 @@ Se o seu provedor de pagamento gera um código Pix para cada cobrança, envie es
 
 O botão copia o número do boleto (linha digitável).
 
+<div className="wa-pictures wa-more">
+  <Frame caption="Boleto">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/payment-request-boleto/android-light.webp" alt="Uma cobrança com um botão que copia o código do boleto" width="360" height="116" />
+        <img className="hidden dark:block" src="/images/messages/payment-request-boleto/android-dark.webp" alt="Uma cobrança com um botão que copia o código do boleto" width="360" height="116" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 await sock.sendMessage(jid, {
 	interactive: {
@@ -103,6 +125,17 @@ Para mandar o PDF também, envie-o como [documento](/pt-BR/messaging/media-messa
 
 O botão abre a página. Você pode usar qualquer provedor que gere um link.
 
+<div className="wa-pictures wa-more">
+  <Frame caption="Link de pagamento">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/payment-request-link/android-light.webp" alt="Uma cobrança com um botão que abre a página de pagamento" width="360" height="109" />
+        <img className="hidden dark:block" src="/images/messages/payment-request-link/android-dark.webp" alt="Uma cobrança com um botão que abre a página de pagamento" width="360" height="109" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 await sock.sendMessage(jid, {
 	interactive: {
@@ -123,6 +156,17 @@ await sock.sendMessage(jid, {
 ### Conta bancária ou carteira
 
 O botão copia o número da conta. Use para CLABE, IBAN, CBU, número de mobile money e parecidos.
+
+<div className="wa-pictures wa-more">
+  <Frame caption="Conta bancária">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/payment-request-account/android-light.webp" alt="Uma cobrança com um botão que copia o número da conta" width="360" height="116" />
+        <img className="hidden dark:block" src="/images/messages/payment-request-account/android-dark.webp" alt="Uma cobrança com um botão que copia o número da conta" width="360" height="116" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(jid, {
@@ -186,6 +230,59 @@ await sock.sendMessage(jid, {
 	}
 })
 ```
+
+<Accordion title="Variações">
+<div className="wa-pictures">
+  <Frame caption="Telefone">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/pix-key-phone/android-light.webp" alt="Um telefone como chave Pix" width="360" height="159" />
+        <img className="hidden dark:block" src="/images/messages/pix-key-phone/android-dark.webp" alt="Um telefone como chave Pix" width="360" height="159" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/pix-key-phone/web-light.webp" alt="Um telefone como chave Pix" width="440" height="186" />
+        <img className="hidden dark:block" src="/images/messages/pix-key-phone/web-dark.webp" alt="Um telefone como chave Pix" width="440" height="186" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="CPF">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/pix-key-cpf/android-light.webp" alt="Um CPF como chave Pix" width="360" height="159" />
+        <img className="hidden dark:block" src="/images/messages/pix-key-cpf/android-dark.webp" alt="Um CPF como chave Pix" width="360" height="159" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/pix-key-cpf/web-light.webp" alt="Um CPF como chave Pix" width="440" height="186" />
+        <img className="hidden dark:block" src="/images/messages/pix-key-cpf/web-dark.webp" alt="Um CPF como chave Pix" width="440" height="186" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="CNPJ">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/pix-key-cnpj/android-light.webp" alt="Um CNPJ como chave Pix" width="360" height="159" />
+        <img className="hidden dark:block" src="/images/messages/pix-key-cnpj/android-dark.webp" alt="Um CNPJ como chave Pix" width="360" height="159" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/pix-key-cnpj/web-light.webp" alt="Um CNPJ como chave Pix" width="440" height="186" />
+        <img className="hidden dark:block" src="/images/messages/pix-key-cnpj/web-dark.webp" alt="Um CNPJ como chave Pix" width="440" height="186" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Chave aleatória">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/pix-key-evp/android-light.webp" alt="Uma chave Pix aleatória" width="360" height="159" />
+        <img className="hidden dark:block" src="/images/messages/pix-key-evp/android-dark.webp" alt="Uma chave Pix aleatória" width="360" height="159" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/pix-key-evp/web-light.webp" alt="Uma chave Pix aleatória" width="440" height="186" />
+        <img className="hidden dark:block" src="/images/messages/pix-key-evp/web-dark.webp" alt="Uma chave Pix aleatória" width="440" height="186" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+</Accordion>
 
 ## Enviar um pedido
 
@@ -259,6 +356,21 @@ O WhatsApp escolhe qual botão mostrar:
 
 O WhatsApp só abre a escolha de aplicativos UPI em pedidos de empresas que conectaram um provedor de pagamento à API oficial do WhatsApp. Um dispositivo conectado não consegue iniciar esse pagamento. Envie um link UPI. No Android, um botão de link o entrega a um aplicativo UPI:
 
+<div className="wa-pictures wa-more">
+  <Frame caption="Link UPI">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/upi-link/android-light.webp" alt="Uma mensagem com um botão que abre um app de UPI" width="360" height="109" />
+        <img className="hidden dark:block" src="/images/messages/upi-link/android-dark.webp" alt="Uma mensagem com um botão que abre um app de UPI" width="360" height="109" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/upi-link/web-light.webp" alt="Uma mensagem com um botão que abre um app de UPI" width="440" height="110" />
+        <img className="hidden dark:block" src="/images/messages/upi-link/web-dark.webp" alt="Uma mensagem com um botão que abre um app de UPI" width="440" height="110" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 const params = new URLSearchParams({ pa: 'shop@examplebank', pn: 'Blue Shop', am: '499.00', cu: 'INR', tn: 'Order 1042' })
 const upiLink = `upi://pay?${params.toString().replace(/\+/g, '%20')}`
@@ -317,6 +429,111 @@ await sock.sendMessage(jid, {
 })
 ```
 
+<Accordion title="Variações">
+<div className="wa-pictures">
+  <Frame caption="Pendente">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/order-status-pending/android-light.webp" alt="Uma atualização de pedido com o status &quot;Pendente&quot;" width="360" height="148" />
+        <img className="hidden dark:block" src="/images/messages/order-status-pending/android-dark.webp" alt="Uma atualização de pedido com o status &quot;Pendente&quot;" width="360" height="148" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/order-status-pending/web-light.webp" alt="Uma atualização de pedido com o status &quot;Pendente&quot;" width="440" height="155" />
+        <img className="hidden dark:block" src="/images/messages/order-status-pending/web-dark.webp" alt="Uma atualização de pedido com o status &quot;Pendente&quot;" width="440" height="155" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Em processamento">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/order-status-processing/android-light.webp" alt="Uma atualização de pedido com o status &quot;Em processamento&quot;" width="360" height="156" />
+        <img className="hidden dark:block" src="/images/messages/order-status-processing/android-dark.webp" alt="Uma atualização de pedido com o status &quot;Em processamento&quot;" width="360" height="156" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/order-status-processing/web-light.webp" alt="Uma atualização de pedido com o status &quot;Em processamento&quot;" width="440" height="155" />
+        <img className="hidden dark:block" src="/images/messages/order-status-processing/web-dark.webp" alt="Uma atualização de pedido com o status &quot;Em processamento&quot;" width="440" height="155" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Pagamento solicitado">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/order-status-payment-requested/android-light.webp" alt="Uma atualização de pedido com o status &quot;Pagamento solicitado&quot;" width="360" height="156" />
+        <img className="hidden dark:block" src="/images/messages/order-status-payment-requested/android-dark.webp" alt="Uma atualização de pedido com o status &quot;Pagamento solicitado&quot;" width="360" height="156" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/order-status-payment-requested/web-light.webp" alt="Uma atualização de pedido com o status &quot;Pagamento solicitado&quot;" width="440" height="155" />
+        <img className="hidden dark:block" src="/images/messages/order-status-payment-requested/web-dark.webp" alt="Uma atualização de pedido com o status &quot;Pagamento solicitado&quot;" width="440" height="155" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Em preparação">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/order-status-preparing-to-ship/android-light.webp" alt="Uma atualização de pedido com o status &quot;Em preparação&quot;" width="360" height="156" />
+        <img className="hidden dark:block" src="/images/messages/order-status-preparing-to-ship/android-dark.webp" alt="Uma atualização de pedido com o status &quot;Em preparação&quot;" width="360" height="156" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/order-status-preparing-to-ship/web-light.webp" alt="Uma atualização de pedido com o status &quot;Em preparação&quot;" width="440" height="155" />
+        <img className="hidden dark:block" src="/images/messages/order-status-preparing-to-ship/web-dark.webp" alt="Uma atualização de pedido com o status &quot;Em preparação&quot;" width="440" height="155" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Enviado em parte">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/order-status-partially-shipped/android-light.webp" alt="Uma atualização de pedido com o status &quot;Enviado em parte&quot;" width="360" height="156" />
+        <img className="hidden dark:block" src="/images/messages/order-status-partially-shipped/android-dark.webp" alt="Uma atualização de pedido com o status &quot;Enviado em parte&quot;" width="360" height="156" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/order-status-partially-shipped/web-light.webp" alt="Uma atualização de pedido com o status &quot;Enviado em parte&quot;" width="440" height="155" />
+        <img className="hidden dark:block" src="/images/messages/order-status-partially-shipped/web-dark.webp" alt="Uma atualização de pedido com o status &quot;Enviado em parte&quot;" width="440" height="155" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Entregue">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/order-status-delivered/android-light.webp" alt="Uma atualização de pedido com o status &quot;Entregue&quot;" width="360" height="148" />
+        <img className="hidden dark:block" src="/images/messages/order-status-delivered/android-dark.webp" alt="Uma atualização de pedido com o status &quot;Entregue&quot;" width="360" height="148" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/order-status-delivered/web-light.webp" alt="Uma atualização de pedido com o status &quot;Entregue&quot;" width="440" height="155" />
+        <img className="hidden dark:block" src="/images/messages/order-status-delivered/web-dark.webp" alt="Uma atualização de pedido com o status &quot;Entregue&quot;" width="440" height="155" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Concluído">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/order-status-completed/android-light.webp" alt="Uma atualização de pedido com o status &quot;Concluído&quot;" width="360" height="156" />
+        <img className="hidden dark:block" src="/images/messages/order-status-completed/android-dark.webp" alt="Uma atualização de pedido com o status &quot;Concluído&quot;" width="360" height="156" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/order-status-completed/web-light.webp" alt="Uma atualização de pedido com o status &quot;Concluído&quot;" width="440" height="155" />
+        <img className="hidden dark:block" src="/images/messages/order-status-completed/web-dark.webp" alt="Uma atualização de pedido com o status &quot;Concluído&quot;" width="440" height="155" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Cancelado">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/order-status-canceled/android-light.webp" alt="Uma atualização de pedido com o status &quot;Cancelado&quot;" width="360" height="148" />
+        <img className="hidden dark:block" src="/images/messages/order-status-canceled/android-dark.webp" alt="Uma atualização de pedido com o status &quot;Cancelado&quot;" width="360" height="148" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/order-status-canceled/web-light.webp" alt="Uma atualização de pedido com o status &quot;Cancelado&quot;" width="440" height="155" />
+        <img className="hidden dark:block" src="/images/messages/order-status-canceled/web-dark.webp" alt="Uma atualização de pedido com o status &quot;Cancelado&quot;" width="440" height="155" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+</Accordion>
+
+O Android só mostra uma atualização com um destes valores em `status`: `pending`, `processing`, `payment_requested`, `preparing_to_ship`, `partially_shipped`, `shipped`, `delivered`, `completed` ou `canceled`. Ele descarta a mensagem com `confirmed`, `delayed`, `out_for_delivery`, `failed` ou `refunded`, que só o WhatsApp Web mostra. Escolha o valor mais próximo do primeiro grupo e escreva o resto em `body`.
+
+Se você pretende enviar atualizações, coloque pelo menos um item no pedido. A atualização cita o pedido com a quantidade, e o Android escreve "Quantity null" em um pedido que tem só o total.
+
 O pagamento fica `pending` (pendente), `captured` (pago) ou `failed` (falhou). Se o pedido estiver na mesma conversa, a atualização aparece como resposta a ele. Depois de `captured`, o próprio pedido aparece como "Pago" no Android. O WhatsApp Web não faz essa marcação e mantém o botão que copia o código Pix. Por isso, sempre escreva em `body` que você recebeu o pagamento.
 
 <Warning>
@@ -361,6 +578,23 @@ await sock.sendMessage(jid, {
 	}
 })
 ```
+
+<Accordion title="Variações">
+<div className="wa-pictures">
+  <Frame caption="Sem vencimento">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/payment-reminder-no-due/android-light.webp" alt="Um lembrete de pagamento sem vencimento" width="360" height="97" />
+        <img className="hidden dark:block" src="/images/messages/payment-reminder-no-due/android-dark.webp" alt="Um lembrete de pagamento sem vencimento" width="360" height="97" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/payment-reminder-no-due/web-light.webp" alt="Um lembrete de pagamento sem vencimento" width="440" height="111" />
+        <img className="hidden dark:block" src="/images/messages/payment-reminder-no-due/web-dark.webp" alt="Um lembrete de pagamento sem vencimento" width="440" height="111" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+</Accordion>
 
 ## Gerar um código Pix
 

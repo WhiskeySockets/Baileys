@@ -24,7 +24,7 @@ Adicione os listeners antes de conectar, e só uma vez por socket. Registrar o m
 
 ## Tratar vários eventos juntos
 
-Enquanto o Baileys se atualiza, por exemplo depois de uma reconexão, ele segura os eventos e depois os libera juntos. Com `sock.ev.process`, o seu handler recebe uma chamada para 500 mensagens e 200 atualizações de conversas, em vez de várias separadas. Você também pode tratá-los na ordem de que precisa:
+Quando muita coisa chega de uma vez, por exemplo depois de uma reconexão, o Baileys junta os eventos por um instante e os libera juntos. Com `sock.ev.process`, o seu handler recebe poucas chamadas, cada uma com muitas mensagens e atualizações de conversas, em vez de uma para cada evento. Você também pode tratá-los na ordem de que precisa:
 
 ```typescript
 sock.ev.process(async (events) => {

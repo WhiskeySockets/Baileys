@@ -1,10 +1,11 @@
 import { expect } from '@jest/globals'
+import { calculateAgreement } from 'baileys-core'
 import { randomBytes } from 'crypto'
 import { proto } from 'protococktail'
 import { deflateSync } from 'zlib'
 import { NOISE_WA_HEADER } from '../../Defaults'
 import type { KeyPair } from '../../Types'
-import { aesDecryptGCM, aesEncryptGCM, Curve, hkdf, sha256 } from '../../Utils/crypto'
+import { aesDecryptGCM, aesEncryptGCM, Curve, generateSignalPubKey, hkdf, sha256 } from '../../Utils/crypto'
 import { __testOnly_ivForCounter, makeNoiseHandler } from '../../Utils/noise-handler'
 import type { BinaryNode } from '../../WABinary'
 import { encodeBinaryNode } from '../../WABinary'
@@ -94,19 +95,22 @@ const connect = async () => {
 		return encrypted
 	}
 
+	const serverSharedKey = (priv: Uint8Array, pub: Uint8Array) =>
+		Buffer.from(calculateAgreement(generateSignalPubKey(pub), priv))
+
 	authenticate(NOISE_WA_HEADER)
 	authenticate(client.public)
 	handler.encodeFrame(Buffer.from('client hello'))
 	authenticate(serverEphemeral.public)
-	mix(Curve.sharedKey(serverEphemeral.private, client.public))
+	mix(serverSharedKey(serverEphemeral.private, client.public))
 	const encryptedStatic = seal(serverStatic.public)
-	mix(Curve.sharedKey(serverStatic.private, client.public))
+	mix(serverSharedKey(serverStatic.private, client.public))
 	const payload = seal(chain)
 	const serverHello = { ephemeral: serverEphemeral.public, static: encryptedStatic, payload }
 	const encryptedNoise = handler.processHandshake(proto.HandshakeMessage.create({ serverHello }), clientNoise)
 	expect(aesDecryptGCM(encryptedNoise, key, __testOnly_ivForCounter(1), hash)).toEqual(Buffer.from(clientNoise.public))
 	authenticate(encryptedNoise)
-	mix(Curve.sharedKey(serverEphemeral.private, clientNoise.public))
+	mix(serverSharedKey(serverEphemeral.private, clientNoise.public))
 	const encryptedPayload = handler.encrypt(Buffer.from('client payload'))
 	expect(aesDecryptGCM(encryptedPayload, key, __testOnly_ivForCounter(0), hash).toString()).toBe('client payload')
 	return { handler, server: makeServer(salt) }

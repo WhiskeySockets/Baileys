@@ -1,6 +1,6 @@
 import { jest } from '@jest/globals'
 import { LRUCache } from 'lru-cache'
-import { makeBoundedLRU } from '../../Utils/bounded-lru'
+import { makeBoundedLRU, OnDemandLRU } from '../../Utils/bounded-lru'
 
 /** Small deterministic generator, so a failing sequence can be replayed from its seed */
 const seededRandom = (seed: number) => () => {
@@ -72,5 +72,36 @@ describe('makeBoundedLRU', () => {
 		const cache = makeBoundedLRU<string, number>(3)
 		expect(cache.maxSize).toBe(3)
 		expect(cache.max).toBe(0)
+	})
+})
+
+describe('OnDemandLRU', () => {
+	const inner = (cache: OnDemandLRU<string, number>) => (cache as unknown as { cache?: unknown }).cache
+
+	it('has no cache before the first entry and after it is cleared', () => {
+		const cache = new OnDemandLRU<string, number>(2)
+		expect([cache.size, cache.get('a'), cache.peek('a'), cache.has('a'), cache.delete('a'), [...cache.keys()]]).toEqual(
+			[0, undefined, undefined, false, false, []]
+		)
+		cache.clear()
+		expect(inner(cache)).toBeUndefined()
+		cache.set('a', 1)
+		expect(inner(cache)).toBeDefined()
+		cache.clear()
+		expect([inner(cache), cache.size, cache.get('a')]).toEqual([undefined, 0, undefined])
+	})
+
+	it('keeps the limit and the options of the cache it makes', () => {
+		jest.useFakeTimers()
+		const cache = new OnDemandLRU<string, number>(2, { ttl: 50, perf })
+		cache.set('a', 1)
+		cache.set('b', 2)
+		expect(cache.get('a')).toBe(1)
+		cache.set('c', 3)
+		expect([cache.size, [...cache.keys()], cache.has('b'), cache.peek('a')]).toEqual([2, ['c', 'a'], false, 1])
+		expect([cache.delete('a'), cache.has('a')]).toEqual([true, false])
+		jest.advanceTimersByTime(51)
+		expect(cache.get('c')).toBeUndefined()
+		jest.useRealTimers()
 	})
 })

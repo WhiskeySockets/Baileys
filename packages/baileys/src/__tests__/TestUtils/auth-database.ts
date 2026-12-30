@@ -90,7 +90,9 @@ const openPostgresWithHook = (pool: PostgresPool, onStatement: StatementHook, lo
 					on: (event, listener) => client.on?.(event, listener),
 					removeListener: (event, listener) => client.removeListener?.(event, listener)
 				}
-			}
+			},
+			on: pool.on?.bind(pool),
+			removeListener: pool.removeListener?.bind(pool)
 		},
 		logger
 	})

@@ -10,6 +10,8 @@ export interface Sql {
 	readonly dialect: 'sqlite' | 'postgres'
 	all(text: string, params?: SqlValue[]): Promise<SqlRow[]>
 	run(text: string, params?: SqlValue[]): Promise<void>
+	/** Runs a write statement and returns the number of affected rows when the driver reports it without RETURNING. */
+	runChanges?(text: string, params?: SqlValue[]): Promise<number>
 	/** Inserts rows, with `onConflict` as the end of the statement. No two rows may have the same key. */
 	insert(table: string, columns: readonly string[], rows: SqlValue[][], onConflict: string): Promise<void>
 	/** A condition for a column whose value is in a list, and the one parameter it takes. */
@@ -66,8 +68,12 @@ export interface PostgresPool {
 	connect(): Promise<PostgresClient>
 	/** Listens for the loss of a connection that nobody uses. Without a listener, `pg` lets it end the process. */
 	on?(event: 'error', listener: (error: Error) => void): unknown
+	/** Listens for a connection that `connect` is about to give out. */
+	on?(event: 'acquire', listener: (client: PostgresClient) => void): unknown
 	/** Stops listening. */
 	removeListener?(event: 'error', listener: (error: Error) => void): unknown
+	/** Stops listening. */
+	removeListener?(event: 'acquire', listener: (client: PostgresClient) => void): unknown
 }
 
 const insertInto = (table: string, columns: readonly string[]) => `INSERT INTO ${table} (${columns.join(', ')}) VALUES `
@@ -91,8 +97,11 @@ const inOrder = <T>(work: () => Promise<T>): Promise<T> => {
 const SQLITE_REFUSALS = { SQLITE_TOOBIG: 18, SQLITE_CONSTRAINT: 19, SQLITE_MISMATCH: 20, SQLITE_RANGE: 25 }
 
 const isSqliteRefusal = (error: unknown) => {
+	// `better-sqlite3` and `bun:sqlite` throw a TypeError for unbindable values; `node:sqlite` sets ERR_INVALID_ARG_TYPE
+	if (error instanceof TypeError || (error as { name?: unknown } | null)?.name === 'TypeError') return true
 	// only `node:sqlite` has the number here, and the others have the name in `code`
 	const { errcode, code } = error as { errcode?: unknown; code?: unknown }
+	if (code === 'ERR_INVALID_ARG_TYPE') return true
 	return Object.entries(SQLITE_REFUSALS).some(([name, number]) =>
 		typeof errcode === 'number' ? (errcode & 0xff) === number : String(code).startsWith(name)
 	)
@@ -100,25 +109,59 @@ const isSqliteRefusal = (error: unknown) => {
 
 export const openSqliteDatabase = (db: SqliteConnection): SqlDatabase => {
 	const statements = new Map<string, SqliteStatement>()
-	const execute = <T>(text: string, work: (statement: SqliteStatement) => T): T => {
+	const prepare = (text: string) => {
 		let statement = statements.get(text)
 		if (!statement) statements.set(text, (statement = db.prepare(text)))
-		try {
-			return work(statement)
-		} catch (error) {
-			// `node:sqlite` gives the error of a statement again when the statement is used the next time
-			statements.delete(text)
-			throw error
-		}
+		return statement
 	}
 
 	// SQLite has no booleans, and the drivers refuse them
-	const bind = (params: SqlValue[]) => params.map(value => (typeof value === 'boolean' ? Number(value) : value))
+	const bind = (params: SqlValue[]) => {
+		for (let i = 0; i < params.length; i++) {
+			if (typeof params[i] === 'boolean') {
+				const out = new Array<SqlValue>(params.length)
+				for (let j = 0; j < params.length; j++) {
+					const value = params[j]!
+					out[j] = typeof value === 'boolean' ? Number(value) : value
+				}
+
+				return out
+			}
+		}
+
+		return params
+	}
+
 	const sql: Sql = {
 		dialect: 'sqlite',
-		all: async (text, params = []) => execute(text, statement => [...statement.iterate(...bind(params))] as SqlRow[]),
+		all: async (text, params = []) => {
+			const stmt = prepare(text)
+			const bound = bind(params)
+			// node:sqlite's cached StatementSync.all() can keep an earlier column list for SELECT * after ALTER TABLE.
+			const useAll = stmt.all && (db.driver !== 'node:sqlite' || !text.includes('*'))
+			try {
+				return (useAll ? stmt.all!(...bound) : [...stmt.iterate(...bound)]) as SqlRow[]
+			} catch (error) {
+				// `node:sqlite` gives the error of a statement again when the statement is used the next time
+				statements.delete(text)
+				throw error
+			}
+		},
 		run: async (text, params = []) => {
-			execute(text, statement => statement.run(...bind(params)))
+			try {
+				prepare(text).run(...bind(params))
+			} catch (error) {
+				statements.delete(text)
+				throw error
+			}
+		},
+		runChanges: async (text, params = []) => {
+			try {
+				return Number((prepare(text).run(...bind(params)) as { changes: number | bigint }).changes)
+			} catch (error) {
+				statements.delete(text)
+				throw error
+			}
 		},
 		insert: async (table, columns, rows, onConflict) => {
 			if (!rows.length) return
@@ -129,17 +172,30 @@ export const openSqliteDatabase = (db: SqliteConnection): SqlDatabase => {
 				const size = 2 ** Math.floor(Math.log2(Math.min(rows.length - start, 999 / columns.length)))
 				const values = size === 1 ? row : Array(size).fill(row).join(', ')
 				const params = size === 1 ? rows[start]! : rows.slice(start, start + size).flat()
-				execute(`${prefix}${values} ${onConflict}`, statement => statement.run(...bind(params)))
+				const text = `${prefix}${values} ${onConflict}`
+				try {
+					prepare(text).run(...bind(params))
+				} catch (error) {
+					statements.delete(text)
+					throw error
+				}
+
 				start += size
 			}
 		},
 		// JSON has no bytes. Comparing them as text can't use an index, but all lists of bytes are short.
-		among: (column, values) => ({
-			condition: `${values[0] instanceof Uint8Array ? `hex(${column})` : column} IN (SELECT value FROM json_each(?))`,
-			param: JSON.stringify(
-				values.map(value => (value instanceof Uint8Array ? Buffer.from(value).toString('hex').toUpperCase() : value))
-			)
-		})
+		among: (column, values) => {
+			if (values.length === 1 && (typeof values[0] === 'string' || typeof values[0] === 'number')) {
+				return { condition: `${column} = ?`, param: values[0] }
+			}
+
+			return {
+				condition: `${values[0] instanceof Uint8Array ? `hex(${column})` : column} IN (SELECT value FROM json_each(?))`,
+				param: JSON.stringify(
+					values.map(value => (value instanceof Uint8Array ? Buffer.from(value).toString('hex').toUpperCase() : value))
+				)
+			}
+		}
 	}
 
 	let isClosed = false
@@ -283,7 +339,17 @@ export const openPostgresDatabase = (pool: PostgresPool, logger: ILogger, limitM
 	const onIdleLost = ({ message, code }: Error & { code?: unknown }) =>
 		// not the error itself: `pg` adds the connection to it, with the password
 		logger.warn({ message, code }, 'lost an idle connection to Postgres')
+	// The pool stops listening before `connect` resolves. If the same data from the server also says that the connection
+	// is lost, `pg` reports it in between, and the next query fails.
+	const onAcquire = (client: PostgresClient) => {
+		const ignore = () => {}
+
+		client.on?.('error', ignore)
+		process.nextTick(() => client.removeListener?.('error', ignore))
+	}
+
 	pool.on?.('error', onIdleLost)
+	pool.on?.('acquire', onAcquire)
 	const texts = new Map<string, string>()
 	const numbered = (text: string) => {
 		let count = 0
@@ -409,6 +475,9 @@ export const openPostgresDatabase = (pool: PostgresPool, logger: ILogger, limitM
 		isUnclear,
 		isRefusal: isPostgresRefusal,
 		// the app made the pool and closes it
-		close: async () => void pool.removeListener?.('error', onIdleLost)
+		close: async () => {
+			pool.removeListener?.('error', onIdleLost)
+			pool.removeListener?.('acquire', onAcquire)
+		}
 	}
 }

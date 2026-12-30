@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from '@jest/globals'
 import { promises as fs, readdirSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { type AuthStore, openSqliteAuthStore } from '../../../Utils/open-auth-store'
+import { type AuthStore, openSqliteAuthStore, type SqliteAuthStoreOptions } from '../../../Utils/open-auth-store'
 import {
 	type NodeSqliteDatabase,
 	type SqliteAuthStateDriver,
@@ -34,8 +34,8 @@ describe.each(DRIVERS)('the file of a store (%s)', driver => {
 	let dir: string
 	const stores: AuthStore[] = []
 	const file = (name = 'store.db') => join(dir, name)
-	const openStore = async (dbPath = file()) => {
-		const store = await openSqliteAuthStore({ dbPath, driver, logger: silent })
+	const openStore = async (dbPath = file(), options: Partial<SqliteAuthStoreOptions> = {}) => {
+		const store = await openSqliteAuthStore({ dbPath, driver, logger: silent, ...options })
 		stores.push(store)
 		return store
 	}
@@ -150,6 +150,122 @@ describe.each(DRIVERS)('the file of a store (%s)', driver => {
 		)
 		await expect(openStore(dbPath)).rejects.toThrow(/`dbPath` must/)
 		expect(opened).toBe(0)
+	})
+
+	const settingsOf = (db: NodeSqliteDatabase) => ({
+		...(db.prepare('PRAGMA synchronous').get() as { synchronous: number }),
+		...(db.prepare('PRAGMA fullfsync').get() as { fullfsync: number })
+	})
+	const NORMAL = { synchronous: 1, fullfsync: 0 }
+	const FULL = { synchronous: 2, fullfsync: 1 }
+
+	/** Gives the settings of the connection that is opened next, now and at each of its commits. */
+	const watchSettings = async () => {
+		const watched = { now: (): object => ({}), commits: [] as object[] }
+		class Watched extends (await loadDriver()) {
+			override exec(sql: string) {
+				watched.now = () => settingsOf(this)
+				if (sql === 'COMMIT') watched.commits.push(settingsOf(this))
+				return super.exec(sql)
+			}
+
+			override prepare(sql: string) {
+				const statement = super.prepare(sql)
+				if (!sql.startsWith('INSERT INTO') || !sql.includes('FROM baileys_sql_accounts')) return statement
+				const db = this
+				return new Proxy(statement, {
+					get(target, prop) {
+						const value = Reflect.get(target, prop, target)
+						if (typeof value !== 'function') return value
+						return (...args: unknown[]) => {
+							if (prop === 'run' || prop === 'all') watched.commits.push(settingsOf(db))
+							return (value as (...a: unknown[]) => unknown).apply(target, args)
+						}
+					}
+				})
+			}
+		}
+		useDriver(Watched)
+		return watched
+	}
+
+	it.each([
+		['by default', {}, NORMAL],
+		["with 'normal'", { synchronous: 'normal' }, NORMAL],
+		["with 'full'", { synchronous: 'full' }, FULL]
+	] as const)('is written %s as it should be, also after a new device', async (_, options, expected) => {
+		const watched = await watchSettings()
+		const store = await openStore(file(), options)
+		expect(watched.now()).toEqual(expected)
+		const { state, saveCreds } = await store.account('a')
+		await saveCreds()
+		expect(watched.commits.at(-1)).toEqual(expected)
+
+		pair(state.creds, '111:1@s.whatsapp.net', '9111:1@lid')
+		const { keyId } = state.creds.signedPreKey
+		// a column refuses it
+		state.creds.signedPreKey.keyId = 0x1000000
+		const error: unknown = await saveCreds().catch((error: unknown) => error)
+		expect(error).toMatchObject({ message: expect.stringContaining('CHECK constraint failed') })
+		expect(watched.now()).toEqual(expected)
+
+		state.creds.signedPreKey.keyId = keyId
+		await saveCreds()
+		expect(watched.commits.at(-1)).toEqual(FULL)
+		expect(watched.now()).toEqual(expected)
+		await state.keys.set({ 'device-list': { '222': ['0'] } })
+		expect(watched.commits.at(-1)).toEqual(expected)
+	})
+
+	it.each([undefined, 'normal', 'full'] as const)(
+		'keeps its journal mode when it is not WAL, with `synchronous` %s',
+		async synchronous => {
+			const Database = await loadDriver()
+			const db = new Database(file())
+			db.exec('PRAGMA journal_mode = DELETE')
+			db.exec('CREATE TABLE other (id INTEGER)')
+			const own = settingsOf(db)
+			db.close()
+
+			const watched = await watchSettings()
+			const store = await openStore(file(), { synchronous })
+			expect(watched.now()).toEqual(synchronous === 'full' ? FULL : own)
+			await save(store, 'a', '111')
+			expect(watched.now()).toEqual(synchronous === 'full' ? FULL : own)
+			await store.close()
+			const again = new Database(file())
+			expect(again.prepare('PRAGMA journal_mode').get()).toEqual({ journal_mode: 'delete' })
+			again.close()
+		}
+	)
+
+	it.each(['FULL', 'off', '', 2, true, null])('is not made with `synchronous` %j', async synchronous => {
+		const options = { synchronous } as unknown as Partial<SqliteAuthStoreOptions>
+		await expect(openStore(file(), options)).rejects.toThrow("`synchronous` must be 'normal' or 'full'")
+		expect(readdirSync(dir)).toEqual([])
+	})
+
+	it('does not leave a WAL file capped below its autocheckpoint size', async () => {
+		let checked: { limit: number; walTarget: number } | undefined
+		class Watched extends (await loadDriver()) {
+			override exec(sql: string) {
+				const result = super.exec(sql)
+				const { journal_size_limit: limit } = this.prepare('PRAGMA journal_size_limit').get() as {
+					journal_size_limit: number
+				}
+				const { wal_autocheckpoint: pages } = this.prepare('PRAGMA wal_autocheckpoint').get() as {
+					wal_autocheckpoint: number
+				}
+				const { page_size: pageSize } = this.prepare('PRAGMA page_size').get() as { page_size: number }
+				checked = { limit, walTarget: 32 + pages * (24 + pageSize) }
+				return result
+			}
+		}
+		useDriver(Watched)
+		const store = await openStore()
+		expect(checked).toBeDefined()
+		expect(checked!.limit < 0 || checked!.limit >= checked!.walTarget).toBe(true)
+		await store.close()
 	})
 
 	it('is not there with :memory:, which keeps nothing', async () => {

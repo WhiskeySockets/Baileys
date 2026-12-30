@@ -1,7 +1,8 @@
 import { parseAddress, senderKeyId } from 'libsignal'
 import type { SignalKeyStoreWithTransaction } from '../Types'
 import type { SignalRepositoryWithLIDStore } from '../Types/Signal'
-import { makeBoundedLRU } from '../Utils/bounded-lru'
+import { OnDemandLRU } from '../Utils/bounded-lru'
+import { describeError } from '../Utils/describe-error'
 import type { ILogger } from '../Utils/logger'
 import {
 	isHostedLidUser,
@@ -20,6 +21,25 @@ const isLid = (jid: string) => !!isLidUser(jid) || !!isHostedLidUser(jid)
 const isPn = (jid: string) => !!isPnUser(jid) || !!isHostedPnUser(jid)
 /** whether both the PN and the LID of a user are in the set */
 const isMapped = (users: Set<string>) => [...users].some(isLid) && [...users].some(isPn)
+const noop = () => {}
+
+const runDirect = (work: () => Promise<void>) => work()
+
+/** With a LID layout, other accounts can replace a LID, also in another process. So the store is asked, not a cache. */
+const readPairs = async (keys: SignalKeyStoreWithTransaction, users: string[]) => {
+	const ids = users.map(jid => `${jidDecode(jid)!.user}${isLid(jid) ? '_reverse' : ''}`)
+	const stored = await keys.get('lid-mapping', ids)
+	return users.flatMap((jid, i) => {
+		const alternate = stored[ids[i]!]
+		if (!alternate) return []
+
+		return [
+			isLid(jid)
+				? { pn: jidEncode(alternate, 's.whatsapp.net'), lid: jid }
+				: { pn: jid, lid: jidEncode(alternate, 'lid') }
+		]
+	})
+}
 
 type SenderKeyMemory = { [deviceJid: string]: boolean }
 
@@ -56,7 +76,7 @@ export const makeGroupSenderKeys = ({
 	 * A send checks the changes since the previous send, in case the index missed the group: the store
 	 * can't list its groups, failed, or a message was being sent at the same time.
 	 */
-	const userChanges = makeBoundedLRU<string, Map<number | undefined, number>>(MAX_TRACKED_USERS, {
+	const userChanges = new OnDemandLRU<string, Map<number | undefined, number>>(MAX_TRACKED_USERS, {
 		dispose: (changes, _, reason) => {
 			if (reason === 'evict') lastDroppedChange = Math.max(lastDroppedChange, ...changes.values())
 		}
@@ -65,7 +85,7 @@ export const makeGroupSenderKeys = ({
 	/** the newest change we no longer have details of. Groups last checked before it get a new key */
 	let lastDroppedChange = 0
 	/** changed users we know only the PN or only the LID of, while a group may list them under the other one */
-	const unmappedUsers = makeBoundedLRU<string, Set<number | undefined>>(MAX_TRACKED_USERS, {
+	const unmappedUsers = new OnDemandLRU<string, Set<number | undefined>>(MAX_TRACKED_USERS, {
 		dispose: (_, __, reason) => {
 			if (reason === 'evict') lastDroppedChange = ++changeCount
 		}
@@ -73,21 +93,22 @@ export const makeGroupSenderKeys = ({
 	const checkedChanges = new Map<string, number>()
 	/** groups whose key must be replaced before the next message, e.g. because the store failed to save a change */
 	const unsavedGroups = new Set<string>()
-	/** by group, how many times devices got our key, or may have, without that being saved */
-	const deliveries = new Map<string, number>()
-	/** changes that are being handled */
-	let running = 0
-	/** whether a change can concern a group that isn't known here. Each group is checked when a message is sent to it */
-	let hasUncheckedGroups = false
-	/** by group, the devices that get our key again with the next message, though they can have it already */
-	const forgottenDevices = new Map<string, Set<string>>()
 	const communityAnnounceGroups = new Set<string>()
 	/** by group, the members who left while we knew only one of their addresses */
-	const unmappedDepartures = makeBoundedLRU<string, Set<string>>(MAX_TRACKED_USERS, {
+	const unmappedDepartures = new OnDemandLRU<string, Set<string>>(MAX_TRACKED_USERS, {
 		dispose: (_, groupJid, reason) => {
 			if (reason === 'evict') unsavedGroups.add(groupJid)
 		}
 	})
+	const tracking = keys.lidLayout
+		? makeLidLayoutTracking(keys.lidLayout, {
+				getChangeCount: () => changeCount,
+				getLastDroppedChange: () => lastDroppedChange,
+				checkedChanges,
+				unsavedGroups,
+				unmappedDepartures
+			})
+		: undefined
 
 	const setGroup = (groupJid: string, memory: SenderKeyMemory | null | undefined) => {
 		for (const user of usersByGroup.get(groupJid) ?? []) {
@@ -115,9 +136,7 @@ export const makeGroupSenderKeys = ({
 		if (!isJidGroup(groupJid)) return
 		changedGroups.add(groupJid)
 		setGroup(groupJid, memory)
-		const forgotten = forgottenDevices.get(groupJid)
-		for (const device of forgotten ?? []) if (memory?.[device]) forgotten!.delete(device)
-		if (!forgotten?.size) forgottenDevices.delete(groupJid)
+		tracking?.onMemoryChanged(groupJid, memory)
 	}
 
 	const onMemoryRead = (groupJid: string, memory: SenderKeyMemory | undefined) => {
@@ -141,21 +160,6 @@ export const makeGroupSenderKeys = ({
 			throw error
 		}))
 
-	/** With a LID layout, other accounts can replace a LID, also in another process. So the store is asked, not a cache. */
-	const readPairs = async (users: string[]) => {
-		const ids = users.map(jid => `${jidDecode(jid)!.user}${isLid(jid) ? '_reverse' : ''}`)
-		const stored = await keys.get('lid-mapping', ids)
-		return users.flatMap((jid, i) => {
-			const alternate = stored[ids[i]!]
-			if (!alternate) return []
-			return [
-				isLid(jid)
-					? { pn: jidEncode(alternate, 's.whatsapp.net'), lid: jid }
-					: { pn: jid, lid: jidEncode(alternate, 'lid') }
-			]
-		})
-	}
-
 	/** every known PN and LID of the given JIDs */
 	const resolveUsers = async (jids: string[]) => {
 		const users = new Set<string>()
@@ -165,8 +169,8 @@ export const makeGroupSenderKeys = ({
 			if (!user || users.has(user)) continue
 			users.add(user)
 			try {
-				if (keys.lidLayout) {
-					for (const { pn, lid } of await readPairs([user])) users.add(pn).add(lid)
+				if (tracking) {
+					for (const { pn, lid } of await readPairs(keys, [user])) users.add(pn).add(lid)
 					continue
 				}
 
@@ -178,7 +182,7 @@ export const makeGroupSenderKeys = ({
 							: null
 				if (alternate) users.add(jidNormalizedUser(alternate))
 			} catch (err) {
-				logger.warn({ err, jid: user }, 'failed to map a group member')
+				logger.warn({ err: describeError(err), jid: user }, 'failed to map a group member')
 			}
 		}
 
@@ -208,8 +212,7 @@ export const makeGroupSenderKeys = ({
 		if (rotated) {
 			unsavedGroups.delete(groupJid)
 			unmappedDepartures.delete(groupJid)
-			deliveries.delete(groupJid)
-			forgottenDevices.delete(groupJid)
+			tracking?.onRotated(groupJid)
 			onMemoryChanged(groupJid, null)
 		}
 	}
@@ -256,8 +259,8 @@ export const makeGroupSenderKeys = ({
 		const users = [...unmappedUsers.keys()]
 		const { lidMapping } = signalRepository
 		try {
-			const pairs = keys.lidLayout
-				? [await readPairs(users)]
+			const pairs = tracking
+				? [await readPairs(keys, users)]
 				: await Promise.all([
 						lidMapping.getLIDsForPNs(users.filter(isPn), { useUSync: false }),
 						lidMapping.getPNsForLIDs(users.filter(isLid))
@@ -273,7 +276,7 @@ export const makeGroupSenderKeys = ({
 				}
 			}
 		} catch (err) {
-			logger.warn({ err }, 'failed to map changed group members, trying again on the next send')
+			logger.warn({ err: describeError(err) }, 'failed to map changed group members, trying again on the next send')
 		}
 	}
 
@@ -291,8 +294,8 @@ export const makeGroupSenderKeys = ({
 		if (!departures?.size) unmappedDepartures.delete(groupJid)
 	}
 
-	/** The devices that have our key, read to send a message to the group */
-	const getMemoryForSend = async (groupJid: string): Promise<SenderKeyMemory> => {
+	/** The devices that have our key, read to send a message to the group. This is the stored object: do not change it */
+	const getMemoryForSend = async (groupJid: string): Promise<Readonly<SenderKeyMemory>> => {
 		await resolveUnmappedUsers()
 		await resolveUnmappedDepartures(groupJid)
 		// changes that come in from here on are checked by the next send
@@ -318,31 +321,12 @@ export const makeGroupSenderKeys = ({
 		const memory = await readMemory(groupJid)
 		checkedChanges.set(groupJid, count)
 		onMemoryRead(groupJid, memory)
-		return { ...memory }
+		return memory ?? {}
 	}
 
 	/** call when devices got our key but that could not be saved: nobody would know to replace it when they leave */
 	const replaceBeforeNextSend = (groupJid: string) => {
 		if (isJidGroup(groupJid)) unsavedGroups.add(groupJid)
-	}
-
-	/** call before devices get our key, or before all are taken from the memory of a group that keeps its key */
-	const startDelivery = (jid: string) => void deliveries.set(jid, (deliveries.get(jid) ?? 0) + 1)
-
-	/** call once it is saved who got our key, or when nobody did. After a failed send that isn't known */
-	const endDelivery = (jid: string) => {
-		// a device that changed meanwhile was not known to have the key
-		if (changeCount > (checkedChanges.get(jid) ?? 0)) hasUncheckedGroups = true
-		const left = (deliveries.get(jid) ?? 1) - 1
-		if (left) deliveries.set(jid, left)
-		else deliveries.delete(jid)
-	}
-
-	/** call when devices were taken from the memory of a group that keeps its key */
-	const onDevicesForgotten = (groupJid: string, deviceJids: string[]) => {
-		const forgotten = forgottenDevices.get(groupJid) ?? new Set()
-		for (const jid of deviceJids) forgotten.add(jid)
-		if (forgotten.size) forgottenDevices.set(groupJid, forgotten)
 	}
 
 	/** remembers the group type, which a notification does not include */
@@ -360,14 +344,14 @@ export const makeGroupSenderKeys = ({
 		const change = ++changeCount
 		for (const user of users) recordChange(user, [device])
 		if (!isMapped(users)) {
-			hasUncheckedGroups = true
+			tracking?.markUnchecked()
 			for (const user of users) unmappedUsers.set(user, (unmappedUsers.get(user) ?? new Set()).add(device))
 		}
 
 		try {
 			await ensureLoaded()
 		} catch (err) {
-			hasUncheckedGroups = true
+			tracking?.markUnchecked()
 			logger.warn({ err }, 'failed to list the groups that have our sender key, checking them on the next send')
 		}
 
@@ -378,7 +362,7 @@ export const makeGroupSenderKeys = ({
 				const isPending = () => (checkedChanges.get(groupJid) ?? 0) < change
 				await rotateIf(groupJid, memory => isPending() && holdsKey(memory, users, device), { jids, device })
 			} catch (err) {
-				logger.warn({ err, groupJid }, 'failed to replace our group sender key')
+				logger.warn({ err: describeError(err), groupJid }, 'failed to replace our group sender key')
 			}
 		}
 	}
@@ -417,6 +401,79 @@ export const makeGroupSenderKeys = ({
 	/** Always replaces the key of one group, e.g. after a member changed their number */
 	const rotateGroup = (groupJid: string) => rotateIf(groupJid, () => true, {})
 
+	if (!tracking) {
+		return {
+			resolveUsers,
+			getMemoryForSend,
+			hasCurrentKey,
+			replaceBeforeNextSend,
+			startDelivery: noop,
+			endDelivery: noop,
+			onDevicesForgotten: noop,
+			track: runDirect,
+			setCommunityAnnounce,
+			rotateForUser,
+			rotateForParticipants,
+			rotateGroup,
+			onMemoryChanged
+		}
+	}
+
+	return {
+		resolveUsers,
+		getMemoryForSend,
+		hasCurrentKey,
+		replaceBeforeNextSend,
+		startDelivery: tracking.startDelivery,
+		endDelivery: tracking.endDelivery,
+		onDevicesForgotten: tracking.onDevicesForgotten,
+		track: tracking.track,
+		setCommunityAnnounce,
+		rotateForUser: tracking.tracked(rotateForUser),
+		rotateForParticipants: tracking.tracked(rotateForParticipants),
+		rotateGroup: tracking.tracked(rotateGroup),
+		onMemoryChanged
+	}
+}
+
+function makeLidLayoutTracking(
+	lidLayout: NonNullable<SignalKeyStoreWithTransaction['lidLayout']>,
+	state: {
+		getChangeCount: () => number
+		getLastDroppedChange: () => number
+		checkedChanges: Map<string, number>
+		unsavedGroups: Set<string>
+		unmappedDepartures: OnDemandLRU<string, Set<string>>
+	}
+) {
+	/** by group, how many times devices got our key, or may have, without that being saved */
+	const deliveries = new Map<string, number>()
+	/** changes that are being handled */
+	let running = 0
+	/** whether a change can concern a group that isn't known here. Each group is checked when a message is sent to it */
+	let hasUncheckedGroups = false
+	/** by group, the devices that get our key again with the next message, though they can have it already */
+	const forgottenDevices = new Map<string, Set<string>>()
+
+	/** call before devices get our key, or before all are taken from the memory of a group that keeps its key */
+	const startDelivery = (jid: string) => void deliveries.set(jid, (deliveries.get(jid) ?? 0) + 1)
+
+	/** call once it is saved who got our key, or when nobody did. After a failed send that isn't known */
+	const endDelivery = (jid: string) => {
+		// a device that changed meanwhile was not known to have the key
+		if (state.getChangeCount() > (state.checkedChanges.get(jid) ?? 0)) hasUncheckedGroups = true
+		const left = (deliveries.get(jid) ?? 1) - 1
+		if (left) deliveries.set(jid, left)
+		else deliveries.delete(jid)
+	}
+
+	/** call when devices were taken from the memory of a group that keeps its key */
+	const onDevicesForgotten = (groupJid: string, deviceJids: string[]) => {
+		const forgotten = forgottenDevices.get(groupJid) ?? new Set()
+		for (const jid of deviceJids) forgotten.add(jid)
+		if (forgotten.size) forgottenDevices.set(groupJid, forgotten)
+	}
+
 	/** runs work that changes who has to lose our key, or get it again. It counts as unsaved until it is done */
 	const track = async (work: () => Promise<void>) => {
 		running++
@@ -432,28 +489,36 @@ export const makeGroupSenderKeys = ({
 		(...args: T) =>
 			track(() => handle(...args))
 
-	const { lidLayout } = keys
-	if (lidLayout) {
-		lidLayout.hasUnsavedGroupChanges = () =>
-			running > 0 ||
-			hasUncheckedGroups ||
-			lastDroppedChange > 0 ||
-			[unsavedGroups, deliveries, forgottenDevices, unmappedDepartures].some(({ size }) => size > 0)
-	}
+	lidLayout.hasUnsavedGroupChanges = () =>
+		running > 0 ||
+		hasUncheckedGroups ||
+		state.getLastDroppedChange() > 0 ||
+		state.unsavedGroups.size > 0 ||
+		deliveries.size > 0 ||
+		forgottenDevices.size > 0 ||
+		state.unmappedDepartures.size > 0
 
 	return {
-		resolveUsers,
-		getMemoryForSend,
-		hasCurrentKey,
-		replaceBeforeNextSend,
 		startDelivery,
 		endDelivery,
 		onDevicesForgotten,
 		track,
-		setCommunityAnnounce,
-		rotateForUser: tracked(rotateForUser),
-		rotateForParticipants: tracked(rotateForParticipants),
-		rotateGroup: tracked(rotateGroup),
-		onMemoryChanged
+		tracked,
+		markUnchecked: () => {
+			hasUncheckedGroups = true
+		},
+		onRotated: (groupJid: string) => {
+			deliveries.delete(groupJid)
+			forgottenDevices.delete(groupJid)
+		},
+		onMemoryChanged: (groupJid: string, memory: SenderKeyMemory | null) => {
+			const forgotten = forgottenDevices.get(groupJid)
+			if (!forgotten) return
+			if (memory) {
+				for (const device of forgotten) if (memory[device]) forgotten.delete(device)
+			}
+
+			if (!forgotten.size) forgottenDevices.delete(groupJid)
+		}
 	}
 }

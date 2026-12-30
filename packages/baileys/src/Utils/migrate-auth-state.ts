@@ -50,12 +50,12 @@ export type MigrateAuthStateOptions = {
 }
 
 /**
- * To copy an account to `openSqliteAuthStore()` or `openPostgresAuthStore()`, use
- * its `importAccount()` instead.
- *
  * Copy Signal records to the destination and credentials in memory only.
  * Await the destination adapter’s `saveCreds()` before reopening the store.
  * Otherwise, you may need to pair the device again.
+ *
+ * To copy an account to `openSqliteAuthStore()` or `openPostgresAuthStore()`, use
+ * its `importAccount()` instead.
  *
  * Requirements:
  * - The source store must implement `list(type)` to enumerate records.

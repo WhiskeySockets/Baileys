@@ -70,6 +70,38 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 		return account
 	}
 
+	it('replace a damaged group key, and count nobody as having the new one', async () => {
+		const store = await open()
+		const group = '120363000000000001@g.us'
+		const [me, member] = await Promise.all([
+			openPaired(store),
+			openPaired(store, 'bob', '555:5@s.whatsapp.net', '9555:5@lid')
+		])
+		const mine = baileysSide(me.state.creds, me.state.keys)
+		const theirs = baileysSide(member.state.creds, member.state.keys)
+		const damage = async (sender: string) =>
+			current.database.query(
+				`UPDATE whatsmeow_sender_keys SET sender_key = '${JSON.stringify({ SenderKeyStates: [{ KeyID: 1 }] })}' WHERE our_jid = '${sender}'`
+			)
+		expect(await theirs.decryptGroup(group, LID, await mine.encryptGroup(group, 'one'))).toBe('one')
+		await me.state.keys.set({ 'sender-key-memory': { [group]: { '9555:5@lid': true } } })
+
+		// the copy of a member
+		await damage('555:5@s.whatsapp.net')
+		const second = await mine.encryptGroup(group, 'two')
+		await expect(theirs.decryptGroup(group, LID, { data: second.data })).rejects.toThrow()
+		expect(await theirs.decryptGroup(group, LID, second)).toBe('two')
+
+		await damage(JID)
+		const request = { group, meId: LID, data: Buffer.from('three\x01') }
+		expect(await mine.repository.hasSenderKey(request)).toBe(false)
+		await expect(mine.repository.getSenderKeyDistributionMessage(request)).rejects.toThrow('damaged')
+		const { senderKeyReplaced } = await mine.repository.encryptGroupMessage(request)
+		expect(senderKeyReplaced).toBe(true)
+		expect(await me.state.keys.get('sender-key-memory', [group])).toEqual({})
+		expect(await theirs.decryptGroup(group, LID, await mine.encryptGroup(group, 'four'))).toBe('four')
+	})
+
 	describe('that whatsmeow made', () => {
 		beforeEach(() => insertFixture(current.database))
 
@@ -560,6 +592,204 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 		const { state } = await store.account('alice', { readOnly: true })
 		expect(change).toBeUndefined()
 		expect([state.creds.me!.name || undefined, state.creds.accountSyncCounter]).toEqual(before)
+	})
+
+	describe('are opened while something else happens in Postgres:', () => {
+		/** Lets a store go on up to its next COMMIT, and gives what lets it finish. */
+		const openPausing = async () => {
+			let onCommit: (() => Promise<void>) | undefined
+			const store = await openWithHook((sql, when) => {
+				if (when === 'before' && sql === 'COMMIT') return onCommit?.()
+			})
+			const pause = () => {
+				let resume = () => {}
+
+				const gate = new Promise<void>(resolve => (resume = resolve))
+				const reached = new Promise<void>(resolve => {
+					onCommit = () => {
+						onCommit = undefined
+						resolve()
+						return gate
+					}
+				})
+				return { reached, resume: () => resume() }
+			}
+
+			return { store, pause }
+		}
+
+		const untilOneWaits = async () => {
+			for (;;) {
+				const waiting = await current.database.query(
+					"SELECT 1 AS found FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+				)
+				if (waiting.length) return
+				await new Promise(resolve => setTimeout(resolve, 5))
+			}
+		}
+
+		it('one that waits for a save has the device of that save', async () => {
+			if (current.database.dialect !== 'postgres') return
+			const { store, pause } = await openPausing()
+			const { state, saveCreds } = await openPaired(store)
+			const other = await open()
+			const { reached, resume } = pause()
+			state.creds.me!.name = 'New name'
+			state.creds.accountSyncCounter = 7
+			const saving = saveCreds()
+			await reached
+			const opening = other.account('alice')
+			await untilOneWaits().finally(resume)
+			await saving
+			const { creds } = (await opening).state
+			expect([creds.me!.name, creds.accountSyncCounter]).toEqual(['New name', 7])
+			const [device] = await current.database.query('SELECT push_name FROM whatsmeow_device')
+			expect(device).toEqual({ push_name: 'New name' })
+		})
+
+		it('one that waits for a pairing is paired', async () => {
+			if (current.database.dialect !== 'postgres') return
+			const { store, pause } = await openPausing()
+			const { state, saveCreds } = await store.account('alice')
+			const other = await open()
+			pair(state.creds, JID, LID)
+			const { reached, resume } = pause()
+			const saving = saveCreds()
+			await reached
+			const opening = other.account('alice')
+			await untilOneWaits().finally(resume)
+			await saving
+			const { creds } = (await opening).state
+			expect(creds.me).toMatchObject({ id: JID, lid: LID })
+			expect(creds.signedIdentityKey).toEqual(state.creds.signedIdentityKey)
+			expect(await other.listAccounts()).toEqual([{ id: 'alice', jid: JID }])
+		})
+
+		it('what whatsmeow changes in the device meanwhile stays', async () => {
+			if (current.database.dialect !== 'postgres') return
+			await (await openPaired(await open())).close()
+			let isRead = false
+			const store = await openWithHook(async (sql, when) => {
+				if (isRead || when !== 'after' || !sql.includes('whatsmeow_device')) return
+				isRead = true
+				await current.database.query("UPDATE whatsmeow_device SET push_name = 'From the phone', platform = 'iphone'")
+			})
+			isRead = false
+			await store.account('alice')
+			expect(isRead).toBe(true)
+			const [device] = await current.database.query('SELECT push_name, platform FROM whatsmeow_device')
+			expect(device).toEqual({ push_name: 'From the phone', platform: 'iphone' })
+		})
+
+		it('a paired one takes five statements, one after the other', async () => {
+			if (current.database.dialect !== 'postgres') return
+			await (await openPaired(await open())).close()
+			let isCounting = false
+			let running = 0
+			const statements: string[] = []
+			const store = await openWithHook((sql, when) => {
+				if (!isCounting) return
+				running += when === 'before' ? 1 : -1
+				expect(running).toBeLessThan(2)
+				if (when === 'before') statements.push(sql.split(' ')[0]!)
+			})
+			isCounting = true
+			await store.account('alice')
+			isCounting = false
+			expect(statements).toEqual(['BEGIN', 'SELECT', 'SELECT', 'UPDATE', 'COMMIT'])
+		})
+
+		it('a connection that ends at any statement leaves an account that opens', async () => {
+			if (current.database.dialect !== 'postgres') return
+			await insertFixture(current.database)
+			await (await openPaired(await open())).close()
+			let failAt = Infinity
+			let count = 0
+			const store = await openWithHook(async () => {
+				if (++count !== failAt) return
+				await current.database.query(
+					'SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()'
+				)
+				// the pool hears of its idle connections
+				await new Promise(resolve => setTimeout(resolve, 20))
+			})
+			const other = await open()
+			for (const id of ['alice', FIXTURE.jid]) {
+				let isDone = false
+				for (let at = 1; !isDone; at++) {
+					const before = await dump(current.database)
+					count = 0
+					failAt = at
+					const account = await store.account(id).catch(() => undefined)
+					isDone = count < at
+					failAt = Infinity
+					if (!account) expect(await dump(current.database)).toEqual(before)
+					const again = await other.account(id)
+					expect(again.state.creds.me!.id).toBe(id === 'alice' ? JID : id)
+					await again.close()
+				}
+			}
+		})
+	})
+
+	it('open with a Postgres driver that gives `undefined` for NULL, and bytes as an `ArrayBuffer`', async () => {
+		if (current.database.dialect !== 'postgres') return
+		const { Pool } = (await import('pg')).default
+		const pool = new Pool({ connectionString: current.database.address })
+		const valueOf = (name: string, value: unknown) => {
+			if (value === null) return undefined
+			return name === 'bytes' ? new Uint8Array(value as Uint8Array).buffer : value
+		}
+
+		const store = await openPostgresAuthStore({
+			pool: {
+				connect: async () => {
+					const client = await pool.connect()
+					return {
+						query: async (sql, values) => {
+							const { rows } = await client.query(sql, values)
+							return {
+								rows: (rows ?? []).map(row =>
+									Object.fromEntries(Object.entries(row).map(([name, value]) => [name, valueOf(name, value)]))
+								)
+							}
+						},
+						release: error => client.release(error)
+					}
+				}
+			},
+			logger: silent
+		})
+		try {
+			// no pre-key is saved, so the database has no highest ID
+			const { state, close } = await openPaired(store)
+			await state.keys.set({ 'app-state-sync-key': { AAAAAAAB: { keyData: randomBytes(32) } } })
+			await state.keys.set({ tctoken: { '555@lid': { token: randomBytes(8), timestamp: '5' } } })
+			// or it would only give what is in memory
+			await close()
+			let save = async () => {}
+
+			for (const readOnly of [true, false]) {
+				const { creds } = (await (await open()).account('alice', { readOnly: true })).state
+				const { state: found, saveCreds } = await store.account('alice', { readOnly })
+				save = saveCreds
+				expect(found.creds.nextPreKeyId).toBe(1)
+				expect(found.creds.firstUnuploadedPreKeyId).toBe(1)
+				expect(found.creds.myAppStateKeyId).toBe('AAAAAAAB')
+				expect(found.creds).toEqual(creds)
+				const { '555@lid': token } = await found.keys.get('tctoken', ['555@lid'])
+				expect(token).toEqual({ token: expect.any(Buffer), timestamp: '5' })
+			}
+
+			// the device is there, but belongs to no account
+			await current.database.query('UPDATE baileys_sql_accounts SET jid = NULL')
+			await save()
+			await store.account('new')
+			expect(await store.listAccounts()).toStrictEqual([{ id: 'alice', jid: JID }, { id: 'new' }])
+		} finally {
+			await store.close()
+			await pool.end()
+		}
 	})
 
 	it('updates the device only when one of its columns changes', async () => {
@@ -1372,10 +1602,11 @@ describe.each(DATABASES)('a failure in %s', (_, makeDatabase) => {
 				while (!(await isDone())) await new Promise(resolve => setTimeout(resolve, 10))
 			}
 
+			const blocker = await others.connect()
+			let isBlocking = true
 			try {
 				const store = await openPostgresAuthStore({ pool, logger: silent })
 				const { state } = await store.account(FIXTURE.jid)
-				const blocker = await others.connect()
 				await blocker.query('BEGIN')
 				await blocker.query('LOCK TABLE whatsmeow_sessions IN SHARE MODE')
 
@@ -1389,12 +1620,14 @@ describe.each(DATABASES)('a failure in %s', (_, makeDatabase) => {
 				const saved = state.keys.set({ session: change })
 				await until(async () => (await count("wait_event_type = 'Lock'")) === 2)
 				await blocker.query('COMMIT')
-				blocker.release()
+				isBlocking = false
 				await saved
 				await until(async () => (await count("state <> 'idle'")) === 0)
 				expect((await state.keys.get('session', [id]))[id]).toEqual(change[id] ?? undefined)
 				await store.close()
 			} finally {
+				// closes the connection if it still holds the lock, as the others would wait for it
+				blocker.release(isBlocking)
 				await pool.end()
 				await others.end()
 			}
@@ -1721,15 +1954,23 @@ describe.each(DATABASES)('a failure in %s', (_, makeDatabase) => {
 		})
 
 		it('but not while they are incomplete', async () => {
-			const { store, state, saveCreds, close } = await start('new')
+			let isDurable = false
+			const store = await openWithHook((sql, when) => {
+				if (when === 'before' && /PRAGMA synchronous = 2|set_config\('synchronous_commit', 'on'/.test(sql))
+					isDurable = true
+			})
+			const { state, saveCreds, close } = await store.account('new')
 			pair(state.creds, JID, LID)
 			state.creds.account!.deviceSignature = null
 			await expect(saveCreds()).rejects.toThrow('incomplete')
 			await expect(close()).rejects.toThrow('incomplete')
 			await expect(store.account('new')).rejects.toThrow('incomplete')
 			state.creds.account!.deviceSignature = Buffer.alloc(64)
+			isDurable = false
 			const next = await store.account('new')
 			expect(next.state.creds.me!.id).toBe(JID)
+			// this is the first save of the new device
+			expect(isDurable).toBe(true)
 			await next.close()
 			await close()
 		})

@@ -134,4 +134,29 @@ describe('newsletterMetadata', () => {
 
 		expect(sentVariables().input).toEqual({ key: '0029VaExampleCode', type: 'INVITE' })
 	})
+
+	it('resolves a long invite code from a binary Argo reply (#3174)', async () => {
+		// schema-typed Argo reply for QueryIds.METADATA, same fixture as mex-argo.test.ts
+		const argoHex =
+			'0440313230333633303030303030303030303030406e6577736c65747465723233310c414354495645a6013137303030303030303054657374204368616e6e656c313730303030303030302f762f707265766965772e6a70674368616e6e656c206465736372697074696f6e3137303030303030303041624364456634320e5052455649455714554e564552494649454406414c4c064f464614535542534352494245524000003a000c0014000218140100020e1c000226140c0304140000060006140003'
+		query.mockResolvedValueOnce({
+			tag: 'iq',
+			attrs: { type: 'result' },
+			content: [{ tag: 'result', attrs: { format: 'argo' }, content: Buffer.from(argoHex, 'hex') }]
+		})
+
+		const meta = await sock.newsletterMetadata('invite', 'https://whatsapp.com/channel/0029Vb9Sh8BB4hdb2umDP93p')
+
+		expect(sentVariables().input).toEqual({ key: '0029Vb9Sh8BB4hdb2umDP93p', type: 'INVITE' })
+		expect(meta?.id).toBe('120363000000000000@newsletter')
+	})
+
+	it('unwraps a newsletter nested under its GraphQL field name', async () => {
+		query.mockResolvedValueOnce(mexReply({ xwa2_newsletter: { xwa2_newsletter: rawNewsletterMetadata } }))
+
+		const meta = await sock.newsletterMetadata('invite', '0029Vb9Sh8BB4hdb2umDP93p')
+
+		expect(meta?.id).toBe('120363000000000000@newsletter')
+		expect(meta?.name).toBe('Test Channel')
+	})
 })

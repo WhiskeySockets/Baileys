@@ -30,15 +30,17 @@ In a few minutes you have a bot on your own WhatsApp account that answers "ping"
     ```
 
     </CodeGroup>
+
+    The bot saves its session in SQLite, which Bun and Node.js 22.13 or later include (on Node.js 23, from 23.4). On other versions, install [`better-sqlite3`](/installation#sqlite-sessions) too.
   </Step>
   <Step title="Write the bot">
     Save this as `bot.mts`:
 
     ```typescript bot.mts
-    import makeWASocket, { isLidUser, isPnUser, normalizeMessageContent, useMultiFileAuthState } from 'baileys'
+    import makeWASocket, { isLidUser, isPnUser, normalizeMessageContent, useSqliteAuthState } from 'baileys'
     import qrcode from 'qrcode-terminal'
 
-    const { state, saveCreds } = await useMultiFileAuthState('auth')
+    const { state, saveCreds } = await useSqliteAuthState({ dbPath: './session.db' })
     const sock = makeWASocket({ auth: state, autoConnect: false })
 
     sock.ev.on('creds.update', saveCreds)
@@ -82,14 +84,14 @@ In a few minutes you have a bot on your own WhatsApp account that answers "ping"
 Stop the bot with `Ctrl+C` and start it again: it connects without a new QR code.
 
 <Warning>
-  The folder `auth` now holds your session. Anyone who has it can read and send messages as you. Add it to `.gitignore` and never share it.
+  The file `session.db` now holds your session. Anyone who has it can read and send messages as you. Add `session.db*` to `.gitignore`, because SQLite keeps recent changes in files next to it, and never share them.
 </Warning>
 
 ## What the code does
 
-**It saves the session.** `useMultiFileAuthState` reads and writes the folder `auth`. The keys change while you use the account, so `saveCreds` runs on every `creds.update`. A folder is fine for a first bot. For a real one, use [SQLite](/authentication/session-management#sqlite-sessions).
+**It saves the session.** `useSqliteAuthState` keeps the credentials and keys in `session.db`. It saves the keys by itself. The credentials change too, so `saveCreds` runs on every `creds.update`. See [Session management](/authentication/session-management).
 
-**It keeps one socket.** With `autoConnect: false`, nothing happens until `sock.connect()`, so your listeners are ready before the first event. `connect()` resolves when you are logged in, also when you had to scan a code first. After that, the socket reconnects by itself. It stops only when that can't help, for example because you removed the linked device on the phone. Then delete `auth` and link again. See [Connection lifecycle](/concepts/connection).
+**It keeps one socket.** With `autoConnect: false`, nothing happens until `sock.connect()`, so your listeners are ready before the first event. `connect()` resolves when you are logged in, also when you had to scan a code first. After that, the socket reconnects by itself. It stops only when that can't help, for example because you removed the linked device on the phone. Then delete `session.db` and the files next to it, and link again. See [Connection lifecycle](/concepts/connection).
 
 **It picks the messages to answer.** `messages.upsert` brings everything that arrives, so the bot skips:
 

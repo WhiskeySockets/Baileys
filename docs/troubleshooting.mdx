@@ -19,7 +19,7 @@ That is normal. WhatsApp closes the connection with code **515** after you scan 
 
 ### No QR code appears
 
-Most likely your auth state already has valid credentials. Baileys then logs in without a QR code. To pair again, delete the auth state (for example the `auth_info_baileys/` folder) and restart.
+Most likely your auth state already has valid credentials. Baileys then logs in without a QR code. To pair again, delete the auth state (for example `session.db` and the files next to it) and restart.
 
 To see what happens, log the whole update:
 
@@ -35,7 +35,7 @@ Baileys doesn't print the QR code itself. `printQRInTerminal` has no effect, so 
 
 Baileys reports `loggedOut` (**401**) when WhatsApp has removed the device. The session is gone:
 
-1. Delete the auth state, for example with `rm -rf auth_info_baileys/`.
+1. Delete the auth state, for example with `rm session.db*`.
 2. Restart, and scan the new QR code.
 3. Check that you save the credentials on every `creds.update`, not only on the first connection. Missing one is the most common reason for a session that ends unexpectedly.
 

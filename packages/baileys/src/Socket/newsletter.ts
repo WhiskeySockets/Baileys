@@ -71,6 +71,14 @@ const parseNewsletterMetadata = (result: unknown): NewsletterMetadata | null => 
 		return { ...result.result, ...parseNewsletterFields(result.result as RawNewsletter) }
 	}
 
+	// invite lookups can come back with the newsletter nested under its GraphQL field name (#3174)
+	for (const field of ['xwa2_newsletter', 'newsletter'] as const) {
+		const nested = (result as Record<string, unknown>)[field]
+		if (typeof nested === 'object' && nested !== null && 'id' in nested && typeof nested.id === 'string') {
+			return { ...nested, ...parseNewsletterFields(nested as RawNewsletter) }
+		}
+	}
+
 	return null
 }
 
@@ -80,7 +88,7 @@ const inviteCodeFromLink = (key: string) =>
 
 export const makeNewsletterSocket = (config: SocketConfig) => {
 	const sock = makeGroupsSocket(config)
-	const { query, generateMessageTag } = sock
+	const { authState, query, generateMessageTag } = sock
 
 	const executeWMexQuery = <T>(variables: Record<string, unknown>, queryId: string, dataPath: string): Promise<T> => {
 		return genericExecuteWMexQuery<T>(variables, queryId, dataPath, query, generateMessageTag)
@@ -120,8 +128,7 @@ export const makeNewsletterSocket = (config: SocketConfig) => {
 		)
 	}
 
-	return {
-		...sock,
+	return Object.assign(sock, {
 		newsletterCreate: async (name: string, description?: string): Promise<NewsletterMetadata> => {
 			const variables = {
 				input: {
@@ -198,7 +205,7 @@ export const makeNewsletterSocket = (config: SocketConfig) => {
 					...(reaction ? {} : { edit: '7' }),
 					type: 'reaction',
 					server_id: serverId,
-					id: generateMessageIDV2(sock.authState?.creds?.me?.id)
+					id: generateMessageIDV2(authState?.creds?.me?.id)
 				},
 				content: [
 					{
@@ -317,7 +324,7 @@ export const makeNewsletterSocket = (config: SocketConfig) => {
 		newsletterDelete: async (jid: string) => {
 			await executeWMexQuery({ newsletter_id: jid }, QueryIds.DELETE, XWAPaths.xwa2_newsletter_delete_v2)
 		}
-	}
+	})
 }
 
 export type NewsletterSocket = ReturnType<typeof makeNewsletterSocket>

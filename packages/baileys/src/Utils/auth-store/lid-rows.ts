@@ -1,5 +1,6 @@
 import { findOtherIdentities, listDevice, mergeSenderKeys, sessionIdentityOf } from '../../Signal/lid-layout'
 import type { LidLayout } from '../../Types'
+import { WADeviceId } from '../../WABinary'
 import type { ILogger } from '../logger'
 import type { Sql, SqlRow } from './database'
 import { senderKeyFromGo, senderKeyToGo, sessionFromGo } from './records'
@@ -27,17 +28,47 @@ export const notePhoneNumber = (layout: LidLayout, type: keyof LidLayout, addres
 	if (pn && device) listDevice(layout, type, pn, device)
 }
 
-/** The addresses with a phone number that a table has rows under, by phone number. */
-const findAddresses = async (sql: Sql, device: OwnDevice, { name, column }: Table) => {
+const FIND_ALL_ADDRESSES_SQL =
+	"SELECT 0 AS src, their_id AS address FROM whatsmeow_sessions WHERE our_jid = ? AND their_id <> ? AND replace(their_id, '_1:', '') = their_id " +
+	"UNION ALL SELECT 1 AS src, their_id AS address FROM whatsmeow_identity_keys WHERE our_jid = ? AND their_id <> ? AND replace(their_id, '_1:', '') = their_id " +
+	"UNION ALL SELECT 2 AS src, sender_id AS address FROM (SELECT DISTINCT sender_id FROM whatsmeow_sender_keys WHERE our_jid = ? AND sender_id <> ? AND replace(sender_id, '_1:', '') = sender_id) s"
+
+/** Records a phone-number address in `map`, grouped by phone number. */
+export const addPhoneAddress = (map: Map<string, string[]>, address: string) => {
+	const pn = PN_ADDRESS.exec(address)?.[1]
+	if (!pn) return
+	const list = map.get(pn)
+	if (list) list.push(address)
+	else map.set(pn, [address])
+}
+
+/** The addresses with a phone number across sessions, identities and sender keys, by phone number. */
+const findAllAddresses = async (sql: Sql, device: OwnDevice) => {
+	const found: [Map<string, string[]>, Map<string, string[]>, Map<string, string[]>] = [new Map(), new Map(), new Map()]
+	if (sql.dialect === 'sqlite') {
+		for (const [i, { name, column }] of [SESSIONS, IDENTITIES, SENDER_KEYS].entries()) {
+			const distinct = i === 2 ? 'DISTINCT ' : ''
+			const rows = await sql.all(
+				`SELECT ${distinct}${column} AS address FROM ${name} WHERE our_jid = ? AND ${column} <> ? AND replace(${column}, '_1:', '') = ${column}`,
+				[device.jid, device.address]
+			)
+			for (const { address } of rows as { address: string }[]) addPhoneAddress(found[i]!, address)
+		}
+
+		return found
+	}
+
 	// our own keys for a group stay where Baileys looks for them
-	const rows = await sql.all(
-		`SELECT DISTINCT ${column} AS address FROM ${name} WHERE our_jid = ? AND ${column} <> ? AND replace(${column}, '_1:', '') = ${column}`,
-		[device.jid, device.address]
-	)
-	const found = new Map<string, string[]>()
-	for (const { address } of rows as { address: string }[]) {
-		const pn = PN_ADDRESS.exec(address)?.[1]
-		if (pn) found.set(pn, [...(found.get(pn) ?? []), address])
+	const rows = await sql.all(FIND_ALL_ADDRESSES_SQL, [
+		device.jid,
+		device.address,
+		device.jid,
+		device.address,
+		device.jid,
+		device.address
+	])
+	for (const row of rows as { src: number | string; address: string }[]) {
+		addPhoneAddress(found[Number(row.src)]!, row.address)
 	}
 
 	return found
@@ -79,7 +110,7 @@ const targetsOf = (found: Map<string, string[]>, lids: Map<string, string>, isSe
 				address,
 				address.replace(PN_ADDRESS, (_, _pn, hosted, rest, device) => {
 					// Baileys looks for the session of device 99 only as that of a hosted device
-					const kind = hosted || (device === '99' && !isSenderKeys) ? '_129' : '_1'
+					const kind = hosted || (Number(device) === WADeviceId.COEXISTENCE && !isSenderKeys) ? '_129' : '_1'
 					return `${lid}${kind}${rest}`
 				})
 			)
@@ -239,14 +270,19 @@ const moveRows = async (
  *
  * @returns what remains under phone numbers
  */
-export const moveAllToLid = async (sql: Sql, device: OwnDevice, logger: ILogger): Promise<LidLayout> => {
+export const moveAllToLid = async (
+	sql: Sql,
+	device: OwnDevice,
+	logger: ILogger,
+	prefetched?: [Map<string, string[]>, Map<string, string[]>, Map<string, string[]>]
+): Promise<LidLayout> => {
 	const remaining: LidLayout = { sessions: new Map(), senderKeys: new Set() }
 	const tables = [SESSIONS, IDENTITIES, SENDER_KEYS]
-	const found: Map<string, string[]>[] = []
-	for (const table of tables) found.push(await findAddresses(sql, device, table))
+	const found = prefetched ?? (await findAllAddresses(sql, device))
 	const pns = [...new Set(found.flatMap(addresses => [...addresses.keys()]))]
-	const lids = pns.length ? await readLids(sql, pns) : new Map<string, string>()
-	const [sessions, identities] = found as [Map<string, string[]>, Map<string, string[]>]
+	if (!pns.length) return remaining
+	const lids = await readLids(sql, pns)
+	const [sessions, identities] = found
 	await dropOtherIdentities(sql, device, targetsOf(joinDevices(sessions, identities), lids))
 	for (const [i, table] of tables.entries()) {
 		await moveRows(sql, device, table, targetsOf(found[i]!, lids, table === SENDER_KEYS), logger)
