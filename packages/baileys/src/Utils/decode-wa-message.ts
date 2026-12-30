@@ -17,7 +17,8 @@ import {
 	isLidUser,
 	isPnUser,
 	jidDecode,
-	jidNormalizedUser
+	jidNormalizedUser,
+	WADeviceId
 	//	transferDevice
 } from '../WABinary'
 import { isBotJid } from './bot-message'
@@ -208,7 +209,7 @@ const getSenderDevice = (author: string) => {
 		return undefined
 	}
 
-	return decoded.device ?? 0
+	return decoded.device ?? WADeviceId.PRIMARY
 }
 
 /**

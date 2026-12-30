@@ -99,10 +99,10 @@ export type WAMessageKey = proto.IMessageKey & {
 	/** Whether the chat uses phone numbers (`'pn'`) or LIDs (`'lid'`). */
 	addressingMode?: string
 	/**
-	 * The ID of the sender's device that sent the message. 0 is their phone, and linked devices such as WhatsApp Web
-	 * or this socket have a higher one. The JIDs of the key never include it. Missing for channels and bots, and when
-	 * WhatsApp doesn't say, as for the history. Not part of the protobuf, so stores that keep only the encoded
-	 * message drop it.
+	 * The ID of the sender's device that sent the message. Compare it with `WADeviceId`: 0 is their phone, and linked
+	 * devices such as WhatsApp Web or this socket have a higher one. The JIDs of the key never include it. Missing for
+	 * channels and bots, and when WhatsApp doesn't say, as for the history. Not part of the protobuf, so stores that
+	 * keep only the encoded message drop it.
 	 */
 	device?: number
 	/** Whether it is a view-once message that only the phone can open. */

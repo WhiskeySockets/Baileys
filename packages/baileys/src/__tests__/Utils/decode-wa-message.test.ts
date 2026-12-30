@@ -12,7 +12,7 @@ import {
 } from '../../Utils/decode-wa-message'
 import { writeRandomPadMax16 } from '../../Utils/generics'
 import { RetryReason } from '../../Utils/message-retry-manager'
-import type { BinaryNode } from '../../WABinary'
+import { type BinaryNode, WADeviceId } from '../../WABinary'
 
 const ME_ID = '5511999999999@s.whatsapp.net'
 const ME_LID = '111111111111111@lid'
@@ -834,12 +834,17 @@ describe('a phone-number envelope with a new LID', () => {
 
 describe('key.device', () => {
 	it.each<[string, Record<string, string>, number | undefined]>([
-		['our phone, in a direct chat', { from: ME_ID, recipient: PEER_ID }, 0],
+		['our phone, in a direct chat', { from: ME_ID, recipient: PEER_ID }, WADeviceId.PRIMARY],
 		['our phone, in a group', { from: GROUP_ID, participant: ME_LID }, 0],
 		['our phone, on Status', { from: 'status@broadcast', participant: ME_ID }, 0],
 		['a linked device of ours', { from: '111111111111111:34@lid', recipient: '222222222222222@lid' }, 34],
 		['the phone of someone else', { from: PEER_ID }, 0],
 		['a linked device of someone else', { from: GROUP_ID, participant: '5511888888888:7@s.whatsapp.net' }, 7],
+		[
+			'a business on the WhatsApp Business Platform',
+			{ from: GROUP_ID, participant: '5511888888888:99@hosted' },
+			WADeviceId.COEXISTENCE
+		],
 		['a channel', { from: '120363000000000000@newsletter' }, undefined],
 		['a bot', { from: '867051314767696@bot' }, undefined]
 	])('names the device that sent it: %s', (_, attrs, expected) => {

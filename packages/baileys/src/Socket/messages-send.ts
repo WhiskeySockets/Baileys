@@ -157,7 +157,8 @@ import {
 	jidDecode,
 	jidEncode,
 	jidNormalizedUser,
-	S_WHATSAPP_NET
+	S_WHATSAPP_NET,
+	WADeviceId
 } from '../WABinary'
 import { USyncQuery, USyncUser } from '../WAUSync'
 import { deviceCacheKey, type DeviceWithJid, refusedCompanionRosters, resolveCachedDevices } from './device-cache'
@@ -2099,7 +2100,7 @@ export const makeMessagesSocket = (
 							isJidBot(deviceJid) ||
 							isHostedLidUser(deviceJid) ||
 							isHostedPnUser(deviceJid) ||
-							device.device === 99
+							device.device === WADeviceId.COEXISTENCE
 						) {
 							continue
 						}
@@ -2271,7 +2272,7 @@ export const makeMessagesSocket = (
 							!isJidBot(deviceJid) &&
 							!isHostedLidUser(deviceJid) &&
 							!isHostedPnUser(deviceJid) &&
-							device.device !== 99
+							device.device !== WADeviceId.COEXISTENCE
 						) {
 							//todo: revamp all this logic
 							// the goal is to follow with what I said above for each group, and instead of a true false map of ids, we can set an array full of those the app has already sent pkmsgs
