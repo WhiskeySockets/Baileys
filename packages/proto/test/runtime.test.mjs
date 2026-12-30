@@ -746,3 +746,29 @@ describe('text in a Uint8Array', () => {
 		assert.equal(read([...text, 0xff], shared), expected(Uint8Array.from([...text, 0xff])))
 	})
 })
+
+describe('oneofs in toObject()', () => {
+	it('names every set field right after it, and only those', () => {
+		const message = proto.MessageKey.create({ id: 'a', fromMe: null, participant: undefined, remoteJid: '' })
+		const entries = object => Object.entries(proto.MessageKey.toObject(object, { oneofs: true }))
+		assert.deepEqual(entries(message), [['remoteJid', ''], ['_remoteJid', 'remoteJid'], ['id', 'a'], ['_id', 'id']])
+		assert.deepEqual(entries({ id: 'a', remoteJid: 'b' }), [['remoteJid', 'b'], ['_remoteJid', 'remoteJid'], ['id', 'a'], ['_id', 'id']])
+	})
+})
+
+describe('large fields around the limit for copying them last', () => {
+	it('writes what the writer of protobufjs writes, in lists and nested messages', () => {
+		for (const size of [1400, 1530, 1533, 1534, 1535, 1536, 1537, 1540, 1600, 4096, 16380, 16384]) {
+			const text = 'a'.repeat(size), bytes = Buffer.alloc(size, 7)
+			const image = { jpegThumbnail: bytes, contextInfo: { mentionedJid: [text, 'b', text], quotedMessage: { conversation: text } } }
+			const quoted = Writer.create().uint32(10).string(text).finish()
+			const context = Writer.create()
+			for (const jid of [text, 'b', text]) context.uint32((15 << 3) | 2).string(jid)
+			const expected = Writer.create().uint32((3 << 3) | 2).bytes(Writer.create()
+				.uint32((16 << 3) | 2).bytes(bytes)
+				.uint32((17 << 3) | 2).bytes(Buffer.concat([Writer.create().uint32((3 << 3) | 2).bytes(quoted).finish(), context.finish()]))
+				.finish()).finish()
+			assert.equal(hex(encode({ imageMessage: image })), hex(expected), String(size))
+		}
+	})
+})

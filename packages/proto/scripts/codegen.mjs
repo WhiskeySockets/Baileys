@@ -254,7 +254,7 @@ function emitSpecialized(type, fields, hotFields, id, fast) {
 		const cases = hot.map(f => `case ${str(f.name)}:if((v=m.${f.name})!=null){${encode(f)}}break;`)
 		const sorted = checkOrder('id', `${generic}.enc(m,depth)`)
 		const cold = `const f=${generic}.byName[keys[i]];if(f!==undefined&&(v=m[f.name])!=null)_encField(f,v,depth);`
-		enc = `if(!(m instanceof ${self}.Message))return ${generic}.enc(m,depth);${inherits(`${generic}.enc(m,depth)`)}const keys=Object.getOwnPropertyNames(m);let v;${sorted}for(let i=0;i<keys.length;i++)switch(keys[i]){${cases.join('')}default:{${cold}}}`
+		enc = `${inherits(`${generic}.enc(m,depth)`)}const keys=Object.getOwnPropertyNames(m);let v;${sorted}for(let i=0;i<keys.length;i++)switch(keys[i]){${cases.join('')}default:{${cold}}}`
 	} else {
 		const own = f => (f.flags & REPEATED ? '' : `&&hasOwn.call(m,${str(f.name)})`)
 		enc = `let v;${ordered.map(f => `if((v=m.${f.name})!=null${own(f)}){${encode(f)}}`).join('')}`
@@ -315,7 +315,7 @@ function emitSpecialized(type, fields, hotFields, id, fast) {
 		const cases = hot.map(f => `case ${str(f.name)}:if((v=m.${f.name})!=null){${put(f)}}break;`)
 		const sorted = checkOrder('id', `${generic}.toObject(m,o,depth)`)
 		const cold = `const f=${generic}.byName[keys[i]];if(f!==undefined&&(v=m[f.name])!=null)_toField(d,f,v,o,depth);`
-		to = `if(!(m instanceof ${self}.Message))return ${generic}.toObject(m,o,depth);${inherits(`${generic}.toObject(m,o,depth)`)}const keys=Object.getOwnPropertyNames(m);${sorted}for(let i=0;i<keys.length;i++)switch(keys[i]){${cases.join('')}default:{${cold}}}`
+		to = `${inherits(`${generic}.toObject(m,o,depth)`)}const keys=Object.getOwnPropertyNames(m);${sorted}for(let i=0;i<keys.length;i++)switch(keys[i]){${cases.join('')}default:{${cold}}}`
 	} else {
 		to = ordered.map(f => {
 			if (hotOnly && !hotOnly.has(f)) {

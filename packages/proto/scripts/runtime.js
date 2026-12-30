@@ -890,7 +890,7 @@ function _encodeWith(codec, m, w, depth) {
 	if (depth > $util.recursionLimit) throw Error("max depth exceeded");
 	// Without fields, protobufjs takes anything here, null included.
 	if (codec.ordered.length === 0) return w;
-	for (const f of m instanceof codec.Message && codec.isPlain(m) ? _fieldsOf(m, codec.byName) : codec.ordered) {
+	for (const f of codec.isPlain(m) ? _fieldsOf(m, codec.byName) : codec.ordered) {
 		const { name, tc, tag, flags } = f, v = m[name];
 		if (v == null || !(flags & REPEATED || hasOwn.call(m, name))) continue;
 		if (flags & PACKED) {
@@ -1352,15 +1352,13 @@ function _buildCodec(Message, fullName, parsed, oneofs) {
 		byId,
 		byName,
 		fields,
-		oneofOf,
 		// Writes the fields of `m` into the scratch buffer.
 		enc(m, depth) {
 			if (depth > $util.recursionLimit) throw Error("max depth exceeded");
 			// Without fields, protobufjs takes anything here, null included.
 			if (fields.length === 0) return;
 			// Lists are also written when `m` inherits them, other fields only when they are its own.
-			// Plain objects skip _fieldsOf so inputs with thousands of unknown keys stay O(fields).
-			const given = m instanceof Message && (lists.length === 0 || isPlain(m)) ? _fieldsOf(m, byName) : ordered;
+			const given = lists.length === 0 || isPlain(m) ? _fieldsOf(m, byName) : ordered;
 			for (let i = 0; i < given.length; i++) {
 				const f = given[i], v = m[f.name];
 				if (v != null && (given !== ordered || f.flags & REPEATED || hasOwn.call(m, f.name))) _encField(f, v, depth);
@@ -1386,17 +1384,9 @@ function _buildCodec(Message, fullName, parsed, oneofs) {
 			if (depth > 0) _past(p, end);
 			return m;
 		},
-		// Sets the fields of the message `m` from the object `d`, in schema order whatever the order in `d`:
-		// callers rely on Object.keys() of the result. Iterating schema fields avoids scanning unknown keys.
-		from(m, d, depth) {
-			for (let i = 0; i < fields.length; i++) {
-				const f = fields[i], v = d[f.name];
-				if (v != null) _fromField(m, f, v, depth, fullName);
-			}
-		},
 		// Sets the keys of the plain object `d` from the message `m`, in field-number order.
 		to(d, m, o, depth) {
-			const given = m instanceof Message && isPlain(m) ? _fieldsOf(m, byName) : ordered;
+			const given = isPlain(m) ? _fieldsOf(m, byName) : ordered;
 			for (let i = 0; i < given.length; i++) {
 				const f = given[i], v = m[f.name];
 				if (v == null || (given === ordered && !(f.flags & REPEATED || f.tc === 17 || hasOwn.call(m, f.name)))) continue;
@@ -1413,6 +1403,8 @@ function _buildCodec(Message, fullName, parsed, oneofs) {
 		if (n === undefined) n = 0;
 		if (n > $util.recursionLimit) throw Error("maximum nesting depth exceeded");
 		const m = new New();
+		// In schema order whatever the order in `d`: callers rely on Object.keys() of the result. Going by the fields also
+		// avoids a look at every unknown key.
 		for (let i = 0; i < fields.length; i++) {
 			const f = fields[i], v = d[f.name];
 			if (v != null) _fromField(m, f, v, n, fullName);
