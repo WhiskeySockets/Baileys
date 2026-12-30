@@ -2,23 +2,29 @@ import * as core from 'baileys-core'
 import { fromCoreError } from './errors.js'
 import type { LegacySessionRecord } from './legacy-session.js'
 import type { LegacyChainJson, LegacyEntryJson } from './legacy-session-codec.js'
+import {
+	advanceSessionNodeCrypto,
+	decodeSignalMessage,
+	hasNodeCrypto,
+	type StepResult,
+	toBase64
+} from './session-ratchet.js'
 import type { LocalIdentity } from './store.js'
 
-type Keys = [root: string, privKey: string, pubKey: string, ours: string, lastRemote: string, theirs: string]
-type Counters = [previous: number, ours: number, theirs: number]
 type AdvanceSession = (
 	sending: boolean,
 	localIdentity: Uint8Array,
 	peerIdentity: Uint8Array,
-	keys: string[],
-	counters: number[],
-	older: string[],
+	keys: readonly string[],
+	counters: readonly number[],
+	older: readonly string[],
 	payload: Uint8Array,
 	skipped?: Record<string, string>
-) => [output: Uint8Array, keys: Keys, counters: Counters, skipped?: number | string[]] | [error: string] | undefined
+) => StepResult
 
 // Older releases of baileys-core don't have it.
 const { advanceSession } = core as { advanceSession?: AdvanceSession }
+const IS_BUN = typeof (globalThis as { Bun?: unknown }).Bun !== 'undefined'
 
 const MAX_RECEIVER_CHAINS = 5
 const MAX_ARCHIVES = 40
@@ -163,14 +169,6 @@ type Entry = Required<Omit<LegacyEntryJson, 'pendingPreKey'>> & {
 	_chains: Record<string, LegacyChainJson & { chainKey: { counter: number; key: string } }>
 }
 
-/** Base64 without touching `bytes.buffer`, which in JSC materializes a lasting ArrayBuffer on small Uint8Arrays. */
-const toBase64 = (bytes: Uint8Array) =>
-	Buffer.isBuffer(bytes)
-		? bytes.toString('base64')
-		: typeof (bytes as Uint8Array & { toBase64?: () => string }).toBase64 === 'function'
-			? (bytes as Uint8Array & { toBase64: () => string }).toBase64()
-			: Buffer.from(bytes).toString('base64')
-
 /** A routing hint only. The core decodes the whole message and checks the other chains too. */
 const ratchetHint = (payload: Uint8Array) =>
 	payload.length >= 36 && payload[1] === 10 && payload[2] === 33 && payload[3] === 5
@@ -201,9 +199,11 @@ export function stepSession(
 	sending: boolean,
 	payload: Uint8Array
 ): { output: Uint8Array; row: LegacySessionRecord; pkmsg?: true } | undefined {
+	const useBunRatchet = IS_BUN && hasNodeCrypto()
+	const runStep = useBunRatchet ? advanceSessionNodeCrypto : advanceSession
 	// Accept only Uint8Array and Buffer (including cross-realm); leave other views/arrays to the snapshot path.
 	if (
-		!advanceSession ||
+		!runStep ||
 		!isUint8Bytes(peerIdentity) ||
 		!isUint8Bytes(payload) ||
 		!isUint8Bytes(local.identityKeyPair.public) ||
@@ -275,9 +275,9 @@ export function stepSession(
 			counters.push(local.registrationId, pendingPreKey.signedKeyId, pendingPreKey.preKeyId ?? -1)
 		}
 
-		let result: ReturnType<AdvanceSession>
+		let result: StepResult
 		try {
-			result = advanceSession(true, local.identityKeyPair.public, peerIdentity, keys, counters, [], payload)
+			result = runStep(true, local.identityKeyPair.public, peerIdentity, keys, counters, [], payload)
 		} catch {
 			return
 		}
@@ -331,25 +331,30 @@ export function stepSession(
 		if (names.length > 2) hint ??= ratchetHint(payload)
 		const theirs = hint && names.indexOf(hint, 1) !== -1 ? hint : names[names.length - 1]!
 		const receiving = chains[theirs]!
-		let result: ReturnType<AdvanceSession>
+		const args = [
+			false,
+			local.identityKeyPair.public,
+			peerIdentity,
+			[
+				ratchet.rootKey,
+				ratchet.ephemeralKeyPair.privKey,
+				ours,
+				chains[ours]!.chainKey.key,
+				theirs,
+				receiving.chainKey.key
+			],
+			[ratchet.previousCounter, chains[ours]!.chainKey.counter + 1, receiving.chainKey.counter + 1],
+			names.length === 2 ? [] : names.filter((name, i) => i && name !== theirs),
+			payload,
+			receiving.messageKeys
+		] as const
+		let result: StepResult
 		try {
-			result = advanceSession(
-				false,
-				local.identityKeyPair.public,
-				peerIdentity,
-				[
-					ratchet.rootKey,
-					ratchet.ephemeralKeyPair.privKey,
-					ours,
-					chains[ours]!.chainKey.key,
-					theirs,
-					receiving.chainKey.key
-				],
-				[ratchet.previousCounter, chains[ours]!.chainKey.counter + 1, receiving.chainKey.counter + 1],
-				names.length === 2 ? [] : names.filter((name, i) => i && name !== theirs),
-				payload,
-				receiving.messageKeys
-			)
+			result = runStep(...args)
+			// Format malformed-wire errors through the core so message text stays identical.
+			if (!result && useBunRatchet && advanceSession && !decodeSignalMessage(payload)) {
+				result = advanceSession(...args)
+			}
 		} catch {
 			return
 		}
