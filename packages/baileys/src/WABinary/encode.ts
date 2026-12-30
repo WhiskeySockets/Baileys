@@ -3,8 +3,6 @@ import { type FullJid, jidDecode } from './jid-utils'
 import type { BinaryNode, BinaryNodeCodingOptions } from './types'
 
 const AD_JID_SERVERS = new Set(['s.whatsapp.net', 'lid', 'hosted', 'hosted.lid'])
-// canonical integer in 0..255 (no sign, whitespace or leading zeros)
-const AD_DEVICE_REGEX = /^(?:0|[1-9]\d{0,2})$/
 
 /**
  * Returns the decoded JID only if writing it as JID_PAIR / AD_JID and reading it back
@@ -13,14 +11,13 @@ const AD_DEVICE_REGEX = /^(?:0|[1-9]\d{0,2})$/
  * Note: `user:0@s.whatsapp.net` is still sent as AD_JID (device 0), which is the same
  * address as `user@s.whatsapp.net` on the wire; the decoder omits `:0`.
  */
-const getLosslessJid = (str: string): FullJid | undefined => {
+const getLosslessJid = (str: string, sepIdx: number): FullJid | undefined => {
 	const decoded = jidDecode(str)
 	if (!decoded) {
 		return undefined
 	}
 
 	const { user, server, device } = decoded
-	const sepIdx = str.indexOf('@')
 	// empty server makes readJidPair throw; extra '@' would nest JID tokens
 	if (!server || str.indexOf('@', sepIdx + 1) !== -1) {
 		return undefined
@@ -31,17 +28,53 @@ const getLosslessJid = (str: string): FullJid | undefined => {
 		return `${user}@${server}` === str ? decoded : undefined
 	}
 
-	if (!AD_JID_SERVERS.has(server)) {
+	if (!AD_JID_SERVERS.has(server) || device > 255 || str[user.length] !== ':') {
 		return undefined
 	}
 
-	const userCombined = str.slice(0, sepIdx)
-	const parts = userCombined.split(':')
-	if (parts.length !== 2 || parts[0]!.includes('_') || !AD_DEVICE_REGEX.test(parts[1]!) || device > 255) {
+	// Only canonical decimal devices survive AD_JID encoding.
+	const start = user.length + 1
+	if (sepIdx - start > 3 || (sepIdx - start > 1 && str.charCodeAt(start) === 48)) {
 		return undefined
+	}
+
+	for (let i = start; i < sepIdx; i++) {
+		const code = str.charCodeAt(i)
+		if (code < 48 || code > 57) {
+			return undefined
+		}
 	}
 
 	return decoded
+}
+
+const isAscii = (str: string) => {
+	for (let i = 0; i < str.length; i++) {
+		if (str.charCodeAt(i) > 127) {
+			return false
+		}
+	}
+
+	return true
+}
+
+const isPackable = (str: string, max: number, hex: boolean) => {
+	if (str.length > max) {
+		return false
+	}
+
+	for (let i = 0; i < str.length; i++) {
+		const code = str.charCodeAt(i)
+		if (code >= 48 && code <= 57) {
+			continue
+		}
+
+		if (hex ? code < 65 || code > 70 : code !== 45 && code !== 46) {
+			return false
+		}
+	}
+
+	return true
 }
 
 type Tables = Pick<BinaryNodeCodingOptions, 'TAGS' | 'TOKEN_MAP'>
@@ -54,7 +87,7 @@ const MAX_KEPT_SCRATCH_BYTES = 64 * 1024
  * Shared by all sockets that use this copy of the module, in one thread. Undefined while a node is written, and after
  * a node that failed.
  */
-let scratch: Uint8Array | undefined
+let scratch: Buffer | undefined
 
 const typedArrayLength = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), 'length')!.get!
 
@@ -75,7 +108,7 @@ class NodeWriter {
 	private length = 0
 
 	constructor(
-		private memory: Uint8Array,
+		private memory: Buffer,
 		private readonly tables: Tables
 	) {}
 
@@ -86,7 +119,7 @@ class NodeWriter {
 
 	/** Exact oversized buffers are never reused. */
 	finish(): Buffer {
-		if (this.length > MAX_KEPT_SCRATCH_BYTES && this.length === this.memory.length && Buffer.isBuffer(this.memory)) {
+		if (this.length > MAX_KEPT_SCRATCH_BYTES && this.length === this.memory.length) {
 			return this.memory
 		}
 
@@ -155,7 +188,7 @@ class NodeWriter {
 
 	private writeStringRaw(str: string) {
 		// Skip the temporary Buffer for short ASCII strings.
-		if (str.length <= 128 && !/[\u0080-\uffff]/.test(str)) {
+		if (str.length <= 128 && isAscii(str)) {
 			this.writeByteLength(str.length)
 			this.reserve(str.length)
 			for (let i = 0; i < str.length; i++) {
@@ -225,12 +258,13 @@ class NodeWriter {
 		} else if (typeof str !== 'string') {
 			// without this, a number or an object counts as an empty string that can be packed
 			throw new TypeError('Invalid node: tag must be a string')
-		} else if (!(str.length > TAGS.PACKED_MAX) && !/[^0-9.-]/.test(str)) {
+		} else if (isPackable(str, TAGS.PACKED_MAX, false)) {
 			this.writePackedBytes(str, TAGS.NIBBLE_8)
-		} else if (!(str.length > TAGS.PACKED_MAX) && !/[^0-9A-F]/.test(str)) {
+		} else if (isPackable(str, TAGS.PACKED_MAX, true)) {
 			this.writePackedBytes(str, TAGS.HEX_8)
 		} else {
-			const decodedJid = getLosslessJid(str)
+			const sepIdx = str.indexOf('@')
+			const decodedJid = sepIdx < 0 ? undefined : getLosslessJid(str, sepIdx)
 			if (decodedJid) {
 				this.writeJid(decodedJid)
 			} else {
@@ -296,7 +330,7 @@ class NodeWriter {
 }
 
 const startWriter = (tables: Tables) => {
-	const memory = scratch ?? new Uint8Array(FIRST_SCRATCH_BYTES)
+	const memory = scratch ?? Buffer.allocUnsafeSlow(FIRST_SCRATCH_BYTES)
 	// a getter in the node may encode another node before this one is done
 	scratch = undefined
 	return new NodeWriter(memory, tables)
