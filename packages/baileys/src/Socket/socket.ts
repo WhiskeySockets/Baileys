@@ -109,6 +109,10 @@ const LOGIN_MEDIA_CONN_TIMEOUT_MS = 10_000
 /** How long each step of a login may take. WAWebPassiveModeManager goes on after this time too, even if a task still runs. */
 const LOGIN_STEP_TIMEOUT_MS = 60_000
 
+// Pairing restarts the connection, often on a new socket. Only that exact device identity proves
+// this is the first login.
+const newlyPairedDevices = new WeakSet<proto.IADVSignedDeviceIdentity>()
+
 const abortPendingWaiters = (waiters: LiveMap<(err?: Error) => void, true>, error?: Error) => {
 	for (const abort of [...waiters.keys()]) abort(error)
 }
@@ -1254,7 +1258,14 @@ export const makeSocket = (config: SocketConfig) => {
 		// even if there are enough keys now: a request of the server is ignored during the pause
 		if (getPreKeyUploadWait(creds)) checkPreKeysLater()
 		try {
-			const preKeyCount = await getAvailablePreKeysOnServer()
+			// WAWebRegisterPassiveTasks uploads directly when the new device has no keys on the server.
+			const firstUpload =
+				creds.account &&
+				newlyPairedDevices.delete(creds.account) &&
+				creds.nextPreKeyId === 1 &&
+				creds.firstUnuploadedPreKeyId === 1 &&
+				creds.pendingPreKeyUpload === undefined
+			const preKeyCount = firstUpload ? 0 : await getAvailablePreKeysOnServer()
 			// A low count already requires a full upload. Only consult the latest local key
 			// when its absence could change that decision.
 			const lowServerCount = preKeyCount <= MIN_PREKEY_COUNT
@@ -2161,6 +2172,7 @@ export const makeSocket = (config: SocketConfig) => {
 				'pairing configured successfully, expect to restart the connection...'
 			)
 
+			if (updatedCreds.account) newlyPairedDevices.add(updatedCreds.account)
 			ev.emit('creds.update', updatedCreds)
 			ev.emit('connection.update', { isNewLogin: true, qr: undefined })
 
@@ -2202,13 +2214,16 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 
 		openedAt = performance.now()
-		ev.emit('creds.update', { me: { ...authState.creds.me!, lid: node.attrs.lid } })
+		if (node.attrs.lid !== authState.creds.me?.lid) {
+			ev.emit('creds.update', { me: { ...authState.creds.me!, lid: node.attrs.lid } })
+		}
 
 		status = 'open'
 		reconnectAttempt = 0
+		// An application listener can throw before the remaining login work runs.
+		void sendUnifiedSession()
 		ev.emit('connection.update', { connection: 'open' })
 		settleConnect()
-		void sendUnifiedSession()
 
 		// Validate our key-bundle against the server. The connection is open already, so nothing waits for it.
 		digestKeyBundle().catch(e => {
