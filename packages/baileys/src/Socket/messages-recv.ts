@@ -59,6 +59,7 @@ import {
 	NACK_REASONS,
 	NO_MESSAGE_FOUND_ERROR_TEXT,
 	normalizeMessageContent,
+	parseAndInjectE2ESessions,
 	parseSharableEventNotification,
 	promiseTimeout,
 	runDetached,
@@ -128,6 +129,7 @@ import {
 	TC_TOKEN_INDEX_KEY
 } from '../Utils/tc-token-utils'
 import { TtlCache } from '../Utils/ttl-cache'
+import { isSessionUnusable } from '../Utils/unusable-session'
 import {
 	areJidsSameUser,
 	type BinaryNode,
@@ -3129,6 +3131,24 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		return isMember(await fetchGroupForRetry(remoteJid))
 	}
 
+	/**
+	 * Sets up a new session on top of the one with a device. The old one stays in the record, so messages that are
+	 * still on their way can be read, and it is kept for the resend when WhatsApp has no keys for the device.
+	 */
+	const replaceSession = async (jid: string) => {
+		const lid =
+			isPnUser(jid) || isHostedPnUser(jid)
+				? await signalRepository.lidMapping.getLIDForPN(jid, { useUSync: false })
+				: undefined
+		// without reason="identity", which the server refuses here with a 406
+		const result = await query({
+			tag: 'iq',
+			attrs: { xmlns: 'encrypt', type: 'get', to: S_WHATSAPP_NET },
+			content: [{ tag: 'key', attrs: {}, content: [{ tag: 'user', attrs: { jid: lid || jid } }] }]
+		})
+		await parseAndInjectE2ESessions(result, signalRepository)
+	}
+
 	const sendMessagesAgain = async (
 		key: WAMessageKey,
 		ids: string[],
@@ -3276,12 +3296,16 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		let shouldRecreateSession = false
 		let recreateReason = ''
 
-		// The first retry already means the recipient could not decrypt with the session we have, and some
-		// recipients (bots addressed by @lid, #3556) never ask a second time, so waiting for retryCount > 1
-		// resends on the broken session and delivery never recovers. Recreate on the first retry instead;
-		// shouldRecreateSession still rate-limits recreation to once an hour per device, and dropping the
-		// session lets the assertSessions below fetch fresh keys without an identity fetch (406).
-		if (hasMessage && enableAutoSessionRecreation && messageRetryManager && !injectedFromBundle) {
+		// A first retry alone says nothing about the session, so WA Web resends on it. Some devices never ask a second
+		// time though (#3556), so the session is replaced right away when the receipt says that it can't be used.
+		const isFirstRetry = retryCount <= 1
+		if (
+			hasMessage &&
+			enableAutoSessionRecreation &&
+			messageRetryManager &&
+			!injectedFromBundle &&
+			(!isFirstRetry || isSessionUnusable(remoteJid, retryNode))
+		) {
 			try {
 				const hasSession = assertOpen
 					? await lookUpSession(signalRepository, 'validateSession', participant, assertOpen)
@@ -3290,7 +3314,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				shouldRecreateSession = result.recreate
 				recreateReason = result.reason
 
-				if (shouldRecreateSession) {
+				if (shouldRecreateSession && isFirstRetry) {
+					// without a session, the assertSessions below fetches the keys
+					if (hasSession.exists) await replaceSession(participant)
+				} else if (shouldRecreateSession) {
 					logger.debug({ participant, retryCount, reason: recreateReason }, 'recreating session for outgoing retry')
 					await signalRepository.deleteSession([participant], 'default')
 				}
