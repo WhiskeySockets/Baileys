@@ -578,6 +578,70 @@ describe('a message that is being processed when the connection ends', () => {
 			}
 		})
 
+		it('is finished once an answer to a request sends it, while the answer is still held back', async () => {
+			const test = await start()
+			const { sock, sizes, answersTo } = test
+			const { flush } = sock.ev
+			sock.ev.flush = () => false
+			const receipts: number[] = []
+			sock.ev.on('messaging-history.set', () => receipts.push(answersTo('HISTORY').length))
+			try {
+				login(test)
+				sock.ev.buffer()
+				receive(test)
+				await until(() => pending(test).length > 0)
+				await sleep(30)
+				expect(sizes).toEqual([])
+				sock.ev.emit('messaging-history.set', {
+					chats: [],
+					contacts: [],
+					messages: [],
+					syncType: ON_DEMAND,
+					peerDataRequestSessionId: 'request'
+				})
+				expect(sizes).toEqual([20])
+				await until(() => pending(test).length === 0)
+				// the second receipt says that the app has the history
+				expect(receipts).toEqual([1])
+				expect(answersTo('HISTORY')).toEqual(['receipt', 'receipt'])
+				expect(sock.authState.creds.processedHistoryMessages).toHaveLength(1)
+				expect(sizes).toEqual([20])
+				flush()
+				expect(sizes).toEqual([20, 0])
+			} finally {
+				sock.ev.flush = flush
+				await test.teardown()
+			}
+		})
+
+		it('that answers a request is not finished by the older history it sends', async () => {
+			const test = await start({}, () => ({ ...inline(ON_DEMAND), peerDataRequestSessionId: 'request' }))
+			const { sock, sizes, answersTo } = test
+			const { flush } = sock.ev
+			sock.ev.flush = () => false
+			sock.ev.on('messaging-history.set', () => {
+				throw new Error('listener failed')
+			})
+			try {
+				login(test)
+				sock.ev.buffer()
+				sock.ev.emit('messaging-history.set', { chats: [], contacts: [], messages: [], syncType: RECENT })
+				receive(test)
+				await until(() => sizes.length > 0)
+				await sleep(30)
+				expect(sizes).toEqual([0])
+				expect(answersTo('HISTORY')).toEqual(['receipt'])
+				expect(pending(test)).toHaveLength(1)
+				expect(flush).toThrow('listener failed')
+				await until(() => pending(test).length === 0)
+				expect(sizes).toEqual([0, 20])
+				expect(answersTo('HISTORY')).toEqual(['receipt', 'receipt'])
+			} finally {
+				sock.ev.flush = flush
+				await test.teardown()
+			}
+		})
+
 		it('stays when the held events are thrown away', async () => {
 			const test = await start()
 			const { flush } = test.sock.ev

@@ -123,6 +123,32 @@ describe('status posts (status@broadcast)', () => {
 		jest.restoreAllMocks()
 	})
 
+	it('keeps a raw status audience alongside extra metadata and applies the hook only to the post', async () => {
+		const sent = await sock.sendMessage(
+			'status@broadcast',
+			{ raw: { conversation: 'hello' } },
+			{
+				statusAudience: { name: 'Friends' },
+				statusJidList: [VIEWER_LID],
+				additionalNodes: [{ tag: 'meta', attrs: { custom: 'extra' } }],
+				patchMessageBeforeSending: msg => ({
+					...msg,
+					extendedTextMessage: { ...msg.extendedTextMessage, text: 'patched' }
+				})
+			}
+		)
+		expect(sent?.message?.extendedTextMessage?.contextInfo?.statusAudienceMetadata?.listName).toBe('Friends')
+		expect(getBinaryNodeChildren(sendNode.mock.calls[0]![0], 'meta')).toEqual([
+			{ tag: 'meta', attrs: { status_setting: 'customlist', custom: 'extra' } }
+		])
+		expect(
+			proto.Message.decode(unpadRandomMax16(encryptGroupMessage.mock.calls[0]![0].data)).extendedTextMessage?.text
+		).toBe('patched')
+		expect(
+			proto.Message.decode(unpadRandomMax16(encryptMessage.mock.calls[0]![0].data)).extendedTextMessage
+		).toBeFalsy()
+	})
+
 	it('normalizes device-suffixed JIDs and resolves mapped PNs to LID without widening the audience', async () => {
 		await sock.sendMessage(
 			'status@broadcast',
