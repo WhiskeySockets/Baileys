@@ -340,6 +340,51 @@ export async function readTcToken(
 	}
 }
 
+/** Reads the tokens of several people at once, by the JID asked for. Uses only LIDs already known. */
+export async function readTcTokens(
+	sock: TcTokenSocket,
+	jids: string[],
+	logger?: ILogger
+): Promise<Map<string, Uint8Array>> {
+	const tokens = new Map<string, Uint8Array>()
+	try {
+		const { lidMapping } = sock.signalRepository
+		const storageJids = await Promise.all(
+			jids.map(jid => resolveTcTokenJid(jidNormalizedUser(jid), pn => lidMapping.getLIDForPN(pn, { useUSync: false })))
+		)
+		const entries = await sock.authState.keys.get('tctoken', [...new Set(storageJids)])
+		for (const [index, jid] of jids.entries()) {
+			const entry = entries[storageJids[index]!]
+			if (entry?.token?.length && !isTcTokenExpired(entry.timestamp, sock.serverProps?.tcTokenLifetime)) {
+				tokens.set(jid, entry.token)
+			}
+		}
+	} catch (err) {
+		// what they are for also works without them
+		logger?.debug({ err: describeError(err) }, 'failed to read tctokens')
+	}
+
+	return tokens
+}
+
+/** The people to put in a group, with their tokens if WhatsApp wants them (WASmaxOutGroupsCreateRequest) */
+export async function participantNodesWithTcTokens(
+	sock: TcTokenSocket,
+	jids: string[],
+	enabled: boolean | undefined,
+	logger?: ILogger
+): Promise<BinaryNode[]> {
+	const tokens = enabled ? await readTcTokens(sock, jids, logger) : undefined
+	return jids.map(jid => {
+		const token = tokens?.get(jid)
+		return {
+			tag: 'participant',
+			attrs: { jid },
+			...(token ? { content: [{ tag: 'privacy', attrs: {}, content: token }] } : {})
+		}
+	})
+}
+
 /**
  * Gives a contact a token that shows you have talked before, unless they got one a short while ago.
  *

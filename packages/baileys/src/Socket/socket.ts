@@ -78,6 +78,8 @@ import {
 	MIN_PREKEY_UPLOAD_PAUSE_SECONDS,
 	reserveRepairPreKeyIds
 } from '../Utils/prekey-digest'
+import { makeServerProps } from '../Utils/server-props'
+import { readTcTokens } from '../Utils/tc-token-utils'
 import {
 	areJidsSameUser,
 	assertNodeErrorFree,
@@ -558,7 +560,11 @@ export const makeSocket = (config: SocketConfig) => {
 				attrs: {
 					jid: !user.phone ? user.id : undefined
 				},
-				content: usyncQuery.protocols.map(a => a.getUserElement(user)).filter(a => a !== null)
+				content: [
+					// WAWebUsync puts it before the protocols
+					...(user.tcToken ? [{ tag: 'tctoken', attrs: {}, content: user.tcToken }] : []),
+					...usyncQuery.protocols.map(a => a.getUserElement(user)).filter(a => a !== null)
+				]
 			} as BinaryNode
 		})
 
@@ -714,15 +720,20 @@ export const makeSocket = (config: SocketConfig) => {
 		const lidQuery = new USyncQuery()
 		let contactEnabled = false
 		let lidQueryEnabled = false
+		const userJid = (jid: string) => (jid.includes('@') ? jid : `${jid.replace(/\D/g, '')}@s.whatsapp.net`)
+		const tokens = serverProps.privacyTokenOnLookup
+			? await readTcTokens({ authState: { keys }, signalRepository, serverProps }, phoneNumber.map(userJid), logger)
+			: undefined
 
 		for (const jid of phoneNumber) {
+			const tcToken = tokens?.get(userJid(jid))
 			if (isLidUser(jid) || isHostedLidUser(jid)) {
 				if (!lidQueryEnabled) {
 					lidQueryEnabled = true
 					lidQuery.withLIDProtocol()
 				}
 
-				lidQuery.withUser(new USyncUser().withId(jidNormalizedUser(jid)))
+				lidQuery.withUser(new USyncUser().withId(jidNormalizedUser(jid)).withTcToken(tcToken))
 			} else {
 				if (!contactEnabled) {
 					contactEnabled = true
@@ -730,7 +741,7 @@ export const makeSocket = (config: SocketConfig) => {
 				}
 
 				const phone = `+${jid.replace('+', '').split('@')[0]?.split(':')[0]}`
-				phoneQuery.withUser(new USyncUser().withPhone(phone))
+				phoneQuery.withUser(new USyncUser().withPhone(phone).withTcToken(tcToken))
 			}
 		}
 
@@ -879,6 +890,7 @@ export const makeSocket = (config: SocketConfig) => {
 		: makeEventBuffer(logger)
 
 	const { creds } = authState
+	const serverProps = makeServerProps(creds)
 	// Some stores can tell when another socket or process has opened the account. One may say so at once, while this socket
 	// is still being made.
 	const ownKeys = authState.keys.claim?.(error => queueMicrotask(() => void end(error))) ?? authState.keys
@@ -2633,6 +2645,7 @@ export const makeSocket = (config: SocketConfig) => {
 		ev,
 		authState: { creds, keys },
 		signalRepository,
+		serverProps,
 		get user() {
 			return authState.creds.me
 		},

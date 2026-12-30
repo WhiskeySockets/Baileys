@@ -269,7 +269,10 @@ describe('fetchProps on login init', () => {
 			'865': '604800',
 			'909': '26',
 			'996': '86400',
-			'997': null
+			'997': null,
+			'11261': '1',
+			'11262': '1',
+			'40287': '1'
 		}
 
 		const login = async (saved: object | undefined, answer: BinaryNode) => {

@@ -14,6 +14,8 @@ export class USyncUser {
 	type?: string
 	/** Which persona of a bot to ask about. */
 	personaId?: string
+	/** The privacy token they gave you. */
+	tcToken?: Uint8Array
 
 	/**
 	 * Sets their JID.
@@ -89,6 +91,17 @@ export class USyncUser {
 	 */
 	withPersonaId(personaId: string) {
 		this.personaId = personaId
+		return this
+	}
+
+	/**
+	 * Sets the privacy token they gave you.
+	 *
+	 * @param tcToken - the token
+	 * @returns the same user
+	 */
+	withTcToken(tcToken: Uint8Array | undefined) {
+		this.tcToken = tcToken
 		return this
 	}
 }
