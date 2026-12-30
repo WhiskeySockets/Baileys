@@ -8,7 +8,7 @@ import {
 import { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, randomBytes } from 'crypto'
 import { KEY_BUNDLE_TYPE } from '../Defaults'
 import type { KeyPair } from '../Types'
-import { generateNativeX25519KeyPair } from './x25519-native'
+import { generateNativeX25519KeyPair, sharedX25519Key } from './x25519-native'
 export { md5 } from 'baileys-core'
 
 // On Bun, `hkdfSync` is much faster than the core. The core still handles everything unusual,
@@ -70,13 +70,16 @@ const coreGenerateKeyPair = (): KeyPair => {
 
 const bunGenerateKeyPair = (): KeyPair => generateNativeX25519KeyPair() ?? coreGenerateKeyPair()
 
+const coreSharedKey = (privateKey: Uint8Array, publicKey: Uint8Array) =>
+	Buffer.from(calculateAgreement(generateSignalPubKey(publicKey), privateKey))
+
+const bunSharedKey = (privateKey: Uint8Array, publicKey: Uint8Array) =>
+	sharedX25519Key(privateKey, publicKey) ?? coreSharedKey(privateKey, publicKey)
+
 /** Curve25519: makes key pairs and shared keys, and signs and checks data. */
 export const Curve = {
 	generateKeyPair: process.versions.bun ? bunGenerateKeyPair : coreGenerateKeyPair,
-	sharedKey: (privateKey: Uint8Array, publicKey: Uint8Array) => {
-		const shared = calculateAgreement(generateSignalPubKey(publicKey), privateKey)
-		return Buffer.from(shared)
-	},
+	sharedKey: process.versions.bun ? bunSharedKey : coreSharedKey,
 	sign: (privateKey: Uint8Array, buf: Uint8Array) => Buffer.from(calculateSignature(privateKey, buf)),
 	verify: (pubKey: Uint8Array, message: Uint8Array, signature: Uint8Array) => {
 		try {
