@@ -34,3 +34,7 @@ getrandom03 = { package = "getrandom", version = "0.3", features = ["wasm_js"] }
 opt-level = "s"
 lto = true
 codegen-units = 1
+
+# Generated protobuf definitions are cold on the voice hot path; size-optimize them.
+[profile.release.package.waproto]
+opt-level = "z"
