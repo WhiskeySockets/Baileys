@@ -72,7 +72,7 @@ What changed:
 - **Memory:** caches start small and grow when you use them, connections share their timers, and each connection is one object instead of several copies. ([#3344](https://github.com/WhiskeySockets/Baileys/pull/3344), [#3354](https://github.com/WhiskeySockets/Baileys/pull/3354), [#3599](https://github.com/WhiskeySockets/Baileys/pull/3599), [#3600](https://github.com/WhiskeySockets/Baileys/pull/3600))
 - **Catching up:** thousands of waiting messages no longer hold up your bot after a reconnect. It gets them in parts. ([#3380](https://github.com/WhiskeySockets/Baileys/pull/3380), [#3493](https://github.com/WhiskeySockets/Baileys/pull/3493))
 - **Large files:** Baileys encrypts them in small slices, so your bot keeps answering. ([#3372](https://github.com/WhiskeySockets/Baileys/pull/3372))
-- **Connecting:** logins send fewer requests, and a connection that drops after 10 seconds or more is opened again at once. ([#3595](https://github.com/WhiskeySockets/Baileys/pull/3595), [#3522](https://github.com/WhiskeySockets/Baileys/pull/3522))
+- **Connecting:** logins send fewer requests and save less, and a connection that drops after 10 seconds or more is opened again at once. ([#3595](https://github.com/WhiskeySockets/Baileys/pull/3595), [#3622](https://github.com/WhiskeySockets/Baileys/pull/3622), [#3522](https://github.com/WhiskeySockets/Baileys/pull/3522))
 - **Voice calls:** `baileys-voip` 0.1.4 uses 22% less CPU for a call on Node and 15% less on Bun, with the same audio. ([#3607](https://github.com/WhiskeySockets/Baileys/pull/3607))
 
 Every pull request that touches this code is now measured, so a slowdown shows up before it ships. ([#3390](https://github.com/WhiskeySockets/Baileys/pull/3390))
