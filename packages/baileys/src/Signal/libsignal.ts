@@ -59,7 +59,16 @@ import {
 	stopWhenDestroyed
 } from '../Utils/inbound-decryption'
 import type { ILogger } from '../Utils/logger'
-import { isHostedLidUser, isHostedPnUser, isLidUser, isPnUser, jidDecode, jidEncode, WAJIDDomains } from '../WABinary'
+import {
+	isHostedLidUser,
+	isHostedPnUser,
+	isLidUser,
+	isPnUser,
+	jidDecode,
+	jidEncode,
+	WADeviceId,
+	WAJIDDomains
+} from '../WABinary'
 import { LIDMappingStore } from './lid-mapping'
 
 /** Resolve before locking so PN and LID operations lock the same storage row. */
@@ -509,7 +518,7 @@ export function makeLibSignalRepository(
 				const list = deviceLists[user]
 				add(`${user}.0`)
 				if (device !== 0) add(`${user}.${device}`)
-				if (device === 99) add(`${user}_${WAJIDDomains.HOSTED}.99`)
+				if (device === WADeviceId.COEXISTENCE) add(`${user}_${WAJIDDomains.HOSTED}.99`)
 				if (confirmDevices) {
 					let devices = list
 					if (!list?.includes('0')) {
@@ -521,7 +530,7 @@ export function makeLibSignalRepository(
 					for (const other of devices ?? []) {
 						if (other === '0' || other === String(device)) continue
 						add(`${user}.${other}`)
-						if (+other === 99) add(`${user}_${WAJIDDomains.HOSTED}.99`)
+						if (+other === WADeviceId.COEXISTENCE) add(`${user}_${WAJIDDomains.HOSTED}.99`)
 					}
 				}
 
@@ -587,9 +596,9 @@ export function makeLibSignalRepository(
 
 				const plain = `${pn.user}.${device}`
 				// The entry JID's domain says nothing about the other devices in the batch.
-				const target = addressId(jidEncode(lid.user, id === 99 ? 'hosted.lid' : 'lid', id))
+				const target = addressId(jidEncode(lid.user, id === WADeviceId.COEXISTENCE ? 'hosted.lid' : 'lid', id))
 				// Device 99 historically used both a plain PN row and a hosted PN row.
-				const hosted = id === 99 ? `${pn.user}_${WAJIDDomains.HOSTED}.${device}` : undefined
+				const hosted = id === WADeviceId.COEXISTENCE ? `${pn.user}_${WAJIDDomains.HOSTED}.${device}` : undefined
 				// The status ratchet is a separate row and moves with its chat row.
 				for (const row of [(rowId: string) => rowId, statusSessionId]) {
 					const route = { plain: row(plain), hosted: hosted ? row(hosted) : undefined, target: row(target), device }
@@ -656,7 +665,7 @@ const jidToSignalProtocolAddress = (jid: string): SignalAddress => {
 	const signalUser = domainType !== WAJIDDomains.WHATSAPP ? `${user}_${domainType}` : user
 	const finalDevice = device || 0
 
-	if (device === 99 && decoded.server !== 'hosted' && decoded.server !== 'hosted.lid') {
+	if (device === WADeviceId.COEXISTENCE && decoded.server !== 'hosted' && decoded.server !== 'hosted.lid') {
 		throw new Error('Unexpected non-hosted device JID with device 99. This ID seems invalid. ID:' + jid)
 	}
 

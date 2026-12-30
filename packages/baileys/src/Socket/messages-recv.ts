@@ -1199,7 +1199,6 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 		const pending: PendingScheduledMessage = {
 			key: { ...msg.key },
-			fromDevice: msg.fromDevice,
 			pushName: msg.pushName,
 			verifiedBizName: msg.verifiedBizName,
 			encIv: Buffer.from(scheduled.encIv!).toString('base64'),
@@ -1236,7 +1235,6 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			key: pending.key,
 			message,
 			messageTimestamp: timestamp || unixTimestampSeconds(),
-			...(pending.fromDevice === undefined ? {} : { fromDevice: pending.fromDevice }),
 			...(pending.pushName ? { pushName: pending.pushName } : {}),
 			...(pending.verifiedBizName ? { verifiedBizName: pending.verifiedBizName } : {})
 		}
@@ -3825,7 +3823,6 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 							// can preserve key fields (LID details etc.) that the phone may omit
 							const msgData: Partial<WAMessage> = {
 								key: msg.key,
-								fromDevice: msg.fromDevice,
 								messageTimestamp: msg.messageTimestamp,
 								pushName: msg.pushName,
 								participant: msg.participant,
