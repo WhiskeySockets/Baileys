@@ -103,6 +103,21 @@ describe.each(drivers)('a SQLite connection (%s)', driver => {
 		await store.close()
 	})
 
+	it('has the disk write a new device whose credentials were incomplete when its account was closed', async () => {
+		const { store, commits } = await open()
+		const { state, saveCreds, close } = await store.account('alice')
+		pair(state.creds, JID, LID)
+		state.creds.account!.deviceSignature = null
+		await expect(saveCreds()).rejects.toThrow('incomplete')
+		await expect(close()).rejects.toThrow('incomplete')
+		state.creds.account!.deviceSignature = Buffer.alloc(64)
+		commits.length = 0
+		const { state: next } = await store.account('alice')
+		expect(next.creds.me!.id).toBe(JID)
+		expect(commits).toEqual([FULL])
+		await store.close()
+	})
+
 	it('has the disk write a copied account before it counts as saved', async () => {
 		const { store, commits } = await open()
 		const creds = pair(initAuthCreds(), JID, LID)

@@ -1774,15 +1774,23 @@ describe.each(DATABASES)('a failure in %s', (_, makeDatabase) => {
 		})
 
 		it('but not while they are incomplete', async () => {
-			const { store, state, saveCreds, close } = await start('new')
+			let isDurable = false
+			const store = await openWithHook((sql, when) => {
+				if (when === 'before' && /PRAGMA synchronous = 2|set_config\('synchronous_commit', 'on'/.test(sql))
+					isDurable = true
+			})
+			const { state, saveCreds, close } = await store.account('new')
 			pair(state.creds, JID, LID)
 			state.creds.account!.deviceSignature = null
 			await expect(saveCreds()).rejects.toThrow('incomplete')
 			await expect(close()).rejects.toThrow('incomplete')
 			await expect(store.account('new')).rejects.toThrow('incomplete')
 			state.creds.account!.deviceSignature = Buffer.alloc(64)
+			isDurable = false
 			const next = await store.account('new')
 			expect(next.state.creds.me!.id).toBe(JID)
+			// this is the first save of the new device
+			expect(isDurable).toBe(true)
 			await next.close()
 			await close()
 		})
