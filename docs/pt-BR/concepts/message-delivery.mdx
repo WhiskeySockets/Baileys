@@ -244,7 +244,9 @@ Os demais registros ficam enquanto existir o estado de autenticação. O whatsme
 
 Use `persistAllMessageSecrets: false` para guardar só os segredos de enquetes, eventos e perguntas à Meta AI ou a outro bot. São as mensagens que costumam receber respostas cifradas. Numa conta movimentada, isso evita uma gravação no banco de dados para quase toda mensagem.
 
-O Baileys não grava os outros segredos nem mantém uma lista deles em memória. Para decifrar uma edição, reação ou comentário cifrado numa dessas mensagens, ele consulta o seu `getMessage`. Retorne a mensagem completa, com o `messageContextInfo`. Sem isso, você não recebe essas edições, reações e comentários em formato legível.
+Os outros segredos não entram nesse armazenamento nem na lista que ele tem em memória. As mensagens que você enviou por último continuam inteiras em memória, para que o Baileys possa enviá-las de novo. Esse é um cache separado, veja [`recentMessageCache`](#recentmessagecache). Os segredos guardados antes de você mudar a opção continuam no armazenamento e ainda funcionam.
+
+Para decifrar uma edição, reação ou comentário cifrado numa das outras mensagens, o Baileys consulta o seu `getMessage`. Retorne a mensagem completa, com o `messageContextInfo`. Sem isso, você não recebe essas edições, reações e comentários em formato legível. Para enviar um comentário numa dessas mensagens, o segredo também é necessário: retorne a mensagem no `getMessage` ou passe `comment.messageSecret`.
 
 ### Chats apagados
 

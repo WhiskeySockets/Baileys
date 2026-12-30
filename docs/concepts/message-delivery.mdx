@@ -244,7 +244,9 @@ Other records are kept as long as the auth state. whatsmeow keeps them until the
 
 Set `persistAllMessageSecrets: false` to save only the secrets of polls, events and prompts for Meta AI or another bot. Those are the messages that usually get encrypted replies. In a busy account this saves a database write for almost every message.
 
-Baileys doesn't save the other secrets and doesn't keep a list of them in memory. To decrypt an encrypted edit, reaction or comment on one of those messages, it asks your `getMessage`. Return the full message with its `messageContextInfo`. Without it, you don't get these edits, reactions and comments in readable form.
+The other secrets are not added to this store or to its list in memory. The messages you sent most recently still stay in memory in full, so that Baileys can send them again. That is a separate cache, see [`recentMessageCache`](#recentmessagecache). Secrets that were saved before you changed the option stay in the store and still work.
+
+To decrypt an encrypted edit, reaction or comment on one of the other messages, Baileys asks your `getMessage`. Return the full message with its `messageContextInfo`. Without it, you don't get these edits, reactions and comments in readable form. Sending a comment on such a message needs its secret too: return the message from `getMessage`, or pass `comment.messageSecret`.
 
 ### Deleted chats
 
