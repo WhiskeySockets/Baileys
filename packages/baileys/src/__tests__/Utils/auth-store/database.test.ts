@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals'
 import { mkdtempSync, rmSync } from 'fs'
+import { type AddressInfo, createServer } from 'net'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { openPostgresDatabase, openSqliteDatabase, type SqlValue } from '../../../Utils/auth-store/database'
@@ -230,6 +231,46 @@ describe.each(drivers)('a SQLite connection (%s)', driver => {
 		expect(after).toEqual([{ id: 1, name: 'first', extra: 'added' }])
 		await sqlite.close()
 	})
+})
+
+it('survives a Postgres connection that is lost in the moment it opens', async () => {
+	const message = (type: string, body: Buffer) => {
+		const length = Buffer.alloc(4)
+		length.writeUInt32BE(body.length + 4)
+		return Buffer.concat([Buffer.from(type), length, body])
+	}
+
+	let connections = 0
+	const server = createServer(socket => {
+		connections++
+		socket.on('error', () => {})
+		// logged in, ready and shut down, all in one piece of data
+		socket.once('data', () =>
+			socket.end(
+				Buffer.concat([
+					message('R', Buffer.alloc(4)),
+					message('Z', Buffer.from('I')),
+					message('E', Buffer.from('SFATAL\0C57P01\0Mterminating connection\0\0'))
+				])
+			)
+		)
+	})
+	await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+	const { Pool } = (await import('pg')).default
+	const pool = new Pool({ host: '127.0.0.1', port: (server.address() as AddressInfo).port, user: 'test' })
+	const listeners = pool.listenerCount('acquire')
+	const postgres = openPostgresDatabase(pool, silent)
+	try {
+		for (const count of [1, 2]) {
+			await expect(postgres.autocommit(sql => sql.all('SELECT 1'))).rejects.toThrow()
+			expect(connections).toBe(count)
+		}
+	} finally {
+		await postgres.close()
+		expect(pool.listenerCount('acquire')).toBe(listeners)
+		await pool.end()
+		await new Promise(resolve => server.close(resolve))
+	}
 })
 
 if (process.env.TEST_POSTGRES) {
