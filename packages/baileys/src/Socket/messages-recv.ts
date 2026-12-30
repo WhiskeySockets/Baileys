@@ -107,6 +107,7 @@ import { nextTurn } from '../Utils/map-yielding'
 import type { RetryReason } from '../Utils/message-retry-manager'
 import { makeOfflineNodeProcessor, type MessageType } from '../Utils/offline-node-processor'
 import { PendingHistory } from '../Utils/pending-history'
+import { preKeyAllocation } from '../Utils/pre-key-manager'
 import { getPreKeyUploadWait } from '../Utils/prekey-digest'
 import {
 	cancelledScheduledMessageCacheKey,
@@ -1998,7 +1999,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			const runOutside = captureContext()
 			try {
 				// saved before the receipt is sent: without the key, the resent message can't be decrypted
-				await authState.keys.transaction(async () => {
+				const allocate = async () => {
 					// a socket that replaced this one may use the same key ID by now
 					assertConnected()
 					// always a new key: the unconfirmed ones may be in an upload, and a one-time key must have one reader
@@ -2026,7 +2027,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 					runOutside(() => ev.emit('creds.update', update))
 					prepared = true
-				}, authState?.creds?.me?.id || 'sendRetryRequest')
+				}
+
+				await authState.keys.transaction(
+					preKeyAllocation({ assertNeeded: assertConnected }, allocate),
+					authState.creds.me?.id || 'sendRetryRequest'
+				)
 			} catch (err) {
 				if (!prepared) throw err
 				// the sender can still resend the message, as it does for a first retry receipt, which has no keys
