@@ -182,7 +182,7 @@ async function storeTcTokensFromHistorySync(
 		try {
 			// Include updated __index so cross-session pruning picks these JIDs up.
 			const indexWrite = await buildMergedTcTokenIndexWrite(keyStore, Object.keys(entries))
-			await chunk?.assertActive()
+			chunk?.assertActive()
 			// a copy of an object with a thousand keys takes megabytes
 			await keyStore.set({ tctoken: Object.assign(entries, indexWrite) })
 		} catch (err) {
@@ -723,7 +723,7 @@ const readHistoryChunk = async (
 				}
 			}
 
-			await chunk?.assertActive()
+			chunk?.assertActive()
 			;(ev as BaileysEventEmitter).emit('messaging-history.error', {
 				syncType,
 				chunkOrder,
@@ -909,7 +909,7 @@ const processMessage = async (
 
 					if (process) {
 						const data = await readHistoryChunk(histNotification, options, ev, logger, getMediaHost?.(), historyChunk)
-						await historyChunk?.assertActive()
+						historyChunk?.assertActive()
 
 						if (data.lidPnMappings?.length) {
 							logger?.debug({ count: data.lidPnMappings.length }, 'processing LID-PN mappings from history sync')
@@ -922,9 +922,9 @@ const processMessage = async (
 								)
 						}
 
-						await historyChunk?.assertActive()
+						historyChunk?.assertActive()
 						await storeTcTokensFromHistorySync(data.chats, signalRepository, keyStore, logger, historyChunk)
-						await historyChunk?.assertActive()
+						historyChunk?.assertActive()
 						messageSecretStore?.rememberMessages(data.messages)
 						if (data.statuses) messageSecretStore?.rememberMessages(data.statuses)
 

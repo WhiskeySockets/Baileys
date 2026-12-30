@@ -930,7 +930,7 @@ describe('a message that is being processed when the connection ends', () => {
 			}
 		})
 
-		it.each(['new', 'resumed'])('goes nowhere after a logout has begun: a %s chunk', async kind => {
+		it.each(['new', 'resumed'])('goes nowhere once a logout was sent: a %s chunk', async kind => {
 			const first = kind === 'resumed' ? await interrupt(() => remote) : undefined
 			const test = await start({ ...(first && { auth: first.auth }), autoConnect: false }, () => remote)
 			let answer!: (response: Response) => void
@@ -950,23 +950,13 @@ describe('a message that is being processed when the connection ends', () => {
 				if (!first) receive(test)
 				await until(() => download.mock.calls.length > 0)
 				const updates = test.updates.length
-				const send = test.ws.send.bind(test.ws)
-				let written!: () => void
-				test.ws.send = (_, callback) => {
-					written = () => callback?.()
-					return true
-				}
-
-				const isLoggedOut = test.sock.logout()
+				await test.sock.logout()
 				answer(new Response(null, { status: 410 }))
 				await sleep(30)
 				expect(errors).toEqual([])
 				expect(test.sizes).toEqual([])
-				expect(test.updates).toHaveLength(updates)
+				expect(test.updates.slice(updates)).toEqual([{ pendingHistoryMessages: [] }])
 				expect(download).toHaveBeenCalledTimes(1)
-				test.ws.send = send
-				written()
-				await isLoggedOut
 			} finally {
 				download.mockRestore()
 				await test.teardown()
@@ -974,7 +964,7 @@ describe('a message that is being processed when the connection ends', () => {
 			}
 		})
 
-		it.each(['during', 'before'])('continues a chunk received %s a failed logout', async timing => {
+		it.each(['during', 'before'])('finishes a chunk received %s a failed logout', async timing => {
 			const test = await start()
 			const { sock, ws, sizes, answersTo } = test
 			const save = holdSecrets(test)
@@ -997,12 +987,9 @@ describe('a message that is being processed when the connection ends', () => {
 				await until(() => !!fail)
 				if (timing === 'during') receive(test)
 				await until(() => answersTo('HISTORY').length === 1)
-				save()
-				await sleep(30)
-				expect(sizes).toEqual(timing === 'during' ? [] : [20])
-				expect(answersTo('HISTORY')).toEqual(['receipt'])
 				fail()
 				await expect(logout).rejects.toThrow()
+				save()
 				await until(() => answersTo('HISTORY').length === 2)
 				expect(sizes).toEqual([20])
 				expect(pending(test)).toEqual([])
@@ -1032,6 +1019,18 @@ describe('a message that is being processed when the connection ends', () => {
 			}
 		})
 
+		it('does not answer a second logout with the success of the first', async () => {
+			const test = await start()
+			try {
+				login(test)
+				await test.sock.logout()
+				await until(() => test.seen.includes('close'))
+				await expect(test.sock.logout()).rejects.toThrow('Connection Closed')
+			} finally {
+				await test.teardown()
+			}
+		})
+
 		it('still processes new history when sending the logout fails', async () => {
 			const test = await start()
 			const send = test.ws.send.bind(test.ws)
@@ -1053,7 +1052,7 @@ describe('a message that is being processed when the connection ends', () => {
 			}
 		})
 
-		it('is not confirmed when a logout begins while its secrets are saved', async () => {
+		it('is not confirmed when a logout was sent while its secrets are saved', async () => {
 			const test = await start()
 			const save = holdSecrets(test)
 			try {
@@ -1061,22 +1060,11 @@ describe('a message that is being processed when the connection ends', () => {
 				receive(test)
 				await until(() => test.sizes.length > 0)
 				const updates = test.updates.length
-				const send = test.ws.send.bind(test.ws)
-				const writes: (() => void)[] = []
-				test.ws.send = (_, callback) => {
-					writes.push(() => callback?.())
-					return true
-				}
-
-				const isLoggedOut = test.sock.logout()
+				await test.sock.logout()
 				save()
 				await sleep(30)
-				// only the logout itself
-				expect(writes).toHaveLength(1)
-				expect(test.updates).toHaveLength(updates)
-				test.ws.send = send
-				writes[0]!()
-				await isLoggedOut
+				expect(test.answersTo('HISTORY')).toEqual(['receipt'])
+				expect(test.updates.slice(updates)).toEqual([{ pendingHistoryMessages: [] }])
 			} finally {
 				save()
 				await test.teardown()
