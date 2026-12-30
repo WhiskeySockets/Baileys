@@ -1,5 +1,6 @@
 import { jest } from '@jest/globals'
 import { readFileSync } from 'fs'
+import { deflateSync } from 'node:zlib'
 import P from 'pino'
 import { proto } from '../../../WAProto/index.js'
 import { AbstractSocketClient } from '../../Socket/Client/types'
@@ -63,7 +64,7 @@ jest.unstable_mockModule('../../Utils/noise-handler', () => ({
 }))
 
 const { default: makeWASocket } = await import('../../Socket')
-const { encodeWAMessage } = await import('../../Utils/generics')
+const { BufferJSON, encodeWAMessage } = await import('../../Utils/generics')
 const { makeSession } = await import('../TestUtils/session')
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
@@ -377,6 +378,716 @@ describe('a message that is being processed when the connection ends', () => {
 		} finally {
 			await teardown()
 		}
+	})
+
+	describe('a chat history with message secrets', () => {
+		const { RECENT, ON_DEMAND } = proto.HistorySync.HistorySyncType
+		const parent = (i: number) => ({ remoteJid: '9990002@lid', id: `parent-${i}`, fromMe: false })
+		const messages = Array.from({ length: 20 }, (_, i) => ({
+			message: {
+				key: parent(i),
+				messageTimestamp: 1700000000 + i,
+				message: { conversation: 'hi', messageContextInfo: { messageSecret: Buffer.alloc(32, i) } }
+			}
+		}))
+		const tcToken = Buffer.from('token')
+		const conversation = { id: '9990002@lid', messages, tcToken, tcTokenTimestamp: 1700000000 }
+		const notify = (historySyncNotification: proto.Message.IHistorySyncNotification) =>
+			encodeWAMessage({
+				protocolMessage: {
+					type: proto.Message.ProtocolMessage.Type.HISTORY_SYNC_NOTIFICATION,
+					historySyncNotification
+				}
+			}) as Uint8Array
+		const inline = (syncType = RECENT) => ({
+			syncType,
+			initialHistBootstrapInlinePayload: deflateSync(
+				proto.HistorySync.encode({ syncType, conversations: [conversation] }).finish()
+			)
+		})
+		const remote = { syncType: RECENT, directPath: '/history', mediaKey: Buffer.alloc(32, 1) }
+		const fromPhone = { from: '9990001@lid', recipient: '9990001@lid' }
+		const receive = ({ ws }: Setup, id = 'HISTORY') =>
+			ws.emit('CB:message', textMessage(id, { ...fromPhone, category: 'peer' }))
+		const login = ({ sock }: Setup) => {
+			sock.ev.emit('connection.update', { connection: 'open' })
+			sock.ev.emit('connection.update', { receivedPendingNotifications: true })
+		}
+
+		const pending = ({ sock }: Setup) => sock.authState.creds.pendingHistoryMessages ?? []
+		/** a logged in socket whose phone sends history, with what the app got of it */
+		const start = async (config: Partial<UserFacingSocketConfig> = {}, notification: () => object = inline) => {
+			const test = await setup(config)
+			const { sock } = test
+			sock.authState.creds.accountSyncCounter = 1
+			sock.signalRepository.decryptMessage = async ({ ciphertext }) =>
+				Buffer.from(ciphertext).toString().startsWith('HISTORY')
+					? notify(notification())
+					: (encodeWAMessage({ conversation: 'hi' }) as Uint8Array)
+			const sizes: number[] = []
+			const latest: (boolean | undefined)[] = []
+			sock.ev.on('messaging-history.set', event => {
+				sizes.push(event.messages.length)
+				latest.push(event.isLatest)
+			})
+			const updates: object[] = []
+			sock.ev.on('creds.update', update => updates.push(update))
+			return { ...test, sizes, latest, updates }
+		}
+
+		type Started = Awaited<ReturnType<typeof start>>
+		/** the key store doesn't save secrets until the returned function is called */
+		const holdSecrets = ({ sock }: Started) => {
+			let save!: () => void
+			const saving = new Promise<void>(resolve => (save = resolve))
+			const { set } = sock.authState.keys
+			sock.authState.keys.set = async changes => {
+				if (changes['message-secret']) await saving
+				await set(changes)
+			}
+
+			return save
+		}
+
+		/** ends a socket in the middle of a chunk, and gives its credentials as an app would load them */
+		const interrupt = async (notification?: () => object) => {
+			const first = await start({}, notification)
+			const { keys, creds } = first.sock.authState
+			const { set } = keys
+			keys.set = async changes => {
+				if (changes['message-secret']) throw new Error('store is offline')
+				await set(changes)
+			}
+
+			login(first)
+			receive(first)
+			await until(() => pending(first).length > 0)
+			await sleep(20)
+			await first.sock.end(undefined)
+			keys.set = set
+			const auth = { keys, creds: JSON.parse(JSON.stringify(creds, BufferJSON.replacer), BufferJSON.reviver) }
+			return { ...first, auth }
+		}
+
+		it('is confirmed after its secrets are saved, with one update, and other messages go on meanwhile', async () => {
+			const test = await start()
+			const { ws, seen, sizes, updates, answersTo, sock } = test
+			const save = holdSecrets(test)
+			try {
+				login(test)
+				receive(test)
+				ws.emit('CB:message', textMessage('LIVE', fromPhone))
+				await until(() => seen.includes('LIVE') && sizes.length > 0)
+				await sleep(20)
+				expect(answersTo('HISTORY')).toEqual(['receipt'])
+				expect(pending(test)).toHaveLength(1)
+				expect(sock.authState.creds.processedHistoryMessages).toEqual([])
+				save()
+				await until(() => pending(test).length === 0)
+				expect(answersTo('HISTORY')).toEqual(['receipt', 'receipt'])
+				expect(sizes).toEqual([20])
+				expect(updates.map(update => Object.keys(update).sort())).toEqual([
+					['pendingHistoryMessages'],
+					['pendingHistoryMessages', 'processedHistoryMessages']
+				])
+				expect((await sock.messageSecretStore.get(parent(0)))?.messageSecret).toEqual(Buffer.alloc(32, 0))
+			} finally {
+				save()
+				await test.teardown()
+			}
+		})
+
+		it('is kept before the server gets the receipt', async () => {
+			const test = await start()
+			const send = test.ws.send.bind(test.ws)
+			const kept: number[] = []
+			test.ws.send = (data, callback) => {
+				kept.push(pending(test).length)
+				return send(data, callback)
+			}
+
+			try {
+				login(test)
+				kept.length = 0
+				receive(test)
+				await until(() => test.answersTo('HISTORY').length === 2)
+				expect(kept[0]).toBe(1)
+			} finally {
+				await test.teardown()
+			}
+		})
+
+		it('is finished by the next socket, which does not repeat the notification', async () => {
+			const first = await interrupt()
+			const next = await start({ auth: first.auth })
+			try {
+				expect(next.sizes).toEqual([])
+				login(next)
+				await until(() => pending(next).length === 0)
+				expect(next.sizes).toEqual([20])
+				expect(next.latest).toEqual([true])
+				expect(next.answersTo('HISTORY')).toEqual(['receipt'])
+				expect(next.seen).not.toContain('HISTORY')
+				expect(next.sock.authState.creds.processedHistoryMessages).toHaveLength(1)
+				expect((await next.sock.messageSecretStore.get(parent(7)))?.messageSecret).toEqual(Buffer.alloc(32, 7))
+			} finally {
+				await next.teardown()
+				await first.teardown()
+			}
+		})
+
+		it('is finished too when the end of the offline messages is reported before the login', async () => {
+			const first = await interrupt()
+			const next = await start({ auth: first.auth })
+			try {
+				next.sock.ev.emit('connection.update', { receivedPendingNotifications: true })
+				await sleep(20)
+				expect(next.sizes).toEqual([])
+				next.sock.ev.emit('connection.update', { connection: 'open' })
+				await until(() => pending(next).length === 0)
+				expect(next.sizes).toEqual([20])
+			} finally {
+				await next.teardown()
+				await first.teardown()
+			}
+		})
+
+		it('is not finished by other events while its own is held back', async () => {
+			const test = await start()
+			const { sock, sizes, answersTo } = test
+			const { flush } = sock.ev
+			// the events of a message go out after it, unless something else holds them
+			sock.ev.flush = () => false
+			try {
+				login(test)
+				sock.ev.buffer()
+				receive(test)
+				await until(() => pending(test).length > 0)
+				await sleep(30)
+				sock.ev.emit('messaging-history.set', { chats: [], contacts: [], messages: [] })
+				await sleep(20)
+				expect(sizes).toEqual([])
+				expect(answersTo('HISTORY')).toEqual(['receipt'])
+				expect(pending(test)).toHaveLength(1)
+				flush()
+				await until(() => pending(test).length === 0)
+				expect(sizes).toEqual([20])
+			} finally {
+				sock.ev.flush = flush
+				await test.teardown()
+			}
+		})
+
+		it('stays when the held events are thrown away', async () => {
+			const test = await start()
+			const { flush } = test.sock.ev
+			test.sock.ev.flush = () => false
+			try {
+				login(test)
+				test.sock.ev.buffer()
+				receive(test)
+				await until(() => pending(test).length > 0)
+				await sleep(30)
+				test.sock.ev.destroy()
+				await sleep(20)
+				expect(pending(test)).toHaveLength(1)
+				expect(test.answersTo('HISTORY')).toEqual(['receipt'])
+			} finally {
+				test.sock.ev.flush = flush
+				await test.teardown()
+			}
+		})
+
+		it.each([
+			['before', true],
+			['while', false]
+		])('gets its receipt after the next login of the same socket: saved %s it connects', async (_, isEarly) => {
+			const test = await start({ autoConnect: false })
+			const { sock, ws, sizes, answersTo } = test
+			const save = holdSecrets(test)
+			try {
+				login(test)
+				receive(test)
+				await until(() => sizes.length > 0)
+				await sock.disconnect()
+				if (isEarly) save()
+				ws.frames = 0
+				sock.connect().catch(() => {})
+				await until(() => ws.frames >= 2)
+				save()
+				await until(() => sock.authState.creds.processedHistoryMessages.length > 0)
+				await sleep(20)
+				expect(answersTo('HISTORY')).toEqual(['receipt'])
+				expect(pending(test)).toHaveLength(1)
+				login(test)
+				await until(() => pending(test).length === 0)
+				expect(answersTo('HISTORY')).toEqual(['receipt', 'receipt'])
+				expect(sizes).toEqual([20])
+				expect(sock.authState.creds.processedHistoryMessages).toHaveLength(1)
+			} finally {
+				save()
+				await test.teardown()
+			}
+		})
+
+		it('retries a secret write that fails after a reconnect of the same socket', async () => {
+			const test = await start({ autoConnect: false })
+			const { sock, ws } = test
+			const { set } = sock.authState.keys
+			let attempts = 0
+			sock.authState.keys.set = async changes => {
+				if (changes['message-secret'] && ++attempts === 1) throw new Error('temporarily offline')
+				await set(changes)
+			}
+
+			try {
+				login(test)
+				await sock.disconnect()
+				ws.frames = 0
+				sock.connect().catch(() => {})
+				await until(() => ws.frames >= 2)
+				login(test)
+				receive(test)
+				await until(() => attempts > 0)
+				await until(() => pending(test).length === 0)
+				expect(attempts).toBe(2)
+				expect(test.sizes).toEqual([20])
+			} finally {
+				await test.teardown()
+			}
+		})
+
+		it('stays when its receipt fails, and only the next login sends that again', async () => {
+			const test = await start()
+			const { ws, sizes, answersTo } = test
+			const send = ws.send.bind(ws)
+			let tries = 0
+			ws.send = (async (data: Uint8Array, callback?: (err?: Error) => void) => {
+				const { attrs } = await decodeBinaryNode(Buffer.from(data))
+				if (attrs.type !== 'hist_sync') return send(data, callback)
+				tries++
+				callback?.(new Error('not writable'))
+			}) as never
+			try {
+				login(test)
+				receive(test)
+				await until(() => tries > 0)
+				await sleep(50)
+				expect(tries).toBe(1)
+				expect(pending(test)).toHaveLength(1)
+				ws.send = send
+				login(test)
+				await until(() => pending(test).length === 0)
+				expect(answersTo('HISTORY')).toEqual(['receipt', 'receipt'])
+				expect(sizes).toEqual([20])
+			} finally {
+				ws.send = send
+				await test.teardown()
+			}
+		})
+
+		it('only gets its receipt from the next socket when the app has it already', async () => {
+			const first = await interrupt()
+			const [entry] = first.auth.creds.pendingHistoryMessages
+			first.auth.creds.processedHistoryMessages = [{ key: entry.key, messageTimestamp: entry.messageTimestamp }]
+			const next = await start({ auth: first.auth })
+			try {
+				login(next)
+				await until(() => pending(next).length === 0)
+				expect(next.answersTo('HISTORY')).toEqual(['receipt'])
+				expect(next.sizes).toEqual([])
+				expect(next.sock.authState.creds.processedHistoryMessages).toHaveLength(1)
+			} finally {
+				await next.teardown()
+				await first.teardown()
+			}
+		})
+
+		it('is started again on the next login when it failed, at most three times', async () => {
+			const test = await start({}, () => remote)
+			const download = jest.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+				throw new Error('gone')
+			})
+			try {
+				login(test)
+				receive(test)
+				for (let starts = 1; starts <= 3; starts++) {
+					await until(() => download.mock.calls.length === starts)
+					await sleep(20)
+					expect(pending(test)).toMatchObject([{ starts }])
+					login(test)
+				}
+
+				await sleep(20)
+				expect(download).toHaveBeenCalledTimes(3)
+				expect(pending(test)).toEqual([])
+			} finally {
+				download.mockRestore()
+				await test.teardown()
+			}
+		})
+
+		it.each([
+			['', '15550000009:1@s.whatsapp.net'],
+			[' whose number is the same as the LID', '9990001:1@s.whatsapp.net']
+		])('is not taken over by another account%s', async (_, id) => {
+			const first = await interrupt()
+			first.auth.creds.me = { id, lid: '9990009:1@lid', name: 'Other' }
+			const next = await start({ auth: first.auth })
+			try {
+				login(next)
+				await sleep(50)
+				expect(next.sizes).toEqual([])
+				expect(pending(next)).toEqual([])
+			} finally {
+				await next.teardown()
+				await first.teardown()
+			}
+		})
+
+		it('asks the app about a chunk once', async () => {
+			const asked: unknown[] = []
+			const shouldSyncHistoryMessage = ({ directPath }: proto.Message.IHistorySyncNotification) =>
+				!directPath || asked.push(1) === 1
+			const test = await start({ shouldSyncHistoryMessage }, () => remote)
+			const download = jest.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+				throw new Error('gone')
+			})
+			try {
+				login(test)
+				receive(test)
+				await until(() => download.mock.calls.length === 1)
+				await sleep(20)
+				login(test)
+				await until(() => download.mock.calls.length === 2)
+				expect(asked).toHaveLength(1)
+			} finally {
+				download.mockRestore()
+				await test.teardown()
+			}
+		})
+
+		it('is started again after its download failed, although it was repeated and the settings failed before', async () => {
+			const test = await start({}, () => remote)
+			const { creds, keys } = test.sock.authState
+			// the first sync, which reads the settings while the chunk is processed
+			creds.accountSyncCounter = 0
+			const { get } = keys
+			let failures = 0
+			keys.get = async (type, ids) => {
+				if (type !== 'app-state-sync-version') return get(type, ids)
+				failures++
+				throw new Error('store is offline')
+			}
+
+			let fail!: (err: Error) => void
+			const download = jest
+				.spyOn(globalThis, 'fetch')
+				.mockImplementation(() => new Promise((_, reject) => (fail = reject)))
+			try {
+				login(test)
+				receive(test)
+				await until(() => failures > 0 && download.mock.calls.length === 1)
+				await sleep(20)
+				receive(test)
+				await sleep(150)
+				expect(test.answersTo('HISTORY')).toEqual(['receipt', 'receipt'])
+				expect(pending(test)).toMatchObject([{ starts: 1 }])
+				fail(new Error('gone'))
+				await sleep(20)
+				expect(pending(test)).toHaveLength(1)
+				creds.accountSyncCounter = 1
+				login(test)
+				await until(() => download.mock.calls.length === 2)
+				expect(pending(test)).toMatchObject([{ starts: 2 }])
+			} finally {
+				download.mockRestore()
+				await test.teardown()
+			}
+		})
+
+		it('is neither kept nor confirmed when it could not be decrypted', async () => {
+			const test = await start()
+			test.sock.signalRepository.decryptMessage = async () => {
+				throw new Error('the session could not be saved')
+			}
+
+			try {
+				login(test)
+				receive(test)
+				await until(() => test.seen.includes('HISTORY'))
+				await sleep(20)
+				expect(test.answersTo('HISTORY')).toEqual(['receipt'])
+				expect(test.updates).toEqual([])
+			} finally {
+				await test.teardown()
+			}
+		})
+
+		it('stays when another socket with the same credentials starts and finishes a chunk of its own', async () => {
+			const first = await start()
+			const { creds, keys } = first.sock.authState
+			// a store object of its own, so only the first one waits for its secrets
+			const other = await start({ auth: { creds, keys: { ...keys } } })
+			const save = holdSecrets(first)
+			try {
+				login(first)
+				receive(first, 'HISTORY-1')
+				await until(() => first.sizes.length === 1)
+				other.sock.ev.emit('connection.update', { connection: 'open' })
+				receive(other, 'HISTORY-2')
+				await until(() => other.answersTo('HISTORY-2').length === 2)
+				await sleep(20)
+				expect(pending(first).map(({ key }) => key.id)).toEqual(['HISTORY-1'])
+				expect(first.latest).toEqual([true])
+				expect(other.latest).toEqual([false])
+				save()
+				await until(() => pending(first).length === 0)
+				expect(creds.processedHistoryMessages.map(({ key }) => key.id)).toEqual(['HISTORY-2', 'HISTORY-1'])
+			} finally {
+				save()
+				await other.teardown()
+				await first.teardown()
+			}
+		})
+
+		it('is confirmed at once and not kept when the app does not want it', async () => {
+			const test = await start({ shouldSyncHistoryMessage: () => false })
+			try {
+				login(test)
+				receive(test)
+				await until(() => test.answersTo('HISTORY').length === 2)
+				await sleep(20)
+				expect(test.sizes).toEqual([])
+				expect(test.updates).toEqual([])
+			} finally {
+				await test.teardown()
+			}
+		})
+
+		it('is confirmed again and not processed again when the phone repeats it', async () => {
+			const test = await start()
+			try {
+				login(test)
+				for (let i = 1; i <= 2; i++) {
+					receive(test)
+					await until(() => test.answersTo('HISTORY').length === 2 * i && pending(test).length === 0)
+				}
+
+				expect(test.sizes).toEqual([20])
+				expect(test.sock.authState.creds.processedHistoryMessages).toHaveLength(1)
+			} finally {
+				await test.teardown()
+			}
+		})
+
+		it('keeps chunks that run at the same time apart, and only the first is the latest', async () => {
+			const test = await start()
+			const save = holdSecrets(test)
+			try {
+				login(test)
+				receive(test, 'HISTORY-1')
+				await until(() => test.sizes.length === 1)
+				receive(test, 'HISTORY-2')
+				await until(() => test.sizes.length === 2)
+				expect(test.latest).toEqual([true, false])
+				expect(pending(test).map(({ key }) => key.id)).toEqual(['HISTORY-1', 'HISTORY-2'])
+				save()
+				await until(() => pending(test).length === 0)
+				const { processedHistoryMessages } = test.sock.authState.creds
+				expect(processedHistoryMessages.map(({ key }) => key.id).sort()).toEqual(['HISTORY-1', 'HISTORY-2'])
+			} finally {
+				save()
+				await test.teardown()
+			}
+		})
+
+		it('is kept when the app asked for it, without counting as part of the first sync', async () => {
+			const first = await interrupt(() => inline(ON_DEMAND))
+			const next = await start({ auth: first.auth })
+			try {
+				login(next)
+				await until(() => pending(next).length === 0)
+				expect(next.sizes).toEqual([20])
+				expect(next.sock.authState.creds.processedHistoryMessages).toEqual([])
+			} finally {
+				await next.teardown()
+				await first.teardown()
+			}
+		})
+
+		it('is processed but not kept when the notification is too large for the credentials', async () => {
+			const test = await start({}, () => ({ ...inline(), encHandle: 'x'.repeat(64 * 1024) }))
+			try {
+				login(test)
+				receive(test)
+				await until(() => test.answersTo('HISTORY').length === 2)
+				await sleep(20)
+				expect(test.sizes).toEqual([20])
+				expect(test.updates.map(update => Object.keys(update))).toEqual([['processedHistoryMessages']])
+			} finally {
+				await test.teardown()
+			}
+		})
+
+		it.each(['new', 'resumed'])('goes nowhere once a logout was sent: a %s chunk', async kind => {
+			const first = kind === 'resumed' ? await interrupt(() => remote) : undefined
+			const test = await start({ ...(first && { auth: first.auth }), autoConnect: false }, () => remote)
+			let answer!: (response: Response) => void
+			const download = jest
+				.spyOn(globalThis, 'fetch')
+				.mockImplementation(() => new Promise(resolve => (answer = resolve)))
+			const errors: unknown[] = []
+			test.sock.ev.on('messaging-history.error', error => errors.push(error))
+			try {
+				if (first) {
+					// a second one must not start either
+					const [entry] = pending(test)
+					pending(test).push({ ...entry!, key: { ...entry!.key, id: 'HISTORY-2' } })
+				}
+
+				login(test)
+				if (!first) receive(test)
+				await until(() => download.mock.calls.length > 0)
+				const updates = test.updates.length
+				await test.sock.logout()
+				answer(new Response(null, { status: 410 }))
+				await sleep(30)
+				expect(errors).toEqual([])
+				expect(test.sizes).toEqual([])
+				expect(test.updates.slice(updates)).toEqual([{ pendingHistoryMessages: [] }])
+				expect(download).toHaveBeenCalledTimes(1)
+			} finally {
+				download.mockRestore()
+				await test.teardown()
+				await first?.teardown()
+			}
+		})
+
+		it.each(['during', 'before'])('finishes a chunk received %s a failed logout', async timing => {
+			const test = await start()
+			const { sock, ws, sizes, answersTo } = test
+			const save = holdSecrets(test)
+			const send = ws.send.bind(ws)
+			let fail!: () => void
+			try {
+				login(test)
+				if (timing === 'before') {
+					receive(test)
+					await until(() => sizes.length > 0)
+				}
+
+				ws.send = (_, callback) => {
+					ws.send = send
+					fail = () => callback?.(new Error('not writable'))
+					return true
+				}
+
+				const logout = sock.logout()
+				await until(() => !!fail)
+				if (timing === 'during') receive(test)
+				await until(() => answersTo('HISTORY').length === 1)
+				fail()
+				await expect(logout).rejects.toThrow()
+				save()
+				await until(() => answersTo('HISTORY').length === 2)
+				expect(sizes).toEqual([20])
+				expect(pending(test)).toEqual([])
+				expect(test.updates).toHaveLength(2)
+			} finally {
+				save()
+				ws.send = send
+				await test.teardown()
+			}
+		})
+
+		it('clears unfinished chunks only once logout succeeds', async () => {
+			const test = await start()
+			const save = holdSecrets(test)
+			try {
+				login(test)
+				receive(test)
+				await until(() => test.sizes.length > 0)
+				expect(pending(test)).toHaveLength(1)
+				await test.sock.logout()
+				await until(() => test.seen.includes('close'))
+				expect(pending(test)).toEqual([])
+				expect(test.updates).toEqual([expect.anything(), { pendingHistoryMessages: [] }])
+			} finally {
+				save()
+				await test.teardown()
+			}
+		})
+
+		it('does not answer a second logout with the success of the first', async () => {
+			const test = await start()
+			try {
+				login(test)
+				await test.sock.logout()
+				await until(() => test.seen.includes('close'))
+				await expect(test.sock.logout()).rejects.toThrow('Connection Closed')
+			} finally {
+				await test.teardown()
+			}
+		})
+
+		it('still processes new history when sending the logout fails', async () => {
+			const test = await start()
+			const send = test.ws.send.bind(test.ws)
+			try {
+				login(test)
+				test.ws.send = (_, callback) => {
+					callback?.(new Error('not writable'))
+					return true
+				}
+
+				await expect(test.sock.logout()).rejects.toThrow()
+				test.ws.send = send
+				receive(test)
+				await until(() => test.sizes.length > 0)
+				expect(test.sizes).toEqual([20])
+			} finally {
+				test.ws.send = send
+				await test.teardown()
+			}
+		})
+
+		it('is not confirmed when a logout was sent while its secrets are saved', async () => {
+			const test = await start()
+			const save = holdSecrets(test)
+			try {
+				login(test)
+				receive(test)
+				await until(() => test.sizes.length > 0)
+				const updates = test.updates.length
+				await test.sock.logout()
+				save()
+				await sleep(30)
+				expect(test.answersTo('HISTORY')).toEqual(['receipt'])
+				expect(test.updates.slice(updates)).toEqual([{ pendingHistoryMessages: [] }])
+			} finally {
+				save()
+				await test.teardown()
+			}
+		})
+
+		it('costs a login and other messages nothing, also with credentials that lack the list', async () => {
+			const test = await start()
+			try {
+				const { creds } = test.sock.authState
+				expect('pendingHistoryMessages' in creds).toBe(false)
+				const calls = test.storeCalls.length
+				login(test)
+				await sleep(20)
+				expect(test.storeCalls).toHaveLength(calls)
+				test.ws.emit('CB:message', textMessage('LIVE', fromPhone))
+				await until(() => test.seen.includes('LIVE'))
+				expect(test.updates).toEqual([])
+				expect('pendingHistoryMessages' in creds).toBe(false)
+			} finally {
+				await test.teardown()
+			}
+		})
 	})
 
 	it('does not hold the close back while a chat history is downloaded', async () => {
