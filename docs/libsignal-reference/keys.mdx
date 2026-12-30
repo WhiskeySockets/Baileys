@@ -1,0 +1,144 @@
+---
+title: "Keys and addresses"
+description: "Generate keys, and name a device."
+---
+
+Guides: [libsignal](/libsignal/overview)
+
+## Types
+
+### PreKey
+
+A one-time pre-key. Publish the public key and keep the pair.
+
+```ts
+type PreKey = { keyId: number; keyPair: KeyPair }
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/keys.ts#L5)</div>
+
+### SignedPreKey
+
+A pre-key signed with your identity key.
+
+```ts
+type SignedPreKey = PreKey & { signature: Uint8Array }
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/keys.ts#L6)</div>
+
+### SignalAddress
+
+A peer device: the user part and the device number.
+
+```ts
+type SignalAddress = { readonly name: string; readonly deviceId: number }
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/address.ts#L4)</div>
+
+## Functions
+
+<div className="ref-index">
+
+| Function | What it does |
+| --- | --- |
+| [`generateIdentityKeyPair()`](#generateidentitykeypair) | Creates the long-term key pair that identifies you. |
+| [`generateRegistrationId()`](#generateregistrationid) | A random 14-bit registration id. |
+| [`generatePreKey()`](#generateprekey) | Creates a one-time pre-key with the ID you give it. |
+| [`generateSignedPreKey()`](#generatesignedprekey) | A pre-key whose 33-byte public key is signed with the identity key. |
+| [`createAddress()`](#createaddress) | Makes an address. |
+| [`addressToString()`](#addresstostring) | `name.deviceId`, the id stores key session and identity rows by. |
+| [`parseAddress()`](#parseaddress) | The inverse of [`addressToString`](/libsignal-reference/keys#addresstostring). |
+
+</div>
+
+### generateIdentityKeyPair()
+
+Creates the long-term key pair that identifies you.
+
+```ts
+function generateIdentityKeyPair(): KeyPair
+```
+
+```ts Example
+const identityKeyPair = generateIdentityKeyPair()
+```
+
+<div className="ref-links">[The keys Bob publishes](/libsignal/overview#the-keys-bob-publishes) [A full example](/libsignal/store#a-full-example) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/keys.ts#L14)</div>
+
+### generateRegistrationId()
+
+A random 14-bit registration id.
+
+```ts
+function generateRegistrationId(): number
+```
+
+```ts Example
+const registrationId = generateRegistrationId()
+```
+
+<div className="ref-links">[The keys Bob publishes](/libsignal/overview#the-keys-bob-publishes) [A full example](/libsignal/store#a-full-example) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/keys.ts#L17)</div>
+
+### generatePreKey()
+
+Creates a one-time pre-key with the ID you give it.
+
+```ts
+function generatePreKey(keyId: number): PreKey
+```
+
+```ts Example
+const preKey = generatePreKey(1)
+```
+
+<div className="ref-links">[The keys Bob publishes](/libsignal/overview#the-keys-bob-publishes) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/keys.ts#L19)</div>
+
+### generateSignedPreKey()
+
+A pre-key whose 33-byte public key is signed with the identity key.
+
+```ts
+function generateSignedPreKey(identityKeyPair: KeyPair, keyId: number): SignedPreKey
+```
+
+```ts Example
+const signedPreKey = generateSignedPreKey(identityKeyPair, 1)
+```
+
+<div className="ref-links">[The keys Bob publishes](/libsignal/overview#the-keys-bob-publishes) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/keys.ts#L25)</div>
+
+### createAddress()
+
+Makes an address. The name can not be empty or have a dot.
+
+```ts
+function createAddress(name: string, deviceId: number): SignalAddress
+```
+
+```ts Example
+const alice = createAddress('alice', 1)
+```
+
+<div className="ref-links">[Send and receive](/libsignal/groups#send-and-receive) [A first conversation](/libsignal/overview#a-first-conversation) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/address.ts#L9)</div>
+
+### addressToString()
+
+`name.deviceId`, the id stores key session and identity rows by.
+
+```ts
+function addressToString(options: SignalAddress): string
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/address.ts#L22)</div>
+
+### parseAddress()
+
+The inverse of [`addressToString`](/libsignal-reference/keys#addresstostring).
+
+```ts
+function parseAddress(encoded: string): SignalAddress
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/address.ts#L25)</div>

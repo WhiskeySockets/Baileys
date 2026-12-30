@@ -89,6 +89,117 @@ const raceTimeout = <T>(p: Promise<T>, ms = 300) =>
 	Promise.race([p, new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`stalled past ${ms}ms`)), ms))])
 
 describe('socket waiters and close lifecycle', () => {
+	it.each(['connecting', 'open', 'creds'] as const)('finishes login when a %s listener throws', async event => {
+		const { state, clear } = await makeSession()
+		state.creds.me = { id: '15550000001:1@s.whatsapp.net', name: 'Test' }
+		const sock = makeSocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, autoConnect: false, reconnect: false })
+		const ws = sock.ws as unknown as FakeSocketClient
+		const fail = jest.fn(() => {
+			throw new Error('private listener details')
+		})
+		sock.ev.on('connection.update', ({ connection }) => {
+			if (event !== 'creds' && connection === event) fail()
+		})
+		sock.ev.on('creds.update', ({ me }) => {
+			if (event === 'creds' && me?.lid) fail()
+		})
+		try {
+			const connected = sock.connect()
+			await new Promise(resolve => setImmediate(resolve))
+			ws.state = 'open'
+			ws.onSentNode = (_, cb) => {
+				cb?.(new Error('skip login queries'))
+				return true
+			}
+
+			ws.emit('CB:success', { tag: 'success', attrs: { lid: '9990001:1@lid' } })
+			await raceTimeout(connected)
+			expect(fail).toHaveBeenCalledTimes(1)
+		} finally {
+			await sock.destroy()
+			await clear()
+		}
+	})
+
+	describe.each(['creds', 'open'] as const)('a %s listener that ends the connection during login', event => {
+		it.each([
+			['end', true],
+			['disconnect', true],
+			['destroy', true],
+			['end', false],
+			['disconnect', false],
+			['destroy', false]
+		] as const)('with %s() stops the login (throws: %s)', async (method, throws) => {
+			const { state, clear } = await makeSession()
+			state.creds.me = { id: '15550000001:1@s.whatsapp.net', name: 'Test' }
+			const sock = makeSocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, autoConnect: false, reconnect: false })
+			const ws = sock.ws as unknown as FakeSocketClient
+			const failure = new Error('save failed')
+			let ended: Promise<unknown> | undefined
+			let opened = 0
+			const stop = () => {
+				ended = Promise.resolve(sock[method](failure))
+				if (throws) throw failure
+			}
+
+			sock.ev.on('connection.update', ({ connection }) => {
+				if (connection !== 'open') return
+				opened++
+				if (event === 'open') stop()
+			})
+			sock.ev.on('creds.update', ({ me }) => {
+				if (event === 'creds' && me?.lid) stop()
+			})
+			try {
+				const connected = sock.connect().then(
+					() => 'connected',
+					() => 'rejected'
+				)
+				await new Promise(resolve => setImmediate(resolve))
+				ws.state = 'open'
+				ws.onSentNode = (_, cb) => {
+					cb?.(new Error('skip login queries'))
+					return true
+				}
+
+				ws.emit('CB:success', { tag: 'success', attrs: { lid: '9990001:1@lid' } })
+				expect(await raceTimeout(connected)).toBe('rejected')
+				await ended
+				expect(opened).toBe(event === 'open' ? 1 : 0)
+			} finally {
+				await sock.destroy()
+				await clear()
+			}
+		})
+	})
+
+	it('keeps rotating QR codes when a listener throws on the timer', async () => {
+		const { state, clear } = await makeSession()
+		const sock = makeSocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, autoConnect: false, qrTimeout: 10 })
+		const ws = sock.ws as unknown as FakeSocketClient
+		ws.state = 'open'
+		let seen = 0
+		try {
+			const third = new Promise<void>(resolve => {
+				sock.ev.on('connection.update', ({ qr }) => {
+					if (!qr) return
+					if (++seen === 2) throw new Error('private QR details')
+					if (seen === 3) resolve()
+				})
+			})
+			const refs = ['one', 'two', 'three'].map(ref => ({ tag: 'ref', attrs: {}, content: Buffer.from(ref) }))
+			ws.emit('CB:iq,type:set,pair-device', {
+				tag: 'iq',
+				attrs: { id: 'pair', type: 'set' },
+				content: [{ tag: 'pair-device', attrs: {}, content: refs }]
+			})
+			await raceTimeout(third)
+		} finally {
+			await sock.destroy()
+			await clear()
+		}
+	})
+
 	it('rejects waitForSocketOpen when end() closes a connecting socket', async () => {
 		const { state, clear } = await makeSession()
 		const sock = makeSocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state })
@@ -242,6 +353,124 @@ describe('socket waiters and close lifecycle', () => {
 		}
 	})
 
+	describe.each(['disconnect', 'destroy'] as const)('%s()', how => {
+		it.each(['before the first connection', 'after a connection ended'])('ends a wait that started %s', async start => {
+			const { state, clear } = await makeSession()
+			const sock = makeSocket({
+				...DEFAULT_CONNECTION_CONFIG,
+				auth: state,
+				autoConnect: false,
+				defaultQueryTimeoutMs: undefined
+			})
+			try {
+				if (start === 'after a connection ended') {
+					sock.connect().catch(() => {})
+					await sock.disconnect()
+				}
+
+				const waiting = sock.waitForMessage('early-tag')
+				const reason = new Error('stopped by the app')
+				void sock[how](reason)
+				await expect(raceTimeout(waiting)).rejects.toBe(reason)
+				expect(sock.ws.listenerCount('TAG:early-tag')).toBe(0)
+			} finally {
+				await sock.destroy()
+				await clear()
+			}
+		})
+	})
+
+	it('gives an error, not the close code, to a wait that started while the connection closes', async () => {
+		const { state, clear } = await makeSession()
+		const sock = makeSocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, autoConnect: false })
+		const ws = sock.ws as unknown as FakeSocketClient
+		ws.close = async () => {
+			await new Promise(resolve => setTimeout(resolve, 10))
+			ws.state = 'closed'
+			ws.emit('close', 1005)
+		}
+
+		try {
+			sock.connect().catch(() => {})
+			void sock.disconnect()
+			await expect(raceTimeout(sock.waitForMessage('late-tag'))).rejects.toMatchObject({
+				message: 'Connection Closed',
+				output: { statusCode: DisconnectReason.connectionClosed }
+			})
+		} finally {
+			await sock.destroy()
+			await clear()
+		}
+	})
+
+	it.each(['disconnect', 'destroy'] as const)('%s() ends a wait while a reconnect is scheduled', async how => {
+		const { state, clear } = await makeSession()
+		const sock = makeSocket({
+			...DEFAULT_CONNECTION_CONFIG,
+			auth: state,
+			autoConnect: false,
+			defaultQueryTimeoutMs: undefined,
+			reconnect: () => 60_000
+		})
+		const ws = sock.ws as unknown as FakeSocketClient
+		try {
+			sock.connect().catch(() => {})
+			await ws.close()
+			await new Promise(resolve => setTimeout(resolve, 10))
+
+			const waiting = sock.waitForMessage('between')
+			void sock[how]()
+			await expect(raceTimeout(waiting)).rejects.toMatchObject({
+				output: { statusCode: DisconnectReason.connectionClosed }
+			})
+		} finally {
+			await sock.destroy()
+			await clear()
+		}
+	})
+
+	it.each(['gets its answer from the next connection', 'ends with the next disconnect()'])(
+		'a wait that starts after the connection closed, while disconnect() still runs, %s',
+		async outcome => {
+			const { state, clear } = await makeSession()
+			const sock = makeSocket({
+				...DEFAULT_CONNECTION_CONFIG,
+				auth: state,
+				autoConnect: false,
+				defaultQueryTimeoutMs: undefined
+			})
+			const ws = sock.ws as unknown as FakeSocketClient
+			let waiting: Promise<BinaryNode> | undefined
+			sock.registerConnectionEndHandler(async () => {
+				waiting ??= sock.waitForMessage<BinaryNode>('next-connection')
+				waiting.catch(() => {})
+				await new Promise(resolve => setTimeout(resolve, 5))
+			})
+			try {
+				sock.connect().catch(() => {})
+				const disconnecting = sock.disconnect()
+				sock.connect().catch(() => {})
+				await disconnecting
+				await new Promise(resolve => setTimeout(resolve, 5))
+				expect(ws.state).toBe('connecting')
+
+				if (outcome === 'ends with the next disconnect()') {
+					const reason = new Error('stopped by the app')
+					void sock.disconnect(reason)
+					await expect(raceTimeout(waiting!)).rejects.toBe(reason)
+					return
+				}
+
+				const answer: BinaryNode = { tag: 'iq', attrs: { id: 'next-connection' } }
+				ws.emit('TAG:next-connection', answer)
+				await expect(raceTimeout(waiting!)).resolves.toBe(answer)
+			} finally {
+				await sock.destroy()
+				await clear()
+			}
+		}
+	)
+
 	it('does not let a stale CB:success mark a destroyed or newer connection open', async () => {
 		const { state, clear } = await makeSession()
 		state.creds.me = { id: '15550000001:1@s.whatsapp.net', name: 'Test' }
@@ -364,6 +593,70 @@ describe('socket waiters and close lifecycle', () => {
 			} finally {
 				Error.prepareStackTrace = prevPrepare
 				clearTimeoutSpy.mockRestore()
+				await sock.destroy()
+				await clear()
+			}
+		})
+
+		it('creates no error for a write that succeeds', async () => {
+			const { state, clear } = await makeSession()
+			const sock = makeSocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, autoConnect: false })
+			const ws = sock.ws as unknown as FakeSocketClient
+			ws.state = 'open'
+			ws.send = (_data, cb) => {
+				setImmediate(() => cb?.())
+				return true
+			}
+
+			const errors = jest.spyOn(globalThis, 'Error')
+			try {
+				await sock.sendRawMessage(Buffer.from([0, 1, 2]))
+				expect(errors).not.toHaveBeenCalled()
+			} finally {
+				errors.mockRestore()
+				await sock.destroy()
+				await clear()
+			}
+		})
+
+		it('gives each write its own deadline and ignores a callback that comes after it', async () => {
+			const { state, clear } = await makeSession()
+			const sock = makeSocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, autoConnect: false, connectTimeoutMs: 50 })
+			const ws = sock.ws as unknown as FakeSocketClient
+			ws.state = 'open'
+			const callbacks: ((err?: Error) => void)[] = []
+			ws.send = (_data, cb) => {
+				callbacks.push(cb!)
+				return true
+			}
+
+			jest.useFakeTimers()
+			try {
+				const timers = jest.getTimerCount()
+				const results: string[] = []
+				const write = (name: string) =>
+					sock.sendRawMessage(Buffer.of(1)).then(
+						() => results.push(name),
+						(err: Boom) => results.push(`${name} ${err.output.statusCode}`)
+					)
+
+				const first = write('first')
+				await jest.advanceTimersByTimeAsync(10)
+				const second = write('second')
+				const third = write('third')
+				callbacks[1]!()
+				await second
+				await jest.advanceTimersByTimeAsync(39)
+				expect(results).toEqual(['second'])
+				await jest.advanceTimersByTimeAsync(1)
+				expect(results).toEqual(['second', 'first 408'])
+				callbacks[0]!(new Error('late'))
+				await jest.advanceTimersByTimeAsync(10)
+				await Promise.all([first, third])
+				expect(results).toEqual(['second', 'first 408', 'third 408'])
+				expect(jest.getTimerCount()).toBe(timers)
+			} finally {
+				jest.useRealTimers()
 				await sock.destroy()
 				await clear()
 			}

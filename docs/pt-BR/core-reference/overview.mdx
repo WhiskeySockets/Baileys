@@ -1,0 +1,31 @@
+---
+title: "Referência do baileys-core"
+sidebarTitle: "baileys-core"
+description: "Todas as funções e tipos do núcleo em Rust e WebAssembly."
+---
+
+<Note>
+As páginas da referência são geradas a partir do código e estão em inglês.
+</Note>
+
+É a sua primeira vez com o núcleo? Leia antes [o que ele é](/pt-BR/core/overview). Bots usam o [`baileys`](/pt-BR/api-reference/overview), não este pacote.
+
+| Você quer | Página |
+| --- | --- |
+| Codificar ou decodificar um nó | [Binary nodes](/core-reference/binary-nodes) |
+| Abrir a conexão criptografada | [Noise session](/core-reference/noise) |
+| Criar chaves, assinar e derivar segredos | [Keys and hashes](/core-reference/keys) |
+| Criptografar para um dispositivo | [Signal sessions](/core-reference/signal-sessions) |
+| Criptografar para um grupo | [Group encryption](/core-reference/group-encryption) |
+| Ler patches de conversas e configurações | [App state](/core-reference/app-state) |
+| Descriptografar votos, reações e edições | [Message secrets](/core-reference/message-secrets) |
+| Converter registros de bibliotecas mais antigas | [Legacy records](/core-reference/legacy-records) |
+| Receber logs | [Logging and features](/core-reference/runtime) |
+
+[All names](/api-reference/names) lista tudo o que o pacote exporta.
+
+As classes ocupam memória do WebAssembly e têm um método `free()`. Veja [Memória](/pt-BR/core/usage#memória).
+
+## Se algo estiver errado aqui
+
+Estas páginas vêm dos comentários no código. [Trabalhar na documentação](/pt-BR/contribute/documentation) explica como corrigi-las.

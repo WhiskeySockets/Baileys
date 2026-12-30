@@ -19,6 +19,7 @@ import type {
 } from '../Types'
 import { QueryIds, WAMessageAddressingMode, WAMessageStubType, XWAPaths } from '../Types'
 import { generateMessageIDV2, getGroupMetadataUsernames, unixTimestampSeconds } from '../Utils'
+import { describeError } from '../Utils/describe-error'
 import {
 	areJidsSameUser,
 	type BinaryNode,
@@ -85,11 +86,22 @@ const batchBySize = (groups: { jid: string; size: number }[], max: number) => {
 
 export const makeGroupsSocket = (config: SocketConfig) => {
 	const sock = makeChatsSocket(config)
-	const { authState, ev, query, upsertMessage, learnUsernames, learnLIDMappings } = sock
+	const {
+		authState,
+		ev,
+		ws,
+		user,
+		query,
+		generateMessageTag,
+		upsertMessage,
+		learnUsernames,
+		learnLIDMappings,
+		cleanDirtyBits
+	} = sock
 
 	const storeLidMappings = async (pairs: LIDMapping[]) => {
 		await learnLIDMappings(pairs).catch(err =>
-			config.logger.warn({ err }, 'failed to store LID-PN mappings from group metadata')
+			config.logger.warn({ err: describeError(err) }, 'failed to store LID-PN mappings from group metadata')
 		)
 	}
 
@@ -208,19 +220,19 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 		}
 
 		await storeLidMappings(lidMappings)
-		sock.ev.emit('groups.update', Object.values(data))
+		ev.emit('groups.update', Object.values(data))
 
 		return data
 	}
 
-	sock.ws.on('CB:ib,,dirty', async (node: BinaryNode) => {
+	ws.on('CB:ib,,dirty', async (node: BinaryNode) => {
 		const { attrs } = getBinaryNodeChild(node, 'dirty')!
 		if (attrs.type !== 'groups') {
 			return
 		}
 
 		await groupFetchAllParticipating()
-		await sock.cleanDirtyBits('groups')
+		await cleanDirtyBits('groups')
 	})
 
 	// The socket stores IQ errors in Boom.data. Preview callers need to distinguish unavailable and expired links.
@@ -286,7 +298,7 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 				{
 					key: {
 						remoteJid: inviteMessage.groupJid,
-						id: generateMessageIDV2(sock.user?.id),
+						id: generateMessageIDV2(user?.id),
 						fromMe: false,
 						participant: key.remoteJid
 					},
@@ -319,8 +331,8 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 			},
 			QueryIds.GROUP_UPDATE_PROPERTY,
 			XWAPaths.xwa2_group_update_property,
-			sock.query,
-			sock.generateMessageTag
+			query,
+			generateMessageTag
 		)
 		// WAWebMexUpdateGroupPropertyJob: any state other than ACTIVE is a failure
 		if (result?.state && result.state !== 'ACTIVE') {
@@ -333,8 +345,7 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 
 	const acceptCode = (code: string) => groupQuery('@g.us', 'set', [{ tag: 'invite', attrs: { code } }])
 
-	return {
-		...sock,
+	return Object.assign(sock, {
 		groupMetadata,
 		groupMetadataBatch,
 		groupCreate: async (subject: string, participants: string[], options: GroupCreateOptions = {}) => {
@@ -692,7 +703,7 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 			])
 		},
 		groupFetchAllParticipating
-	}
+	})
 }
 
 export const extractGroupMetadata = (result: BinaryNode) => {
@@ -709,7 +720,8 @@ export const extractGroupMetadata = (result: BinaryNode) => {
 		throw new Boom('Invalid group metadata response: missing <group> node', { data: result })
 	}
 
-	if (!group.attrs.id) {
+	const { attrs } = group
+	if (!attrs.id) {
 		throw new Boom('Invalid group metadata response: missing group id', { data: group })
 	}
 
@@ -729,39 +741,42 @@ export const extractGroupMetadata = (result: BinaryNode) => {
 		descId = descChild.attrs.id
 	}
 
-	const groupId = group.attrs.id.includes('@') ? group.attrs.id : jidEncode(group.attrs.id, 'g.us')
-	const eph = getBinaryNodeChild(group, 'ephemeral')?.attrs.expiration
+	const groupId = attrs.id.includes('@') ? attrs.id : jidEncode(attrs.id, 'g.us')
+	const ephemeral = getBinaryNodeChild(group, 'ephemeral')
+	const eph = ephemeral?.attrs.expiration
+	const linkedParent = getBinaryNodeChild(group, 'linked_parent')
+	const participants = getBinaryNodeChildren(group, 'participant')
 	const memberLinkMode = getBinaryNodeChildString(group, 'member_link_mode')
 	const parent = getBinaryNodeChild(group, 'parent')
 	const growth = getBinaryNodeChild(group, 'growth_locked')?.attrs
-	const trigger = getBinaryNodeChild(group, 'ephemeral')?.attrs.trigger
+	const trigger = ephemeral?.attrs.trigger
 	const memberAddMode = getBinaryNodeChildString(group, 'member_add_mode') === 'all_member_add'
 	const memberShareGroupHistoryMode = getBinaryNodeChildString(group, 'member_share_group_history_mode') as
 		| GroupMemberShareHistoryMode
 		| undefined
 	const metadata: GroupMetadata = {
 		id: groupId,
-		notify: group.attrs.notify,
-		addressingMode: group.attrs.addressing_mode === 'lid' ? WAMessageAddressingMode.LID : WAMessageAddressingMode.PN,
-		subject: group.attrs.subject!,
-		subjectOwner: group.attrs.s_o,
-		subjectOwnerPn: group.attrs.s_o_pn,
-		subjectOwnerUsername: group.attrs.s_o_username,
-		subjectTime: group.attrs.s_t ? +group.attrs.s_t : undefined,
-		size: group.attrs.size ? +group.attrs.size : getBinaryNodeChildren(group, 'participant').length,
-		creation: group.attrs.creation ? +group.attrs.creation : undefined,
-		owner: group.attrs.creator ? jidNormalizedUser(group.attrs.creator) : undefined,
-		ownerPn: group.attrs.creator_pn ? jidNormalizedUser(group.attrs.creator_pn) : undefined,
-		ownerUsername: group.attrs.creator_username || undefined,
-		owner_country_code: group.attrs.creator_country_code,
+		notify: attrs.notify,
+		addressingMode: attrs.addressing_mode === 'lid' ? WAMessageAddressingMode.LID : WAMessageAddressingMode.PN,
+		subject: attrs.subject!,
+		subjectOwner: attrs.s_o,
+		subjectOwnerPn: attrs.s_o_pn,
+		subjectOwnerUsername: attrs.s_o_username,
+		subjectTime: attrs.s_t ? +attrs.s_t : undefined,
+		size: attrs.size ? +attrs.size : participants.length,
+		creation: attrs.creation ? +attrs.creation : undefined,
+		owner: attrs.creator ? jidNormalizedUser(attrs.creator) : undefined,
+		ownerPn: attrs.creator_pn ? jidNormalizedUser(attrs.creator_pn) : undefined,
+		ownerUsername: attrs.creator_username || undefined,
+		owner_country_code: attrs.creator_country_code,
 		desc,
 		descId,
 		descOwner,
 		descOwnerPn,
 		descOwnerUsername,
 		descTime,
-		linkedParent: getBinaryNodeChild(group, 'linked_parent')?.attrs.jid || undefined,
-		linkedParentSubject: getBinaryNodeChild(group, 'linked_parent')?.attrs.subject,
+		linkedParent: linkedParent?.attrs.jid || undefined,
+		linkedParentSubject: linkedParent?.attrs.subject,
 		...(getBinaryNodeChild(group, 'membership_approval_request') ? { joinRequestPending: true } : {}),
 		restrict: !!getBinaryNodeChild(group, 'locked'),
 		announce: !!getBinaryNodeChild(group, 'announcement'),
@@ -788,21 +803,21 @@ export const extractGroupMetadata = (result: BinaryNode) => {
 		growthLock: growth?.type && growth.expiration ? { type: growth.type, expiration: Number(growth.expiration) } : null,
 		ephemeralTrigger: trigger ? Number(trigger) : undefined,
 		...(memberShareGroupHistoryMode ? { memberShareGroupHistoryMode } : {}),
-		participants: getBinaryNodeChildren(group, 'participant').map(({ attrs }) => {
-			return {
-				id: attrs.jid!,
-				...(attrs.error ? { error: attrs.error } : {}),
-				...(attrs.join_time ? { joinTime: Number(attrs.join_time) } : {}),
-				...(attrs.group_history_sent === 'true'
-					? { historySentState: 'HISTORY_SENT' }
-					: attrs.group_history_sent === 'false'
-						? { historySentState: 'HISTORY_NOT_SENT' }
-						: {}),
-				phoneNumber: isLidJid(attrs.jid) && isPnJid(attrs.phone_number) ? attrs.phone_number : undefined,
-				lid: isPnJid(attrs.jid) && isLidJid(attrs.lid) ? attrs.lid : undefined,
+		participants: participants.map(({ attrs }) => {
+			const jid = attrs.jid!
+			const lid = isLidJid(jid)
+			const member: GroupParticipant = {
+				id: jid,
+				phoneNumber: lid && isPnJid(attrs.phone_number) ? attrs.phone_number : undefined,
+				lid: !lid && isPnJid(jid) && isLidJid(attrs.lid) ? attrs.lid : undefined,
 				username: attrs.participant_username || attrs.username || undefined,
 				admin: (attrs.type || null) as GroupParticipant['admin']
 			}
+			if (attrs.error) member.error = attrs.error
+			if (attrs.join_time) member.joinTime = Number(attrs.join_time)
+			if (attrs.group_history_sent === 'true') member.historySentState = 'HISTORY_SENT'
+			else if (attrs.group_history_sent === 'false') member.historySentState = 'HISTORY_NOT_SENT'
+			return member
 		}),
 		ephemeralDuration: eph ? +eph : undefined
 	}

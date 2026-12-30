@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { type Call, CallStatus, type CallState } from '../src/call.js'
+import { Call, CallStatus, type CallState } from '../src/call.js'
 import { AudioPlayer } from '../src/player.js'
-import { createCall, flush, frameOf } from './fake-wasm.js'
+import type { WasmCall } from '../src/wasm.js'
+import { createCall, FakeWasmCall, flush, frameOf } from './fake-wasm.js'
 
 function record(call: Call) {
 	const changes: [CallStatus, CallStatus][] = []
@@ -362,4 +363,38 @@ test('a stop during a pending video start wins in the engine too; a failed secon
 	await again
 	await failing
 	assert.equal(call.videoEnabled, true)
+})
+
+test('pushed audio follows a changed peer before the next phase refresh', async () => {
+	let push!: (frame: Int16Array) => void
+	let unsubscribed = 0
+	const wasm = Object.assign(new FakeWasmCall(), {
+		onPcm(callback: typeof push) {
+			push = callback
+			return () => unsubscribed++
+		}
+	})
+	const call = new Call(wasm as unknown as WasmCall, 'outgoing')
+	const feed = call.receiver.subscribe()
+	const previous = call.receiver.subscribe(wasm.peer)
+	wasm.peer = '5678@lid'
+	const current = call.receiver.subscribe(wasm.peer)
+	push(frameOf(3000))
+	assert.equal(previous.readableLength, 0)
+	assert.equal(current.readableLength, 1920)
+	assert.ok(call.receiver.speaking.users.has(wasm.peer))
+
+	// A stalled feed must not hold up a subscriber reading each 20 ms frame.
+	current.read()
+	for (let i = 0; i < 510; i++) {
+		push(frameOf(i, 320))
+		assert.equal(current.read()?.readInt16LE(0), i)
+	}
+	assert.equal(feed.readableLength, 320_000)
+	// Newer Node versions return one frame for each read, older ones all of them.
+	while (feed.read() !== null) continue
+	push(frameOf(999, 320))
+	assert.equal(feed.read()?.readInt16LE(0), 999)
+	await call.hangup()
+	assert.equal(unsubscribed, 1)
 })

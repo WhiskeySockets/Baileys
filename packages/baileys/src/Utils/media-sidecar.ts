@@ -67,6 +67,60 @@ export const createStreamingSidecar = (macKey: Uint8Array, iv: Uint8Array) => {
 	return { update, finalize }
 }
 
+/**
+ * Finds out from the start of a file whether it plays while it downloads. An MP4 whose index (`moov`) comes after its
+ * media (`mdat`) doesn't: with a streaming sidecar, the recipient's app tries anyway and fails to open it. WhatsApp Web
+ * never sends one, as it rebuilds each video first. Any other format counts as playable.
+ */
+export const createStreamableCheck = () => {
+	const header = Buffer.allocUnsafe(16)
+	let headerBytes = 0
+	let skip = 0
+	let isFirst = true
+	let streamable: boolean | undefined
+
+	const update = (data: Uint8Array) => {
+		let pos = 0
+		while (streamable === undefined && pos < data.length) {
+			if (skip > 0) {
+				const skipped = Math.min(skip, data.length - pos)
+				skip -= skipped
+				pos += skipped
+				continue
+			}
+
+			header[headerBytes++] = data[pos++]!
+			if (headerBytes < 8) {
+				continue
+			}
+
+			const type = header.toString('latin1', 4, 8)
+			if (type === 'moov' || (isFirst && type !== 'ftyp')) {
+				streamable = true
+			} else if (type === 'mdat') {
+				streamable = false
+			} else {
+				// a size of 1 means that the real one follows as 64 bits
+				const size = header.readUInt32BE(0)
+				if (size === 1 && headerBytes < 16) {
+					continue
+				}
+
+				skip = (size === 1 ? Number(header.readBigUInt64BE(8)) : size) - headerBytes
+				if (skip < 0) {
+					// 0 means up to the end of the file, and anything else is broken
+					streamable = true
+				}
+
+				headerBytes = 0
+				isFirst = false
+			}
+		}
+	}
+
+	return { update, isStreamable: () => streamable ?? true }
+}
+
 export type FirstFrameSidecarResult = {
 	firstFrameSidecar: Buffer
 	firstFrameLength: number

@@ -1,4 +1,4 @@
-import { decodeBinaryNode, encodeBinaryNode } from '../../WABinary'
+import { type BinaryNode, decodeBinaryNode, encodeBinaryNode } from '../../WABinary'
 import { TAGS } from '../../WABinary/constants'
 
 const roundTrip = async (value: string) => {
@@ -12,6 +12,13 @@ const encodeAttr = (value: string) => [...encodeBinaryNode({ tag: 'iq', attrs: {
 describe('encodeBinaryNode string round-trips', () => {
 	it.each([
 		'user@',
+		'a:b:1@lid',
+		'x:1_2@lid',
+		'x:1.5@lid',
+		'x:NaN@lid',
+		'x:-0@lid',
+		'x@server:1',
+		'x@server_name',
 		'a@b@c',
 		'john_doe@gmail.com',
 		'123_1@s.whatsapp.net',
@@ -82,5 +89,64 @@ describe('encodeBinaryNode JID wire format', () => {
 			expect(hasTag(bytes, TAGS.JID_PAIR)).toBe(false)
 			expect(hasTag(bytes, TAGS.AD_JID)).toBe(false)
 		}
+	})
+})
+
+describe('encodeBinaryNode non-string attributes', () => {
+	it('omits non-string attributes without corrupting list size when content is absent', async () => {
+		const node: BinaryNode = {
+			tag: 'iq',
+			attrs: {
+				id: '1',
+				count: 42,
+				active: true,
+				meta: { nested: true },
+				empty: null,
+				missing: undefined
+			} as unknown as BinaryNode['attrs']
+		}
+
+		const decoded = await decodeBinaryNode(encodeBinaryNode(node))
+		expect(decoded).toEqual({
+			tag: 'iq',
+			attrs: { id: '1' },
+			content: undefined
+		})
+	})
+
+	it('preserves string content when non-string attributes are skipped', async () => {
+		const node: BinaryNode = {
+			tag: 'message',
+			attrs: {
+				id: 'm1',
+				retry: 2
+			} as unknown as BinaryNode['attrs'],
+			content: 'hello'
+		}
+
+		const decoded = await decodeBinaryNode(encodeBinaryNode(node))
+		expect(decoded).toEqual({
+			tag: 'message',
+			attrs: { id: 'm1' },
+			content: Buffer.from('hello')
+		})
+	})
+
+	it('preserves child nodes when non-string attributes are skipped', async () => {
+		const node: BinaryNode = {
+			tag: 'iq',
+			attrs: {
+				id: '2',
+				flag: false
+			} as unknown as BinaryNode['attrs'],
+			content: [{ tag: 'ping', attrs: {} }]
+		}
+
+		const decoded = await decodeBinaryNode(encodeBinaryNode(node))
+		expect(decoded).toEqual({
+			tag: 'iq',
+			attrs: { id: '2' },
+			content: [{ tag: 'ping', attrs: {}, content: undefined }]
+		})
 	})
 })

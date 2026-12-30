@@ -1,0 +1,1126 @@
+---
+title: "Signal and login"
+description: "Pre-keys, Signal sessions, the Noise handshake and pairing."
+boost: 0.3
+---
+
+<Note>
+  Baileys uses these itself. They can change in any release, and most apps never need them.
+</Note>
+
+## Functions
+
+<div className="ref-index">
+
+| Function | What it does |
+| --- | --- |
+| [`createSignalIdentity()`](#createsignalidentity) | Builds the identity of an account's phone. |
+| [`getPreKeys()`](#getprekeys) | Reads a range of pre-keys. |
+| [`generateOrGetPreKeys()`](#generateorgetprekeys) | Works out which pre-keys to upload and makes the missing ones. |
+| [`xmppSignedPreKey()`](#xmppsignedprekey) | Builds the node of a signed pre-key. |
+| [`xmppPreKey()`](#xmppprekey) | Builds the node of a pre-key. |
+| [`extractE2ESessionFromRetryReceipt()`](#extracte2esessionfromretryreceipt) | Reads the keys that a device puts in a retry receipt, to start a new session with it. |
+| [`parseAndInjectE2ESessions()`](#parseandinjecte2esessions) | Reads the keys WhatsApp sent for some devices, and starts a session with each. |
+| [`extractDeviceJids()`](#extractdevicejids) | Lists the devices in the result of a device query, except your own. |
+| [`getNextPreKeys()`](#getnextprekeys) | Gets pre-keys to upload, and makes and saves the missing ones. |
+| [`getNextPreKeysNode()`](#getnextprekeysnode) | Builds the stanza that uploads pre-keys. |
+| [`addTransactionCapability()`](#addtransactioncapability) | Adds transactions to a key store. |
+| [`assertMeId()`](#assertmeid) | Gives your own JID. |
+| [`readTcToken()`](#readtctoken) | Reads the token that shows a contact you have talked before. |
+| [`issueTcTokenIfNeeded()`](#issuetctokenifneeded) | Gives a contact a token that shows you have talked before, unless they got one a short while ago. |
+| [`handleIdentityChange()`](#handleidentitychange) | Handles the notification that a contact's security code changed, usually because they reinstalled WhatsApp. |
+| [`verifyNoiseCertificateChain()`](#verifynoisecertificatechain) | Verifies the certificate chain the server sends in its Noise hello, the same way WhatsApp Web does (WAVerifyChainCertificateWA6): - the intermediate is issued (issuer serial) and signed by the pinned WhatsApp root, - the leaf is issued (issuer serial) and signed by the intermediate, - the leaf key is the server static key from this handshake. |
+| [`makeNoiseHandler()`](#makenoisehandler) | Makes the encryption of the connection to WhatsApp. |
+| [`generateLoginNode()`](#generateloginnode) | Builds what is sent to log in with a linked phone. |
+| [`generateRegistrationNode()`](#generateregistrationnode) | Builds what is sent to connect before a phone is linked. |
+| [`configureSuccessfulPairing()`](#configuresuccessfulpairing) | Checks the phone's answer after linking, and signs it. |
+| [`encodeSignedDeviceIdentity()`](#encodesigneddeviceidentity) | Encodes the identity of your linked device, which contacts use to check it. |
+| [`getCompanionWebClientType()`](#getcompanionwebclienttype) | Finds WhatsApp's number for a `browser` option. |
+| [`getCompanionPlatformId()`](#getcompanionplatformid) | Like [`getCompanionWebClientType`](/api-reference/internals/signal#getcompanionwebclienttype), but gives text, as stanzas need it. |
+| [`getPairingCodePlatform()`](#getpairingcodeplatform) | The platform fields of a pairing code request. |
+| [`buildPairingQRData()`](#buildpairingqrdata) | Builds the text of a QR code. |
+| [`getPlatformId()`](#getplatformid) | Gives WhatsApp's number for a browser. |
+
+</div>
+
+### createSignalIdentity()
+
+Builds the identity of an account's phone.
+
+```ts
+function createSignalIdentity(
+  wid: string,
+  accountSignatureKey: Uint8Array
+): SignalIdentity
+```
+
+<ResponseField name="wid" type="string" required>
+  The account's JID
+</ResponseField>
+
+<ResponseField name="accountSignatureKey" type="Uint8Array" required>
+  The account's public key
+</ResponseField>
+
+**Returns** the identity
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/signal.ts#L46)</div>
+
+### getPreKeys()
+
+Reads a range of pre-keys.
+
+```ts
+function getPreKeys(
+  store: SignalKeyStore,
+  min: number,
+  limit: number
+): Promise<{ [id: string]: KeyPair }>
+```
+
+<ResponseField name="store" type="SignalKeyStore" required>
+  The key store
+</ResponseField>
+
+<ResponseField name="min" type="number" required>
+  The first ID
+</ResponseField>
+
+<ResponseField name="limit" type="number" required>
+  The ID to stop before
+</ResponseField>
+
+**Returns** the keys by ID
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/signal.ts#L61)</div>
+
+### generateOrGetPreKeys()
+
+Works out which pre-keys to upload and makes the missing ones. Doesn't save them.
+
+```ts
+function generateOrGetPreKeys(
+  creds: AuthenticationCreds,
+  range: number
+): {
+  lastPreKeyId: number
+  newPreKeys: { [id: number]: KeyPair }
+  preKeysRange: readonly [number, number]
+}
+```
+
+<ResponseField name="creds" type="AuthenticationCreds" required>
+  Your credentials
+</ResponseField>
+
+<ResponseField name="range" type="number" required>
+  How many keys you need
+</ResponseField>
+
+**Returns** the new keys, the last ID, and the first ID and number of keys to upload
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/signal.ts#L77)</div>
+
+### xmppSignedPreKey()
+
+Builds the node of a signed pre-key.
+
+```ts
+function xmppSignedPreKey(key: SignedKeyPair): BinaryNode
+```
+
+<ResponseField name="key" type="SignedKeyPair" required>
+  The key
+</ResponseField>
+
+**Returns** the node
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/signal.ts#L101)</div>
+
+### xmppPreKey()
+
+Builds the node of a pre-key.
+
+```ts
+function xmppPreKey(pair: KeyPair, id: number): BinaryNode
+```
+
+<ResponseField name="pair" type="KeyPair" required>
+  The key
+</ResponseField>
+
+<ResponseField name="id" type="number" required>
+  Its ID
+</ResponseField>
+
+**Returns** the node
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/signal.ts#L118)</div>
+
+### extractE2ESessionFromRetryReceipt()
+
+Reads the keys that a device puts in a retry receipt, to start a new session with it.
+
+```ts
+function extractE2ESessionFromRetryReceipt(
+  receipt: BinaryNode
+): {
+  identityKey: Uint8Array | Buffer<ArrayBufferLike>
+  preKey: { keyId: number; publicKey: Uint8Array } | undefined
+  registrationId: number
+  signedPreKey: {
+    keyId: number
+    publicKey: Uint8Array | Buffer<ArrayBufferLike>
+    signature: Uint8Array | Buffer<ArrayBufferLike>
+  }
+} | null
+```
+
+<ResponseField name="receipt" type="BinaryNode" required>
+  The receipt
+</ResponseField>
+
+**Returns** the keys, or `null` if there are none or they are invalid
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/signal.ts#L135)</div>
+
+### parseAndInjectE2ESessions()
+
+Reads the keys WhatsApp sent for some devices, and starts a session with each.
+
+```ts
+function parseAndInjectE2ESessions(
+  node: BinaryNode,
+  repository: SignalRepositoryWithLIDStore,
+  onlyIfMissing?: boolean,
+  withoutKeys?: Set<string>
+): Promise<void>
+```
+
+<ResponseField name="node" type="BinaryNode" required>
+  WhatsApp's answer
+</ResponseField>
+
+<ResponseField name="repository" type="SignalRepositoryWithLIDStore" required>
+  The Signal repository, `sock.signalRepository`
+</ResponseField>
+
+<ResponseField name="onlyIfMissing" type="boolean">
+  Keeps a working session with the same identity key that was set up since the keys were asked for
+</ResponseField>
+
+<ResponseField name="withoutKeys" type="Set<string>">
+  Only for internal use. Devices to look out for: those that got usable keys are removed, and all
+  of them when a session can't be saved, as asking for the keys again wouldn't help
+</ResponseField>
+
+**Throws** the first error of a device, after the other devices are done. If a session can't be saved, the rest is skipped and the error of the store is thrown
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/signal.ts#L191)</div>
+
+### extractDeviceJids()
+
+Lists the devices in the result of a device query, except your own.
+
+```ts
+function extractDeviceJids(
+  result: USyncQueryResultList[],
+  myJid: string,
+  myLid: string,
+  excludeZeroDevices: boolean
+): FullJid[]
+```
+
+<ResponseField name="result" type="USyncQueryResultList[]" required>
+  The users in the result
+</ResponseField>
+
+<ResponseField name="myJid" type="string" required>
+  Your own JID, with your device
+</ResponseField>
+
+<ResponseField name="myLid" type="string" required>
+  Your own LID
+</ResponseField>
+
+<ResponseField name="excludeZeroDevices" type="boolean" required>
+  Leave out phones
+</ResponseField>
+
+**Returns** the devices
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/signal.ts#L276)</div>
+
+### getNextPreKeys()
+
+Gets pre-keys to upload, and makes and saves the missing ones. Never replaces a saved key: another process that
+shares the store may have made it, and a session that was started with it needs its private half.
+
+```ts
+function getNextPreKeys(
+  state: AuthenticationState,
+  count: number
+): Promise<{ preKeys: { [id: string]: KeyPair }; update: Partial<AuthenticationCreds> }>
+```
+
+<ResponseField name="state" type="AuthenticationState" required>
+  Your credentials and keys
+</ResponseField>
+
+<ResponseField name="count" type="number" required>
+  How many you need
+</ResponseField>
+
+**Returns** the keys by ID, and the change to save in the credentials
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/signal.ts#L348)</div>
+
+### getNextPreKeysNode()
+
+Builds the stanza that uploads pre-keys.
+
+Apply `allocUpdate` to the credentials before you send it, so no ID is used twice. Apply `commitUpdate` only
+after WhatsApp confirms the upload, or keys that failed to upload are never sent again.
+
+```ts
+function getNextPreKeysNode(
+  state: AuthenticationState,
+  count: number
+): Promise<{
+  allocUpdate: Partial<AuthenticationCreds>
+  commitUpdate: Partial<AuthenticationCreds>
+  node: BinaryNode
+  readonly update: Partial<AuthenticationCreds>
+}>
+```
+
+<ResponseField name="state" type="AuthenticationState" required>
+  Your credentials and keys
+</ResponseField>
+
+<ResponseField name="count" type="number" required>
+  How many keys to upload
+</ResponseField>
+
+**Returns** the stanza, and the two changes for the credentials
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/signal.ts#L391)</div>
+
+### addTransactionCapability()
+
+Adds transactions to a key store. Changes made inside one are saved with a single `set()` at the end, and another
+transaction of the same kind on the same records waits. Whether a failed save can leave some of the changes behind
+depends on the store. The socket does this for you.
+
+```ts
+function addTransactionCapability(
+  state: SignalKeyStore,
+  logger: ILogger,
+  options: TransactionCapabilityOptions
+): SignalKeyStoreWithRecordTransaction
+```
+
+<ResponseField name="state" type="SignalKeyStore" required>
+  The key store
+</ResponseField>
+
+<ResponseField name="logger" type="ILogger" required>
+  Gets warnings
+</ResponseField>
+
+<ResponseField name="options" type="TransactionCapabilityOptions" required>
+  How often to try to save, and how long to wait in between
+</ResponseField>
+
+**Returns** the key store with `transaction()` and `transactWith()`
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/auth-utils.ts#L540)</div>
+
+### assertMeId()
+
+Gives your own JID.
+
+```ts
+function assertMeId(creds: AuthenticationCreds): string
+```
+
+<ResponseField name="creds" type="AuthenticationCreds" required>
+  Your credentials
+</ResponseField>
+
+**Returns** the JID
+
+**Throws** `Boom` 401 if no phone is linked yet
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/auth-utils.ts#L951)</div>
+
+### readTcToken()
+
+Reads the token that shows a contact you have talked before. WhatsApp wants it for some messages and calls.
+
+```ts
+function readTcToken(
+  sock: TcTokenSocket,
+  jid: string,
+  logger?: ILogger,
+  options?: { useUSync?: boolean }
+): Promise<Uint8Array | undefined>
+```
+
+<ResponseField name="sock" type="TcTokenSocket" required>
+  The socket
+</ResponseField>
+
+<ResponseField name="jid" type="string" required>
+  The contact
+</ResponseField>
+
+<ResponseField name="logger" type="ILogger">
+  Gets errors
+</ResponseField>
+
+<ResponseField name="options" type="object">
+  `useUSync: false` to use only LIDs already known, instead of asking WhatsApp
+
+  <Expandable title="fields">
+    <ResponseField name="useUSync" type="boolean">
+
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+**Returns** the token, or `undefined` if there is none or it expired
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/tc-token-utils.ts#L295)</div>
+
+### issueTcTokenIfNeeded()
+
+Gives a contact a token that shows you have talked before, unless they got one a short while ago.
+
+```ts
+function issueTcTokenIfNeeded(
+  sock: TcTokenIssuanceSocket,
+  jid: string,
+  logger?: ILogger
+): Promise<void>
+```
+
+<ResponseField name="sock" type="TcTokenIssuanceSocket" required>
+  The socket
+</ResponseField>
+
+<ResponseField name="jid" type="string" required>
+  The contact
+</ResponseField>
+
+<ResponseField name="logger" type="ILogger">
+  Gets errors
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/tc-token-utils.ts#L322)</div>
+
+### handleIdentityChange()
+
+Handles the notification that a contact's security code changed, usually because they reinstalled WhatsApp.
+Makes a new session if there was one.
+
+```ts
+function handleIdentityChange(
+  node: BinaryNode,
+  ctx: HandlerContext
+): Promise<IdentityChangeResult>
+```
+
+```ts
+function handleIdentityChange(
+  node: BinaryNode,
+  ctx: IdentityChangeContext
+): Promise<IdentityChangeResult>
+```
+
+<ResponseField name="node" type="BinaryNode" required>
+  The notification
+</ResponseField>
+
+<ResponseField name="ctx" type="HandlerContext" required>
+  Your account, and how to make sessions
+</ResponseField>
+
+**Returns** what was done
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/identity-change-handler.ts#L90)</div>
+
+### verifyNoiseCertificateChain()
+
+Verifies the certificate chain the server sends in its Noise hello, the same way
+WhatsApp Web does (WAVerifyChainCertificateWA6):
+- the intermediate is issued (issuer serial) and signed by the pinned WhatsApp root,
+- the leaf is issued (issuer serial) and signed by the intermediate,
+- the leaf key is the server static key from this handshake.
+Without the last check a valid chain could be replayed next to any other static key.
+Throws a Boom with status 400 when any check fails.
+
+```ts
+function verifyNoiseCertificateChain(
+  certChain: Uint8Array,
+  serverStaticKey: Uint8Array,
+  root?: NoiseCertificateRoot
+): void
+```
+
+<ResponseField name="certChain" type="Uint8Array" required>
+  The certificates, as WhatsApp sent them
+</ResponseField>
+
+<ResponseField name="serverStaticKey" type="Uint8Array" required>
+  The server's key in this handshake
+</ResponseField>
+
+<ResponseField name="root" type="NoiseCertificateRoot">
+  The root to trust; WhatsApp's by default
+</ResponseField>
+
+**Throws** `Boom` 400 if a check fails
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/noise-handler.ts#L81)</div>
+
+### makeNoiseHandler()
+
+Makes the encryption of the connection to WhatsApp.
+
+```ts
+function makeNoiseHandler(options: {
+  certificateRoot?: NoiseCertificateRoot
+  keyPair: KeyPair
+  logger: ILogger
+  NOISE_HEADER: Uint8Array
+  routingInfo?: Buffer<ArrayBufferLike>
+}): {
+  authenticate: (data: Uint8Array) => void
+  decodeFrame: (
+    data: Uint8Array | Buffer<ArrayBufferLike>,
+    onFrame: OnNoiseFrame
+  ) => Promise<void>
+  decrypt: (data: Uint8Array) => Uint8Array
+  encodeFrame: (data: Uint8Array | Buffer<ArrayBufferLike>) => Buffer<ArrayBuffer>
+  encrypt: (data: Uint8Array) => Uint8Array
+  finishInit: () => Promise<void>
+  mixIntoKey: (data: Uint8Array) => void
+  processHandshake: (options: proto.HandshakeMessage, noiseKey: KeyPair) => Uint8Array
+  isReady: boolean
+}
+```
+
+<ResponseField name="options" type="object" required>
+  Your key, the header, and the logger
+
+  <Expandable title="fields">
+    <ResponseField name="certificateRoot" type="NoiseCertificateRoot">
+      Overrides WhatsApp's root for the server certificate check; only for test servers
+    </ResponseField>
+
+    <ResponseField name="keyPair" type="KeyPair" required>
+
+    </ResponseField>
+
+    <ResponseField name="logger" type="ILogger" required>
+
+    </ResponseField>
+
+    <ResponseField name="NOISE_HEADER" type="Uint8Array" required>
+
+    </ResponseField>
+
+    <ResponseField name="routingInfo" type="Buffer<ArrayBufferLike>">
+
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+**Returns** functions for the handshake, and to encrypt and decrypt frames
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/noise-handler.ts#L149)</div>
+
+### generateLoginNode()
+
+Builds what is sent to log in with a linked phone.
+
+```ts
+function generateLoginNode(userJid: string, config: SocketConfig): proto.IClientPayload
+```
+
+<ResponseField name="userJid" type="string" required>
+  Your own JID
+</ResponseField>
+
+<ResponseField name="config" type="SocketConfig" required>
+  The socket's config
+</ResponseField>
+
+**Returns** the login data
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/validate-connection.ts#L82)</div>
+
+### generateRegistrationNode()
+
+Builds what is sent to connect before a phone is linked.
+
+```ts
+function generateRegistrationNode(
+  creds: SignalCreds,
+  config: SocketConfig
+): proto.ClientPayload
+```
+
+<ResponseField name="creds" type="SignalCreds" required>
+  Your credentials
+</ResponseField>
+
+<ResponseField name="config" type="SocketConfig" required>
+  The socket's config
+</ResponseField>
+
+**Returns** the registration data
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/validate-connection.ts#L115)</div>
+
+### configureSuccessfulPairing()
+
+Checks the phone's answer after linking, and signs it.
+
+```ts
+function configureSuccessfulPairing(
+  stanza: BinaryNode,
+  creds: Pick<
+    AuthenticationCreds,
+    'signedIdentityKey' | 'advSecretKey' | 'signalIdentities'
+  >
+): { creds: Partial<AuthenticationCreds>; reply: BinaryNode }
+```
+
+<ResponseField name="stanza" type="BinaryNode" required>
+  The `pair-success` stanza
+</ResponseField>
+
+<ResponseField name="creds" type="reference" required>
+  Your credentials
+
+  ```ts
+  Pick<
+    AuthenticationCreds,
+    'signedIdentityKey' | 'advSecretKey' | 'signalIdentities'
+  >
+  ```
+</ResponseField>
+
+**Returns** the change to save in the credentials, and the stanza to answer with
+
+**Throws** `Boom` if a signature is wrong or something is missing
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/validate-connection.ts#L182)</div>
+
+### encodeSignedDeviceIdentity()
+
+Encodes the identity of your linked device, which contacts use to check it.
+
+```ts
+function encodeSignedDeviceIdentity(
+  account: proto.IADVSignedDeviceIdentity,
+  includeSignatureKey: boolean
+): Uint8Array
+```
+
+<ResponseField name="account" type="proto.IADVSignedDeviceIdentity" required>
+  `account` of the credentials
+</ResponseField>
+
+<ResponseField name="includeSignatureKey" type="boolean" required>
+  Include the phone's public key
+</ResponseField>
+
+**Returns** the bytes
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/validate-connection.ts#L286)</div>
+
+### getCompanionWebClientType()
+
+Finds WhatsApp's number for a `browser` option.
+
+```ts
+function getCompanionWebClientType(
+  browser: WABrowserDescription
+): CompanionWebClientType
+```
+
+<ResponseField name="browser" type="WABrowserDescription" required>
+  The option
+</ResponseField>
+
+**Returns** the number
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/companion-reg-client-utils.ts#L42)</div>
+
+### getCompanionPlatformId()
+
+Like [`getCompanionWebClientType`](/api-reference/internals/signal#getcompanionwebclienttype), but gives text, as stanzas need it.
+
+```ts
+function getCompanionPlatformId(browser: WABrowserDescription): string
+```
+
+<ResponseField name="browser" type="WABrowserDescription" required>
+  The `browser` option
+</ResponseField>
+
+**Returns** the number as text
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/companion-reg-client-utils.ts#L56)</div>
+
+### getPairingCodePlatform()
+
+The platform fields of a pairing code request. WhatsApp answers it with bad-request when the display
+has a custom app name, so those fall back to `Chrome` and `Mac OS`. The linked device keeps the
+configured name, which is sent separately in the registration.
+
+```ts
+function getPairingCodePlatform(browser: WABrowserDescription): {
+  display: string
+  id: string
+}
+```
+
+<ResponseField name="browser" type="WABrowserDescription" required>
+  The `browser` option
+</ResponseField>
+
+**Returns** the number, and the name the phone shows while linking
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/companion-reg-client-utils.ts#L71)</div>
+
+### buildPairingQRData()
+
+Builds the text of a QR code.
+
+```ts
+function buildPairingQRData(
+  ref: string,
+  noiseKeyB64: string,
+  identityKeyB64: string,
+  advB64: string,
+  browser: WABrowserDescription
+): string
+```
+
+<ResponseField name="ref" type="string" required>
+  The reference WhatsApp sent
+</ResponseField>
+
+<ResponseField name="noiseKeyB64" type="string" required>
+  Your public noise key, as base64
+</ResponseField>
+
+<ResponseField name="identityKeyB64" type="string" required>
+  Your public identity key, as base64
+</ResponseField>
+
+<ResponseField name="advB64" type="string" required>
+  `advSecretKey` of the credentials
+</ResponseField>
+
+<ResponseField name="browser" type="WABrowserDescription" required>
+  The `browser` option
+</ResponseField>
+
+**Returns** the text to show as a QR code
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/companion-reg-client-utils.ts#L96)</div>
+
+### getPlatformId()
+
+Gives WhatsApp's number for a browser.
+
+```ts
+function getPlatformId(browser: string): string
+```
+
+<ResponseField name="browser" type="string" required>
+  Its name, such as `'Chrome'`
+</ResponseField>
+
+**Returns** the number as text. An unknown name gives Chrome's
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/browser-utils.ts#L36)</div>
+
+## Types
+
+### SignalRepository
+
+Encrypts and decrypts messages with the Signal protocol.
+
+<ResponseField name="supportsStatusSessions" type="boolean">
+  Declare only when scoped decrypt and the full status-session lifecycle are supported.
+</ResponseField>
+
+<ResponseField name="decryptGroupMessage" type="(opts: DecryptGroupSignalOpts) => Promise<Uint8Array>" required>
+  Decrypts a group message.
+</ResponseField>
+
+<ResponseField name="processSenderKeyDistributionMessage" type="(opts: ProcessSenderKeyDistributionMessageOpts) => Promise<void>" required>
+  Saves the group key another device sent.
+</ResponseField>
+
+<ResponseField name="decryptMessage" type="(opts: DecryptSignalProtoOpts) => Promise<Uint8Array>" required>
+  Decrypts a message sent to this device alone.
+</ResponseField>
+
+<ResponseField name="encryptMessage" type="function" required>
+  Encrypts a message for one device. `type` is `'pkmsg'` when the message starts the session.
+
+  ```ts
+  (
+    opts: EncryptMessageOpts
+  ) => Promise<{ ciphertext: Uint8Array; type: 'pkmsg' | 'msg' }>
+  ```
+</ResponseField>
+
+<ResponseField name="encryptGroupMessage" type="function" required>
+  Encrypts a message for a group, and returns the group key that devices without it need.
+
+  ```ts
+  (
+    opts: EncryptGroupMessageOpts
+  ) => Promise<{
+    ciphertext: Uint8Array
+    senderKeyDistributionMessage: Uint8Array
+    senderKeyReplaced?: boolean
+  }>
+  ```
+</ResponseField>
+
+<ResponseField name="getSenderKeyDistributionMessage" type="(opts: GetSenderKeyDistributionMessageOpts) => Promise<Uint8Array>" required>
+  Makes the message that carries this device's key for a group. Rejects if the stored key is damaged.
+</ResponseField>
+
+<ResponseField name="hasSenderKey" type="(opts: GetSenderKeyDistributionMessageOpts) => Promise<boolean>" required>
+  Tells whether there is a key for a sender in a group.
+</ResponseField>
+
+<ResponseField name="getSessionInfo" type="function" required>
+  Reads the base key and registration ID of a session, or `null` if there is no session.
+
+  ```ts
+  (
+    jid: string
+  ) => Promise<{ baseKey: Uint8Array; registrationId: number } | null>
+  ```
+</ResponseField>
+
+<ResponseField name="injectE2ESession" type="(opts: E2ESessionOpts) => Promise<void>" required>
+  Starts a session from the keys of another device.
+</ResponseField>
+
+<ResponseField name="validateSession" type="function" required>
+  Tells whether there is a session that works, and why not if there isn't.
+
+  ```ts
+  (
+    jid: string,
+    sessionScope?: 'status'
+  ) => Promise<{ exists: boolean; reason?: string }>
+  ```
+</ResponseField>
+
+<ResponseField name="jidToSignalProtocolAddress" type="(jid: string) => string" required>
+  Turns a device's JID into its Signal address.
+</ResponseField>
+
+<ResponseField name="migrateSession" type="function" required>
+  Moves sessions from a phone number to the LID of the same person.
+
+  ```ts
+  (
+    fromJid: string,
+    toJid: string
+  ) => Promise<{ migrated: number; skipped: number; total: number }>
+  ```
+</ResponseField>
+
+<ResponseField name="pnsWithSession" type="function">
+  Which of these phone numbers may have a session `migrateSession` can move. Without it, every new pair is tried.
+  With `confirmDevices`, only the ones that have a session now, as a known device doesn't need to have one.
+
+  ```ts
+  (pns: string[], options?: { confirmDevices?: boolean }) => Promise<string[]>
+  ```
+</ResponseField>
+
+<ResponseField name="deleteSession" type="(jids: string[], sessionScope?: 'default' | 'status') => Promise<void>" required>
+  Omitted scope clears both stores; an explicit scope clears only that store. Implementations must honor it.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L63)</div>
+
+### SignalRepositoryWithLIDStore
+
+A [`SignalRepository`](/api-reference/internals/signal#signalrepository) that also knows which phone numbers and LIDs belong together.
+
+Has everything in [`SignalRepository`](/api-reference/internals/signal#signalrepository), and:
+
+<ResponseField name="lidMapping" type="LIDMappingStore" required>
+  The phone numbers and LIDs that belong together.
+</ResponseField>
+
+<ResponseField name="close" type="() => void">
+  Stops the caches it uses.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L113)</div>
+
+### LidLayout
+
+Who still has records under a phone number. Baileys moves them when it uses them and knows the LID, whoever saved it:
+all accounts of a database share the LIDs.
+
+<ResponseField name="sessions" type="Map<string, Set<string>>" required>
+  The devices with sessions or an identity key there, by phone number. The store adds each one before it saves
+  something for it, and Baileys before it starts to use one. It removes those that it moved, so some may have nothing.
+</ResponseField>
+
+<ResponseField name="senderKeys" type="Set<string>" required>
+  The devices with sender keys there, as `<phone number>.<device>`. Some may have none any more.
+</ResponseField>
+
+<ResponseField name="onLid" type="(pnUser: string, lidUser: string) => void">
+  Set by the socket. The store calls it when the LID of a phone number was saved, by any account that is open. The
+  socket then forgets an earlier LID, and moves the sessions in `sessions` at once, so that another library finds
+  them even if this process stops.
+</ResponseField>
+
+<ResponseField name="hasUnsavedGroupChanges" type="() => boolean">
+  Set by the socket. Whether a member may have our key of a group, or have to lose it, without that being saved yet.
+  If the account is closed then, the store deletes those keys, and the next message to each group makes a new one.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L300)</div>
+
+### IdentityChangeResult
+
+What was done about a changed security code. `action` tells which case it was.
+
+```ts
+type IdentityChangeResult =
+  | { action: 'no_identity_node' }
+  | { action: 'invalid_notification' }
+  | { action: 'skipped_companion_device'; device: number }
+  | { action: 'skipped_self_primary' }
+  | { action: 'debounced' }
+  | { action: 'skipped_offline' }
+  | { action: 'skipped_no_session' }
+  | { action: 'session_refreshed' }
+  | { action: 'session_refresh_failed'; error: unknown }
+```
+
+<ResponseField name="device" type="number">
+  The device it was about.
+</ResponseField>
+
+<ResponseField name="error" type="unknown">
+  The error.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/identity-change-handler.ts#L8)</div>
+
+### IdentityChangeContext
+
+What [`handleIdentityChange`](/api-reference/internals/signal#handleidentitychange) needs from the socket.
+
+<ResponseField name="meId" type="string | undefined" required>
+  Your own JID.
+</ResponseField>
+
+<ResponseField name="meLid" type="string | undefined" required>
+  Your own LID.
+</ResponseField>
+
+<ResponseField name="validateSession" type="(jid: string) => Promise<{ exists: boolean; reason?: string }>" required>
+  Tells whether there is a session with a contact.
+</ResponseField>
+
+<ResponseField name="assertSessions" type="(jids: string[], force?: boolean) => Promise<boolean>" required>
+  Makes a session. With `force`, also if there is one already.
+</ResponseField>
+
+<ResponseField name="debounceCache" type="NodeCache<boolean>" required>
+  Remembers the contacts handled a moment ago, so they aren't handled twice.
+</ResponseField>
+
+<ResponseField name="logger" type="ILogger" required>
+  Gets what was done.
+</ResponseField>
+
+<ResponseField name="inFlightRefreshes" type="Set<string>">
+  The contacts whose sessions are being made anew, so two changes at once don't collide. Pass the same set every
+  time. Without it, one is kept for each `debounceCache`.
+</ResponseField>
+
+<ResponseField name="onBeforeSessionRefresh" type="(jid: string) => void">
+  Invoked right before `assertSessions` is called for an existing-session identity change.
+  Used to kick off fire-and-forget side effects (e.g. tctoken re-issuance) in the same
+  order WA Web does, i.e. before the E2E session is re-established.
+  Must not throw; implementations are responsible for their own error handling.
+</ResponseField>
+
+<ResponseField name="onIdentityChange" type="function">
+  Invoked for every non-debounced primary identity change, including offline notifications
+  and peers without an existing 1:1 session, matching WAWebHandleIdentityChange ->
+  WAWebIdentityChangeApi.clearDeviceRecordForIdentityChange.
+
+  ```ts
+  (jid: string, info: { lid?: string; offline: boolean }) => Promise<void> | void
+  ```
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/identity-change-handler.ts#L28)</div>
+
+### CompanionWebClientType
+
+WhatsApp's number for each app that can be linked, used in QR codes and pairing codes.
+
+| Name | Value | Meaning |
+| --- | --- | --- |
+| `UNKNOWN` | `0` | Not known. |
+| `CHROME` | `1` | Chrome. |
+| `EDGE` | `2` | Edge. |
+| `FIREFOX` | `3` | Firefox. |
+| `IE` | `4` | Internet Explorer. |
+| `OPERA` | `5` | Opera. |
+| `SAFARI` | `6` | Safari. |
+| `ELECTRON` | `7` | The desktop app, except on Windows. |
+| `UWP` | `8` | The desktop app on Windows. |
+| `OTHER_WEB_CLIENT` | `9` | Any other app. |
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/companion-reg-client-utils.ts#L4)</div>
+
+### NodeSqliteDatabase
+
+The parts of a `node:sqlite` `DatabaseSync` handle this adapter uses.
+Declared here because the package's `@types/node` baseline (Node 20)
+has no `node:sqlite` types; a real `DatabaseSync` fits this shape.
+
+<ResponseField name="isTransaction" type="boolean">
+  Whether a transaction is open; present from Node 22.16.
+</ResponseField>
+
+<ResponseField name="exec" type="(sql: string) => void" required>
+  Runs SQL without returning rows.
+</ResponseField>
+
+<ResponseField name="prepare" type="(sql: string) => NodeSqliteStatement" required>
+  Prepares a statement.
+</ResponseField>
+
+<ResponseField name="close" type="() => void" required>
+  Closes the database.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L29)</div>
+
+### BunSqliteDatabase
+
+The parts of a `bun:sqlite` `Database` handle this adapter uses. Declared
+here so the package needs no Bun types; a real Bun `Database` fits this
+shape. Bun reports an open transaction as `inTransaction` where
+`node:sqlite` uses `isTransaction`.
+
+<ResponseField name="inTransaction" type="boolean" required>
+  Whether a transaction is open.
+</ResponseField>
+
+<ResponseField name="exec" type="(sql: string) => void" required>
+  Runs SQL without returning rows.
+</ResponseField>
+
+<ResponseField name="prepare" type="(sql: string) => NodeSqliteStatement" required>
+  Prepares a statement.
+</ResponseField>
+
+<ResponseField name="close" type="(throwOnError?: boolean) => void" required>
+  Bun names this parameter `throwOnError` ("throw if in use"). Passing
+  `true` also finalizes retained prepared statements and releases the
+  file in current Bun, but that release is observed behaviour, not what
+  Bun's docs promise, do not "simplify" callers back to a plain
+  `close()`, which leaves retained statements and the native
+  connection alive.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L54)</div>
+
+### WAInitResponse
+
+The answer to WhatsApp's old pairing request. Baileys doesn't use it.
+
+<ResponseField name="ref" type="string" required>
+  The reference that goes into the QR code.
+</ResponseField>
+
+<ResponseField name="ttl" type="number" required>
+  How long the reference works.
+</ResponseField>
+
+<ResponseField name="status" type="200" required>
+  The status code.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/index.ts#L104)</div>
+
+## Constants
+
+### sqliteDriverLoaders
+
+Module loaders, kept in one object so the fallback order can be tested
+without uninstalling packages. Only meant for those tests. Without the
+`internal` tag, as builds strip what has it and 7.3.0 already exports this.
+
+```ts expandable
+const sqliteDriverLoaders = {
+  'better-sqlite3': async (): Promise<BetterSqliteConstructor> => {
+    // the inline catch tells bundlers that this optional package may be missing at build time
+    const mod = (await import('better-sqlite3').catch((err) => {
+      throw err
+    })) as { default?: BetterSqliteConstructor }
+    return mod.default ?? (mod as unknown as BetterSqliteConstructor)
+  },
+  'node:sqlite': async (): Promise<NodeSqliteConstructor> => {
+    // A variable specifier keeps TypeScript (whose Node 20 types lack
+    // `node:sqlite`) and bundlers from resolving it at build time.
+    const specifier = 'node:sqlite'
+    const mod = (await import(specifier)) as {
+      DatabaseSync?: NodeSqliteConstructor
+      default?: { DatabaseSync?: NodeSqliteConstructor }
+    }
+    const DatabaseSync = mod.DatabaseSync ?? mod.default?.DatabaseSync
+    if (typeof DatabaseSync !== 'function') {
+      throw new Error('`node:sqlite` does not export `DatabaseSync`')
+    }
+
+    return DatabaseSync
+  },
+  'bun:sqlite': async (): Promise<BunSqliteConstructor> => {
+    // Same variable-specifier trick as `node:sqlite`: only Bun resolves
+    // this specifier, and bundlers must not try at build time.
+    const specifier = 'bun:sqlite'
+    const mod = (await import(specifier)) as {
+      Database?: BunSqliteConstructor
+      default?: { Database?: BunSqliteConstructor }
+    }
+    const Database = mod.Database ?? mod.default?.Database
+    if (typeof Database !== 'function') {
+      throw new Error('`bun:sqlite` does not export `Database`')
+    }
+
+    return Database
+  }
+}
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L222)</div>

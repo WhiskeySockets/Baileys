@@ -1,0 +1,1478 @@
+---
+title: "Group methods"
+sidebarTitle: "Groups"
+description: "Create groups, manage members and invites, and change settings."
+---
+
+Guides: [Groups](/features/groups), [Group invites](/features/group-invites), [Group message history](/features/group-history)
+
+## Methods
+
+<div className="ref-index">
+
+| Method | What it does |
+| --- | --- |
+| [`groupCreate()`](#groupcreate) | Creates a group. |
+| [`groupMetadata()`](#groupmetadata) | Fetches a group's info and members from WhatsApp. |
+| [`groupFetchAllParticipating()`](#groupfetchallparticipating) | Fetches every group you are in. |
+| [`groupParticipantsUpdate()`](#groupparticipantsupdate) | Adds, removes, promotes or demotes members. |
+| [`groupUpdateSubject()`](#groupupdatesubject) | Renames a group. |
+| [`groupUpdateDescription()`](#groupupdatedescription) | Changes a group's description. |
+| [`groupSettingUpdate()`](#groupsettingupdate) | Sets who can send messages or edit the group info. |
+| [`groupInviteCode()`](#groupinvitecode) | Gets the code of the group's invite link. |
+| [`groupRevokeInvite()`](#grouprevokeinvite) | Replaces the group's invite link. |
+| [`groupGetInviteInfo()`](#groupgetinviteinfo) | Looks up a group from its invite link, without joining. |
+| [`groupJoinByCode()`](#groupjoinbycode) | Join by link and distinguish admission from a pending request. |
+| [`groupLeave()`](#groupleave) | Leaves a group. |
+| [`groupRequestParticipantsList()`](#grouprequestparticipantslist) | Lists the people waiting for an admin to let them in. |
+| [`groupRequestParticipantsUpdate()`](#grouprequestparticipantsupdate) | Accepts or refuses people waiting to join. |
+| [`groupToggleEphemeral()`](#grouptoggleephemeral) | Sets how long messages stay in the group. |
+| [`groupMemberAddMode()`](#groupmemberaddmode) | Sets who can add members. |
+| [`groupJoinApprovalMode()`](#groupjoinapprovalmode) | Sets whether an admin must accept new members. |
+| [`groupMemberLinkMode()`](#groupmemberlinkmode) | Choose who can share the invite link, independently of adding members. |
+| [`groupRestrictForwarded()`](#grouprestrictforwarded) | Block or allow frequently forwarded messages. |
+| [`groupJoinByInvite()`](#groupjoinbyinvite) | Accept a private invitation. |
+| [`groupInvitePicture()`](#groupinvitepicture) | Look up a group picture using a link or a private invitation without joining. |
+| [`groupGetInviteInfoV4()`](#groupgetinviteinfov4) | Preview a private invitation without joining. |
+| [`groupMembershipRequests()`](#groupmembershiprequests) | List pending applications with the applicant and the person who submitted each one. |
+| [`groupCancelMembershipRequests()`](#groupcancelmembershiprequests) | Withdraw applications and return the status of each applicant in WhatsApp's answer. |
+| [`groupMetadataBatch()`](#groupmetadatabatch) | Fetch selected groups together. |
+| [`groupAcceptInvite()`](#groupacceptinvite) | Joins a group with an invite link. |
+| [`groupAcceptInviteV4()`](#groupacceptinvitev4) | Joins a group with an invite message someone sent you. |
+| [`groupRevokeInviteV4()`](#grouprevokeinvitev4) | Cancels an invite message you sent to someone. |
+| [`groupMemberShareHistoryMode()`](#groupmembersharehistorymode) | Sets who can send the message history to new members. |
+| [`groupAllowAdminReports()`](#groupallowadminreports) | Sets whether members can report messages to the admins. |
+| [`groupFetchAdminReports()`](#groupfetchadminreports) | Lists the messages members reported to the admins. |
+| [`groupReportMessageToAdmins()`](#groupreportmessagetoadmins) | Reports a message to the group's admins. |
+| [`updateMemberLabel()`](#updatememberlabel) | Sets your own label in a group, the short text shown next to your name. |
+
+</div>
+
+### groupCreate
+
+Creates a group. You become its owner.
+
+```ts
+sock.groupCreate(
+  subject: string,
+  participants: string[],
+  options?: GroupCreateOptions
+): Promise<GroupMetadata>
+```
+
+<ResponseField name="subject" type="string" required>
+  The group's name
+</ResponseField>
+
+<ResponseField name="participants" type="string[]" required>
+  The people to add
+</ResponseField>
+
+<ResponseField name="options" type="GroupCreateOptions">
+  Initial description, permissions and disappearing message duration
+</ResponseField>
+
+**Returns** the new group
+
+```ts Example
+const group = await sock.groupCreate('Book club', ['15551234567@s.whatsapp.net'])
+await sock.sendMessage(group.id, { text: 'Welcome!' })
+```
+
+<div className="ref-links">[Create a group](/features/groups#create-a-group) [Who can share history](/features/group-history#who-can-share-history) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/groups.ts#L166)</div>
+
+### groupMetadata
+
+Fetches a group's info and members from WhatsApp. Cache the answer: asking before every message
+is slow and can get you rate-limited.
+
+```ts
+sock.groupMetadata(jid: string): Promise<GroupMetadata>
+```
+
+<ResponseField name="jid" type="string" required>
+  The group
+</ResponseField>
+
+**Returns** the group's name, settings and members
+
+```ts Example
+const { subject, participants } = await sock.groupMetadata('120363000000000000@g.us')
+```
+
+<div className="ref-links">[cachedGroupMetadata](/concepts/message-delivery#cachedgroupmetadata) [Read group info](/features/groups#read-group-info) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/groups.ts#L135)</div>
+
+### groupFetchAllParticipating
+
+Fetches every group you are in. Also emits them in `groups.update`.
+
+```ts
+sock.groupFetchAllParticipating(): Promise<{ [jid: string]: GroupMetadata }>
+```
+
+**Returns** the groups, by JID
+
+```ts Example
+const response = await sock.groupFetchAllParticipating()
+console.log(response)
+```
+
+<div className="ref-links">[List all your groups](/features/groups#list-all-your-groups) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/groups.ts#L150)</div>
+
+### groupParticipantsUpdate
+
+Adds, removes, promotes or demotes members.
+
+```ts
+sock.groupParticipantsUpdate(
+  jid: string,
+  participants: string[],
+  action: ParticipantAction
+): Promise<ParticipantUpdateResult[]>
+```
+
+<ResponseField name="jid" type="string" required>
+  The group
+</ResponseField>
+
+<ResponseField name="participants" type="string[]" required>
+  The people to change
+</ResponseField>
+
+<ResponseField name="action" type="ParticipantAction" required>
+  What to do with them
+</ResponseField>
+
+**Returns** one result per person. Check each `status`: the call succeeds even if some people fail, for
+example `'403'` for someone whose privacy settings don't let you add them
+
+```ts Example
+const results = await sock.groupParticipantsUpdate(groupJid, [userJid], 'add')
+const failed = results.filter(({ status }) => status !== '200')
+```
+
+<div className="ref-links">[Add, remove, promote, or demote participants](/features/groups#add-remove-promote-or-demote-participants) [Invite someone you can't add](/features/group-invites#invite-someone-you-cant-add) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/groups.ts#L206)</div>
+
+### groupUpdateSubject
+
+Renames a group.
+
+```ts
+sock.groupUpdateSubject(jid: string, subject: string): Promise<void>
+```
+
+<ResponseField name="jid" type="string" required>
+  The group
+</ResponseField>
+
+<ResponseField name="subject" type="string" required>
+  The new name
+</ResponseField>
+
+```ts Example
+await sock.groupUpdateSubject(jid, 'New Subject!')
+
+await sock.groupUpdateDescription(jid, 'New Description!')
+```
+
+<div className="ref-links">[Update the group subject and description](/features/groups#update-the-group-subject-and-description) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/groups.ts#L181)</div>
+
+### groupUpdateDescription
+
+Changes a group's description.
+
+```ts
+sock.groupUpdateDescription(jid: string, description?: string): Promise<void>
+```
+
+<ResponseField name="jid" type="string" required>
+  The group
+</ResponseField>
+
+<ResponseField name="description" type="string">
+  The new description; leave it out to remove the current one
+</ResponseField>
+
+```ts Example
+await sock.groupUpdateSubject(jid, 'New Subject!')
+
+await sock.groupUpdateDescription(jid, 'New Description!')
+```
+
+<div className="ref-links">[Update the group subject and description](/features/groups#update-the-group-subject-and-description) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/groups.ts#L189)</div>
+
+### groupSettingUpdate
+
+Sets who can send messages or edit the group info.
+
+```ts
+sock.groupSettingUpdate(jid: string, setting: GroupSetting): Promise<void>
+```
+
+<ResponseField name="jid" type="string" required>
+  The group
+</ResponseField>
+
+<ResponseField name="setting" type="GroupSetting" required>
+  The setting to turn on; see [`GroupSetting`](/api-reference/groups#groupsetting)
+</ResponseField>
+
+```ts Example
+await sock.groupSettingUpdate(jid, 'announcement')
+```
+
+<div className="ref-links">[Change group settings](/features/groups#change-group-settings) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/groups.ts#L301)</div>
+
+### groupInviteCode
+
+Gets the code of the group's invite link. The link is `https://chat.whatsapp.com/` plus the code.
+
+```ts
+sock.groupInviteCode(jid: string): Promise<string | undefined>
+```
+
+<ResponseField name="jid" type="string" required>
+  The group
+</ResponseField>
+
+**Returns** the code
+
+```ts Example
+const code = await sock.groupInviteCode(jid)
+console.log('group code: ' + code)
+// shareable link:
+const link = 'https://chat.whatsapp.com/' + code
+```
+
+<div className="ref-links">[Get the invite code](/features/group-invites#get-the-invite-code) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/groups.ts#L240)</div>
+
+### groupRevokeInvite
+
+Replaces the group's invite link. The old link stops working.
+
+```ts
+sock.groupRevokeInvite(jid: string): Promise<string | undefined>
+```
+
+<ResponseField name="jid" type="string" required>
+  The group
+</ResponseField>
+
+**Returns** the new code
+
+```ts Example
+const code = await sock.groupRevokeInvite(jid)
+console.log('New group code: ' + code)
+```
+
+<div className="ref-links">[Revoke the invite code](/features/group-invites#revoke-the-invite-code) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/groups.ts#L248)</div>
+
+### groupGetInviteInfo
+
+Looks up a group from its invite link, without joining.
+
+```ts
+sock.groupGetInviteInfo(code: string): Promise<GroupMetadata>
+```
+
+<ResponseField name="code" type="string" required>
+  The code at the end of the link
+</ResponseField>
+
+**Returns** the group's info; WhatsApp may leave out some members
+
+```ts Example
+const response = await sock.groupGetInviteInfo(code)
+console.log(response.subject, response.size)
+```
+
+<div className="ref-links">[Join with a code](/features/group-invites#join-with-a-code) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/groups.ts#L264)</div>
+
+### groupJoinByCode
+
+Join by link and distinguish admission from a pending request.
+
+```ts
+sock.groupJoinByCode(code: string): Promise<GroupJoinResult>
+```
+
+<ResponseField name="code" type="string" required>
+  The code at the end of the invitation link
+</ResponseField>
+
+**Returns** the group JID and admission outcome
+
+```ts Example
+const { jid, outcome } = await sock.groupJoinByCode(code)
+if (outcome === 'pending') console.log('an admin of', jid, 'has to approve you first')
+```
+
+<div className="ref-links">[Join with a code](/features/group-invites#join-with-a-code) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/groups.ts#L78)</div>
+
+### groupLeave
+
+Leaves a group.
+
+```ts
+sock.groupLeave(id: string): Promise<void>
+```
+
+<ResponseField name="id" type="string" required>
+  The group
+</ResponseField>
+
+```ts Example
+// will throw error if it fails
+await sock.groupLeave(jid)
+```
+
+<div className="ref-links">[Leave a group](/features/groups#leave-a-group) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/groups.ts#L173)</div>
+
+### groupRequestParticipantsList
+
+Lists the people waiting for an admin to let them in.
+
+```ts
+sock.groupRequestParticipantsList(jid: string): Promise<JoinRequest[]>
+```
+
+<ResponseField name="jid" type="string" required>
+  The group
+</ResponseField>
+
+**Returns** the pending requests
+
+```ts Example
+const response = await sock.groupRequestParticipantsList(jid)
+console.log(response)
+```
+
+<div className="ref-links">[List pending join requests](/features/group-invites#list-pending-join-requests) [Approve or reject requests](/features/group-invites#approve-or-reject-requests) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/groups.ts#L218)</div>
+
+### groupRequestParticipantsUpdate
+
+Accepts or refuses people waiting to join.
+
+```ts
+sock.groupRequestParticipantsUpdate(
+  jid: string,
+  participants: string[],
+  action: 'approve' | 'reject'
+): Promise<JoinRequestResult[]>
+```
+
+<ResponseField name="jid" type="string" required>
+  The group
+</ResponseField>
+
+<ResponseField name="participants" type="string[]" required>
+  The people to answer
+</ResponseField>
+
+<ResponseField name="action" type="'approve' | 'reject'" required>
+  `'approve'` or `'reject'`
+</ResponseField>
+
+**Returns** one result per person
+
+```ts Example
+const results = await sock.groupRequestParticipantsUpdate(
+    jid,
+    pending.map(request => request.jid!),
+    'approve' // or 'reject'
+)
+```
+
+<div className="ref-links">[Approve or reject requests](/features/group-invites#approve-or-reject-requests) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/groups.ts#L228)</div>
+
+### groupToggleEphemeral
+
+Sets how long messages stay in the group.
+
+```ts
+sock.groupToggleEphemeral(jid: string, ephemeralExpiration: number): Promise<void>
+```
+
+<ResponseField name="jid" type="string" required>
+  The group
+</ResponseField>
+
+<ResponseField name="ephemeralExpiration" type="number" required>
+  In seconds, for example `86400` for a day; `0` turns it off
+</ResponseField>
+
+```ts Example
+await sock.groupToggleEphemeral(jid, 86400)
+```
+
+<div className="ref-links">[In a group](/messaging/disappearing-messages#in-a-group) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/groups.ts#L293)</div>
+
+### groupMemberAddMode
+
+Sets who can add members.
+
+```ts
+sock.groupMemberAddMode(
+  jid: string,
+  mode: 'admin_add' | 'all_member_add'
+): Promise<void>
+```
+
+<ResponseField name="jid" type="string" required>
+  The group
+</ResponseField>
+
+<ResponseField name="mode" type="'admin_add' | 'all_member_add'" required>
+  `'admin_add'` for admins only, `'all_member_add'` for everyone
+</ResponseField>
+
+```ts Example
+await sock.groupMemberAddMode(
+    jid,
+    'all_member_add' // or 'admin_add'
+)
+```
+
+<div className="ref-links">[Change who can add members](/features/groups#change-who-can-add-members) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/groups.ts#L309)</div>
+
+### groupJoinApprovalMode
+
+Sets whether an admin must accept new members.
+
+```ts
+sock.groupJoinApprovalMode(jid: string, mode: 'on' | 'off'): Promise<void>
+```
+
+<ResponseField name="jid" type="string" required>
+  The group
+</ResponseField>
+
+<ResponseField name="mode" type="'on' | 'off'" required>
+  `'on'` to require it
+</ResponseField>
+
+```ts Example
+await sock.groupJoinApprovalMode(jid, 'on') // or 'off'
+```
+
+<div className="ref-links">[Turn join approval on or off](/features/group-invites#turn-join-approval-on-or-off) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/groups.ts#L317)</div>
+
+### groupMemberLinkMode
+
+Choose who can share the invite link, independently of adding members.
+
+```ts
+sock.groupMemberLinkMode(jid: string, mode: GroupMemberLinkMode): Promise<void>
+```
+
+<ResponseField name="jid" type="string" required>
+  The group
+</ResponseField>
+
+<ResponseField name="mode" type="GroupMemberLinkMode" required>
+  Allow every member or only admins to share links
+</ResponseField>
+
+```ts Example
+await sock.groupMemberLinkMode(jid, 'admin_link') // or 'all_member_link'
+await sock.groupRestrictForwarded(jid, true) // or false
+```
+
+<div className="ref-links">[Change who can share the invite link](/features/groups#change-who-can-share-the-invite-link) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/groups.ts#L64)</div>
+
+### groupRestrictForwarded
+
+Block or allow frequently forwarded messages.
+
+```ts
+sock.groupRestrictForwarded(jid: string, enabled: boolean): Promise<void>
+```
+
+<ResponseField name="jid" type="string" required>
+  The group
+</ResponseField>
+
+<ResponseField name="enabled" type="boolean" required>
+  Block frequently forwarded messages when true
+</ResponseField>
+
+```ts Example
+await sock.groupMemberLinkMode(jid, 'admin_link') // or 'all_member_link'
+await sock.groupRestrictForwarded(jid, true) // or false
+```
+
+<div className="ref-links">[Change who can share the invite link](/features/groups#change-who-can-share-the-invite-link) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/groups.ts#L71)</div>
+
+### groupJoinByInvite
+
+Accept a private invitation. Only confirmed admission produces a local add message.
+
+```ts
+sock.groupJoinByInvite(
+  invite: proto.Message.IGroupInviteMessage,
+  key: string | WAMessageKey
+): Promise<GroupJoinResult>
+```
+
+<ResponseField name="invite" type="proto.Message.IGroupInviteMessage" required>
+  The private group invitation
+</ResponseField>
+
+<ResponseField name="key" type="string | WAMessageKey" required>
+  The message key or the inviter’s JID
+</ResponseField>
+
+**Returns** the group JID and admission outcome
+
+```ts Example
+const { outcome } = await sock.groupJoinByInvite(invite, msg.key)
+```
+
+<div className="ref-links">[Answer an invite card](/features/group-invites#answer-an-invite-card) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/groups.ts#L86)</div>
+
+### groupInvitePicture
+
+Look up a group picture using a link or a private invitation without joining.
+
+```ts
+sock.groupInvitePicture(
+  source: GroupInvitePictureSource,
+  type?: 'preview' | 'image'
+): Promise<string | undefined>
+```
+
+<ResponseField name="source" type="GroupInvitePictureSource" required>
+  The invitation and its group or sender
+</ResponseField>
+
+<ResponseField name="type" type="'preview' | 'image'">
+  Preview or full image
+</ResponseField>
+
+**Returns** the picture URL when available
+
+```ts Example
+const info = await sock.groupGetInviteInfo(code)
+const url = await sock.groupInvitePicture({ jid: info.id, code }) // or 'image' as the second argument
+```
+
+<div className="ref-links">[Answer an invite card](/features/group-invites#answer-an-invite-card) [Join with a code](/features/group-invites#join-with-a-code) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/groups.ts#L94)</div>
+
+### groupGetInviteInfoV4
+
+Preview a private invitation without joining. An expired invitation can return status 410.
+
+```ts
+sock.groupGetInviteInfoV4(
+  invite: proto.Message.IGroupInviteMessage,
+  inviter: string
+): Promise<GroupMetadata>
+```
+
+<ResponseField name="invite" type="proto.Message.IGroupInviteMessage" required>
+  The private group invitation
+</ResponseField>
+
+<ResponseField name="inviter" type="string" required>
+  The JID of the person who sent it
+</ResponseField>
+
+**Returns** the group metadata
+
+```ts Example
+const info = await sock.groupGetInviteInfoV4(invite, inviter)
+```
+
+<div className="ref-links">[Answer an invite card](/features/group-invites#answer-an-invite-card) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/groups.ts#L103)</div>
+
+### groupMembershipRequests
+
+List pending applications with the applicant and the person who submitted each one.
+
+```ts
+sock.groupMembershipRequests(jid: string): Promise<GroupMembershipRequest[]>
+```
+
+<ResponseField name="jid" type="string" required>
+  The group
+</ResponseField>
+
+**Returns** the pending applications
+
+```ts Example
+const requests = await sock.groupMembershipRequests(jid)
+for (const { jid: member, addedBy, method, requestTime } of requests) {
+    console.log(member, method, addedBy, new Date(requestTime * 1000))
+}
+```
+
+<div className="ref-links">[List pending join requests](/features/group-invites#list-pending-join-requests) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/groups.ts#L110)</div>
+
+### groupCancelMembershipRequests
+
+Withdraw applications and return the status of each applicant in WhatsApp's answer.
+
+```ts
+sock.groupCancelMembershipRequests(
+  jid: string,
+  participants: string[]
+): Promise<{ jid: string; phoneNumber?: string; status: string; username?: string }[]>
+```
+
+<ResponseField name="jid" type="string" required>
+  The group
+</ResponseField>
+
+<ResponseField name="participants" type="string[]" required>
+  The applicants to withdraw
+</ResponseField>
+
+**Returns** the server status of each applicant; one that is missing got no answer, so read the pending list again
+
+```ts Example
+const results = await sock.groupCancelMembershipRequests(jid, [sock.user!.lid!])
+console.log(results[0]?.status) // '200' when it worked
+```
+
+<div className="ref-links">[Withdraw a request](/features/group-invites#withdraw-a-request) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/groups.ts#L118)</div>
+
+### groupMetadataBatch
+
+Fetch selected groups together. Reports omitted, failed and truncated groups separately.
+
+```ts
+sock.groupMetadataBatch(jids: string[]): Promise<GroupBatchMetadataResult>
+```
+
+<ResponseField name="jids" type="string[]" required>
+  Up to 10,000 group JIDs
+</ResponseField>
+
+**Returns** complete metadata and separate lists of failed, truncated and missing groups
+
+```ts Example
+const { groups, errors, truncated, missing } = await sock.groupMetadataBatch([jidA, jidB])
+console.log(groups[jidA]?.subject)
+```
+
+<div className="ref-links">[Query several groups at once](/features/groups#query-several-groups-at-once) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/groups.ts#L143)</div>
+
+### groupAcceptInvite
+
+Joins a group with an invite link.
+
+```ts
+sock.groupAcceptInvite(code: string): Promise<string | undefined>
+```
+
+<ResponseField name="code" type="string" required>
+  The code at the end of the link, not the whole link
+</ResponseField>
+
+**Returns** the group's JID. If the group approves new members, you aren't in it until an admin accepts
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/groups.ts#L256)</div>
+
+### groupAcceptInviteV4
+
+Joins a group with an invite message someone sent you. Updates that message so it shows as used.
+
+```ts
+sock.groupAcceptInviteV4(
+  key: string | WAMessageKey,
+  inviteMessage: proto.Message.IGroupInviteMessage
+): Promise<string | undefined>
+```
+
+<ResponseField name="key" type="string | WAMessageKey" required>
+  The key of the invite message, or the JID of the person who sent it
+</ResponseField>
+
+<ResponseField name="inviteMessage" type="proto.Message.IGroupInviteMessage" required>
+  The `groupInviteMessage` in it
+</ResponseField>
+
+**Returns** the group's JID
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/groups.ts#L273)</div>
+
+### groupRevokeInviteV4
+
+Cancels an invite message you sent to someone.
+
+```ts
+sock.groupRevokeInviteV4(groupJid: string, invitedJid: string): Promise<boolean>
+```
+
+<ResponseField name="groupJid" type="string" required>
+  The group
+</ResponseField>
+
+<ResponseField name="invitedJid" type="string" required>
+  The person you invited
+</ResponseField>
+
+**Returns** whether it was cancelled
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/groups.ts#L285)</div>
+
+### groupMemberShareHistoryMode
+
+Sets who can send the message history to new members.
+
+```ts
+sock.groupMemberShareHistoryMode(
+  jid: string,
+  mode: 'admin_share' | 'all_member_share'
+): Promise<void>
+```
+
+<ResponseField name="jid" type="string" required>
+  The group
+</ResponseField>
+
+<ResponseField name="mode" type="'admin_share' | 'all_member_share'" required>
+  `'admin_share'` for admins only, `'all_member_share'` for everyone
+</ResponseField>
+
+```ts Example
+await sock.groupMemberShareHistoryMode(jid, 'admin_share')
+```
+
+<div className="ref-links">[Who can share history](/features/group-history#who-can-share-history) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/groups.ts#L325)</div>
+
+### groupAllowAdminReports
+
+Sets whether members can report messages to the admins.
+
+```ts
+sock.groupAllowAdminReports(jid: string, allow: boolean): Promise<void>
+```
+
+<ResponseField name="jid" type="string" required>
+  The group
+</ResponseField>
+
+<ResponseField name="allow" type="boolean" required>
+  `true` to let them
+</ResponseField>
+
+```ts Example
+await sock.groupAllowAdminReports(jid, true) // or false
+```
+
+<div className="ref-links">[Allow reports to group admins](/features/groups#allow-reports-to-group-admins) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/groups.ts#L333)</div>
+
+### groupFetchAdminReports
+
+Lists the messages members reported to the admins.
+
+```ts
+sock.groupFetchAdminReports(jid: string): Promise<GroupAdminReport[]>
+```
+
+<ResponseField name="jid" type="string" required>
+  The group
+</ResponseField>
+
+**Returns** the reported messages and who reported them
+
+```ts Example
+await sock.groupReportMessageToAdmins(jid, messageId)
+
+const reports = await sock.groupFetchAdminReports(jid)
+// [{ messageId, reporters: [{ jid, timestamp }] }]
+```
+
+<div className="ref-links">[Allow reports to group admins](/features/groups#allow-reports-to-group-admins) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/groups.ts#L341)</div>
+
+### groupReportMessageToAdmins
+
+Reports a message to the group's admins.
+
+```ts
+sock.groupReportMessageToAdmins(jid: string, messageId: string): Promise<void>
+```
+
+<ResponseField name="jid" type="string" required>
+  The group
+</ResponseField>
+
+<ResponseField name="messageId" type="string" required>
+  The ID of the message
+</ResponseField>
+
+```ts Example
+await sock.groupReportMessageToAdmins(jid, messageId)
+
+const reports = await sock.groupFetchAdminReports(jid)
+// [{ messageId, reporters: [{ jid, timestamp }] }]
+```
+
+<div className="ref-links">[Allow reports to group admins](/features/groups#allow-reports-to-group-admins) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/groups.ts#L349)</div>
+
+### updateMemberLabel
+
+Sets your own label in a group, the short text shown next to your name.
+
+```ts
+sock.updateMemberLabel(
+  jid: string,
+  memberLabel: string,
+  options?: MemberLabelOptions
+): Promise<string>
+```
+
+<ResponseField name="jid" type="string" required>
+  The group
+</ResponseField>
+
+<ResponseField name="memberLabel" type="string" required>
+  The label, cut to 30 characters; an empty string removes it
+</ResponseField>
+
+<ResponseField name="options" type="MemberLabelOptions">
+  `showAdminBadge` shows the "Admin" badge next to your name
+</ResponseField>
+
+**Returns** the ID of the message that announced it
+
+```ts Example
+await sock.updateMemberLabel(jid, 'Moderator')
+```
+
+<div className="ref-links">[Member tags](/features/groups#member-tags) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/groups.ts#L359)</div>
+
+## Types
+
+### GroupParticipant
+
+A member of a group.
+
+```ts
+type GroupParticipant = Contact & {
+  admin?: 'admin' | 'superadmin' | null
+  error?: string
+  historySentState?: string
+  isAdmin?: boolean
+  isSuperAdmin?: boolean
+  joinRequestPending?: boolean
+  joinTime?: number
+  reason?: string
+}
+```
+
+<ResponseField name="admin" type="'admin' | 'superadmin' | null">
+  `'admin'` for an admin, `'superadmin'` for the creator, and `null` for everyone else.
+</ResponseField>
+
+<ResponseField name="error" type="string">
+  Error code for a failed addition when creating the group.
+</ResponseField>
+
+<ResponseField name="historySentState" type="string">
+  WhatsApp's history sharing state for this member.
+</ResponseField>
+
+<ResponseField name="isAdmin" type="boolean">
+  Whether the member is an admin. Not always filled: use `admin`.
+</ResponseField>
+
+<ResponseField name="isSuperAdmin" type="boolean">
+  Whether the member created the group. Not always filled: use `admin`.
+</ResponseField>
+
+<ResponseField name="joinRequestPending" type="boolean">
+  True on a legacy private-invite add event that still requires approval.
+</ResponseField>
+
+<ResponseField name="joinTime" type="number">
+  When this member joined, in Unix seconds.
+</ResponseField>
+
+<ResponseField name="reason" type="string">
+  Reason for the addition or removal, when supplied.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L6)</div>
+
+### ParticipantAction
+
+What happened to members of a group. `'modify'` means someone changed their number.
+
+```ts
+type ParticipantAction = 'add' | 'remove' | 'promote' | 'demote' | 'modify'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L26)</div>
+
+### GroupMemberShareHistoryMode
+
+Who may send the recent message history to new members.
+`all_member_share_toggle_on` is a server value WA Web parses but does not set itself.
+
+```ts
+type GroupMemberShareHistoryMode =
+  | 'admin_share'
+  | 'all_member_share'
+  | 'all_member_share_toggle_on'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L32)</div>
+
+### RequestJoinAction
+
+What happened to a request to join a group.
+
+```ts
+type RequestJoinAction = 'created' | 'revoked' | 'rejected'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L35)</div>
+
+### RequestJoinMethod
+
+How someone asked to join a group.
+
+```ts
+type RequestJoinMethod =
+  | 'invite_link'
+  | 'linked_group_join'
+  | 'non_admin_add'
+  | undefined
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L38)</div>
+
+### GroupMetadata
+
+Everything about a group: its name, settings and members.
+
+<ResponseField name="id" type="string" required>
+  The group's JID.
+</ResponseField>
+
+<ResponseField name="notify" type="string">
+  The name to show in notifications.
+</ResponseField>
+
+<ResponseField name="addressingMode" type="WAMessageAddressingMode">
+  Whether the group's messages use LIDs or phone numbers.
+</ResponseField>
+
+<ResponseField name="owner" type="string | undefined" required>
+  Who created the group.
+</ResponseField>
+
+<ResponseField name="ownerPn" type="string">
+  The creator's phone number JID.
+</ResponseField>
+
+<ResponseField name="ownerUsername" type="string">
+  The creator's username.
+</ResponseField>
+
+<ResponseField name="owner_country_code" type="string">
+  The creator's country.
+</ResponseField>
+
+<ResponseField name="subject" type="string" required>
+  The group's name.
+</ResponseField>
+
+<ResponseField name="subjectOwner" type="string">
+  Who last changed the name.
+</ResponseField>
+
+<ResponseField name="subjectOwnerPn" type="string">
+  The phone number JID of who last changed the name.
+</ResponseField>
+
+<ResponseField name="subjectOwnerUsername" type="string">
+  The username of who last changed the name.
+</ResponseField>
+
+<ResponseField name="subjectTime" type="number">
+  When the name was last changed, in Unix seconds.
+</ResponseField>
+
+<ResponseField name="creation" type="number">
+  When the group was created, in Unix seconds.
+</ResponseField>
+
+<ResponseField name="desc" type="string">
+  The group's description.
+</ResponseField>
+
+<ResponseField name="descOwner" type="string">
+  Who last changed the description.
+</ResponseField>
+
+<ResponseField name="descOwnerPn" type="string">
+  The phone number JID of who last changed the description.
+</ResponseField>
+
+<ResponseField name="descOwnerUsername" type="string">
+  The username of who last changed the description.
+</ResponseField>
+
+<ResponseField name="descId" type="string">
+  The ID of this version of the description.
+</ResponseField>
+
+<ResponseField name="descTime" type="number">
+  When the description was last changed, in Unix seconds.
+</ResponseField>
+
+<ResponseField name="linkedParent" type="string">
+  The community this group belongs to.
+</ResponseField>
+
+<ResponseField name="linkedParentSubject" type="string">
+  Name of the parent community shown on an invitation.
+</ResponseField>
+
+<ResponseField name="joinRequestPending" type="boolean">
+  Whether this account already has a pending request in the invitation preview.
+</ResponseField>
+
+<ResponseField name="restrict" type="boolean">
+  Only admins can change the group's name, picture and settings.
+</ResponseField>
+
+<ResponseField name="announce" type="boolean">
+  Only admins can send messages.
+</ResponseField>
+
+<ResponseField name="allowAdminReports" type="boolean">
+  Members can report messages to the admins.
+</ResponseField>
+
+<ResponseField name="memberAddMode" type="boolean">
+  Members can add people too, not only admins.
+</ResponseField>
+
+<ResponseField name="memberLinkMode" type="GroupMemberLinkMode">
+  Who may share the group invite link.
+</ResponseField>
+
+<ResponseField name="noFrequentlyForwarded" type="boolean">
+  Whether frequently forwarded messages are blocked.
+</ResponseField>
+
+<ResponseField name="allowNonAdminSubGroupCreation" type="boolean">
+  In a community, whether members can add groups directly. When off, they can only suggest them.
+</ResponseField>
+
+<ResponseField name="hiddenGroup" type="boolean">
+  Whether this subgroup is hidden.
+</ResponseField>
+
+<ResponseField name="groupSafetyCheck" type="boolean">
+  Whether the group safety check is enabled.
+</ResponseField>
+
+<ResponseField name="isGeneralChat" type="boolean">
+  Whether this is the general chat of a community.
+</ResponseField>
+
+<ResponseField name="autoAddDisabled" type="boolean">
+  Whether automatic additions to general chat are disabled.
+</ResponseField>
+
+<ResponseField name="growthLock" type="{ expiration: number; type: string } | null">
+  Temporary invitation restriction. Null when the restriction is lifted.
+</ResponseField>
+
+<ResponseField name="restrictThreshold" type="string">
+  The threshold WhatsApp supplied when restricting group edits.
+</ResponseField>
+
+<ResponseField name="ephemeralTrigger" type="number">
+  The trigger for the disappearing message setting.
+</ResponseField>
+
+<ResponseField name="propertyUpdateTime" type="number">
+  Server time of a group property notification in Unix seconds.
+</ResponseField>
+
+<ResponseField name="joinApprovalTrigger" type="string">
+  How the approval policy change was triggered.
+</ResponseField>
+
+<ResponseField name="joinApprovalMode" type="boolean">
+  An admin has to approve people who want to join.
+</ResponseField>
+
+<ResponseField name="memberShareGroupHistoryMode" type="GroupMemberShareHistoryMode">
+  Who may send the recent message history to new members (`<member_share_group_history_mode>`).
+</ResponseField>
+
+<ResponseField name="suspended" type="boolean">
+  WhatsApp has suspended the group.
+</ResponseField>
+
+<ResponseField name="subgroupCount" type="number">
+  Subgroup count from a community invitation.
+</ResponseField>
+
+<ResponseField name="defaultJoinApproval" type="boolean">
+  Whether subgroups require approval by default.
+</ResponseField>
+
+<ResponseField name="missingParticipantIdentification" type="boolean">
+  Whether the server indicated incomplete participant details.
+</ResponseField>
+
+<ResponseField name="groupJoinContext" type="boolean">
+  Whether the preview includes group join context.
+</ResponseField>
+
+<ResponseField name="isCommunity" type="boolean">
+  Whether this is a community.
+</ResponseField>
+
+<ResponseField name="isCommunityAnnounce" type="boolean">
+  Whether this is the announcement group of a community.
+</ResponseField>
+
+<ResponseField name="size" type="number">
+  How many members the group has.
+</ResponseField>
+
+<ResponseField name="participants" type="GroupParticipant[]" required>
+  The members.
+</ResponseField>
+
+<ResponseField name="ephemeralDuration" type="number">
+  How long messages last, in seconds. Missing when disappearing messages are off.
+</ResponseField>
+
+<ResponseField name="inviteCode" type="string">
+  The code of the group's invite link.
+</ResponseField>
+
+<ResponseField name="author" type="string">
+  Who added you to the group or changed it. Only set in events.
+</ResponseField>
+
+<ResponseField name="authorPn" type="string">
+  The phone number JID of `author`.
+</ResponseField>
+
+<ResponseField name="authorUsername" type="string">
+  The username of `author`.
+</ResponseField>
+
+<div className="ref-links">[Groups](/features/groups) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L45)</div>
+
+### GroupAdminReport
+
+A message reported to group admins, with the members who reported it.
+
+<ResponseField name="messageId" type="string" required>
+  The ID of the message.
+</ResponseField>
+
+<ResponseField name="reporters" type="object[]" required>
+  Who reported it, and when, in Unix seconds.
+
+  <Expandable title="fields">
+    <ResponseField name="jid" type="string" required>
+      Who reported it.
+    </ResponseField>
+
+    <ResponseField name="timestamp" type="number" required>
+      When, in Unix seconds.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L163)</div>
+
+### MemberLabelOptions
+
+Settings sent along with your own label in a group.
+
+<ResponseField name="showAdminBadge" type="boolean">
+  Show the "Admin" badge next to your name on your messages, if you are an admin. Every label change sets it again,
+  so leaving it out turns the badge off. WhatsApp Web ignores it.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L176)</div>
+
+### GroupCreateOptions
+
+Settings for a new group.
+
+<ResponseField name="description" type="string">
+  Initial description.
+</ResponseField>
+
+<ResponseField name="restrict" type="boolean">
+  Limit editing the group settings to admins.
+</ResponseField>
+
+<ResponseField name="announce" type="boolean">
+  Limit sending messages to admins.
+</ResponseField>
+
+<ResponseField name="joinApprovalMode" type="boolean">
+  Require approval before admitting new members.
+</ResponseField>
+
+<ResponseField name="ephemeralDuration" type="number">
+  Lifetime of disappearing messages in seconds.
+</ResponseField>
+
+<ResponseField name="memberAddMode" type="'admin_add' | 'all_member_add'">
+  Who can add members.
+</ResponseField>
+
+<ResponseField name="memberLinkMode" type="GroupMemberLinkMode">
+  Who can share invite links.
+</ResponseField>
+
+<ResponseField name="memberShareGroupHistoryMode" type="'admin_share' | 'all_member_share'">
+  Sent as `<member_share_group_history_mode>` inside `<create>`.
+  WA Web always sends it and defaults to `all_member_share`; Baileys only sends it when set.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L185)</div>
+
+### WAGroupCreateResponse
+
+WhatsApp's old answer to creating a group. Baileys doesn't use it: `groupCreate()` returns [`GroupMetadata`](/api-reference/groups#groupmetadata).
+
+<ResponseField name="status" type="number" required>
+  The status code.
+</ResponseField>
+
+<ResponseField name="gid" type="string">
+  The new group's JID.
+</ResponseField>
+
+<ResponseField name="participants" type="[{ [key: string]: {} }]">
+  The result for each member.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L211)</div>
+
+### GroupModificationResponse
+
+WhatsApp's old answer to changing a group. Baileys doesn't use it.
+
+<ResponseField name="status" type="number" required>
+  The status code.
+</ResponseField>
+
+<ResponseField name="participants" type="{ [key: string]: {} }">
+  The result for each member.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L221)</div>
+
+### GroupJoinResult
+
+Whether WhatsApp admitted this account or sent a request to the admins.
+
+<ResponseField name="jid" type="string" required>
+  The group the invite points to.
+</ResponseField>
+
+<ResponseField name="outcome" type="'joined' | 'pending'" required>
+  Pending requests still need approval.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L229)</div>
+
+### GroupMembershipRequest
+
+A pending application and the person who submitted it.
+
+<ResponseField name="jid" type="string" required>
+  The applicant's JID.
+</ResponseField>
+
+<ResponseField name="phoneNumber" type="string">
+  The applicant's phone number JID.
+</ResponseField>
+
+<ResponseField name="username" type="string">
+  The applicant's username.
+</ResponseField>
+
+<ResponseField name="addedBy" type="string" required>
+  Who submitted the application. May be the applicant.
+</ResponseField>
+
+<ResponseField name="addedByPn" type="string">
+  Phone number JID of the person who submitted it.
+</ResponseField>
+
+<ResponseField name="addedByUsername" type="string">
+  Username of the person who submitted it.
+</ResponseField>
+
+<ResponseField name="parentGroupJid" type="string">
+  Parent community for a linked group.
+</ResponseField>
+
+<ResponseField name="method" type="RequestJoinMethod" required>
+  How the request was made.
+</ResponseField>
+
+<ResponseField name="requestTime" type="number" required>
+  When the request was made, in Unix seconds.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L237)</div>
+
+### GroupBatchMetadataResult
+
+Results of one group metadata query, separated by what WhatsApp returned.
+
+<ResponseField name="groups" type="Record<string, GroupMetadata>" required>
+  Complete metadata by group JID.
+</ResponseField>
+
+<ResponseField name="errors" type="object[]" required>
+  Groups that returned an error.
+
+  <Expandable title="fields">
+    <ResponseField name="jid" type="string" required>
+      Group JID.
+    </ResponseField>
+
+    <ResponseField name="status" type="string" required>
+      Server error code.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="truncated" type="object[]" required>
+  Groups returned without the full participant list.
+
+  <Expandable title="fields">
+    <ResponseField name="jid" type="string" required>
+      Group JID.
+    </ResponseField>
+
+    <ResponseField name="size" type="number" required>
+      Reported participant count.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="missing" type="string[]" required>
+  Requested JIDs missing from the response.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L259)</div>
+
+### GroupMemberLinkMode
+
+Who can share a group's invite link.
+
+```ts
+type GroupMemberLinkMode = 'all_member_link' | 'admin_link'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L281)</div>
+
+### GroupInvitePictureSource
+
+Credentials for previewing a group's picture before joining.
+
+```ts
+type GroupInvitePictureSource =
+  | { code: string; jid: string }
+  | { invite: proto.Message.IGroupInviteMessage; inviter: string }
+```
+
+<ResponseField name="code" type="string">
+  Code at the end of the shared link.
+</ResponseField>
+
+<ResponseField name="jid" type="string">
+  Group JID from the link preview.
+</ResponseField>
+
+<ResponseField name="invite" type="proto.Message.IGroupInviteMessage">
+  The private invitation message.
+</ResponseField>
+
+<ResponseField name="inviter" type="string">
+  JID of the person who sent the invitation.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L284)</div>
+
+### JoinRequestResult
+
+What happened to one person in a group or community request.
+
+<ResponseField name="status" type="string" required>
+  `'200'` when it worked, otherwise WhatsApp's error code.
+</ResponseField>
+
+<ResponseField name="jid" type="string | undefined" required>
+  The person's JID.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/groups.ts#L18)</div>
+
+### ParticipantUpdateResult
+
+What happened to one person when adding, removing, promoting or demoting.
+
+```ts
+type ParticipantUpdateResult = JoinRequestResult & {
+  addOutcome?: 'invite_required' | 'pending'
+  content: BinaryNode
+  phoneNumber?: string
+  requestError?: string
+}
+```
+
+<ResponseField name="addOutcome" type="'invite_required' | 'pending'">
+  Whether adding the member requires a private invite or admin approval.
+</ResponseField>
+
+<ResponseField name="content" type="BinaryNode" required>
+  The raw answer. For a `403` add, it can carry an invite to send instead.
+</ResponseField>
+
+<ResponseField name="phoneNumber" type="string">
+  The person's phone number JID, when `jid` is a LID.
+</ResponseField>
+
+<ResponseField name="requestError" type="string">
+  Error returned on the membership request itself.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/groups.ts#L26)</div>
+
+### JoinRequest
+
+Someone waiting to join: their `jid`, `request_method`, `request_time` and other raw attributes.
+
+```ts
+type JoinRequest = { [key: string]: string }
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/groups.ts#L38)</div>
+
+### GroupSetting
+
+Who can send messages, or edit the group info:
+- `announcement`: only admins send messages
+- `not_announcement`: everyone sends messages
+- `locked`: only admins edit the group info
+- `unlocked`: everyone edits the group info
+
+```ts
+type GroupSetting = 'announcement' | 'not_announcement' | 'locked' | 'unlocked'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/groups.ts#L47)</div>

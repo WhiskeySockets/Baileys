@@ -1,0 +1,257 @@
+---
+title: "App state"
+description: "Decode, check and hash the patches that sync chats and settings."
+---
+
+Guides: [Use the core](/core/usage)
+
+## Functions
+
+<div className="ref-index">
+
+| Function | What it does |
+| --- | --- |
+| [`expandAppStateKeys()`](#expandappstatekeys) | Derives the five keys that app state needs from one sync key. |
+| [`processAppStateSnapshot()`](#processappstatesnapshot) | Decodes and decrypts a full snapshot of a collection. |
+| [`processAppStatePatch()`](#processappstatepatch) | Applies one patch on top of the `version` and `hash` you stored. |
+| [`generateContentMac()`](#generatecontentmac) | The MAC of one encrypted change, 32 bytes. |
+| [`generateIndexMac()`](#generateindexmac) | The MAC of the index of a change, 32 bytes. |
+| [`generatePatchMac()`](#generatepatchmac) | The MAC of a whole patch, 32 bytes. |
+| [`generateSnapshotMac()`](#generatesnapshotmac) | The MAC of a collection at one version, 32 bytes. |
+
+</div>
+
+### expandAppStateKeys()
+
+Derives the five keys that app state needs from one sync key.
+
+```ts
+function expandAppStateKeys(keyData: Uint8Array): ExpandedAppStateKeys
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/appstate.rs#L122)</div>
+
+### processAppStateSnapshot()
+
+Decodes and decrypts a full snapshot of a collection. `keys` maps the base64 ID of each sync key to its data. Throws an error named `AppStateKeyNotFound` when a key is missing and `LTHashMismatchError` when a check fails.
+
+```ts
+function processAppStateSnapshot(
+  name: string,
+  bytes: Uint8Array,
+  keys: Map<any, any>,
+  validateMacs: boolean
+): AppStateBatch
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/appstate.rs#L430)</div>
+
+### processAppStatePatch()
+
+Applies one patch on top of the `version` and `hash` you stored. `keys` maps the base64 ID of each sync key to its data, and `previousMacs` maps the base64 index MACs you stored to their value MACs. Throws the same errors as `processAppStateSnapshot()`.
+
+```ts
+function processAppStatePatch(
+  name: string,
+  bytes: Uint8Array,
+  version: bigint,
+  hash: Uint8Array,
+  keys: Map<any, any>,
+  previousMacs: Map<any, any>,
+  validateMacs: boolean
+): AppStateBatch
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/appstate.rs#L456)</div>
+
+### generateContentMac()
+
+The MAC of one encrypted change, 32 bytes.
+
+```ts
+function generateContentMac(
+  operation: number,
+  data: Uint8Array,
+  keyId: Uint8Array,
+  key: Uint8Array
+): Uint8Array
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/appstate.rs#L227)</div>
+
+### generateIndexMac()
+
+The MAC of the index of a change, 32 bytes.
+
+```ts
+function generateIndexMac(indexBytes: Uint8Array, key: Uint8Array): Uint8Array
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/appstate.rs#L301)</div>
+
+### generatePatchMac()
+
+The MAC of a whole patch, 32 bytes.
+
+```ts
+function generatePatchMac(
+  snapshotMac: Uint8Array,
+  valueMacs: Uint8Array[],
+  version: bigint,
+  name: string,
+  key: Uint8Array
+): Uint8Array
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/appstate.rs#L268)</div>
+
+### generateSnapshotMac()
+
+The MAC of a collection at one version, 32 bytes.
+
+```ts
+function generateSnapshotMac(
+  ltHash: Uint8Array,
+  version: bigint,
+  name: string,
+  key: Uint8Array
+): Uint8Array
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/appstate.rs#L250)</div>
+
+## Classes
+
+### AppStateBatch
+
+What a snapshot or a patch changed. Store the version, the hash and the MACs for the next patch.
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/appstate.rs#L342)</div>
+
+<ResponseField name="hash" type="Uint8Array">
+  The new LT hash, 128 bytes
+</ResponseField>
+
+<ResponseField name="version" type="bigint">
+  The new version of the collection
+</ResponseField>
+
+#### AppStateBatch.actions
+
+The changes, each an encoded `proto.SyncActionData`.
+
+```ts
+.actions(): Uint8Array[]
+```
+
+#### AppStateBatch.addedMacs
+
+The value MACs to store, by the base64 of their index MAC.
+
+```ts
+.addedMacs(): Map<any, any>
+```
+
+#### AppStateBatch.removedMacs
+
+The index MACs to delete from your store.
+
+```ts
+.removedMacs(): Uint8Array[]
+```
+
+### ExpandedAppStateKeys
+
+The keys that `expandAppStateKeys()` derives.
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/appstate.rs#L90)</div>
+
+```ts
+type ExpandedAppStateKeys = {
+  readonly indexKey: Uint8Array
+  readonly patchMacKey: Uint8Array
+  readonly snapshotMacKey: Uint8Array
+  readonly valueEncryptionKey: Uint8Array
+  readonly valueMacKey: Uint8Array
+}
+```
+
+### LTHashState
+
+The version, the hash and the value MACs of one collection, kept in memory.
+
+```ts
+new LTHashState(): LTHashState
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/appstate.rs#L130)</div>
+
+<ResponseField name="hash" type="Uint8Array">
+  The LT hash, 128 bytes. It starts as zeros.
+</ResponseField>
+
+<ResponseField name="version" type="bigint">
+  The version of the collection
+</ResponseField>
+
+#### LTHashState.clone
+
+A copy that changes on its own.
+
+```ts
+.clone(): LTHashState
+```
+
+#### LTHashState.deleteValueMac
+
+Removes a value MAC. Returns `false` when there was none.
+
+```ts
+.deleteValueMac(indexMacBase64: string): boolean
+```
+
+#### LTHashState.getValueMac
+
+The value MAC stored for an index MAC.
+
+```ts
+.getValueMac(indexMacBase64: string): Uint8Array | undefined
+```
+
+#### LTHashState.hasValueMac
+
+Whether there is a value MAC for this index MAC.
+
+```ts
+.hasValueMac(indexMacBase64: string): boolean
+```
+
+#### LTHashState.setValueMac
+
+Stores the value MAC of an index MAC.
+
+```ts
+.setValueMac(indexMacBase64: string, valueMac: Uint8Array): void
+```
+
+### LTHashAntiTampering
+
+Computes the LT hash, which shows whether a collection is complete.
+
+```ts
+new LTHashAntiTampering(): LTHashAntiTampering
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/appstate.rs#L30)</div>
+
+#### LTHashAntiTampering.subtractThenAdd
+
+Takes value MACs out of a 128-byte hash, adds others, and returns the new hash.
+
+```ts
+.subtractThenAdd(
+  base: Uint8Array,
+  subtract: Uint8Array[],
+  add: Uint8Array[]
+): Uint8Array
+```

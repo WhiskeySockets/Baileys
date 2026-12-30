@@ -1,0 +1,782 @@
+---
+title: "Message content"
+description: "Everything sendMessage() can send."
+---
+
+Guides: [Send messages](/messaging/sending-messages), [Send media](/messaging/media-messages), [Edit, delete, react and pin](/messaging/message-actions)
+
+## Types
+
+### AnyMessageContent
+
+Everything `sendMessage()` can send. Use one form at a time.
+
+```ts
+type AnyMessageContent =
+  | AnyRegularMessageContent
+  | ({ force?: boolean; forward: WAMessage } & AssociableMessage)
+  | { delete: WAMessageKey }
+  | { addPollOption: PollAddOptionOptions }
+  | { pollVote: PollVoteOptions }
+  | { eventResponse: EventResponseOptions }
+  | ({ editCaption: CaptionEditOptions } & Mentionable & Contextable)
+  | { comment: CommentOptions }
+  | { eventEdit: EventEditOptions }
+  | { keep: WAMessageKey }
+  | { unkeep: WAMessageKey }
+  | { disappearingMessagesInChat: boolean | number }
+  | { limitSharing: boolean }
+  | { chatTheme: ChatThemeOptions | false }
+```
+
+<ResponseField name="force" type="boolean">
+  Shows it as forwarded even if you wrote it.
+</ResponseField>
+
+<ResponseField name="forward" type="WAMessage">
+  The message to forward. `getForwardInfo` tells whether WhatsApp lets people forward it.
+</ResponseField>
+
+<ResponseField name="association" type="object">
+  Link this message to a previously sent message by passing that message or its key.
+
+  ```ts
+  { /** How the two messages belong together. */ type: WAMessageAssociationType /** The earlier message, or its key. */ parent: WAMessageKey | WAMessage }
+  ```
+</ResponseField>
+
+<ResponseField name="delete" type="WAMessageKey">
+  Delete your message or anyone's message in a group (admin required).
+</ResponseField>
+
+<ResponseField name="addPollOption" type="PollAddOptionOptions">
+  Add an option to an existing poll.
+</ResponseField>
+
+<ResponseField name="pollVote" type="PollVoteOptions">
+  Vote in a poll, change your vote or remove it.
+</ResponseField>
+
+<ResponseField name="eventResponse" type="EventResponseOptions">
+  Answer an event invitation.
+</ResponseField>
+
+<ResponseField name="editCaption" type="CaptionEditOptions">
+  Change only the caption of a photo, video or file you sent. Use `edit` instead in channels, where the
+  file has to be sent again.
+</ResponseField>
+
+<ResponseField name="mentions" type="string[]">
+  The JIDs of the people mentioned in the text. The text needs `@` and the number for each.
+</ResponseField>
+
+<ResponseField name="mentionAll" type="boolean">
+  Mentions everyone in the group.
+</ResponseField>
+
+<ResponseField name="groupMentions" type="GroupMention[]">
+  The groups mentioned in the text, for example other groups of a community. The text needs `@` and the
+  `groupJid` for each. People see the `groupSubject`, and can open the group.
+</ResponseField>
+
+<ResponseField name="contextInfo" type="proto.IContextInfo">
+  Extra fields for the message's `WAContextInfo`. They are merged with the ones Baileys sets.
+</ResponseField>
+
+<ResponseField name="comment" type="CommentOptions">
+  Comment on a post in the announcement group of a community.
+</ResponseField>
+
+<ResponseField name="eventEdit" type="EventEditOptions">
+  Edit or cancel an event you created (pass `isCancelled: true` to cancel).
+</ResponseField>
+
+<ResponseField name="keep" type="WAMessageKey">
+  Keep a message in a chat with disappearing messages.
+</ResponseField>
+
+<ResponseField name="unkeep" type="WAMessageKey">
+  Undo `keep`, so the message disappears again.
+</ResponseField>
+
+<ResponseField name="disappearingMessagesInChat" type="boolean | number">
+  Turns disappearing messages on or off in the chat. Give the time in seconds, `true` for 7 days, or `false`
+  for off.
+</ResponseField>
+
+<ResponseField name="limitSharing" type="boolean">
+  `true` turns on advanced chat privacy, which stops people from exporting the chat, saving its media
+  automatically and using it with Meta AI. `false` turns it off.
+</ResponseField>
+
+<ResponseField name="chatTheme" type="ChatThemeOptions | false">
+  Sets the theme everyone in the group or private chat sees, or removes it with `false`. In a group where only
+  admins can edit the group info, you must be an admin.
+
+  See [Chat themes](/messaging/chat-themes).
+</ResponseField>
+
+<div className="ref-links">[Send messages](/messaging/sending-messages) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L820)</div>
+
+### AnyRegularMessageContent
+
+Any message that can be sent on its own, as opposed to one that changes another message.
+
+```ts expandable
+type AnyRegularMessageContent = (
+  | ({ linkPreview?: WAUrlInfo | null; text: string } & Mentionable &
+      Contextable &
+      Editable)
+  | AnyMediaMessageContent
+  | { stickerPack: StickerPackOptions }
+  | { event: EventMessageOptions }
+  | ({ poll: PollMessageOptions } & Mentionable & Contextable & Editable)
+  | ({ album: AlbumMessageOptions } & Contextable & Mentionable)
+  | { contacts: { contacts: proto.Message.IContactMessage[]; displayName?: string } }
+  | { location: WALocationMessage }
+  | { react: proto.Message.IReactionMessage }
+  | { stickerReaction: StickerReactionContent }
+  | { buttonReply: ButtonReplyInfo; type: 'template' | 'plain' }
+  | ({ groupInvite: GroupInviteInfo } & Contextable & Mentionable)
+  | ButtonsMessageContent
+  | TemplateMessageContent
+  | ListMessageContent
+  | InteractiveMessageContent
+  | ({ nativeFlowResponse: NativeFlowResponseOptions } & Contextable)
+  | { listReply: Omit<proto.Message.IListResponseMessage, 'contextInfo'> }
+  | { pin: WAMessageKey; time?: 86400 | 604800 | 2592000; type: proto.PinInChat.Type }
+  | {
+      body?: string
+      businessOwnerJid?: string
+      footer?: string
+      product: WASendableProduct
+    }
+  | SharePhoneNumber
+  | RequestPhoneNumber
+  | RequestLocation
+) &
+  ViewOnce &
+  AssociableMessage
+```
+
+<ResponseField name="linkPreview" type="WAUrlInfo | null">
+  The link preview to show. Made from the first link when missing; `null` sends none.
+</ResponseField>
+
+<ResponseField name="text" type="string">
+  The text. `*bold*`, `_italic_`, `~strikethrough~` and monospace in backticks work.
+</ResponseField>
+
+<ResponseField name="mentions" type="string[]">
+  The JIDs of the people mentioned in the text. The text needs `@` and the number for each.
+</ResponseField>
+
+<ResponseField name="mentionAll" type="boolean">
+  Mentions everyone in the group.
+</ResponseField>
+
+<ResponseField name="groupMentions" type="GroupMention[]">
+  The groups mentioned in the text, for example other groups of a community. The text needs `@` and the
+  `groupJid` for each. People see the `groupSubject`, and can open the group.
+</ResponseField>
+
+<ResponseField name="contextInfo" type="proto.IContextInfo">
+  Extra fields for the message's `WAContextInfo`. They are merged with the ones Baileys sets.
+</ResponseField>
+
+<ResponseField name="edit" type="WAMessageKey">
+  The message to replace with this one. You can edit your own messages for about 15 minutes.
+</ResponseField>
+
+<ResponseField name="stickerPack" type="StickerPackOptions">
+  A sticker pack.
+</ResponseField>
+
+<ResponseField name="event" type="EventMessageOptions">
+  An event people can answer.
+</ResponseField>
+
+<ResponseField name="poll" type="PollMessageOptions">
+  A poll.
+</ResponseField>
+
+<ResponseField name="album" type="AlbumMessageOptions">
+  The start of an album.
+</ResponseField>
+
+<ResponseField name="contacts" type="object">
+  One or more contacts, as vCards.
+
+  <Expandable title="fields">
+    <ResponseField name="contacts" type="proto.Message.IContactMessage[]" required>
+      The contacts. Each has a `displayName` and a `vcard`.
+    </ResponseField>
+
+    <ResponseField name="displayName" type="string">
+      The title of the message, for example `'2 contacts'`.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="location" type="WALocationMessage">
+  A place on the map.
+</ResponseField>
+
+<ResponseField name="react" type="proto.Message.IReactionMessage">
+  A reaction to a message. An empty `text` removes yours.
+</ResponseField>
+
+<ResponseField name="stickerReaction" type="StickerReactionContent">
+  A reaction with a sticker instead of an emoji. Delete the sent message to remove it.
+</ResponseField>
+
+<ResponseField name="buttonReply" type="ButtonReplyInfo">
+  Your answer to a message with buttons.
+</ResponseField>
+
+<ResponseField name="type" type="'template' | 'plain' | proto.PinInChat.Type">
+  Use `'template'` for quick replies of interactive messages and templates, and `'plain'` for the older
+  `buttonsMessage`.
+</ResponseField>
+
+<ResponseField name="groupInvite" type="GroupInviteInfo">
+  An invitation to a group.
+</ResponseField>
+
+<ResponseField name="nativeFlowResponse" type="NativeFlowResponseOptions">
+  Answer a native flow with an `interactiveResponseMessage`.
+</ResponseField>
+
+<ResponseField name="listReply" type="Omit<proto.Message.IListResponseMessage, 'contextInfo'>">
+  Your answer to a list.
+</ResponseField>
+
+<ResponseField name="pin" type="WAMessageKey">
+  The message to pin or unpin.
+</ResponseField>
+
+<ResponseField name="time" type="86400 | 604800 | 2592000">
+  24 hours, 7 days, 30 days
+</ResponseField>
+
+<ResponseField name="body" type="string">
+  The text of the message.
+</ResponseField>
+
+<ResponseField name="businessOwnerJid" type="string">
+  The business that owns the catalog.
+</ResponseField>
+
+<ResponseField name="footer" type="string">
+  Small text under the message.
+</ResponseField>
+
+<ResponseField name="product" type="WASendableProduct">
+  A product from a catalog.
+</ResponseField>
+
+<ResponseField name="sharePhoneNumber" type="boolean">
+  Shares your phone number with someone who only sees your LID.
+</ResponseField>
+
+<ResponseField name="requestPhoneNumber" type="boolean">
+  Asks someone whose LID you know for their phone number.
+</ResponseField>
+
+<ResponseField name="requestLocation" type="boolean">
+  Ask the recipient to share their location.
+</ResponseField>
+
+<ResponseField name="viewOnce" type="boolean">
+  Sends the image, video or voice note so it can be opened once.
+</ResponseField>
+
+<ResponseField name="association" type="object">
+  Link this message to a previously sent message by passing that message or its key.
+
+  ```ts
+  { /** How the two messages belong together. */ type: WAMessageAssociationType /** The earlier message, or its key. */ parent: WAMessageKey | WAMessage }
+  ```
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L663)</div>
+
+### AnyMediaMessageContent
+
+An image, video, audio, sticker or file.
+
+```ts expandable
+type AnyMediaMessageContent = (
+  | ({ caption?: string; image: WAMediaUpload; jpegThumbnail?: string } & Mentionable &
+      Contextable &
+      WithDimensions)
+  | ({
+      caption?: string
+      gifPlayback?: boolean
+      jpegThumbnail?: string
+      ptv?: boolean
+      seconds?: number
+      video: WAMediaUpload
+    } & Mentionable &
+      Contextable &
+      WithDimensions)
+  | {
+      audio: WAMediaUpload
+      convertAudio?: boolean
+      ptt?: boolean
+      seconds?: number
+      waveform?: Uint8Array
+    }
+  | ({
+      isAnimated?: boolean
+      sound?: WAMediaUpload
+      sticker: WAMediaUpload
+    } & WithDimensions)
+  | ({
+      caption?: string
+      document: WAMediaUpload
+      fileName?: string
+      jpegThumbnail?: string | Uint8Array
+      mimetype: string
+      pageCount?: number
+      previewImage?: WAMediaUpload
+      title?: string
+    } & Mentionable &
+      Contextable)
+) & { mimetype?: string } & Editable &
+  AssociableMessage & { albumParentKey?: WAMessageKey }
+```
+
+<ResponseField name="caption" type="string">
+  Text under the image.
+</ResponseField>
+
+<ResponseField name="image" type="WAMediaUpload">
+  The image.
+</ResponseField>
+
+<ResponseField name="jpegThumbnail" type="string | Uint8Array">
+  A small JPEG as base64. Made from the image when missing, if `sharp` or `jimp` is installed.
+</ResponseField>
+
+<ResponseField name="mentions" type="string[]">
+  The JIDs of the people mentioned in the text. The text needs `@` and the number for each.
+</ResponseField>
+
+<ResponseField name="mentionAll" type="boolean">
+  Mentions everyone in the group.
+</ResponseField>
+
+<ResponseField name="groupMentions" type="GroupMention[]">
+  The groups mentioned in the text, for example other groups of a community. The text needs `@` and the
+  `groupJid` for each. People see the `groupSubject`, and can open the group.
+</ResponseField>
+
+<ResponseField name="contextInfo" type="proto.IContextInfo">
+  Extra fields for the message's `WAContextInfo`. They are merged with the ones Baileys sets.
+</ResponseField>
+
+<ResponseField name="width" type="number">
+  The width in pixels. Read from the file when missing, except for stickers and images with a `jpegThumbnail`.
+</ResponseField>
+
+<ResponseField name="height" type="number">
+  The height in pixels. Read from the file when missing, except for stickers and images with a `jpegThumbnail`.
+</ResponseField>
+
+<ResponseField name="gifPlayback" type="boolean">
+  Plays the video like a GIF: silent and in a loop. The file must still be MP4.
+</ResponseField>
+
+<ResponseField name="ptv" type="boolean">
+  Send as a round video note.
+</ResponseField>
+
+<ResponseField name="seconds" type="number">
+  Duration in seconds; read from the file when not set, as are width & height.
+</ResponseField>
+
+<ResponseField name="video" type="WAMediaUpload">
+  The video, as MP4.
+</ResponseField>
+
+<ResponseField name="audio" type="WAMediaUpload">
+  The audio.
+</ResponseField>
+
+<ResponseField name="convertAudio" type="boolean">
+  With `ptt`, turns the audio into the format of WhatsApp's own voice notes: mono Ogg Opus at 16 kHz, with
+  several frames in a packet. Audio that already has it is sent as it is, and only its start is checked for
+  damage. Needs `ffmpeg`, unless the file is Ogg Opus and only has to be packed differently.
+</ResponseField>
+
+<ResponseField name="ptt" type="boolean">
+  Send as a voice note. The audio should be mono Ogg Opus; see `convertAudio`.
+</ResponseField>
+
+<ResponseField name="waveform" type="Uint8Array">
+  The bars of a voice note: 64 values from 0 to 100. Made from the audio when missing, if `audio-decode` is installed.
+</ResponseField>
+
+<ResponseField name="isAnimated" type="boolean">
+  Whether the sticker moves.
+</ResponseField>
+
+<ResponseField name="sound" type="WAMediaUpload">
+  Sound to play with the sticker: Ogg Opus or MP4/M4A, at most 1 MB and 30 seconds.
+</ResponseField>
+
+<ResponseField name="sticker" type="WAMediaUpload">
+  The sticker, as WebP.
+</ResponseField>
+
+<ResponseField name="document" type="WAMediaUpload">
+  The file.
+</ResponseField>
+
+<ResponseField name="fileName" type="string">
+  The name people see.
+</ResponseField>
+
+<ResponseField name="mimetype" type="string">
+  The kind of file, for example `'application/pdf'`.
+</ResponseField>
+
+<ResponseField name="pageCount" type="number">
+  Number of pages (e.g. for PDF documents).
+</ResponseField>
+
+<ResponseField name="previewImage" type="WAMediaUpload">
+  A picture of the first page. Baileys makes `jpegThumbnail` from it, and uploads a sharp version of up to
+  480 pixels, as WhatsApp Web does for a PDF. Needs `sharp` or `jimp`. Channels only get `jpegThumbnail`.
+  The image can have up to 16 MB. If the preview fails or takes over 30 seconds, the document is sent without it.
+</ResponseField>
+
+<ResponseField name="title" type="string">
+  Display title of the document; defaults to `fileName` as WhatsApp Web does.
+</ResponseField>
+
+<ResponseField name="edit" type="WAMessageKey">
+  The message to replace with this one. You can edit your own messages for about 15 minutes.
+</ResponseField>
+
+<ResponseField name="association" type="object">
+  Link this message to a previously sent message by passing that message or its key.
+
+  ```ts
+  { /** How the two messages belong together. */ type: WAMessageAssociationType /** The earlier message, or its key. */ parent: WAMessageKey | WAMessage }
+  ```
+</ResponseField>
+
+<ResponseField name="albumParentKey" type="WAMessageKey" deprecated>
+  The album this image or video belongs to.
+
+  Deprecated: Use `association: { type: 'MEDIA_ALBUM', parent: albumParentKey }` instead.
+</ResponseField>
+
+<div className="ref-links">[Send media](/messaging/media-messages) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L450)</div>
+
+### WAMediaUpload
+
+A file to send: its bytes, its path or link, or a stream.
+
+```ts
+type WAMediaUpload = Buffer | WAMediaPayloadStream | WAMediaPayloadURL
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L133)</div>
+
+### WAMediaPayloadURL
+
+A file by its path or link.
+
+<ResponseField name="url" type="URL | string" required>
+  A local path, or an `http(s)` or `data:` link.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L123)</div>
+
+### WAMediaPayloadStream
+
+A file as a stream. It is read once.
+
+<ResponseField name="stream" type="Readable" required>
+  The stream.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L128)</div>
+
+### AlbumMessageOptions
+
+An album. Send this first, then each image and video with an `association` to it.
+
+<ResponseField name="expectedImageCount" type="number">
+  Number of images expected in the album.
+</ResponseField>
+
+<ResponseField name="expectedVideoCount" type="number">
+  Number of videos expected in the album.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L395)</div>
+
+### StickerPackOptions
+
+A sticker pack, sent as a `stickerPackMessage` that recipients can open and save.
+
+<ResponseField name="name" type="string" required>
+  The pack's name.
+</ResponseField>
+
+<ResponseField name="publisher" type="string" required>
+  Who made the pack.
+</ResponseField>
+
+<ResponseField name="cover" type="WAMediaUpload" required>
+  Tray icon of the pack; needs `sharp` or `jimp` unless it is already a PNG.
+</ResponseField>
+
+<ResponseField name="stickers" type="StickerPackSticker[]" required>
+  1 to 60 stickers.
+</ResponseField>
+
+<ResponseField name="description" type="string">
+  The pack's description.
+</ResponseField>
+
+<ResponseField name="packId" type="string">
+  Letters, digits, `.`, `_` and `-`; a random ID is used when not set.
+</ResponseField>
+
+```ts Example
+await sock.sendMessage(jid, {
+  stickerPack: {
+    name: 'Cats',
+    publisher: 'Me',
+    cover: { url: './cover.png' },
+    stickers: [{ data: { url: './cat-1.webp' }, emojis: ['😺'] }]
+  }
+})
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L623)</div>
+
+### StickerPackSticker
+
+One sticker of a [`StickerPackOptions`](/api-reference/message-content#stickerpackoptions)
+
+<ResponseField name="data" type="WAMediaUpload" required>
+  WebP image, at most 1 MB. Other image formats are converted when `sharp` is installed.
+</ResponseField>
+
+<ResponseField name="emojis" type="string[]">
+  Emojis the sticker stands for; the pack can carry at most 180 in total.
+</ResponseField>
+
+<ResponseField name="accessibilityLabel" type="string">
+  What the sticker shows, for screen readers.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L599)</div>
+
+### StickerReactionContent
+
+A sticker to react with.
+
+```ts
+type StickerReactionContent = {
+  isAnimated?: boolean
+  key: WAMessageKey
+  sticker: WAMediaUpload
+} & WithDimensions
+```
+
+<ResponseField name="isAnimated" type="boolean">
+  Whether the sticker moves.
+</ResponseField>
+
+<ResponseField name="key" type="WAMessageKey" required>
+  The key of the message to react to.
+</ResponseField>
+
+<ResponseField name="sticker" type="WAMediaUpload" required>
+  The sticker, as WebP.
+</ResponseField>
+
+<ResponseField name="width" type="number">
+  The width in pixels. Read from the file when missing, except for stickers and images with a `jpegThumbnail`.
+</ResponseField>
+
+<ResponseField name="height" type="number">
+  The height in pixels. Read from the file when missing, except for stickers and images with a `jpegThumbnail`.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L408)</div>
+
+### CaptionEditOptions
+
+A new caption for a photo, video or file you sent. The file itself is not sent again.
+
+<ResponseField name="key" type="WAMessageKey" required>
+  The message to change. You can edit your own messages for about 15 minutes.
+</ResponseField>
+
+<ResponseField name="mediaType" type="'image' | 'video' | 'document'" required>
+  What the message is.
+</ResponseField>
+
+<ResponseField name="caption" type="string" required>
+  The new caption. It can't be empty, because WhatsApp ignores an edit without one.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L792)</div>
+
+### CommentOptions
+
+A comment on a post in the announcement group of a community.
+
+<ResponseField name="key" type="WAMessageKey" required>
+  The post to comment on. It must be in the group you send to, and the LID of its author must be known.
+</ResponseField>
+
+<ResponseField name="text" type="string" required>
+  The text of the comment.
+</ResponseField>
+
+<ResponseField name="messageSecret" type="Uint8Array">
+  The `messageContextInfo.messageSecret` of the post, 32 bytes. By default Baileys looks it up from the messages
+  it has seen and from `getMessage`.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L779)</div>
+
+### GroupInviteInfo
+
+An invitation to a group, sent as a message.
+
+<ResponseField name="inviteCode" type="string" required>
+  The code from `groupInviteCode()`, or from a failed `groupParticipantsUpdate()`.
+</ResponseField>
+
+<ResponseField name="inviteExpiration" type="number" required>
+  When the invitation stops working, in Unix seconds.
+</ResponseField>
+
+<ResponseField name="text" type="string" required>
+  The text of the message.
+</ResponseField>
+
+<ResponseField name="jid" type="string" required>
+  The group.
+</ResponseField>
+
+<ResponseField name="subject" type="string" required>
+  The group's name.
+</ResponseField>
+
+<ResponseField name="jpegThumbnail" type="Buffer | Uint8Array | string">
+  JPEG thumbnail bytes or base64 string; when omitted, Baileys fetches the group's preview picture if available.
+</ResponseField>
+
+<ResponseField name="groupType" type="proto.Message.GroupInviteMessage.GroupType">
+  Defaults to a regular group; pass `PARENT` for a community.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L639)</div>
+
+### GroupMention
+
+A group that is mentioned in a text.
+
+<ResponseField name="groupJid" type="string" required>
+  The JID of the group.
+</ResponseField>
+
+<ResponseField name="groupSubject" type="string" required>
+  The name of the group.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L240)</div>
+
+### ButtonReplyInfo
+
+Your answer to a message with buttons.
+
+<ResponseField name="displayText" type="string" required>
+  The text of the button.
+</ResponseField>
+
+<ResponseField name="id" type="string" required>
+  The ID of the button.
+</ResponseField>
+
+<ResponseField name="index" type="number" required>
+  The button's place, starting at 0.
+</ResponseField>
+
+<ResponseField name="carouselCardIndex" type="number">
+  Index of the carousel card whose button was pressed (template replies only).
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L538)</div>
+
+### WASendableProduct
+
+A product to send as a message. `priceAmount1000` is the price times 1000.
+
+```ts
+type WASendableProduct = Omit<
+  proto.Message.ProductMessage.IProductSnapshot,
+  'productImage'
+> & { productImage: WAMediaUpload }
+```
+
+<ResponseField name="productImage" type="WAMediaUpload" required>
+  The product's image.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L657)</div>
+
+### WALocationMessage
+
+A location.
+
+```ts
+type WALocationMessage = proto.Message.ILocationMessage
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L109)</div>
+
+### WAUrlInfo
+
+A link preview.
+
+<ResponseField name="canonical-url" type="string" required>
+  The page's own link.
+</ResponseField>
+
+<ResponseField name="matched-text" type="string" required>
+  The link as it is written in the message.
+</ResponseField>
+
+<ResponseField name="title" type="string" required>
+  The page's title.
+</ResponseField>
+
+<ResponseField name="description" type="string">
+  The page's description.
+</ResponseField>
+
+<ResponseField name="jpegThumbnail" type="Buffer<ArrayBufferLike>">
+  A small image, as JPEG.
+</ResponseField>
+
+<ResponseField name="highQualityThumbnail" type="proto.Message.IImageMessage">
+  A large image that was uploaded to WhatsApp.
+</ResponseField>
+
+<ResponseField name="originalThumbnailUrl" type="string">
+  The link of the page's image.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L222)</div>
