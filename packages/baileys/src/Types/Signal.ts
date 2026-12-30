@@ -79,7 +79,7 @@ export type SignalRepository = {
 		senderKeyDistributionMessage: Uint8Array
 		ciphertext: Uint8Array
 		/**
-		 * Our stored key was damaged and a new one took its place, so every device needs the group key again.
+		 * Our stored key was missing or damaged and a new one took its place, so every device needs the group key again.
 		 * Whoever sets this must also delete the group's `sender-key-memory`, in the same save as the new key.
 		 */
 		senderKeyReplaced?: boolean

@@ -104,5 +104,7 @@ export type SignalOptions = {
 	 * who has it and send all of them the new distribution message.
 	 */
 	onSenderKeyReplaced?: () => void | Promise<void>
+	/** Called before saving our new sender key when the store returned no record. */
+	onSenderKeyCreated?: () => void | Promise<void>
 	logger?: SignalLogger
 }
