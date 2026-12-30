@@ -52,7 +52,7 @@
         "language": "en",
         "default": true,
         "banner": {
-          "content": "Baileys is back in active development with the [Baileys Advent](/status) led by the maintainers at [Polymorfa](https://polymorfa.com). [Read the latest release: v7.3.1](/release-notes/v7-3-1)",
+          "content": "Baileys is back in active development with the [Baileys Advent](/status) led by the maintainers at [Polymorfa](https://polymorfa.com). [Read the latest release: v7.4.0](/release-notes/v7-4-0)",
           "dismissible": true
         },
         "products": [
@@ -62,7 +62,7 @@
             "icon": "comment",
             "versions": [
               {
-                "version": "v7.3.1",
+                "version": "v7.4.0",
                 "tag": "Latest",
                 "default": true,
                 "tabs": [
@@ -228,6 +228,7 @@
                         "group": "Release notes",
                         "pages": [
                           "release-notes/overview",
+                          "release-notes/v7-4-0",
                           "release-notes/v7-3-1",
                           "release-notes/v7-3-0",
                           "release-notes/v7-2-4",
@@ -360,6 +361,7 @@
                     "group": "Release notes",
                     "pages": [
                       "release-notes/overview",
+                      "release-notes/v7-4-0",
                       "release-notes/v7-3-1",
                       "release-notes/v7-3-0",
                       "release-notes/v7-2-4",
@@ -446,7 +448,7 @@
       {
         "language": "pt-BR",
         "banner": {
-          "content": "O Baileys voltou ao desenvolvimento ativo com o [Advent da Baileys](/pt-BR/status), liderado pelos mantenedores na [Polymorfa](https://polymorfa.com/pt-br). [Leia a versão mais recente: v7.3.1](/pt-BR/release-notes/v7-3-1)",
+          "content": "O Baileys voltou ao desenvolvimento ativo com o [Advent da Baileys](/pt-BR/status), liderado pelos mantenedores na [Polymorfa](https://polymorfa.com/pt-br). [Leia a versão mais recente: v7.4.0](/pt-BR/release-notes/v7-4-0)",
           "dismissible": true
         },
         "navbar": {
@@ -479,7 +481,7 @@
             "icon": "comment",
             "versions": [
               {
-                "version": "v7.3.1",
+                "version": "v7.4.0",
                 "tag": "Mais recente",
                 "default": true,
                 "tabs": [
@@ -645,6 +647,7 @@
                         "group": "Notas de versão",
                         "pages": [
                           "pt-BR/release-notes/overview",
+                          "pt-BR/release-notes/v7-4-0",
                           "pt-BR/release-notes/v7-3-1",
                           "pt-BR/release-notes/v7-3-0",
                           "pt-BR/release-notes/v7-2-4",
@@ -675,6 +678,7 @@
                     "group": "Notas de versão",
                     "pages": [
                       "pt-BR/release-notes/overview",
+                      "pt-BR/release-notes/v7-4-0",
                       "pt-BR/release-notes/v7-3-1",
                       "pt-BR/release-notes/v7-3-0",
                       "pt-BR/release-notes/v7-2-4",

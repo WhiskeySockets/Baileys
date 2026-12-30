@@ -6,10 +6,10 @@ description: "The latest version of every Baileys package, and what changed in e
 
 | Package | Latest | Released | Install |
 | --- | --- | --- | --- |
-| [`baileys`](#baileys) | [7.3.1](/release-notes/v7-3-1) | 2026-12-25 | `npm install baileys` |
+| [`baileys`](#baileys) | [7.4.0](/release-notes/v7-4-0) | 2026-12-30 | `npm install baileys` |
 | [`baileys-voip`](#baileys-voip) | 0.1.3 | 2026-12-22 | `npm install baileys-voip node-datachannel` |
-| [`libsignal`](/libsignal/releases) | 7.0.1 | 2026-12-08 | `npm install libsignal` |
-| [`baileys-core`](#baileys-core) | 0.6.1 | 2026-12-08 | `npm install baileys-core` |
+| [`libsignal`](/libsignal/releases) | 7.1.0 | 2026-12-30 | `npm install libsignal` |
+| [`baileys-core`](#baileys-core) | 0.6.2 | 2026-12-30 | `npm install baileys-core` |
 
 `baileys` installs the `libsignal` and `baileys-core` versions it needs. You only add `baileys-voip`, for calls.
 
@@ -21,6 +21,7 @@ description: "The latest version of every Baileys package, and what changed in e
 
 | Version | Date | What is in it |
 | --- | --- | --- |
+| [7.4.0](/release-notes/v7-4-0) | 2026-12-30 | Payment buttons, forms, one SQLite or Postgres store for all accounts, much less work per message, over 100 bug fixes |
 | [7.3.1](/release-notes/v7-3-1) | 2026-12-25 | Security release. Update to it. |
 | [7.3.0](/release-notes/v7-3-0) | 2026-12-22 | Offer buttons, poll options, location requests, admin reports, Bun support |
 | [7.2.4](/release-notes/v7-2-4) | 2026-12-17 | Scheduled messages, sticker packs, usernames, `useSqliteAuthState` |
@@ -51,4 +52,5 @@ Start with the [calls overview](/calls/overview).
 
 | Version | Date | What is in it |
 | --- | --- | --- |
+| 0.6.2 | 2026-12-30 | Faster encryption with `node:crypto`, `bun build` support, and fixes for calls that never finished |
 | 0.6.1 | 2026-12-08 | The first release under the name `baileys-core`, on a newer whatsapp-rust |

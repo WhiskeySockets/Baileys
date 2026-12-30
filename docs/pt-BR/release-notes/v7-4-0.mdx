@@ -1,0 +1,281 @@
+---
+title: "v7.4.0"
+description: "Botões de pagamento, formulários, temas de conversa e reações com figurinhas, um só banco SQLite ou Postgres para todas as suas contas, bem menos trabalho por mensagem e mais de 100 correções."
+---
+
+A 7.4.0 é a última grande versão do ano e a maior do Advent da Baileys. O seu bot pode enviar botões de pagamento, formulários e temas de conversa. Todas as suas contas cabem em um arquivo SQLite ou em um banco Postgres. As mensagens dão menos trabalho, as conexões usam menos memória, e entraram mais de 100 correções.
+
+Você não precisa conectar as contas de novo, e nada foi removido da API pública. Alguns comportamentos mudaram. Leia [Antes de atualizar](#antes-de-atualizar).
+
+<CodeGroup>
+```sh npm
+# New project
+npm install baileys@7.4.0
+# Upgrade an existing project
+npm install baileys@^7.4.0
+```
+```sh yarn
+# New project
+yarn add baileys@7.4.0
+# Upgrade an existing project
+yarn add baileys@^7.4.0
+```
+```sh pnpm
+# New project
+pnpm add baileys@7.4.0
+# Upgrade an existing project
+pnpm add baileys@^7.4.0
+```
+</CodeGroup>
+
+**Nesta versão**
+
+- [Antes de atualizar](#antes-de-atualizar)
+- [Mais rápido e mais leve](#mais-rápido-e-mais-leve)
+- [Um só lugar para todas as suas contas](#um-só-lugar-para-todas-as-suas-contas)
+- [Botões de pagamento](#botões-de-pagamento)
+- [Formulários](#formulários)
+- [Mensagens](#mensagens)
+- [Mídia](#mídia)
+- [Grupos e comunidades](#grupos-e-comunidades)
+- [Status e canais](#status-e-canais)
+- [Contas comerciais](#contas-comerciais)
+- [Contatos, privacidade e conta](#contatos-privacidade-e-conta)
+- [Bundles e executáveis do Bun](#bundles-e-executáveis-do-bun)
+- [Correções](#correções)
+- [Docs e tipos](#docs-e-tipos)
+- [Contribuições da comunidade](#contribuições-da-comunidade)
+- [Quem trabalhou nesta versão](#quem-trabalhou-nesta-versão)
+
+## Antes de atualizar
+
+A maioria dos projetos não precisa mudar nada. Confira estes pontos se eles valem para você:
+
+- **Edições que chegam junto com a mensagem**, por exemplo depois de ficar offline, agora vêm separadas em `messages.update`. Antes elas substituíam os detalhes da foto ou do vídeo original. ([#3398](https://github.com/WhiskeySockets/Baileys/pull/3398))
+- **Mensagens entregues de novo** não chegam mais uma segunda vez em `messages.upsert`. ([#3116](https://github.com/WhiskeySockets/Baileys/pull/3116))
+- **Mensagens de voz ouvidas em um grupo** trazem `playedTimestamp` em `message-receipt.update`. Antes era `readTimestamp`. ([#3391](https://github.com/WhiskeySockets/Baileys/pull/3391))
+- **As suas próprias mudanças em grupos que usam LIDs** agora têm `fromMe: true`. ([#3395](https://github.com/WhiskeySockets/Baileys/pull/3395))
+- **A sincronização do histórico** continua depois do próximo login se a conexão terminou no meio dela, então uma parte pode chegar duas vezes em `messaging-history.set`. Se você escreveu o seu próprio armazenamento de credenciais, ele precisa guardar os campos que não conhece. ([#3604](https://github.com/WhiskeySockets/Baileys/pull/3604))
+- **Pedidos em espera quando a conexão termina** falham na hora, com o erro que encerrou a conexão. Antes eles esperavam o próprio tempo limite. ([#3315](https://github.com/WhiskeySockets/Baileys/pull/3315))
+- **As novas tentativas param em 5**, como no WhatsApp Web. Um `maxMsgRetryCount` maior não muda mais isso. ([#3391](https://github.com/WhiskeySockets/Baileys/pull/3391))
+- **Botões de pagamento com parâmetros próprios** saem com o nome do seu próprio fluxo, para que o Android os mostre. `nativeFlow.bizMode: 'compat'` traz o nome antigo de volta. ([#3431](https://github.com/WhiskeySockets/Baileys/pull/3431))
+- **Uma função `upload` própria** pode receber um novo tipo de mídia, `chat-wallpaper-image`, se você envia temas de conversa com a sua própria imagem. ([#3340](https://github.com/WhiskeySockets/Baileys/pull/3340))
+
+## Mais rápido e mais leve
+
+@@NUMBERS@@
+
+O que mudou:
+
+- **Criptografia:** uma mensagem para muitos dispositivos é codificada uma só vez, as chaves salvas são lidas em menos etapas, e o próprio runtime criptografa mensagens mais longas quando isso é mais rápido. ([#3357](https://github.com/WhiskeySockets/Baileys/pull/3357), [#3451](https://github.com/WhiskeySockets/Baileys/pull/3451), [#3610](https://github.com/WhiskeySockets/Baileys/pull/3610))
+- **Leitura e escrita:** o Baileys converte as mensagens para o formato binário do WhatsApp e de volta com muito menos objetos temporários. ([#3608](https://github.com/WhiskeySockets/Baileys/pull/3608), [#3611](https://github.com/WhiskeySockets/Baileys/pull/3611))
+- **Memória:** os caches começam pequenos e crescem com o uso, as conexões dividem os seus timers, e cada conexão é um só objeto em vez de várias cópias. ([#3344](https://github.com/WhiskeySockets/Baileys/pull/3344), [#3354](https://github.com/WhiskeySockets/Baileys/pull/3354), [#3599](https://github.com/WhiskeySockets/Baileys/pull/3599), [#3600](https://github.com/WhiskeySockets/Baileys/pull/3600))
+- **Mensagens acumuladas:** milhares de mensagens em espera não travam mais o seu bot depois de uma reconexão. Ele as recebe em partes. ([#3380](https://github.com/WhiskeySockets/Baileys/pull/3380), [#3493](https://github.com/WhiskeySockets/Baileys/pull/3493))
+- **Arquivos grandes:** o Baileys os criptografa em pequenas partes, e o seu bot continua respondendo. ([#3372](https://github.com/WhiskeySockets/Baileys/pull/3372))
+- **Conexão:** o login envia menos pedidos, e uma conexão que cai depois de 10 segundos ou mais é aberta de novo na hora. ([#3595](https://github.com/WhiskeySockets/Baileys/pull/3595), [#3522](https://github.com/WhiskeySockets/Baileys/pull/3522))
+
+Todo pull request que mexe nesse código agora é medido, então uma perda de desempenho aparece antes de ser publicada. ([#3390](https://github.com/WhiskeySockets/Baileys/pull/3390))
+
+## Um só lugar para todas as suas contas
+
+`openSqliteAuthStore` e `openPostgresAuthStore` guardam quantas contas você quiser em um só banco. ([#3529](https://github.com/WhiskeySockets/Baileys/pull/3529))
+
+```ts
+import makeWASocket, { openSqliteAuthStore } from 'baileys'
+
+const store = await openSqliteAuthStore({ dbPath: './baileys.db' }) // or openPostgresAuthStore({ pool })
+const { state, saveCreds } = await store.account('alice')
+
+const sock = makeWASocket({ auth: state })
+sock.ev.on('creds.update', saveCreds)
+```
+
+- **Tudo ou nada:** cada mudança é salva por completo ou não é salva, e sempre antes de qualquer envio com as chaves dela.
+- **Um uso por vez:** se outro processo abre uma conta, o primeiro não consegue mais salvar e o socket dele fecha.
+- **Traga as suas contas:** `importAccount` copia uma conta de qualquer outro auth state e deixa a antiga como estava.
+- **whatsmeow como alternativa:** as tabelas são as do [whatsmeow](https://github.com/tulir/whatsmeow), a biblioteca de WhatsApp para Go. Você pode continuar com uma conta lá e voltar, sem um novo QR code.
+
+Para uma só conta, [`useSqliteAuthState`](/pt-BR/authentication/session-management#sessões-em-sqlite) continua sendo a opção mais simples, e nada muda nele. Veja [Sessões em banco SQL](/pt-BR/authentication/sql-auth-store).
+
+## Botões de pagamento
+
+Pix, boleto, links de pagamento, contas bancárias, pedidos e lembretes têm botões com tipos. O Baileys monta o código Pix com a sua chave e o total. O Android descartava esses botões sem avisar, e agora os mostra. ([#3431](https://github.com/WhiskeySockets/Baileys/pull/3431))
+
+O WhatsApp libera alguns deles conta por conta. [Botões de pagamento](/pt-BR/messaging/payment-buttons) mostra qual botão escolher, e um que funciona para todos.
+
+## Formulários
+
+Faça até três etapas de perguntas dentro da conversa: opções, respostas com perguntas adicionais e campos de texto. As respostas voltam em uma só mensagem, e `getInteractiveResponse` as lê. Você não precisa de conta na Meta nem de aprovação. ([#3433](https://github.com/WhiskeySockets/Baileys/pull/3433), [#3469](https://github.com/WhiskeySockets/Baileys/pull/3469))
+
+```ts
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'Your order is ready. When should we bring it?',
+		form: {
+			button: 'Pick a day',
+			steps: [
+				{
+					type: 'choice',
+					id: 'day',
+					label: 'Delivery day',
+					options: [
+						{ id: 'today', title: 'Today' },
+						{ id: 'tomorrow', title: 'Tomorrow' }
+					]
+				}
+			]
+		}
+	}
+})
+```
+
+Veja em [Formulários](/pt-BR/messaging/forms) todos os tipos de etapa e um bot de reservas do começo ao fim.
+
+## Mensagens
+
+- **Temas de conversa:** defina com `chatTheme` as cores e o papel de parede que todos na conversa veem, e acompanhe as mudanças com `chat-theme.update`. Veja [Temas de conversa](/pt-BR/messaging/chat-themes). ([#3340](https://github.com/WhiskeySockets/Baileys/pull/3340))
+- **Reações com figurinhas:** reaja com uma figurinha em vez de um emoji e reconheça as que você recebe. ([#3468](https://github.com/WhiskeySockets/Baileys/pull/3468))
+- **Páginas dentro do WhatsApp:** `webview: true` abre um botão de link sem sair do app. ([#3470](https://github.com/WhiskeySockets/Baileys/pull/3470))
+- **Quem enviou, exatamente:** `msg.key.device` é o ID do dispositivo que enviou a mensagem. O seu bot pode parar de responder quando `msg.key.fromMe` é verdadeiro e `msg.key.device` é `WADeviceId.PRIMARY`, porque então alguém respondeu no seu celular. Veja [Deixar uma pessoa assumir a conversa](/pt-BR/messaging/receiving-messages#deixar-uma-pessoa-assumir-a-conversa). ([#3614](https://github.com/WhiskeySockets/Baileys/pull/3614), [#3615](https://github.com/WhiskeySockets/Baileys/pull/3615))
+- **Meta AI e os outros bots do WhatsApp:** envie mensagens para eles e leia as respostas. ([#2857](https://github.com/WhiskeySockets/Baileys/pull/2857))
+- **Legendas e comentários:** `editCaption` muda a legenda de um arquivo que você enviou, e `comment` responde a um aviso de uma comunidade. `groupMentions` menciona um grupo inteiro. ([#3398](https://github.com/WhiskeySockets/Baileys/pull/3398))
+- **Eventos:** edite ou cancele um evento com `eventEdit`, e receba avisos sobre eventos compartilhados por link com `event.notification`. ([#3260](https://github.com/WhiskeySockets/Baileys/pull/3260), [#3261](https://github.com/WhiskeySockets/Baileys/pull/3261))
+- **Enquetes:** `allowAddOption` deixa as pessoas adicionarem opções à sua enquete. ([#3226](https://github.com/WhiskeySockets/Baileys/pull/3226))
+- **Confirmações:** `markPlayed` marca uma mensagem de voz como ouvida, e `readMessages(keys, { perChat: true })` decide em cada conversa quem vê que você leu. ([#3391](https://github.com/WhiskeySockets/Baileys/pull/3391))
+- **Conversas recentes:** `fetchRecentConversations` pede ao seu celular as últimas conversas depois de muito tempo offline. ([#3286](https://github.com/WhiskeySockets/Baileys/pull/3286))
+
+Duas opções novas, que só têm efeito quando você as define: `dropNonAdminMessages` descarta mensagens que apps modificados conseguem enviar a grupos só para admins, e `enableAutoPlaceholderResend: false` impede o Baileys de pedir ao seu celular as mensagens que faltam. ([#3259](https://github.com/WhiskeySockets/Baileys/pull/3259), [#3276](https://github.com/WhiskeySockets/Baileys/pull/3276))
+
+## Mídia
+
+- **Mensagens de voz a partir de qualquer áudio:** `convertAudio: true` converte o arquivo para o formato das mensagens de voz do próprio WhatsApp. Isso precisa do `ffmpeg` se o arquivo tiver que ser codificado de novo. ([#3396](https://github.com/WhiskeySockets/Baileys/pull/3396))
+- **Prévia de documentos:** `previewImage` mostra a primeira página de um documento na conversa. ([#3396](https://github.com/WhiskeySockets/Baileys/pull/3396))
+- **Pacotes de figurinhas:** `readStickerPack` devolve as figurinhas de um pacote que você recebeu. ([#3396](https://github.com/WhiskeySockets/Baileys/pull/3396))
+- **Fotos e figurinhas animadas** aparecem antes de terminar de baixar. ([#3222](https://github.com/WhiskeySockets/Baileys/pull/3222))
+
+## Grupos e comunidades
+
+- **Entrada:** liste, aprove e retire pedidos de entrada, veja um convite antes de entrar e saiba se você já entrou ou está esperando um admin. ([#3395](https://github.com/WhiskeySockets/Baileys/pull/3395))
+- **Configurações:** escolha quem pode compartilhar o link de convite, limite mensagens encaminhadas e crie um grupo já com descrição, permissões e temporizador. ([#3395](https://github.com/WhiskeySockets/Baileys/pull/3395))
+- **Muitos grupos de uma vez:** `groupMetadataBatch` lê todos juntos e diz quais falharam. ([#3395](https://github.com/WhiskeySockets/Baileys/pull/3395))
+- **Comunidades:** liste os grupos e entre neles, sugira grupos, avalie sugestões e transfira a propriedade. ([#3394](https://github.com/WhiskeySockets/Baileys/pull/3394))
+
+Veja [Grupos](/pt-BR/features/groups), [Convites de grupo](/pt-BR/features/group-invites) e [Comunidades](/pt-BR/features/communities).
+
+## Status e canais
+
+- **Amigos próximos e listas personalizadas:** `statusAudience` adiciona o anel e o nome da lista, e `updateStatusAudience` muda as suas listas. ([#3365](https://github.com/WhiskeySockets/Baileys/pull/3365))
+- **O público definido no celular:** `resolveStatusAudience` transforma essa configuração em uma lista para `statusJidList`. ([#3394](https://github.com/WhiskeySockets/Baileys/pull/3394))
+- **Silenciar e Status mais antigos:** silencie o Status de alguém em todos os seus dispositivos e receba os que já existiam antes de você conectar. ([#3394](https://github.com/WhiskeySockets/Baileys/pull/3394))
+- **Quizzes em canais:** defina `poll.correctAnswer`. ([#3329](https://github.com/WhiskeySockets/Baileys/pull/3329))
+
+Veja [Status e listas de transmissão](/pt-BR/features/broadcasts-stories) e [Enquetes e eventos](/pt-BR/messaging/polls-and-events#quiz).
+
+## Contas comerciais
+
+- Catálogos, coleções e pedidos carregam de novo. Eles falhavam com `400 Bad Request`. ([#3257](https://github.com/WhiskeySockets/Baileys/pull/3257))
+- Gerencie coleções, guarde anotações privadas sobre clientes e sincronize respostas rápidas, favoritos e a ordem das etiquetas. ([#3399](https://github.com/WhiskeySockets/Baileys/pull/3399))
+- Fotos de capa, palavras-chave de respostas rápidas e todos os sites de um perfil funcionam. ([#3258](https://github.com/WhiskeySockets/Baileys/pull/3258))
+
+Veja [Empresas](/pt-BR/features/business).
+
+## Contatos, privacidade e conta
+
+- **Números trocados:** `contacts.number-change` e `contacts.lid-change` avisam quando um contato tem um novo número ou LID. ([#3397](https://github.com/WhiskeySockets/Baileys/pull/3397))
+- **Exceções:** `fetchPrivacyExceptions` e `updatePrivacyExceptions` leem e mudam as suas listas "meus contatos, exceto". ([#3397](https://github.com/WhiskeySockets/Baileys/pull/3397))
+- **Logins recusados:** `connection.update` diz o motivo em `loginFailure`, e traz `passkeyRequired` quando o WhatsApp pede uma passkey que o Baileys não consegue fornecer. ([#3397](https://github.com/WhiskeySockets/Baileys/pull/3397), [#3270](https://github.com/WhiskeySockets/Baileys/pull/3270))
+- **LIDs:** `onWhatsApp` também os aceita. ([#3274](https://github.com/WhiskeySockets/Baileys/pull/3274))
+- **Recados:** `fetchStatus` encontra o recado de quem não salvou o seu número, com o emoji e a duração. ([#3287](https://github.com/WhiskeySockets/Baileys/pull/3287))
+
+## Bundles e executáveis do Bun
+
+`bun build` funciona, também com `--compile`, `--bytecode` e `--aot`. Antes faltavam no bundle os arquivos WebAssembly, e ele parava ao iniciar. Veja [Carregar o núcleo](/pt-BR/core/loading). ([#3249](https://github.com/WhiskeySockets/Baileys/pull/3249))
+
+## Correções
+
+### Bad MAC e "Aguardando mensagem"
+
+- Quem reinstalou o WhatsApp volta a receber as suas mensagens de grupo. O Baileys agora cria uma nova chave de grupo quando alguém sai, reinstala ou troca de número. ([#3298](https://github.com/WhiskeySockets/Baileys/pull/3298))
+- Uma sessão ou chave de grupo danificada é substituída quando chegam chaves novas. Antes ela podia travar uma conversa para sempre. ([#3364](https://github.com/WhiskeySockets/Baileys/pull/3364))
+- Sessões quebradas são substituídas depois de uma nova tentativa, também quando o contato pede uma vez pelo número e outra pelo LID. ([#3305](https://github.com/WhiskeySockets/Baileys/pull/3305))
+- Depois de uma falha ao salvar, o Baileys não continua mais com chaves que nunca foram guardadas, e uma chave antiga nunca substitui uma mais nova no cache. ([#3350](https://github.com/WhiskeySockets/Baileys/pull/3350), [#3542](https://github.com/WhiskeySockets/Baileys/pull/3542), [#3474](https://github.com/WhiskeySockets/Baileys/pull/3474))
+- Chaves novas são salvas antes de o WhatsApp saber delas, e envios interrompidos são repetidos. ([#3384](https://github.com/WhiskeySockets/Baileys/pull/3384), [#3413](https://github.com/WhiskeySockets/Baileys/pull/3413), [#3450](https://github.com/WhiskeySockets/Baileys/pull/3450))
+- As sessões acompanham um contato para o LID dele por completo, ou não se movem. ([#3543](https://github.com/WhiskeySockets/Baileys/pull/3543), [#3546](https://github.com/WhiskeySockets/Baileys/pull/3546), [#3547](https://github.com/WhiskeySockets/Baileys/pull/3547), [#3552](https://github.com/WhiskeySockets/Baileys/pull/3552), [#3578](https://github.com/WhiskeySockets/Baileys/pull/3578))
+- Se os seus dados de login são mais antigos que as chaves, por exemplo depois de restaurar um backup, o Baileys pula os números que já foram usados. ([#3548](https://github.com/WhiskeySockets/Baileys/pull/3548))
+
+### Mensagens perdidas e repetidas
+
+- O que o Baileys já recebeu chega ao seu bot antes de a conexão fechar. ([#3317](https://github.com/WhiskeySockets/Baileys/pull/3317), [#3414](https://github.com/WhiskeySockets/Baileys/pull/3414), [#3558](https://github.com/WhiskeySockets/Baileys/pull/3558), [#3564](https://github.com/WhiskeySockets/Baileys/pull/3564), [#3591](https://github.com/WhiskeySockets/Baileys/pull/3591))
+- Uma mensagem que não pode ser decifrada não substitui mais a cópia legível que você já tem. ([#3562](https://github.com/WhiskeySockets/Baileys/pull/3562))
+- Mensagens diretas chegam a dispositivos que o contato acabou de conectar, e `sendMessage` não pula mais um dispositivo que ficou sem sessão. ([#3483](https://github.com/WhiskeySockets/Baileys/pull/3483), [#3458](https://github.com/WhiskeySockets/Baileys/pull/3458))
+- O seu celular coloca na conversa certa as mensagens que você enviou a um LID. ([#3296](https://github.com/WhiskeySockets/Baileys/pull/3296))
+- Mensagens de grupo podem ser reenviadas depois de uma reconexão. ([#3125](https://github.com/WhiskeySockets/Baileys/pull/3125))
+- Um listener que lança um erro não tira mais os eventos dos outros, e os eventos não esperam mais até 30 segundos. ([#3561](https://github.com/WhiskeySockets/Baileys/pull/3561), [#3518](https://github.com/WhiskeySockets/Baileys/pull/3518))
+
+### Conexão
+
+- Um notebook em repouso ou um servidor ocupado não parece mais uma conexão perdida. ([#3385](https://github.com/WhiskeySockets/Baileys/pull/3385))
+- O Baileys responde aos pings do servidor, e fechar não espera por um servidor que já não responde. ([#3310](https://github.com/WhiskeySockets/Baileys/pull/3310), [#3316](https://github.com/WhiskeySockets/Baileys/pull/3316))
+- Enviar durante o login não trava mais a conexão. ([#3551](https://github.com/WhiskeySockets/Baileys/pull/3551))
+- Um armazenamento de chaves que não responde por 30 segundos aparece no log. ([#3352](https://github.com/WhiskeySockets/Baileys/pull/3352))
+- Erros do armazenamento de chaves vão para o log sem os dados que estavam sendo salvos. ([#3550](https://github.com/WhiskeySockets/Baileys/pull/3550))
+
+### Conversas, contatos e histórico
+
+- Etiquetas, conversas fixadas e outras configurações sincronizadas se recuperam de chaves que faltam e de conflitos. ([#3289](https://github.com/WhiskeySockets/Baileys/pull/3289))
+- Contatos e configurações das conversas chegam depois do primeiro login, também sem a sincronização do histórico. ([#3273](https://github.com/WhiskeySockets/Baileys/pull/3273), [#3524](https://github.com/WhiskeySockets/Baileys/pull/3524))
+- Uma sincronização do histórico que foi interrompida termina depois do próximo login. ([#3604](https://github.com/WhiskeySockets/Baileys/pull/3604))
+- Marcar com estrela, limpar e apagar funcionam como no WhatsApp Web. ([#3288](https://github.com/WhiskeySockets/Baileys/pull/3288))
+- Um número e um LID com os mesmos dígitos não são mais confundidos em `fromMe` e no histórico compartilhado de grupos. ([#3421](https://github.com/WhiskeySockets/Baileys/pull/3421), [#3567](https://github.com/WhiskeySockets/Baileys/pull/3567))
+- Grupos grandes que chegam sem os membros são buscados de novo. ([#3320](https://github.com/WhiskeySockets/Baileys/pull/3320))
+- Os pedidos em comunidades voltaram a funcionar. ([#3319](https://github.com/WhiskeySockets/Baileys/pull/3319))
+
+### Mensagens, mídia e canais
+
+- Votos em enquetes com imagens são contados, e vale o voto mais recente. ([#3432](https://github.com/WhiskeySockets/Baileys/pull/3432), [#3275](https://github.com/WhiskeySockets/Baileys/pull/3275))
+- O Status chega a todos os dispositivos das pessoas da lista. ([#3277](https://github.com/WhiskeySockets/Baileys/pull/3277))
+- Localizações, vídeos redondos e convites de eventos são enviados como mídia. ([#3313](https://github.com/WhiskeySockets/Baileys/pull/3313))
+- Com `mediaCache`, um arquivo enviado duas vezes não fica mais com a legenda da primeira mensagem. ([#3307](https://github.com/WhiskeySockets/Baileys/pull/3307))
+- Miniaturas e fotos de perfil ficam na posição certa. ([#3496](https://github.com/WhiskeySockets/Baileys/pull/3496))
+- Um envio de arquivo continua no próximo servidor quando uma resposta é cortada. ([#3445](https://github.com/WhiskeySockets/Baileys/pull/3445))
+- `newsletterSubscribers` devolve o número real, `newsletterFetchMessages` não esgota mais o tempo limite, e os canais funcionam em sessões Android. ([#3449](https://github.com/WhiskeySockets/Baileys/pull/3449), [#3292](https://github.com/WhiskeySockets/Baileys/pull/3292), [#3161](https://github.com/WhiskeySockets/Baileys/pull/3161))
+- A mídia de canais pode ser baixada. ([#3293](https://github.com/WhiskeySockets/Baileys/pull/3293))
+
+Você encontra todas as mudanças no [GitHub](https://github.com/WhiskeySockets/Baileys/compare/v7.3.1...v7.4.0).
+
+## Docs e tipos
+
+- **Imagens:** mais de 90 exemplos mostram a mensagem no Android e no WhatsApp Web, logo acima do código. ([#3465](https://github.com/WhiskeySockets/Baileys/pull/3465), [#3532](https://github.com/WhiskeySockets/Baileys/pull/3532))
+- **Organização:** as páginas seguem o que você quer fazer, e há guias para quem contribui. ([#3485](https://github.com/WhiskeySockets/Baileys/pull/3485))
+- **O seu editor explica o Baileys:** cada método, opção, tipo de mensagem e evento tem uma descrição. `WASocket` agora é um tipo próprio. ([#3323](https://github.com/WhiskeySockets/Baileys/pull/3323), [#3324](https://github.com/WhiskeySockets/Baileys/pull/3324), [#3326](https://github.com/WhiskeySockets/Baileys/pull/3326))
+- **SQLite primeiro:** o início rápido e o bot de exemplo guardam as sessões em SQLite, e não em uma pasta de arquivos. ([#3612](https://github.com/WhiskeySockets/Baileys/pull/3612), [#3613](https://github.com/WhiskeySockets/Baileys/pull/3613))
+
+## Contribuições da comunidade
+
+Obrigado a todos que enviaram uma mudança para esta versão:
+
+- [@JuanMCanchala](https://github.com/JuanMCanchala): 11 correções, de números e LIDs com os mesmos dígitos a formas de onda, trocas de foto e decodificação binária ([#3290](https://github.com/WhiskeySockets/Baileys/pull/3290), [#3321](https://github.com/WhiskeySockets/Baileys/pull/3321), [#3333](https://github.com/WhiskeySockets/Baileys/pull/3333), [#3338](https://github.com/WhiskeySockets/Baileys/pull/3338), [#3341](https://github.com/WhiskeySockets/Baileys/pull/3341), [#3367](https://github.com/WhiskeySockets/Baileys/pull/3367), [#3370](https://github.com/WhiskeySockets/Baileys/pull/3370), [#3421](https://github.com/WhiskeySockets/Baileys/pull/3421), [#3429](https://github.com/WhiskeySockets/Baileys/pull/3429), [#3535](https://github.com/WhiskeySockets/Baileys/pull/3535), [#3567](https://github.com/WhiskeySockets/Baileys/pull/3567)).
+- [@midsoune](https://github.com/midsoune): enquetes em que as pessoas adicionam opções, canais em sessões Android e a ideia por trás de `msg.key.device` ([#3226](https://github.com/WhiskeySockets/Baileys/pull/3226), [#3161](https://github.com/WhiskeySockets/Baileys/pull/3161), [#3557](https://github.com/WhiskeySockets/Baileys/pull/3557)).
+- [@Itsukichann](https://github.com/Itsukichann): fotos e figurinhas que aparecem antes, e campos de mídia completos ([#3222](https://github.com/WhiskeySockets/Baileys/pull/3222), [#3325](https://github.com/WhiskeySockets/Baileys/pull/3325)).
+- [@slkass](https://github.com/slkass): mensagens para a Meta AI e outros bots ([#2857](https://github.com/WhiskeySockets/Baileys/pull/2857)).
+- [@BlueBeret](https://github.com/BlueBeret): fim das mensagens repetidas ([#3116](https://github.com/WhiskeySockets/Baileys/pull/3116)).
+- [@sahilashraff](https://github.com/sahilashraff): reenvios em grupos depois de uma reconexão ([#3125](https://github.com/WhiskeySockets/Baileys/pull/3125)).
+- [@pedrohenriquedev01](https://github.com/pedrohenriquedev01): o primeiro patch dos botões de pagamento e as páginas dentro do WhatsApp ([#3431](https://github.com/WhiskeySockets/Baileys/pull/3431), [#3470](https://github.com/WhiskeySockets/Baileys/pull/3470)).
+- [@digaovaa](https://github.com/digaovaa): como as mensagens de pagamento são nomeadas, descoberto primeiro no [zapo](https://github.com/vinikjkkj/zapo).
+- [@alessandropcostabr](https://github.com/alessandropcostabr) e [@leonardoyonamine](https://github.com/leonardoyonamine): a base e o relato por trás da conversão de mensagens de voz ([#3396](https://github.com/WhiskeySockets/Baileys/pull/3396)).
+- [EliteProTech](https://github.com/EliteProTech): pediu quizzes em canais ([#3329](https://github.com/WhiskeySockets/Baileys/pull/3329)).
+- [Xez0](https://github.com/Xez0): um guia de formulários que mostrou o que faltava ([#3469](https://github.com/WhiskeySockets/Baileys/pull/3469)).
+
+O armazenamento SQL usa as tabelas e os formatos de registro do [whatsmeow](https://github.com/tulir/whatsmeow). O [wa-store-migrate](https://github.com/vinikjkkj/wa-store-migrate), de vinikjkkj, ajudou a mapeá-los.
+
+Obrigado também a todos que relataram um bug, testaram um botão ou responderam a uma pergunta.
+
+## Quem trabalhou nesta versão
+
+Os mantenedores e a equipe deles escreveram as mudanças que não estão creditadas a alguém acima. O [Sentinel](https://sentinel.polymorfa.com) ajudou a encontrar os pontos lentos e a comparar o Baileys com o WhatsApp Web, e a [Polymorfa](https://polymorfa.com) forneceu os servidores de teste e a inferência de IA.
+
+Transparência: Rajeh Taher ([@purpshell](https://github.com/purpshell)) e João Lucas ([@jlucaso1](https://github.com/jlucaso1)) mantêm o Baileys e cofundaram a Polymorfa, que oferece uma API gerenciada do WhatsApp. O Baileys continua open source sob a WhiskeySockets. Veja [Status do projeto](/pt-BR/status) ou [Rodar o Baileys em produção](/pt-BR/production) para mais detalhes.
+
+### Apoie o Baileys
+
+Você também pode apoiar os mantenedores diretamente: [@purpshell](https://purpshell.dev/sponsor) e [@jlucaso1](https://github.com/sponsors/jlucaso1).
