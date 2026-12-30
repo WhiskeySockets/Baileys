@@ -41,6 +41,15 @@ describe('readStickerPackSound', () => {
 		expect(execFile).not.toHaveBeenCalled()
 	})
 
+	it('converts an MP3 whose frame count reads just over 10 seconds, as gapless padding does', async () => {
+		// 384 frames at 44.1 kHz read as 10.03 seconds, but with encoder delay and padding
+		// trimmed the gapless sound is exactly 10 seconds, so it must reach ffmpeg
+		const sound = await readStickerPackSound(Buffer.concat([mp3XingFrame(384), mp3Frame()]))
+
+		expect(execFile).toHaveBeenCalled()
+		expect(sound.mimetype).toBe('audio/ogg; codecs=opus')
+	})
+
 	it('rejects an MP3 over 10 seconds before converting it', async () => {
 		await expect(readStickerPackSound(Buffer.concat([mp3XingFrame(500), mp3Frame()]))).rejects.toThrow(
 			/at most 10 seconds/

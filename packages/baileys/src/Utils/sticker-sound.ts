@@ -55,7 +55,10 @@ export const readStickerSound = async (
 	let mimetype = detectSoundMimetype(audio)
 	if (!mimetype) {
 		const sourceDuration = await getAudioDuration(audio)
-		if (sourceDuration && sourceDuration > limits.maxSeconds) {
+		// an MP3 frame count includes encoder delay and padding, so a gapless sound of exactly
+		// the limit can read a few tens of milliseconds over it; let near-limit sounds convert
+		// and let the strict check on the converted sound below decide
+		if (sourceDuration && sourceDuration > limits.maxSeconds + 0.25) {
 			throw new Boom(`Sticker sound must be readable and at most ${limits.maxSeconds} seconds long`, {
 				statusCode: 400,
 				data: { duration: sourceDuration }
