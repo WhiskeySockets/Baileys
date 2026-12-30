@@ -63,6 +63,7 @@ import { parseAccountDisclosures, parseDisappearingMode, withDisappearingMode } 
 import { makeNonAdminMessageCheck } from '../Utils/admin-only-groups'
 import { applyAppStatePage, requestAppStateKeys } from '../Utils/app-state'
 import { isBotJid } from '../Utils/bot-message'
+import { OnDemandLRU } from '../Utils/bounded-lru'
 import {
 	agentIdOf,
 	applyAssignments,
@@ -95,6 +96,7 @@ import processMessage from '../Utils/process-message'
 import { makeSmallNodeCache } from '../Utils/small-node-cache'
 import { buildTcTokenFromJid, readTcToken } from '../Utils/tc-token-utils'
 import { normalizeUserJid } from '../Utils/user-jid'
+import { USERNAME_MAX_LENGTH } from '../Utils/username'
 import {
 	areJidsSameUser,
 	assertNodeErrorFree,
@@ -154,8 +156,6 @@ const SERVER_PROP_KEYS = new Set([
 /** `history` is set if the app was asked about a history notification: its chunk, or `false` if the app doesn't want it */
 type InboundUpsert = [msg: WAMessage, type: MessageUpsertType, history?: HistoryChunk | false]
 
-const MAX_KNOWN_USERNAMES = 1_000
-
 /** hosted devices belong to the plain user, as message keys and WA Web have it (WAWebWidFactory.asUserWidOrThrow) */
 const usernameOwner = (jid: string) => {
 	const id = jidNormalizedUser(jid)
@@ -172,26 +172,13 @@ const usernameOwner = (jid: string) => {
 	return id
 }
 
-const getKnownUsernameEntry = (cache: Map<string, string> | undefined, id: string) => {
-	if (!cache) return undefined
-	const value = cache.get(id)
-	if (value !== undefined) {
-		cache.delete(id)
-		cache.set(id, value)
-	}
-
-	return value
-}
-
-const setKnownUsernameEntry = (cache: Map<string, string>, id: string, value: string) => {
-	if (cache.has(id)) {
-		cache.delete(id)
-	} else if (cache.size >= MAX_KNOWN_USERNAMES) {
-		const oldest = cache.keys().next().value
-		if (oldest !== undefined) cache.delete(oldest)
-	}
-
-	cache.set(id, value)
+/** normalises a learned username if it is a non-empty string within the length limit; anything else is ignored */
+const parseLearnedUsername = (value: unknown): string | undefined => {
+	if (typeof value !== 'string') return undefined
+	const start = value.startsWith('@') ? 1 : 0
+	const len = value.length - start
+	if (!len || len > USERNAME_MAX_LENGTH) return undefined
+	return start ? value.slice(1) : value
 }
 
 export const makeChatsSocket = (config: SocketConfig) => {
@@ -936,7 +923,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	}
 
 	// last username seen per user (empty once removed), allocated on first entry and released when the socket closes
-	let knownUsernames: Map<string, string> | undefined
+	const knownUsernames = new OnDemandLRU<string, string>(5_000)
 
 	/**
 	 * remember the usernames of synced contacts, which reach the app without going through `learnUsernames`.
@@ -945,17 +932,17 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	const rememberContactUsernames = (contacts: Pick<Contact, 'id' | 'lid' | 'username'>[]) => {
 		let outdated: { id: string; username: string | undefined }[] | undefined
 		for (const contact of contacts) {
-			if (!contact.username) continue
+			const username = parseLearnedUsername(contact.username)
+			if (!username || !contact.id) continue
 
-			const id = usernameOwner(contact.lid || contact.id)
-			if (!isLidUser(id)) continue
+			const lid = usernameOwner(contact.lid || contact.id)
+			if (!isLidUser(lid) || shouldIgnoreJid(lid) || (contact.id !== lid && shouldIgnoreJid(contact.id))) continue
 
-			const username = normalizeUsername(contact.username)
-			const known = knownUsernames?.get(id)
+			const known = knownUsernames.get(lid)
 			if (known === undefined) {
-				setKnownUsernameEntry((knownUsernames ??= new Map()), id, username)
-			} else if (known !== username && !shouldIgnoreJid(id)) {
-				;(outdated ??= []).push({ id, username: known || undefined })
+				knownUsernames.set(lid, username)
+			} else if (known !== username) {
+				;(outdated ??= []).push({ id: contact.id, username: known || undefined })
 			}
 		}
 
@@ -968,13 +955,15 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	const learnUsernames = (updates: UsernameUpdate[]) => {
 		let contacts: { id: string; username: string | undefined }[] | undefined
 		for (const update of updates) {
-			if (!update.id || update.username === undefined || update.username === '') continue
+			if (!update.id) continue
+
+			const username = update.username === null ? null : parseLearnedUsername(update.username)
+			if (username === undefined) continue
 
 			const id = usernameOwner(update.id)
-			const username = update.username === null ? null : normalizeUsername(update.username)
-			if (!id || shouldIgnoreJid(id) || getKnownUsernameEntry(knownUsernames, id) === (username ?? '')) continue
+			if (!id || shouldIgnoreJid(id) || knownUsernames.get(id) === (username ?? '')) continue
 
-			setKnownUsernameEntry((knownUsernames ??= new Map()), id, username ?? '')
+			knownUsernames.set(id, username ?? '')
 			// a removed username is sent as an explicit `undefined`, which Object.assign and spreads apply
 			;(contacts ??= []).push({ id, username: username ?? undefined })
 		}
@@ -987,7 +976,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	/** the username of a user (without `@`), if it is known */
 	const getKnownUsername = (jid: string): string | undefined => {
 		const { me } = authState.creds
-		if (!knownUsernames && !me?.username) return undefined
+		if (!knownUsernames.size && !me?.username) return undefined
 
 		const id = usernameOwner(jid)
 		// setUsername and removeUsername only change the credentials
@@ -995,7 +984,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			return me.username ? normalizeUsername(me.username) : undefined
 		}
 
-		return getKnownUsernameEntry(knownUsernames, id) || undefined
+		return knownUsernames.get(id) || undefined
 	}
 
 	/** fetch the usernames of users. `null` means the user has no username */
@@ -1063,9 +1052,10 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}
 
 		const lid = usernameOwner(list[0]!.attrs.jid)
-		const resolved = contact.attrs.username ? normalizeUsername(contact.attrs.username) : username
-		if (lid) setKnownUsernameEntry((knownUsernames ??= new Map()), lid, resolved)
-		ev.emit('contacts.upsert', [{ id: lid, username: resolved }])
+		const learned = parseLearnedUsername(contact.attrs.username || username)
+		if (lid && learned) knownUsernames.set(lid, learned)
+		const resolved = learned ?? (contact.attrs.username ? normalizeUsername(contact.attrs.username) : username)
+		ev.emit('contacts.upsert', [{ id: lid, ...(learned ? { username: learned } : {}) }])
 		return { lid, username: resolved }
 	}
 
@@ -2703,8 +2693,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			processedMessageCache.close()
 		}
 
-		knownUsernames?.clear()
-		knownUsernames = undefined
+		knownUsernames.clear()
 	})
 
 	// an app that uses this layer or one above it can read, copy and set `user`; only `makeWASocket` makes it live again

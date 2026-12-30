@@ -321,27 +321,6 @@ const assertWsOpen = (ws: { isOpen: boolean }) => {
 	if (!ws.isOpen) throw new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
 }
 
-// Standard E2E stanza types eligible for absence-based username removal; `medianotify`, `pay`, and unknown types are excluded.
-const USERNAME_REMOVAL_MSG_TYPES = new Set(['text', 'media', 'poll', 'reaction', 'event'])
-
-/**
- * Returns true only for a live, non-retry, non-placeholder E2E message stanza
- * (at least one `<enc>` child with no retry `count > 0`, and no `<unavailable>` child).
- */
-const isLiveNonRetryE2EStanza = (node: BinaryNode) => {
-	if (node.attrs.count || !Array.isArray(node.content)) return false
-	let hasEnc = false
-	for (const child of node.content) {
-		if (child.tag === 'unavailable') return false
-		if (child.tag === 'enc') {
-			if (child.attrs.count && Number(child.attrs.count) > 0) return false
-			hasEnc = true
-		}
-	}
-
-	return hasEnc
-}
-
 export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const { logger, retryRequestDelayMs, maxMsgRetryCount, getMessage, shouldIgnoreJid, enableAutoSessionRecreation } =
 		config
@@ -376,7 +355,6 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		upsertInboundMessage,
 		learnUsernames,
 		learnLIDMappings,
-		getKnownUsername,
 		getUsername,
 		fetchDefaultDisappearingMode,
 		applySyncedOwnUsername,
@@ -3885,51 +3863,23 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 	}
 
-	/** learn the usernames an incoming message carries, or that its sender has none (WAWebLearnUsernamesFromIncomingMsg) */
-	const learnMessageUsernames = (node: BinaryNode, key: WAMessageKey, author: string) => {
+	/** learn the usernames an incoming message carries (WAWebLearnUsernamesFromIncomingMsg) */
+	const learnMessageUsernames = (node: BinaryNode, key: WAMessageKey) => {
 		if (key.remoteJidUsername || key.participantUsername) {
 			learnUsernames(getMessageKeyUsernames(key))
 		}
 
-		const { from, sender_pn: senderPn } = node.attrs
-		const isStatus = isJidStatusBroadcast(from!)
-		if (key.fromMe) {
-			// our own broadcasts name each recipient
-			if (isJidBroadcast(from) && !isStatus) {
-				const recipients = getBinaryNodeChildren(getBinaryNodeChild(node, 'participants'), 'to')
-				if (recipients.length) {
-					learnUsernames(
-						recipients.map(({ attrs }) => ({
-							id: attrs.peer_recipient_lid || attrs.jid,
-							username: attrs.peer_recipient_username
-						}))
-					)
-				}
+		// our own broadcasts name each recipient
+		if (key.fromMe && isJidBroadcast(node.attrs.from) && !isJidStatusBroadcast(node.attrs.from!)) {
+			const recipients = getBinaryNodeChildren(getBinaryNodeChild(node, 'participants'), 'to')
+			if (recipients.length) {
+				learnUsernames(
+					recipients.map(({ attrs }) => ({
+						id: attrs.peer_recipient_lid || attrs.jid,
+						username: attrs.peer_recipient_username
+					}))
+				)
 			}
-
-			return
-		}
-
-		// Only live 1:1 and personal status E2E messages signal removal, by giving the phone number of a LID sender without a username.
-		// Emitted only when a username was known: most people never had one.
-		// Skip offline messages, retries, placeholders/unavailable fanouts, peer/recipient stanzas, edits/revokes and non-E2E types.
-		if (
-			!key.remoteJidUsername &&
-			!key.participantUsername &&
-			!node.attrs.username &&
-			node.attrs.offline === undefined &&
-			node.attrs.edit === undefined &&
-			node.attrs.category !== 'peer' &&
-			!node.attrs.recipient &&
-			senderPn &&
-			isPnJid(senderPn) &&
-			isLidJid(author) &&
-			(isStatus || isLidJid(from)) &&
-			USERNAME_REMOVAL_MSG_TYPES.has(node.attrs.type ?? '') &&
-			getKnownUsername(author) &&
-			isLiveNonRetryE2EStanza(node)
-		) {
-			learnUsernames([{ id: author, username: null }])
 		}
 	}
 
@@ -4024,7 +3974,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				inbound
 			)
 
-			learnMessageUsernames(node, msg.key, author)
+			learnMessageUsernames(node, msg.key)
 
 			const alt = msg.key.participantAlt || msg.key.remoteJidAlt
 			if (!slot) {

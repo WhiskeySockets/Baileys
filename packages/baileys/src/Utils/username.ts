@@ -4,7 +4,7 @@ import { isHostedLidUser, isLidUser } from '../WABinary'
 // Rules from WAWebUsernameValidationUtils.validateUsernameLocally. The length bounds are the
 // defaults of the username_min_length and username_max_length AB props (WAWebABPropsConfigs).
 const USERNAME_MIN_LENGTH = 3
-const USERNAME_MAX_LENGTH = 35
+export const USERNAME_MAX_LENGTH = 35
 const DOMAIN_SUFFIXES = [
 	'.com',
 	'.org',

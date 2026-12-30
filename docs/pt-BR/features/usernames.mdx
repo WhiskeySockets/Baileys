@@ -111,15 +111,11 @@ const usernames = await sock.fetchUsernames(lid)
 // [{ id: lid, username: 'jane.doe' }] or [{ id: lid, username: null }]
 ```
 
+O socket guarda em cache até 5.000 nomes de usuário que já viu (incluindo os da sincronização de contatos e do histórico) para evitar emitir o mesmo valor repetidas vezes. Quando uma entrada sai do cache, o nome de usuário dela pode ser reportado novamente. O cache é liberado quando o socket fecha.
+
 ### Quando alguém remove o nome de usuário
 
-O Baileys descobre isso de uma destas formas:
-
-- O WhatsApp envia uma notificação.
-- Uma mensagem individual ou de status pessoal em tempo real chega com o LID e o número de telefone do remetente, mas sem nome de usuário. Mensagens de grupo e de listas de transmissão não contam, porque podem omitir o nome de usuário. Mensagens entregues da fila offline, tentativas de reenvio, placeholders, edições e revogações também não contam, porque podem ser mais antigas que o nome de usuário que o socket conhece ou omiti-lo.
-- `fetchUsernames` retorna uma entrada com `username: null`.
-
-A maioria das pessoas não tem nome de usuário, então uma mensagem sem ele só emite uma atualização quando este socket conhecia o nome de usuário do remetente. O socket lembra os últimos 1.000 que viu, incluindo os que vieram da sincronização de contatos e do histórico, e os esquece quando o socket fecha ou o processo reinicia. Depois de reiniciar, uma mensagem sem nome de usuário não emite nada até que o socket veja de novo o nome de usuário dessa pessoa. Se você armazena nomes de usuário, chame `fetchUsernames` para as pessoas cujo nome de usuário precisa estar atualizado.
+O Baileys reporta uma remoção quando o WhatsApp envia uma notificação de remoção de nome de usuário ou quando `fetchUsernames` retorna uma entrada com `username: null`. Uma mensagem sem nome de usuário não significa que o remetente o removeu. Se você armazena nomes de usuário, chame `fetchUsernames` para as pessoas cujo nome de usuário precisa estar atualizado.
 
 ### Quando você muda o seu em outro dispositivo
 

@@ -111,15 +111,11 @@ const usernames = await sock.fetchUsernames(lid)
 // [{ id: lid, username: 'jane.doe' }] or [{ id: lid, username: null }]
 ```
 
+The socket caches up to 5,000 usernames it has seen (including those from contact and history sync) so it does not emit the same value repeatedly. When an entry is dropped from the cache, its username can be reported again. The cache is released when the socket closes.
+
 ### When someone removes their username
 
-Baileys finds out in one of these ways:
-
-- WhatsApp sends a notification.
-- A live 1:1 or personal status message arrives with the sender's LID and phone number but no username. Group and broadcast messages don't count, because they can leave the username out. Messages delivered from the offline queue, retries, placeholders, edits and revokes also don't count, because they can be older than the username the socket knows or omit it.
-- `fetchUsernames` returns an entry with `username: null`.
-
-Most people have no username, so a message without one only emits an update when this socket knew the sender's username. The socket remembers the last 1,000 it saw, including those from contact and history sync, and forgets them when the socket closes or the process restarts. After a restart, a message without a username emits nothing until the socket sees that person's username again. If you store usernames, call `fetchUsernames` for the people whose username you need to be current.
+Baileys reports a removal when WhatsApp sends a username removal notification or when `fetchUsernames` returns an entry with `username: null`. A message without a username does not mean the sender removed it. If you store usernames, call `fetchUsernames` for the people whose username you need to be current.
 
 ### When you change yours on another device
 
