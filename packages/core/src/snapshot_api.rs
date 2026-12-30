@@ -767,8 +767,9 @@ mod tests {
         };
 
         let mut fast_rng = StdRng::from_seed([99; 32]);
-        let fast = try_decrypt_whisper_native_curve(&make_snap(), reply.serialized(), &mut fast_rng)
-            .expect("fast path should handle native whisper decrypt");
+        let fast =
+            try_decrypt_whisper_native_curve(&make_snap(), reply.serialized(), &mut fast_rng)
+                .expect("fast path should handle native whisper decrypt");
         assert_eq!(fast.plaintext.as_ref(), b"pong 1");
         assert!(fast.changes.session.is_some());
         assert!(fast.changes.identity.is_none());
