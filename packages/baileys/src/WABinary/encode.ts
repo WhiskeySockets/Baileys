@@ -54,84 +54,45 @@ const MAX_KEPT_SCRATCH_BYTES = 64 * 1024
  * Shared by all sockets that use this copy of the module, in one thread. Undefined while a node is written, and after
  * a node that failed.
  */
-let scratch: Buffer | undefined
+let scratch: Uint8Array | undefined
 
 const typedArrayLength = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), 'length')!.get!
 
 /** How many bytes there really are. The `length` property can be replaced, and would then show bytes of another node. */
 const countBytes = (bytes: Uint8Array): number => typedArrayLength.call(bytes)
 
-const packNibble = (char: string) => {
-	switch (char) {
-		case '-':
-			return 10
-		case '.':
-			return 11
-		case '\0':
-			return 15
-		default:
-			if (char >= '0' && char <= '9') {
-				return char.charCodeAt(0) - '0'.charCodeAt(0)
-			}
-
-			throw new Error(`invalid byte for nibble "${char}"`)
-	}
-}
-
-const packHex = (char: string) => {
-	if (char >= '0' && char <= '9') {
-		return char.charCodeAt(0) - '0'.charCodeAt(0)
-	}
-
-	if (char >= 'A' && char <= 'F') {
-		return 10 + char.charCodeAt(0) - 'A'.charCodeAt(0)
-	}
-
-	if (char >= 'a' && char <= 'f') {
-		return 10 + char.charCodeAt(0) - 'a'.charCodeAt(0)
-	}
-
-	if (char === '\0') {
-		return 15
-	}
-
-	throw new Error(`Invalid hex char "${char}"`)
-}
-
-const isNibbleCode = (code: number) => (code >= 48 && code <= 57) || code === 45 || code === 46
-
-const isHexCode = (code: number) => (code >= 48 && code <= 57) || (code >= 65 && code <= 70)
-
-/** Whether every character passes `test`, and the string is short enough to pack. */
-const isPackable = (str: string, maxLength: number, test: (code: number) => boolean) => {
-	if (str.length > maxLength) {
-		return false
-	}
-
-	for (let i = 0; i < str.length; i++) {
-		if (!test(str.charCodeAt(i))) {
-			return false
-		}
-	}
-
-	return true
+// Validated digits, uppercase hex, dash or dot.
+const packCode = (code: number) => {
+	if (code === 45) return 10
+	if (code === 46) return 11
+	return code <= 57 ? code - 48 : code - 55
 }
 
 /**
- * Writes nodes into memory that grows as needed. The memory still has bytes of earlier nodes in it, so `length` must
- * never move further than what was written. Only `pushByte` and `writeBytes` move it, after the bytes are stored.
+ * Scratch memory contains earlier nodes. Advance `length` only after storing the bytes.
  */
 class NodeWriter {
 	private length = 0
 
 	constructor(
-		private memory: Buffer,
+		private memory: Uint8Array,
 		private readonly tables: Tables
 	) {}
 
 	/** The bytes so far. They are only valid until the memory is used again, so copy them. */
 	get written() {
 		return this.memory.subarray(0, this.length)
+	}
+
+	/** Exact oversized buffers are never reused. */
+	finish(): Buffer {
+		if (this.length > MAX_KEPT_SCRATCH_BYTES && this.length === this.memory.length && Buffer.isBuffer(this.memory)) {
+			return this.memory
+		}
+
+		const encoded = Buffer.from(this.written)
+		this.release()
+		return encoded
 	}
 
 	/** Lets later nodes use the memory. Don't use the writer after this. */
@@ -193,6 +154,18 @@ class NodeWriter {
 	}
 
 	private writeStringRaw(str: string) {
+		// Skip the temporary Buffer for short ASCII strings.
+		if (str.length <= 128 && !/[\u0080-\uffff]/.test(str)) {
+			this.writeByteLength(str.length)
+			this.reserve(str.length)
+			for (let i = 0; i < str.length; i++) {
+				this.memory[this.length + i] = str.charCodeAt(i)
+			}
+
+			this.length += str.length
+			return
+		}
+
 		this.writeBytes(Buffer.from(str, 'utf-8'))
 	}
 
@@ -215,12 +188,19 @@ class NodeWriter {
 		}
 	}
 
-	private writePackedBytes(str: string, tag: number, pack: (char: string) => number) {
+	private writePackedBytes(str: string, tag: number) {
+		const size = Math.ceil(str.length / 2)
 		this.pushByte(tag)
-		this.pushByte(Math.ceil(str.length / 2) | (str.length % 2 ? 128 : 0))
+		this.pushByte(size | (str.length % 2 ? 128 : 0))
+		this.reserve(size)
+		let pos = this.length
 		for (let i = 0; i < str.length; i += 2) {
-			this.pushByte((pack(str[i]!) << 4) | pack(str[i + 1] ?? '\0'))
+			const high = packCode(str.charCodeAt(i))
+			const low = i + 1 < str.length ? packCode(str.charCodeAt(i + 1)) : 15
+			this.memory[pos++] = (high << 4) | low
 		}
+
+		this.length = pos
 	}
 
 	private writeString(str?: string) {
@@ -245,10 +225,10 @@ class NodeWriter {
 		} else if (typeof str !== 'string') {
 			// without this, a number or an object counts as an empty string that can be packed
 			throw new TypeError('Invalid node: tag must be a string')
-		} else if (isPackable(str, TAGS.PACKED_MAX, isNibbleCode)) {
-			this.writePackedBytes(str, TAGS.NIBBLE_8, packNibble)
-		} else if (isPackable(str, TAGS.PACKED_MAX, isHexCode)) {
-			this.writePackedBytes(str, TAGS.HEX_8, packHex)
+		} else if (!(str.length > TAGS.PACKED_MAX) && !/[^0-9.-]/.test(str)) {
+			this.writePackedBytes(str, TAGS.NIBBLE_8)
+		} else if (!(str.length > TAGS.PACKED_MAX) && !/[^0-9A-F]/.test(str)) {
+			this.writePackedBytes(str, TAGS.HEX_8)
 		} else {
 			const decodedJid = getLosslessJid(str)
 			if (decodedJid) {
@@ -277,12 +257,20 @@ class NodeWriter {
 			throw new Error('Invalid node: tag cannot be undefined')
 		}
 
-		const validAttributes = Object.keys(attrs || {}).filter(k => typeof attrs[k] === 'string')
+		const validAttributes = Object.keys(attrs || {})
+		let count = 0
+		for (let i = 0; i < validAttributes.length; i++) {
+			const key = validAttributes[i]!
+			if (typeof attrs[key] === 'string') {
+				validAttributes[count++] = key
+			}
+		}
 
-		this.writeListStart(2 * validAttributes.length + 1 + (typeof content !== 'undefined' ? 1 : 0))
+		this.writeListStart(2 * count + 1 + (typeof content !== 'undefined' ? 1 : 0))
 		this.writeString(tag)
 
-		for (const key of validAttributes) {
+		for (let i = 0; i < count; i++) {
+			const key = validAttributes[i]!
 			this.writeString(key)
 			this.writeString(attrs[key])
 		}
@@ -308,7 +296,7 @@ class NodeWriter {
 }
 
 const startWriter = (tables: Tables) => {
-	const memory = scratch ?? Buffer.allocUnsafeSlow(FIRST_SCRATCH_BYTES)
+	const memory = scratch ?? new Uint8Array(FIRST_SCRATCH_BYTES)
 	// a getter in the node may encode another node before this one is done
 	scratch = undefined
 	return new NodeWriter(memory, tables)
@@ -350,7 +338,5 @@ export const encodeBinaryNode = (
 	const writer = startWriter(opts)
 	writer.pushByte(0)
 	writer.writeNode(node)
-	const encoded = Buffer.from(writer.written)
-	writer.release()
-	return encoded
+	return writer.finish()
 }
