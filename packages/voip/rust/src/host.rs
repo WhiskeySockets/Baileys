@@ -231,7 +231,8 @@ impl DirectCallHost for JsHost {
         let _ = js::call_async(&self.host, "issueToken", &[peer.to_string().into()]).await;
     }
 
-    async fn send_node(&self, node: Node) -> Result<(), CallError> {
+    async fn send_node(&self, mut node: Node) -> Result<(), CallError> {
+        crate::voice_chat::silence_voice_chat_start(&mut node);
         let bytes = encode_node(&node)?;
         js::call_async(&self.host, "sendNode", &[js::bytes(&bytes)])
             .await

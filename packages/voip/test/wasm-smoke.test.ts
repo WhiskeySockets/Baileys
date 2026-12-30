@@ -5,7 +5,14 @@
  */
 import assert from 'node:assert/strict'
 import { before, test } from 'node:test'
-import { type BinaryNode, decodeBinaryNode, encodeBinaryNode, getBinaryNodeChild, getBinaryNodeChildren } from 'baileys'
+import {
+	type BinaryNode,
+	decodeBinaryNode,
+	encodeBinaryNode,
+	getAllBinaryNodeChildren,
+	getBinaryNodeChild,
+	getBinaryNodeChildren
+} from 'baileys'
 import type { HostCallKeys, VoipHost } from '../src/host.js'
 import { loadEngine, type WasmModule } from '../src/wasm.js'
 
@@ -133,6 +140,7 @@ test('a group call sends a call-scoped offer listing every target device', async
 	assert.match(offer.attrs.to!, /^[0-9a-f]{32}@call$/)
 	const action = getBinaryNodeChild(offer, 'offer')
 	assert.ok(action, 'an <offer>')
+	assert.equal(getBinaryNodeChild(action, 'silence'), undefined)
 	assert.equal(action.attrs['call-creator'], OWN_LID)
 	const users = getBinaryNodeChildren(getBinaryNodeChild(action, 'group_info'), 'user')
 	const devices = Object.fromEntries(
@@ -165,6 +173,7 @@ test('a group call bound to a WhatsApp group lists its members, with us as the c
 	const offer = await within(host.nextSent())
 	const action = getBinaryNodeChild(offer, 'offer')
 	assert.ok(action)
+	assert.equal(getBinaryNodeChild(action, 'silence'), undefined)
 	assert.ok(getBinaryNodeChild(action, 'video'), 'a video group offer carries <video>')
 	const users = getBinaryNodeChildren(getBinaryNodeChild(action, 'group_info'), 'user').map(user => user.attrs.jid)
 	assert.deepEqual(users.sort(), ['111@lid', '222@lid', '888@lid'])
@@ -244,7 +253,7 @@ test('ingest reports who owns the ack and surfaces nothing for a stanza it canno
 	assert.ok(Array.isArray(result.notices))
 })
 
-test('voice chat uses a complete large roster or an explicit device list and never offers video', async () => {
+test('voice chat starts silently with a complete large roster or explicit targets', async () => {
 	for (const targets of [undefined, ['111@lid']]) {
 		const host = fakeHost()
 		host.groupParticipants = async () => [
@@ -256,22 +265,26 @@ test('voice chat uses a complete large roster or an explicit device list and nev
 		const engine = new VoipEngine(host)
 		const failed = assert.rejects(engine.voiceChat('123@g.us', targets), /503/)
 		const request = await within(host.nextSent())
+		host.answer(request.attrs.id!, {
+			tag: 'ack',
+			attrs: { id: request.attrs.id!, class: 'call', type: 'offer', error: '503' }
+		})
+		await within(failed)
 		const offer = getBinaryNodeChild(request, 'offer')
 		assert.ok(offer)
 		assert.equal(offer.attrs.lightweight, '1')
 		assert.equal(offer.attrs['group-jid'], '123@g.us')
-		assert.equal(getBinaryNodeChild(offer, 'video'), undefined)
+		assert.deepEqual(
+			getAllBinaryNodeChildren(offer).map(child => child.tag),
+			['audio', 'silence', 'net', 'group_info']
+		)
+		assert.equal(getBinaryNodeChild(offer, 'silence')?.attrs.reason, 'vc_init')
 		const group = getBinaryNodeChild(offer, 'group_info')
 		assert.deepEqual(
 			getBinaryNodeChildren(group, 'user').map(user => user.attrs.jid),
 			['888@lid', ...(targets ?? [])]
 		)
 		assert.equal(group?.attrs.phash, targets ? undefined : '1:d8/ihi2E')
-		host.answer(request.attrs.id!, {
-			tag: 'ack',
-			attrs: { id: request.attrs.id!, class: 'call', type: 'offer', error: '503' }
-		})
-		await within(failed)
 		engine.disconnect()
 	}
 })
