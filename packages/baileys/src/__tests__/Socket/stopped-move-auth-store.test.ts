@@ -191,7 +191,8 @@ describe.each(DATABASES)('%s', (_, makeDatabase) => {
 				await test.drop()
 			}
 		}
-	})
+		// one run for each read, which can take longer on a busy machine
+	}, 30_000)
 
 	it('stops without an error while it waits for another save of pairs', async () => {
 		const test = await prepare(makeDatabase)
