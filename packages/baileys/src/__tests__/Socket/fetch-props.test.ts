@@ -352,7 +352,7 @@ describe('fetchProps on login init', () => {
 			['some are missing', { hash: 'old', values: { '14303': '1' } }],
 			['they belong to another hash', { hash: 'older', values: VALUES }]
 		])('asks for all values if %s', async (_, saved) => {
-			const { sock, asked, creds, updates } = await login(saved, {
+			const { sock, asked, creds, updates, atStart } = await login(saved, {
 				tag: 'props',
 				attrs: { hash: 'old' },
 				content: makePropsChildren([
@@ -360,6 +360,9 @@ describe('fetchProps on login init', () => {
 					{ config_code: '909', config_value: 'abc' }
 				])
 			})
+			// a lifetime made up from missing values would delete tokens that still count
+			expect(atStart.tcTokenLifetime).toBeUndefined()
+			expect(atStart.lidTrustedTokenIssueToLid).toBe(false)
 			expect(asked.attrs.hash).toBeUndefined()
 			expect(sock.serverProps.lidTrustedTokenIssueToLid).toBe(true)
 			expect(sock.serverProps.tcTokenLifetime).toEqual({ duration: 604800, buckets: 4 })

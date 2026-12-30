@@ -158,9 +158,11 @@ for (const code of [...SERVER_PROP_CODES.values()]) SERVER_PROP_CODES.set(code, 
 
 type SavedServerProps = NonNullable<AuthenticationCreds['serverProps']>
 
-/** settings saved by a version that used fewer of them have to be asked for again */
-const hasAllServerProps = (saved: SavedServerProps | undefined): saved is SavedServerProps =>
-	!!saved?.values && [...SERVER_PROP_CODES.values()].every(code => code in saved.values)
+/** The saved settings, unless another version of Baileys saved fewer of them or got newer ones without saving them. */
+const savedServerProps = ({ serverProps: saved, lastPropHash }: AuthenticationCreds): SavedServerProps | undefined =>
+	saved?.values && saved.hash === lastPropHash && [...SERVER_PROP_CODES.values()].every(code => code in saved.values)
+		? saved
+		: undefined
 
 /** `history` is set if the app was asked about a history notification: its chunk, or `false` if the app doesn't want it */
 type InboundUpsert = [msg: WAMessage, type: MessageUpsertType, history?: HistoryChunk | false]
@@ -285,8 +287,9 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	}
 
 	// the server doesn't send them again while they are unchanged
-	if (authState.creds.serverProps?.values) {
-		applyServerProps(authState.creds.serverProps.values)
+	const serverPropsAtStart = savedServerProps(authState.creds)
+	if (serverPropsAtStart) {
+		applyServerProps(serverPropsAtStart.values)
 	}
 
 	let syncState: SyncState = SyncState.Connecting
@@ -1990,10 +1993,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	const fetchProps = async () => {
 		const { creds } = authState
 		// With a hash, the server only sends what changed since. That needs the values which came with it.
-		const saved =
-			hasAllServerProps(creds.serverProps) && creds.serverProps.hash === creds.lastPropHash
-				? creds.serverProps
-				: undefined
+		const saved = savedServerProps(creds)
 		const resultNode = await query({
 			tag: 'iq',
 			attrs: {
