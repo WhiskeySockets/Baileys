@@ -80,7 +80,7 @@ import {
 	writeRandomPadMax16
 } from '../Utils'
 import { registerAppStateKeyRequester } from '../Utils/app-state'
-import { afterTransaction, runAfterTransaction } from '../Utils/async-context'
+import { afterTransaction } from '../Utils/async-context'
 import {
 	buildBotInvokeCopy,
 	buildDirectBotNode,
@@ -1037,8 +1037,7 @@ export const makeMessagesSocket = (
 		}
 	}
 
-	const assertSessions = (jids: string[], force?: boolean) =>
-		runAfterTransaction(authState.keys, () => ensureSessions(jids, force))
+	const assertSessions = (jids: string[], force?: boolean) => ensureSessions(jids, force)
 
 	/**
 	 * @param joinedLids - given by a send, which asks once more for main devices so a bad answer does not keep the message
@@ -1069,10 +1068,7 @@ export const makeMessagesSocket = (
 					? await lookUpSession(signalRepository, 'validateSession', jid, checkConnection)
 					: await signalRepository.validateSession(jid)
 				// what a send encrypts after this could not go out any more
-				if (wasOpen && !sock.ws.isOpen) {
-					throw new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
-				}
-
+				checkConnection?.()
 				if (sessionValidation.exists) {
 					ready?.add(jid)
 					continue
@@ -1140,15 +1136,15 @@ export const makeMessagesSocket = (
 	 * some devices (a removed companion still in the device cache gets an <error> in its <user>). Like
 	 * WAWebSendMsgCreateFanoutStanza, which logs a failed ensureE2ESessions and goes on, devices left without a
 	 * session fail to encrypt and are dropped from the fan-out. Returns the fetch error, so a send that then
-	 * reaches no device fails with it. When the connection has ended, the send can't go out and fails right away.
-	 * `ready` gets the devices that have a session, for the encryption.
+	 * reaches no device fails with it. With `lidLayout`, encrypting can move a session, so a send whose connection has
+	 * ended fails right away. `ready` gets the devices that have a session, for the encryption.
 	 */
 	const assertSessionsForSend = async (jids: string[], joinedLids: JoinedLids = new Map(), ready?: Set<string>) => {
 		try {
 			await ensureSessions(jids, false, joinedLids, ready)
 			return undefined
 		} catch (err) {
-			if (isConnectionClosed(err) || !sock.ws.isOpen) throw err
+			if (authState.keys.lidLayout && (isConnectionClosed(err) || !sock.ws.isOpen)) throw err
 			logger.warn(
 				{ err: describeError(err), count: jids.length },
 				'could not fetch every session, sending to the devices that have one'
@@ -3826,7 +3822,7 @@ export const makeMessagesSocket = (
 		unscheduleMessage,
 		issuePrivacyTokens,
 		reportChat,
-		assertSessions,
+		assertSessions: authState.keys.lidLayout ? afterTransaction(authState.keys, assertSessions) : assertSessions,
 		relayMessage,
 		sendGroupHistory,
 		resetGroupSenderKeyMemory,

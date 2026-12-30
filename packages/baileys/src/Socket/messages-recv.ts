@@ -75,7 +75,7 @@ import {
 	withDisappearingMode
 } from '../Utils/account-notifications'
 import { makeNonAdminMessageCheck } from '../Utils/admin-only-groups'
-import { captureContext, runAfterTransaction } from '../Utils/async-context'
+import { afterTransaction, captureContext } from '../Utils/async-context'
 import { isBotJid } from '../Utils/bot-message'
 import { OnDemandLRU } from '../Utils/bounded-lru'
 import { communityOwnerUpdate } from '../Utils/community'
@@ -1986,15 +1986,14 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		return true
 	}
 
-	const sendRetryRequest = (
+	const sendRetryRequest = async (
 		node: BinaryNode,
 		forceIncludeKeys = false,
 		statusSessionMode = config.getStatusSessionMode?.(),
 		decodedStatusKind?: WAMessage['statusKind']
-	) =>
-		runAfterTransaction(authState.keys, async () => {
-			await sendRetryReceipt(node, endedConnections, forceIncludeKeys, statusSessionMode, decodedStatusKind)
-		})
+	) => {
+		await sendRetryReceipt(node, endedConnections, forceIncludeKeys, statusSessionMode, decodedStatusKind)
+	}
 
 	// Mirrors WAWeb/Handle/PreKeyLow.js: skip a re-issued notification with the same stanza id.
 	const inFlightPreKeyLow = new Set<string>()
@@ -4598,7 +4597,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 	return Object.assign(sock, {
 		sendMessageAck,
-		sendRetryRequest,
+		sendRetryRequest: authState.keys.lidLayout ? afterTransaction(authState.keys, sendRetryRequest) : sendRetryRequest,
 		rejectCall,
 		setCallStanzaHandler,
 		fetchMessageHistory,
