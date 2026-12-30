@@ -26,7 +26,7 @@ jest.unstable_mockModule('../../Socket/chats', () => ({
 }))
 
 const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
-const { makeGroupsSocket } = await import('../../Socket/groups')
+const { getJoinRequestUsernames, getParticipantUsernames, makeGroupsSocket } = await import('../../Socket/groups')
 const { assertNodeErrorFree, getBinaryNodeChild, getBinaryNodeChildren } = await import('../../WABinary')
 
 const fullGroupNode = (id: string, subject: string): BinaryNode => ({
@@ -617,5 +617,17 @@ describe('group queries', () => {
 
 		const ok = await sock.groupRevokeInviteV4('120363000000000001@g.us', '200000000000001@lid')
 		expect(ok).toBe(false)
+	})
+
+	it('skips entries without usernames in participant and join-request lists', () => {
+		const plain: BinaryNode[] = [{ tag: 'participant', attrs: { jid: '1@lid' } }]
+		expect(getParticipantUsernames(plain)).toBe(getJoinRequestUsernames(plain))
+		expect(getParticipantUsernames(plain)).toEqual([])
+		expect(
+			getJoinRequestUsernames([
+				...plain,
+				{ tag: 'membership_approval_request', attrs: { jid: '2@lid', username: 'alice', requestor: '3@lid' } }
+			])
+		).toEqual([{ id: '2@lid', username: 'alice' }])
 	})
 })

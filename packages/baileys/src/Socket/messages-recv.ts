@@ -21,6 +21,7 @@ import type {
 	MinimalMessage,
 	NewChatMessageCapInfo,
 	SocketConfig,
+	UsernameUpdate,
 	WACallEvent,
 	WAMessage,
 	WAMessageKey,
@@ -1002,7 +1003,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				case 'UsernameDeleteNotification':
 				case 'AccountSyncUsernameNotification':
 				case 'UsernameUpdateNotification':
-					await handleUsernameNotification(opName, data)
+					await handleUsernameNotification(opName, data, node.attrs.t)
 					break
 
 				case 'NotificationScheduledMessageReveal':
@@ -1135,7 +1136,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 	}
 
-	const handleAccountSyncNotification = (child: BinaryNode | undefined) => {
+	const handleAccountSyncNotification = (child: BinaryNode | undefined, timestamp?: string) => {
 		switch (child?.tag) {
 			case 'disappearing_mode': {
 				const mode = parseDisappearingMode(child)
@@ -1155,10 +1156,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 			case 'blocklist': {
 				const blocklists = getBinaryNodeChildren(child, 'item')
-				if (blocklists.length) {
-					learnUsernames(blocklists.map(({ attrs }) => ({ id: attrs.jid, username: attrs.username })))
+				let usernames: UsernameUpdate[] | undefined
+				for (const { attrs } of blocklists) {
+					if (attrs.username) (usernames ??= []).push({ id: attrs.jid, username: attrs.username })
 				}
 
+				if (usernames) learnUsernames(usernames, timestamp)
 				for (const { attrs } of blocklists) {
 					const blocklist = [attrs.jid!]
 					const type = attrs.action === 'block' ? 'add' : 'remove'
@@ -1177,17 +1180,17 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 	}
 
-	const handleUsernameNotification = async (opName: string, data: MexGqlData) => {
+	const handleUsernameNotification = async (opName: string, data: MexGqlData, timestamp?: string) => {
 		switch (opName) {
 			case 'UsernameSetNotification': {
 				const payload = data.xwa2_notify_username_on_change as { username?: string; lid?: string } | undefined
-				learnUsernames([{ id: payload?.lid, username: payload?.username }])
+				learnUsernames([{ id: payload?.lid, username: payload?.username }], timestamp, true)
 				break
 			}
 
 			case 'UsernameDeleteNotification': {
 				const payload = data.xwa2_notify_username_delete as { lid?: string } | undefined
-				learnUsernames([{ id: payload?.lid, username: null }])
+				learnUsernames([{ id: payload?.lid, username: null }], timestamp, true)
 				break
 			}
 
@@ -1208,7 +1211,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				}
 
 				const username = payload.username_info.username || null
-				learnUsernames([{ id: payload.lid_jid, username }])
+				learnUsernames([{ id: payload.lid_jid, username }], timestamp, true)
 				await applySyncedOwnUsername(username)
 
 				break
@@ -2309,7 +2312,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 			case 'create':
 				const metadata = extractGroupMetadata(child)
-				learnUsernames(getGroupMetadataUsernames(metadata))
+				learnUsernames(getGroupMetadataUsernames(metadata), timestamp)
 				await storeGroupMappings(collectGroupMetadataLidMappings(metadata))
 
 				msg.messageStubType = WAMessageStubType.GROUP_CREATE
@@ -2369,7 +2372,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						}
 					})
 
-				learnUsernames(getParticipantUsernames(getBinaryNodeChildren(child, 'participant')))
+				learnUsernames(getParticipantUsernames(getBinaryNodeChildren(child, 'participant')), timestamp)
 
 				if (child.tag === 'linked_group_promote' || child.tag === 'linked_group_demote') {
 					if (participants.length)
@@ -2402,7 +2405,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				break
 			case 'subject':
 				if (child.attrs.s_o && child.attrs.s_o_username) {
-					learnUsernames([{ id: child.attrs.s_o, username: child.attrs.s_o_username }])
+					learnUsernames([{ id: child.attrs.s_o, username: child.attrs.s_o_username }], timestamp)
 				}
 
 				if (child.attrs.s_o || child.attrs.s_t)
@@ -2495,7 +2498,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					})
 				}
 
-				learnUsernames(getParticipantUsernames(entries))
+				learnUsernames(getParticipantUsernames(entries), timestamp)
 				for (const { attrs } of entries) {
 					if (!attrs.jid) continue
 					const actor = isActor(attrs.jid) || isActor(attrs.phone_number) || isActor(attrs.lid)
@@ -2775,7 +2778,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 				break
 			case 'account_sync':
-				handleAccountSyncNotification(child)
+				handleAccountSyncNotification(child, node.attrs.t)
 				break
 			case 'contacts':
 				await handleContactsNotification(node)
@@ -3436,7 +3439,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 		// group and status receipts carry the reader's username (WAWebHandleMsgReceiptParser, WAWebHandleStatusReceipt)
 		if (attrs.participant && attrs.participant_username) {
-			learnUsernames([{ id: attrs.participant, username: attrs.participant_username }])
+			learnUsernames([{ id: attrs.participant, username: attrs.participant_username }], attrs.t)
 		}
 
 		const ids = [attrs.id!]
@@ -3462,7 +3465,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					if (participants) {
 						if (remoteJid && (isJidGroup(remoteJid) || isJidStatusBroadcast(remoteJid))) {
 							const { updates, usernames } = aggregateReceipts(remoteJid, participants, attrs.type)
-							if (usernames.length) learnUsernames(usernames)
+							if (usernames.length) learnUsernames(usernames, attrs.t)
 							if (updates.length) ev.emit('message-receipt.update', updates)
 						}
 
@@ -3591,7 +3594,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		msg.participant ??= participant
 		msg.messageTimestamp = Number(node.attrs.t)
 		if (msg.key.remoteJidUsername || msg.key.participantUsername) {
-			learnUsernames(getMessageKeyUsernames(msg.key))
+			learnUsernames(getMessageKeyUsernames(msg.key), node.attrs.t)
 		}
 
 		const fullMsg = proto.WebMessageInfo.fromObject(msg) as WAMessage
@@ -3866,20 +3869,22 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	/** learn the usernames an incoming message carries (WAWebLearnUsernamesFromIncomingMsg) */
 	const learnMessageUsernames = (node: BinaryNode, key: WAMessageKey) => {
 		if (key.remoteJidUsername || key.participantUsername) {
-			learnUsernames(getMessageKeyUsernames(key))
+			learnUsernames(getMessageKeyUsernames(key), node.attrs.t)
 		}
 
 		// our own broadcasts name each recipient
 		if (key.fromMe && isJidBroadcast(node.attrs.from) && !isJidStatusBroadcast(node.attrs.from!)) {
-			const recipients = getBinaryNodeChildren(getBinaryNodeChild(node, 'participants'), 'to')
-			if (recipients.length) {
-				learnUsernames(
-					recipients.map(({ attrs }) => ({
+			let recipients: UsernameUpdate[] | undefined
+			for (const { attrs } of getBinaryNodeChildren(getBinaryNodeChild(node, 'participants'), 'to')) {
+				if (attrs.peer_recipient_username) {
+					;(recipients ??= []).push({
 						id: attrs.peer_recipient_lid || attrs.jid,
 						username: attrs.peer_recipient_username
-					}))
-				)
+					})
+				}
 			}
+
+			if (recipients) learnUsernames(recipients, node.attrs.t)
 		}
 	}
 
@@ -4325,14 +4330,19 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			const status = getCallStatusFromNode(infoChild)
 
 			// calls carry the usernames of the caller and of the people in a group call (WAWebVoipLidUtils)
+			if (infoChild.attrs.username && isLidJid(attrs.from)) {
+				learnUsernames([{ id: attrs.from, username: infoChild.attrs.username }], attrs.t)
+			}
+
 			const groupInfo = getBinaryNodeChild(infoChild, 'group_info')
-			if (infoChild.attrs.username || groupInfo) {
-				learnUsernames(
-					[
-						{ id: attrs.from, username: infoChild.attrs.username },
-						...getParticipantUsernames(groupInfo ? getAllBinaryNodeChildren(groupInfo) : [])
-					].filter(({ id }) => isLidJid(id ?? undefined))
-				)
+			if (groupInfo) {
+				const entries = getParticipantUsernames(getAllBinaryNodeChildren(groupInfo))
+				if (entries.length) {
+					learnUsernames(
+						entries.filter(({ id }) => isLidJid(id ?? undefined)),
+						attrs.t
+					)
+				}
 			}
 
 			const callId = infoChild.attrs['call-id']!

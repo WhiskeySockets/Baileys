@@ -52,18 +52,24 @@ export const addLIDMapping = (pairs: LIDMapping[], a?: string, b?: string) => {
 	}
 }
 
+const NO_USERNAMES: UsernameUpdate[] = []
+
 /** usernames on `<participant>` and `<requested_user>` nodes, keyed by the LID when the node gives one, like message keys */
-export const getParticipantUsernames = (nodes: BinaryNode[]): UsernameUpdate[] =>
-	nodes.map(({ attrs }) => ({
-		id: isLidJid(attrs.lid) ? attrs.lid : attrs.jid,
-		username: attrs.participant_username || attrs.username
-	}))
+export const getParticipantUsernames = (nodes: BinaryNode[], includeRequestor = false): UsernameUpdate[] => {
+	let updates: UsernameUpdate[] | undefined
+	for (const { attrs } of nodes) {
+		const username = attrs.participant_username || attrs.username
+		if (username) (updates ??= []).push({ id: isLidJid(attrs.lid) ? attrs.lid : attrs.jid, username })
+		if (includeRequestor && attrs.requestor_username) {
+			;(updates ??= []).push({ id: attrs.requestor || attrs.jid, username: attrs.requestor_username })
+		}
+	}
+
+	return updates ?? NO_USERNAMES
+}
 
 /** usernames of the people asking to join a group and of whoever asked for them (WAWebGroupMembershipApprovalRequestWrites) */
-export const getJoinRequestUsernames = (nodes: BinaryNode[]): UsernameUpdate[] => [
-	...getParticipantUsernames(nodes),
-	...nodes.map(({ attrs }) => ({ id: attrs.requestor || attrs.jid, username: attrs.requestor_username }))
-]
+export const getJoinRequestUsernames = (nodes: BinaryNode[]): UsernameUpdate[] => getParticipantUsernames(nodes, true)
 
 /** Extract LID-PN mappings carried on group metadata (mirrors WAWebLidMappingUsernameLearnUtils). */
 export const collectGroupMetadataLidMappings = (metadata: GroupMetadata): LIDMapping[] => {

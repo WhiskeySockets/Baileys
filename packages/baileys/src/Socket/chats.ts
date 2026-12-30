@@ -181,6 +181,11 @@ const parseLearnedUsername = (value: unknown): string | undefined => {
 	return start ? value.slice(1) : value
 }
 
+const parseServerTimestamp = (t: number | string | undefined) => {
+	const n = t === undefined || t === '' ? NaN : Number(t)
+	return Number.isSafeInteger(n) && n > 0 ? n : undefined
+}
+
 export const makeChatsSocket = (config: SocketConfig) => {
 	const {
 		logger,
@@ -922,15 +927,22 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		await sendSetUsernameKey({})
 	}
 
-	// last username seen per user (empty once removed), allocated on first entry and released when the socket closes
+	let usernamesEnded = false
+	// last username the app was told per user (empty once removed), allocated on first entry and released on socket end
 	const knownUsernames = new OnDemandLRU<string, string>(5_000)
+	// server timestamps (seconds) of explicit username changes/removals by LID
+	const explicitUsernameChanges = new OnDemandLRU<string, number>(1_000)
 
-	/**
-	 * remember the usernames of synced contacts, which reach the app without going through `learnUsernames`.
-	 * Call it right after their event: synced contacts can be old, and what WhatsApp told us since then wins
-	 */
+	const cacheUsername = (id: string, value: string, explicitAt?: number) => {
+		if (usernamesEnded) return
+		knownUsernames.set(id, value)
+		if (explicitAt !== undefined && isLidUser(id)) {
+			explicitUsernameChanges.set(id, explicitAt)
+		}
+	}
+
+	/** remember the usernames of synced contacts (the last value the app got) without emitting `contacts.update` */
 	const rememberContactUsernames = (contacts: Pick<Contact, 'id' | 'lid' | 'username'>[]) => {
-		let outdated: { id: string; username: string | undefined }[] | undefined
 		for (const contact of contacts) {
 			const username = parseLearnedUsername(contact.username)
 			if (!username || !contact.id) continue
@@ -938,21 +950,13 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			const lid = usernameOwner(contact.lid || contact.id)
 			if (!isLidUser(lid) || shouldIgnoreJid(lid) || (contact.id !== lid && shouldIgnoreJid(contact.id))) continue
 
-			const known = knownUsernames.get(lid)
-			if (known === undefined) {
-				knownUsernames.set(lid, username)
-			} else if (known !== username) {
-				;(outdated ??= []).push({ id: contact.id, username: known || undefined })
-			}
-		}
-
-		if (outdated) {
-			ev.emit('contacts.update', outdated)
+			cacheUsername(lid, username)
 		}
 	}
 
 	/** emit `contacts.update` for usernames learned from WhatsApp, the way WA Web updates its contact records */
-	const learnUsernames = (updates: UsernameUpdate[]) => {
+	const learnUsernames = (updates: UsernameUpdate[], timestamp?: number | string, explicit?: boolean) => {
+		const ts = parseServerTimestamp(timestamp)
 		let contacts: { id: string; username: string | undefined }[] | undefined
 		for (const update of updates) {
 			if (!update.id) continue
@@ -961,16 +965,26 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			if (username === undefined) continue
 
 			const id = usernameOwner(update.id)
-			if (!id || shouldIgnoreJid(id) || knownUsernames.get(id) === (username ?? '')) continue
+			if (!id || shouldIgnoreJid(id)) continue
 
-			knownUsernames.set(id, username ?? '')
+			const value = username ?? ''
+			const explicitAt = explicit ? ts : undefined
+			if (knownUsernames.get(id) === value) {
+				if (explicitAt && isLidUser(id) && explicitAt > (explicitUsernameChanges.peek(id) ?? 0)) {
+					cacheUsername(id, value, explicitAt)
+				}
+
+				continue
+			}
+
+			if (ts && isLidUser(id) && ts < (explicitUsernameChanges.get(id) ?? 0)) continue
+
+			cacheUsername(id, value, explicitAt)
 			// a removed username is sent as an explicit `undefined`, which Object.assign and spreads apply
 			;(contacts ??= []).push({ id, username: username ?? undefined })
 		}
 
-		if (contacts) {
-			ev.emit('contacts.update', contacts)
-		}
+		if (contacts) ev.emit('contacts.update', contacts)
 	}
 
 	/** the username of a user (without `@`), if it is known */
@@ -1053,7 +1067,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 		const lid = usernameOwner(list[0]!.attrs.jid)
 		const learned = parseLearnedUsername(contact.attrs.username || username)
-		if (lid && learned) knownUsernames.set(lid, learned)
+		if (lid && learned) cacheUsername(lid, learned)
 		const resolved = learned ?? (contact.attrs.username ? normalizeUsername(contact.attrs.username) : username)
 		ev.emit('contacts.upsert', [{ id: lid, ...(learned ? { username: learned } : {}) }])
 		return { lid, username: resolved }
@@ -1071,7 +1085,12 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 		const items = getBinaryNodeChildren(getBinaryNodeChild(result, 'list'), 'item')
 		// blocked accounts can carry their username (WASmaxInBlocklistsUsernameMixin)
-		learnUsernames(items.map(({ attrs }) => ({ id: attrs.jid, username: attrs.username })))
+		let usernames: UsernameUpdate[] | undefined
+		for (const { attrs } of items) {
+			if (attrs.username) (usernames ??= []).push({ id: attrs.jid, username: attrs.username })
+		}
+
+		if (usernames) learnUsernames(usernames)
 		const blocklist = items.map(n => n.attrs.jid)
 		// the IQ returns the whole list, so WA Web replaces its stored blocklist with it
 		ev.emit('blocklist.set', { blocklist: blocklist.filter((jid): jid is string => !!jid) })
@@ -2693,7 +2712,9 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			processedMessageCache.close()
 		}
 
+		usernamesEnded = true
 		knownUsernames.clear()
+		explicitUsernameChanges.clear()
 	})
 
 	// an app that uses this layer or one above it can read, copy and set `user`; only `makeWASocket` makes it live again

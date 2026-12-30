@@ -122,6 +122,19 @@ describe('username lookup and learning', () => {
 		expect(upserts).toEqual([{ id: LID }])
 	})
 
+	it('does not refill the username cache after the socket ends', async () => {
+		query.mockResolvedValue(
+			usyncResult([
+				{ tag: 'user', attrs: { jid: LID }, content: [{ tag: 'contact', attrs: { type: 'in', username: 'john' } }] }
+			])
+		)
+		for (const [cleanup] of registerSocketEndHandler.mock.calls) cleanup()
+
+		await sock.resolveUsername('john')
+		sock.learnUsernames([{ id: LID, username: 'john' }])
+		expect(sock.getKnownUsername(LID)).toBeUndefined()
+	})
+
 	it('fetchUsernames returns usernames and emits them, with null for no username', async () => {
 		query.mockResolvedValue(
 			usyncResult([
