@@ -624,7 +624,7 @@ export const makeSocket = (config: SocketConfig) => {
 				moved = true
 				await lidMapping.storeLIDPNMappings([{ lid, pn }]).catch(err => {
 					// the store after the loop tries this pair again
-					logger.warn({ err: describeError(err), lid, pn }, 'failed to store the LID mapping of a migrated session')
+					logger.warn({ err: describeError(err) }, 'failed to store the LID mapping of a migrated session')
 				})
 			}
 
@@ -804,7 +804,7 @@ export const makeSocket = (config: SocketConfig) => {
 					const storedPn =
 						learnedPn ||
 						(await signalRepository.lidMapping.getPNForLID(lid).catch(err => {
-							logger.warn({ err, lid }, 'failed to read the phone number of a LID, returning the LID')
+							logger.warn({ err: describeError(err) }, 'failed to read the phone number of a LID, returning the LID')
 							return null
 						}))
 					if (storedPn) {
@@ -899,7 +899,7 @@ export const makeSocket = (config: SocketConfig) => {
 		try {
 			await signalRepository.lidMapping.storeLIDPNMappings([{ lid, pn }], { emit: false })
 		} catch (err) {
-			logger.warn({ err: describeError(err), lid, pn }, 'Failed to store LID-PN mapping')
+			logger.warn({ err: describeError(err) }, 'Failed to store LID-PN mapping')
 		}
 	}
 
@@ -1004,7 +1004,7 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 		helloMsg = proto.HandshakeMessage.fromObject(helloMsg)
 
-		logger.info({ browser, helloMsg }, 'connected to WA')
+		logger.info({ browser }, 'connected to WA')
 
 		const init = proto.HandshakeMessage.encode(helloMsg).finish()
 
@@ -1019,10 +1019,10 @@ export const makeSocket = (config: SocketConfig) => {
 		let node: proto.IClientPayload
 		if (!creds.me || pendingPairing) {
 			node = generateRegistrationNode(creds, config)
-			logger.info({ node }, 'not logged in, attempting registration...')
+			logger.info('not logged in, attempting registration...')
 		} else {
 			node = generateLoginNode(creds.me.id, config)
-			logger.info({ node }, 'logging in...')
+			logger.info('logging in...')
 		}
 
 		const payloadEnc = noise.encrypt(proto.ClientPayload.encode(node).finish())
@@ -2204,7 +2204,7 @@ export const makeSocket = (config: SocketConfig) => {
 			const { reply, creds: updatedCreds } = configureSuccessfulPairing(stanza, creds)
 
 			logger.info(
-				{ me: updatedCreds.me, platform: updatedCreds.platform },
+				{ platform: updatedCreds.platform },
 				'pairing configured successfully, expect to restart the connection...'
 			)
 
@@ -2303,9 +2303,11 @@ export const makeSocket = (config: SocketConfig) => {
 
 	ws.on('CB:stream:error', (node: BinaryNode) => {
 		const [reasonNode] = getAllBinaryNodeChildren(node)
-		logger.error({ reasonNode, fullErrorNode: node }, 'stream errored out')
-
 		const { reason, statusCode } = getErrorCodeFromStreamError(node)
+		logger.error(
+			{ reason, code: node.attrs.code ?? reasonNode?.attrs.code, type: reasonNode?.attrs.type, statusCode },
+			'stream errored out'
+		)
 
 		void onConnectionEnd(new Boom(`Stream Errored (${reason})`, { statusCode, data: reasonNode || node }), 'server')
 	})
@@ -2436,7 +2438,7 @@ export const makeSocket = (config: SocketConfig) => {
 		// only when a new name has been received: most updates carry no `me`, and a nameless
 		// presence is encoded as a bare <presence/>, which the server treats as "available"
 		if (name && creds.me?.name !== name) {
-			logger.debug({ name }, 'updated pushName')
+			logger.debug('updated pushName')
 			sendNode({
 				tag: 'presence',
 				attrs: { name }
