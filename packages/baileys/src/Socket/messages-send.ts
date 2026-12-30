@@ -1101,7 +1101,7 @@ export const makeMessagesSocket = (
 		const wasOpen = ws.isOpen
 		const checkConnection = authState.keys.lidLayout
 			? () => {
-					if (!wasOpen || ws.isOpen) return
+					if (endedConnections === ended && (!wasOpen || ws.isOpen)) return
 					throw new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
 				}
 			: undefined

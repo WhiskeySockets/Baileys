@@ -11,7 +11,9 @@ class SyntheticSocket extends EventEmitter {
 	isClosing = false
 	isConnecting = false
 	onSent?: () => void
-	connect() {}
+	connect() {
+		this.isOpen = true
+	}
 	async close() {
 		this.isOpen = false
 	}
@@ -559,7 +561,7 @@ describe('the first message to a large group', () => {
 		await halfway()
 		await sock.disconnect()
 		const ready = sessions()
-		;(sock.ws as unknown as SyntheticSocket).isOpen = true
+		void sock.connect().catch(() => {})
 		expect(await first).toBe('failed')
 		expect(sessions()).toBe(ready)
 		expect(await messages()).toEqual([])
