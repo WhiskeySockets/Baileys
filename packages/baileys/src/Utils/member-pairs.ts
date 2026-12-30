@@ -1,4 +1,4 @@
-import type { SignalKeyStore } from '../Types'
+import type { SignalDataSet, SignalKeyStore } from '../Types'
 
 export type Member = { pnUser: string; lidUser: string }
 // On success return the PNs that were already stored. An undefined result
@@ -25,9 +25,30 @@ export const memberInsert = (keys: SignalKeyStore) => {
 /** Runs work, and gives the users whose sessions a transaction may have changed in the meantime. */
 type SessionWatch = (work: () => Promise<void>) => Promise<Set<string>>
 
+/** The records of transactions that move sessions to a LID. A watch leaves them out, as nothing stays under the number. */
+export const sessionMoves = new WeakSet<readonly object[]>()
+
 const sessionWatches = new WeakMap<SignalKeyStore, SessionWatch>()
 
 export const withSessionWatch = (keys: SignalKeyStore, watch: SessionWatch) => void sessionWatches.set(keys, watch)
 
 /** Only for a store that `addTransactionCapability` made. */
 export const watchSessions = (keys: SignalKeyStore, work: () => Promise<void>) => sessionWatches.get(keys)!(work)
+
+/** Only the outermost transaction can publish a pair or confirm that a session moved. */
+export type MappingTransaction = {
+	sealed: boolean
+	mutations: Pick<SignalDataSet, 'lid-mapping'>
+	onEnd?: ((committed: boolean, saveFailed: boolean) => void)[]
+}
+
+export const mappingTransactions = new WeakMap<SignalKeyStore, () => MappingTransaction | undefined>()
+export const onRollback = (keys: SignalKeyStore, undo: () => void) => {
+	const tx = mappingTransactions.get(keys)?.()
+	if (!tx) return
+	if (tx.sealed) undo()
+	else
+		(tx.onEnd ??= []).push(committed => {
+			if (!committed) undo()
+		})
+}

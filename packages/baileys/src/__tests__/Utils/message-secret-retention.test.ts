@@ -91,6 +91,30 @@ const setup = (withListIds = true) => {
 	return { ...keys, secrets: store }
 }
 
+describe('MessageSecretStore.get', () => {
+	it('only discards the lookup of a deleted message', async () => {
+		const { store, secrets } = setup()
+		const a = groupMsg('A')
+		const b = groupMsg('B')
+		await store.set({ 'message-secret': { [idOf(a)]: { secret }, [idOf(b)]: { secret } } })
+		const get = store.get
+		let resume!: () => void
+		const ready = new Promise<void>(resolve => (resume = resolve))
+		store.get = async (type, ids) => {
+			const snapshot = await get(type, ids)
+			await ready
+			return snapshot
+		}
+
+		const first = secrets.get(a)
+		const second = secrets.get(b)
+		await secrets.forget([b])
+		resume()
+		expect(await first).toMatchObject({ messageSecret: secret })
+		expect(await second).toBeUndefined()
+	})
+})
+
 describe('MessageSecretStore.forget', () => {
 	it('deletes the record of a message and leaves the others', async () => {
 		const { secrets, ids } = setup()

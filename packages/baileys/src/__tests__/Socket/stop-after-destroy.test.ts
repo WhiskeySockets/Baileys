@@ -1,5 +1,6 @@
 import { Boom } from '@hapi/boom'
 import { jest } from '@jest/globals'
+import { isDeepStrictEqual } from 'node:util'
 import P from 'pino'
 import { proto } from '../../../WAProto/index.js'
 import { AbstractSocketClient } from '../../Socket/Client/types'
@@ -159,13 +160,14 @@ const setup = async (config: Partial<UserFacingSocketConfig> = {}, waitForHandsh
 
 const turn = () => new Promise<void>(resolve => setImmediate(resolve))
 
-const pastDeadline = async (end: () => Promise<void>) => {
+const pastDeadline = async <T>(end: () => Promise<T>) => {
 	jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick', 'queueMicrotask'] })
 	try {
 		const closing = end()
 		await turn()
 		jest.advanceTimersByTime(10_000)
-		await closing
+		await turn()
+		return await closing
 	} finally {
 		jest.useRealTimers()
 	}
@@ -260,15 +262,23 @@ const establish = async () => {
 }
 
 const aliceJid = '5511900000001@lid'
+const alicePn = '15550000002@s.whatsapp.net'
 const group = '120363000000000001@g.us'
 const loggedOut = new Boom('logged out', { statusCode: 401 })
 
 /** a socket whose reads of one key type wait behind another read, and a message that needs such a read */
-const prepare = async (kind: 'direct' | 'group' | 'both', config: Record<string, unknown> = {}) => {
+const prepare = async (kind: 'direct' | 'group' | 'both' | 'migration', config: Record<string, unknown> = {}) => {
 	const { alice, bob } = await establish()
 	const body = encodeWAMessage({ conversation: 'text' })
 	const post =
-		kind === 'direct' ? undefined : await alice.repository.encryptGroupMessage({ group, meId: aliceJid, data: body })
+		kind === 'direct' || kind === 'migration'
+			? undefined
+			: await alice.repository.encryptGroupMessage({ group, meId: aliceJid, data: body })
+	if (kind === 'migration') {
+		const first = await alice.repository.encryptMessage({ jid: bobJid, data: body })
+		await bob.repository.decryptMessage({ jid: alicePn, ...first })
+	}
+
 	const pairwise = await alice.repository.encryptMessage({
 		jid: bobJid,
 		data: post
@@ -319,23 +329,28 @@ const prepare = async (kind: 'direct' | 'group' | 'both', config: Record<string,
 
 				if (store.isBroken) throw new Error('store failed')
 				reads.push(t)
-				store.onRead?.(t)
-				return bob.auth.keys.get(t as never, ids)
+				const rows = await bob.auth.keys.get(t as never, ids)
+				await store.onRead?.(t)
+				return rows
 			},
 			set: async (update: object) => {
+				await store.onSave?.()
 				await bob.auth.keys.set(update as never)
 				saved.push(...Object.keys(update))
 			}
 		}
 	}
 	const visible: string[] = []
-	const open = async () => {
-		const opened = await setup({
-			auth,
-			autoPlaceholderResendEnabled: false,
-			retryRequestDelayMs: 0,
-			...config
-		} as never)
+	const open = async (waitForHandshake = true) => {
+		const opened = await setup(
+			{
+				auth,
+				autoPlaceholderResendEnabled: false,
+				retryRequestDelayMs: 0,
+				...config
+			} as never,
+			waitForHandshake
+		)
 		opened.sock.ev.on('messages.upsert', ({ messages }) => {
 			for (const { message } of messages) if (message?.conversation) visible.push(message.conversation)
 		})
@@ -344,7 +359,9 @@ const prepare = async (kind: 'direct' | 'group' | 'both', config: Record<string,
 
 	const errors: unknown[] = []
 	const infos: unknown[][] = []
-	const store: { isBroken: boolean; onRead?: (type: string) => void } = { isBroken: false }
+	const store: { isBroken: boolean; onRead?: (type: string) => void | Promise<void>; onSave?: () => Promise<void> } = {
+		isBroken: false
+	}
 	const first = await open()
 	first.logger.error = ((...args: unknown[]) => errors.push(args[1])) as never
 	first.logger.info = ((...args: unknown[]) => infos.push(args)) as never
@@ -378,9 +395,10 @@ const prepare = async (kind: 'direct' | 'group' | 'both', config: Record<string,
 			for (let i = 0; i < 20; i++) await turn()
 			await sleep(20)
 		},
-		redeliver: async () => {
-			next = await open()
-			await next.ws.listeners('CB:message')[0]!(node())
+		startReplacement: async () => (next = await open(false)),
+		redeliver: async (attrs = {}) => {
+			next ??= await open()
+			await next.ws.listeners('CB:message')[0]!(node(attrs))
 			await sleep(30)
 			next.sock.ev.flush()
 			return next
@@ -395,7 +413,93 @@ const prepare = async (kind: 'direct' | 'group' | 'both', config: Record<string,
 	}
 }
 
+/** Hold the first transaction after decryption until the test allows the write. */
+const pauseSave = async (test: Awaited<ReturnType<typeof prepare>>) => {
+	let save!: () => void
+	const saving = new Promise<void>(resolve => (save = resolve))
+	await test.release()
+	test.store.onSave = () => {
+		test.store.onSave = undefined
+		return saving
+	}
+
+	void test.receive()
+	await until(() => !test.store.onSave)
+	return save
+}
+
 describe('a message that still waits for a key when its socket is destroyed', () => {
+	it.each([
+		{ from: aliceJid, sender_pn: alicePn },
+		{ from: alicePn, sender_lid: aliceJid }
+	])('does not move a stale session over the one saved by the next socket ($from)', async attrs => {
+		const test = await prepare('migration')
+		let resume!: () => void
+		const paused = new Promise<void>(resolve => (resume = resolve))
+		try {
+			await test.release()
+			test.store.onRead = async type => {
+				if (type !== 'session') return
+				test.store.onRead = undefined
+				await paused
+			}
+
+			const old = test.receive(attrs)
+			await until(() => !test.store.onRead)
+			await test.first.sock.end(undefined)
+			const next = await test.redeliver(attrs)
+			expect(test.visible).toEqual(['text'])
+			expect(test.replies(next)).toEqual(['receipt inactive'])
+			const id = test.bob.repository.jidToSignalProtocolAddress(aliceJid)
+			const session = async () => (await test.bob.auth.keys.get('session', [id]))[id]
+			const saved = await session()
+			expect(saved).toBeDefined()
+			test.saved.length = 0
+			resume()
+			await old
+			expect(isDeepStrictEqual(await session(), saved)).toBe(true)
+			expect(test.saved).toEqual([])
+			expect(test.replies(test.first)).toEqual([])
+			expect(test.errors).toEqual([])
+			expect(test.visible).toEqual(['text'])
+		} finally {
+			resume()
+			await test.teardown()
+		}
+	})
+
+	it.each([
+		{ from: aliceJid, sender_pn: alicePn },
+		{ from: alicePn, sender_lid: aliceJid }
+	])('does not save the LID of a sender without a session over a newer one ($from)', async attrs => {
+		const test = await prepare('direct')
+		let resume!: () => void
+		const paused = new Promise<void>(resolve => (resume = resolve))
+		try {
+			await test.release()
+			test.store.onRead = async type => {
+				if (type !== 'session') return
+				test.store.onRead = undefined
+				await paused
+			}
+
+			const old = test.receive(attrs)
+			await until(() => !test.store.onRead)
+			await test.first.sock.end(undefined)
+			await test.bob.repository.lidMapping.storeLIDPNMappings([{ pn: alicePn, lid: '77777@lid' }])
+			resume()
+			await old
+			expect(
+				await test.bob.auth.keys.get('lid-mapping', ['15550000002', '77777_reverse', '5511900000001_reverse'])
+			).toEqual({ '15550000002': '77777', '77777_reverse': '15550000002' })
+			expect(test.saved).toEqual([])
+			expect(test.errors).toEqual([])
+		} finally {
+			resume()
+			await test.teardown()
+		}
+	})
+
 	it.each(['direct', 'group'] as const)('is left unanswered for the next socket (%s)', async kind => {
 		const test = await prepare(kind)
 		try {
@@ -524,22 +628,375 @@ describe('a message that still waits for a key when its socket is destroyed', ()
 		}
 	})
 
-	it('is finished as before when its first part was used', async () => {
+	it('is finished before the close when its first part was used', async () => {
 		const test = await prepare('both')
 		try {
 			void test.receive()
 			await sleep(20)
 			expect(test.saved).toContain('session')
-			await pastDeadline(() => test.first.sock.end(undefined))
+			const closing = await pastDeadline(async () => ({ end: test.first.sock.end(undefined) }))
 			await test.release()
+			await closing.end
 			expect(test.saved.filter(type => type === 'sender-key').length).toBeGreaterThan(0)
+			expect(test.visible).toEqual(['text'])
 			const next = await test.redeliver()
-			expect(test.visible).toEqual([])
+			expect(test.visible).toEqual(['text'])
 			expect(test.replies(next)).toEqual(['ack text 487'])
 		} finally {
 			await test.teardown()
 		}
 	})
+
+	it.each([
+		['end', 'direct'],
+		['destroy', 'direct'],
+		['end', 'group'],
+		['destroy', 'group']
+	] as const)('reaches the app when its keys are saved after the 2 seconds (%s, %s)', async (close, kind) => {
+		const test = await prepare(kind)
+		const save = await pauseSave(test)
+		let isClosed = false
+		try {
+			test.first.sock.registerConnectionEndHandler(() => test.first.sock.end(undefined))
+			const closing = await pastDeadline(async () => ({
+				end: test.first.sock[close](undefined).then(() => (isClosed = true))
+			}))
+			expect(isClosed).toBe(false)
+			expect(test.first.seen).toEqual([])
+			save()
+			await closing.end
+			expect(isClosed).toBe(true)
+			expect(test.first.seen).toEqual(['MSG', 'close'])
+			expect(test.replies(test.first)).toEqual([])
+			expect(test.visible).toEqual(['text'])
+
+			await test.redeliver()
+			expect(test.visible).toEqual(['text'])
+		} finally {
+			save()
+			await test.teardown()
+		}
+	})
+
+	it.each([
+		['end', 30],
+		['destroy', 30],
+		['end', undefined],
+		['destroy', undefined]
+	] as const)(
+		'does not hang if a handler of a disconnect waits for a second %s (saved after %p s)',
+		async (close, savedAt) => {
+			const test = await prepare('direct')
+			const save = await pauseSave(test)
+			const { sock } = test.first
+			let first: Promise<void> | undefined
+			let seconds = 0
+			let handledAt: number | undefined
+			let closedAt: number | undefined
+			sock.registerConnectionEndHandler(async () => {
+				first ??= sock[close](undefined).then(() => void (closedAt = seconds))
+				await sock[close](undefined)
+				handledAt = seconds
+			})
+			try {
+				jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick', 'queueMicrotask'] })
+				const disconnect = sock.disconnect()
+				for (; seconds < 70 && closedAt === undefined; seconds++) {
+					await turn()
+					if (seconds === savedAt) save()
+					await turn()
+					jest.advanceTimersByTime(1_000)
+					await turn()
+				}
+
+				// the handler starts after the 2 seconds of the disconnect, and a minute is counted from there
+				expect(handledAt).toBe(savedAt ?? 61)
+				expect(closedAt).toBe(savedAt ?? 61)
+				await Promise.all([disconnect, first])
+				expect(sock.status).toBe('destroyed')
+				expect(test.first.seen).toEqual(savedAt ? ['MSG', 'close'] : ['close'])
+			} finally {
+				jest.useRealTimers()
+				save()
+				await test.teardown()
+			}
+		}
+	)
+
+	it('does not hang if a handler of a disconnect waits for a second end while events are held', async () => {
+		const test = await prepare('direct')
+		const { sock } = test.first
+		try {
+			await test.release()
+			sock.ev.buffer()
+			sock.ev.emit('chats.update', [{ id: aliceJid }])
+			let first: Promise<void> | undefined
+			sock.registerConnectionEndHandler(async () => {
+				first ??= sock.end(undefined)
+				await sock.end(undefined)
+			})
+			await sock.disconnect()
+			await first
+			expect(sock.status).toBe('destroyed')
+		} finally {
+			await test.teardown()
+		}
+	})
+
+	it('lets a replacement socket read the same session only after delivery', async () => {
+		const test = await prepare('direct')
+		const save = await pauseSave(test)
+		try {
+			const closing = await pastDeadline(async () => ({ end: test.first.sock.end(undefined) }))
+			const next = await test.startReplacement()
+			expect(next.ws.attempts).toBe(0)
+			const opening = next.sock.waitForSocketOpen()
+			save()
+			await closing.end
+			await opening
+			await until(() => next.ws.frames >= 2)
+			await test.redeliver()
+			expect(test.first.seen).toEqual(['MSG', 'close'])
+			expect(test.visible).toEqual(['text'])
+			expect(test.replies(next)).toEqual(['ack text 487'])
+			expect(test.saved.filter(type => type === 'session')).toHaveLength(1)
+			expect(test.saved.filter(type => type === 'pre-key')).toHaveLength(1)
+		} finally {
+			save()
+			await test.teardown()
+		}
+	})
+
+	it('waits for a save already underway when the replacement is made before end()', async () => {
+		const test = await prepare('direct')
+		const save = await pauseSave(test)
+		try {
+			const next = await test.startReplacement()
+			const opening = next.sock.waitForSocketOpen()
+			const closing = test.first.sock.end(undefined)
+			expect(next.ws.attempts).toBe(0)
+			save()
+			await closing
+			await opening
+			await until(() => next.ws.frames >= 2)
+			await test.redeliver()
+			expect(test.first.seen).toEqual(['MSG', 'close'])
+			expect(test.visible).toEqual(['text'])
+			expect(test.replies(next)).toEqual(['ack text 487'])
+		} finally {
+			save()
+			await test.teardown()
+		}
+	})
+
+	it.each([
+		[1_500, 2_000, 56_499],
+		[59_000, 999, 0]
+	])('includes %i ms of transport shutdown in the wait for saved keys', async (transport, grace, remainder) => {
+		const test = await prepare('direct')
+		const save = await pauseSave(test)
+		try {
+			jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick', 'queueMicrotask'] })
+			test.first.ws.close = async () => {
+				test.first.ws.open = false
+				await sleep(transport)
+			}
+
+			const closing = test.first.sock.end(undefined)
+			await turn()
+			for (const ms of [transport, grace, remainder]) {
+				jest.advanceTimersByTime(ms)
+				await turn()
+			}
+
+			expect(test.first.seen).toEqual([])
+			jest.advanceTimersByTime(1)
+			await turn()
+			expect(test.first.seen).toEqual(['close'])
+			await closing
+		} finally {
+			jest.useRealTimers()
+			save()
+			await test.teardown()
+		}
+	})
+
+	it('finishes destroying the socket even when a close listener throws', async () => {
+		const test = await prepare('direct')
+		const save = await pauseSave(test)
+		const released = jest.fn<() => void>()
+		test.first.sock.registerSocketEndHandler(released)
+		test.first.sock.ev.on('connection.update', ({ connection }) => {
+			if (connection === 'close') throw new Error('listener failed')
+		})
+		try {
+			const closing = test.first.sock.destroy()
+			save()
+			await closing
+			expect(test.first.seen).toEqual(['MSG', 'close'])
+			expect(test.first.sock.status).toBe('destroyed')
+			expect(released).toHaveBeenCalledTimes(1)
+		} finally {
+			save()
+			await test.teardown()
+		}
+	})
+
+	it('does not start a queued connect after destruction during disconnect', async () => {
+		const test = await prepare('direct', { autoConnect: false })
+		const save = await pauseSave(test)
+		try {
+			const disconnect = test.first.sock.disconnect()
+			const connect = test.first.sock.connect().catch(() => {})
+			const destroy = test.first.sock.destroy()
+			save()
+			await Promise.all([disconnect, destroy, connect])
+			expect(test.first.ws.attempts).toBe(1)
+			expect(test.first.ws.open).toBe(false)
+			expect(test.first.sock.status).toBe('destroyed')
+		} finally {
+			save()
+			await test.teardown()
+		}
+	})
+
+	it('cancels a waiting replacement without opening it or blocking later sockets', async () => {
+		const test = await prepare('direct')
+		const save = await pauseSave(test)
+		try {
+			const closing = test.first.sock.end(undefined)
+			const next = await test.startReplacement()
+			const opening = next.sock.waitForSocketOpen().catch((err: unknown) => err)
+			await next.sock.destroy()
+			expect(await opening).toMatchObject({ output: { statusCode: 428 } })
+			save()
+			await closing
+			await turn()
+			expect(next.ws.attempts).toBe(0)
+			expect(next.sock.status).toBe('destroyed')
+			expect(test.first.seen).toEqual(['MSG', 'close'])
+		} finally {
+			save()
+			await test.teardown()
+		}
+	})
+
+	it('delivers once if a listener calls end again and another throws', async () => {
+		const test = await prepare('direct')
+		const save = await pauseSave(test)
+		const { sock } = test.first
+		let second: Promise<void> | undefined
+		let replacement: ReturnType<typeof makeWASocket> | undefined
+		sock.ev.on('messages.upsert', () => {
+			second = sock.end(undefined)
+			throw new Error('listener failed')
+		})
+		sock.ev.on('connection.update', ({ connection }) => {
+			if (connection === 'close') replacement = makeWASocket({ auth: sock.authState, logger })
+		})
+		try {
+			const closing = sock.end(undefined)
+			save()
+			await closing
+			expect(second).toBeDefined()
+			await second
+			expect(test.first.seen).toEqual(['MSG', 'close'])
+			expect(replacement?.status).toBe('connecting')
+			expect((replacement?.ws as unknown as FakeSocketClient).attempts).toBe(1)
+		} finally {
+			save()
+			await replacement?.end(undefined)
+			await test.teardown()
+		}
+	})
+
+	it('keeps buffered deliveries ahead of a replacement while the transport closes', async () => {
+		const test = await prepare('direct')
+		let finish!: () => void
+		try {
+			await test.release()
+			test.first.sock.ev.buffer()
+			test.first.sock.ev.emit('messages.upsert', {
+				messages: [{ key: { remoteJid: aliceJid, fromMe: false, id: 'MSG' } }],
+				type: 'append'
+			})
+			expect(test.first.seen).toEqual([])
+			test.first.ws.close = () => {
+				test.first.ws.open = false
+				return new Promise<void>(resolve => (finish = resolve))
+			}
+
+			const closing = test.first.sock.end(undefined)
+			const next = await test.startReplacement()
+			expect(next.ws.attempts).toBe(0)
+			finish()
+			await closing
+			expect(test.first.seen).toEqual(['MSG', 'close'])
+			expect(next.ws.attempts).toBe(1)
+		} finally {
+			finish?.()
+			await test.teardown()
+		}
+	})
+
+	it('does not wait for the download of a history chunk after reading its notification', async () => {
+		const test = await prepare('direct')
+		const download = jest.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise(() => {}))
+		try {
+			await test.release()
+			// Only a linked device of our own can send a history notification.
+			test.first.sock.authState.creds.me!.lid = aliceJid
+			const data = encodeWAMessage({
+				protocolMessage: {
+					type: proto.Message.ProtocolMessage.Type.HISTORY_SYNC_NOTIFICATION,
+					historySyncNotification: {
+						syncType: proto.HistorySync.HistorySyncType.RECENT,
+						directPath: '/history',
+						mediaKey: Buffer.alloc(32, 1)
+					}
+				}
+			})
+			const { type, ciphertext } = await test.alice.repository.encryptMessage({ jid: bobJid, data })
+			const node = test.node({ recipient: aliceJid })
+			node.content = [{ tag: 'enc', attrs: { type, v: '2' }, content: ciphertext }]
+			test.first.ws.emit('CB:message', node)
+			await until(() => download.mock.calls.length > 0)
+			const closing = await pastDeadline(async () => ({ end: test.first.sock.end(undefined) }))
+			expect(test.first.seen).toEqual(['MSG', 'close'])
+			await closing.end
+		} finally {
+			download.mockRestore()
+			await test.teardown()
+		}
+	})
+
+	it.each([0, -3_600_000])(
+		'reports close at the deadline when saving keys takes longer (clock moved %i ms)',
+		async moved => {
+			const test = await prepare('direct')
+			const save = await pauseSave(test)
+			try {
+				jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick', 'queueMicrotask'] })
+				let isClosed = false
+				const closing = test.first.sock.end(undefined).then(() => (isClosed = true))
+				await turn()
+				jest.setSystemTime(Date.now() + moved)
+				for (let i = 0; i < 60 && !isClosed; i++) {
+					jest.advanceTimersByTime(1_000)
+					await turn()
+				}
+
+				expect(isClosed).toBe(true)
+				expect(test.first.seen).toEqual(['close'])
+				expect(test.first.warnings.some(([, message]) => String(message).includes('still being saved'))).toBe(true)
+				await closing
+			} finally {
+				jest.useRealTimers()
+				save()
+				await test.teardown()
+			}
+		}
+	)
 
 	it('is read as before after a logout', async () => {
 		const test = await prepare('direct')

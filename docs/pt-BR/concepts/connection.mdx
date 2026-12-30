@@ -14,9 +14,9 @@ Um socket passa pelos mesmos passos toda vez: abre um WebSocket, faz login (ou m
 **`autoConnect: false`.** O socket é criado parado. Você mesmo chama `await sock.connect()`. Depois de uma desconexão o socket continua utilizável: ele reconecta sozinho seguindo `reconnect`, e você pode chamar `connect()` de novo. Mantenha um socket por conta durante toda a vida do processo.
 
 ```typescript
-import makeWASocket, { useMultiFileAuthState } from 'baileys'
+import makeWASocket, { useSqliteAuthState } from 'baileys'
 
-const { state, saveCreds } = await useMultiFileAuthState('auth')
+const { state, saveCreds } = await useSqliteAuthState({ dbPath: './session.db' })
 const sock = makeWASocket({ auth: state, autoConnect: false })
 sock.ev.on('creds.update', saveCreds)
 
@@ -67,17 +67,18 @@ Com `autoConnect: false`, o Baileys faz tudo isto por você. Use este padrão qu
 ```typescript
 import makeWASocket, {
   DisconnectReason,
-  useMultiFileAuthState,
   makeCacheableSignalKeyStore,
+  useSqliteAuthState,
 } from 'baileys'
 import { Boom } from '@hapi/boom'
 import P from 'pino'
 
 const logger = P({ level: 'silent' })
+// open the file once, every new socket uses the same state
+const { state, saveCreds } = await useSqliteAuthState({ dbPath: './session.db' })
 let failures = 0
 
-async function connectToWhatsApp() {
-  const { state, saveCreds } = await useMultiFileAuthState('auth_info_baileys')
+function connectToWhatsApp() {
   let openedAt = Infinity
 
   const sock = makeWASocket({
@@ -92,7 +93,7 @@ async function connectToWhatsApp() {
       const statusCode = (lastDisconnect?.error as Boom)?.output?.statusCode
 
       if (statusCode === DisconnectReason.loggedOut) {
-        console.log('Logged out. Delete the auth folder and re-scan to reconnect.')
+        console.log('Logged out. Stop the bot, delete session.db and link again.')
       } else if (statusCode === DisconnectReason.connectionReplaced) {
         console.log('Another client took over the session. Not reconnecting.')
       } else if (

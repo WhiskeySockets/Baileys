@@ -53,7 +53,7 @@ export type NativeFlowListSection = {
  * A native flow button.
  *
  * The typed variants build `buttonParamsJson` for you. Use `{ name, buttonParamsJson }` (or
- * `{ name, params }`) for any other flow, for example `galaxy_message`.
+ * `{ name, params }`) for any other flow, for example `booking_confirmation`.
  *
  * WhatsApp Web shows either quick replies only (up to 10) or call-to-action buttons only (up to 3).
  * Mixing the two in one message makes WhatsApp Web refuse it.
@@ -91,6 +91,45 @@ export type NativeFlowButton =
 			text: string
 			/** The text to copy. */
 			code: string
+	  }
+	| {
+			type: 'cta_catalog'
+			/** The business phone number with country code (digits only, optional leading `+`). Must not be a LID. */
+			businessPhoneNumber: string
+			/** Product ID to open directly (`catalog_product_id`). Omit to open the full catalog. */
+			productId?: string
+			/** Optional label on the button (`display_text`). When omitted, WhatsApp uses its localized catalog label. */
+			text?: string
+	  }
+	| {
+			type: 'catalog_message'
+			/** The business phone number with country code (digits only, optional leading `+`). Must not be a LID. */
+			businessPhoneNumber: string
+			/** Optional product retailer ID used as the catalog thumbnail (`thumbnail_product_retailer_id`). */
+			thumbnailProductRetailerId?: string
+	  }
+	| {
+			type: 'galaxy_message'
+			/** The text on the button that opens the Flow (`flow_cta`). */
+			text: string
+			/** The Flow ID (`flow_id`, decimal digits). */
+			flowId: string
+			/** Token tying the Flow reply back to this message (`flow_token`). Defaults to a random UUID. */
+			flowToken?: string
+			/** Flow message version (`flow_message_version`). WA Web requires `'3'` or higher. Defaults to `'3'`. */
+			flowMessageVersion?: string
+			/** Action run when the Flow opens (`flow_action`). Defaults to `'navigate'`. */
+			flowAction?: 'navigate' | 'data_exchange'
+			/** Initial screen and payload passed to the Flow (`flow_action_payload`). */
+			flowActionPayload?: Record<string, unknown>
+			/** Flow state (`mode`): `'draft'` for unpublished Flows, `'published'` otherwise. */
+			mode?: 'draft' | 'published'
+			/** Optional Flow name (`flow_name`). */
+			flowName?: string
+			/** Optional inline Flow JSON (`flow_json`). */
+			flowJson?: Record<string, unknown> | string
+			/** Optional form type (`form_type`, for example `'template'` on Business app forms). */
+			formType?: string
 	  }
 	/** Not shown on iPhone or WhatsApp Web. Prefer `list`, which every client shows. */
 	| {
@@ -440,6 +479,36 @@ export type NativeFlowResponseOptions = {
 	body?: string
 }
 
+/** One named component answered in a WhatsApp Flow (`galaxy_message`) response. */
+export type FlowResponseField = {
+	/** ID of the screen holding this field. */
+	screenId: string
+	/** Component type reported by WhatsApp. */
+	type: string
+	/** Field name. */
+	name: string
+	/** Field label as text or localized object. */
+	label: string | Record<string, unknown>
+	/** Value submitted by the user, if any. */
+	value?: unknown
+	/** Whether the client marked this field as sensitive (`sensitive` or `isSensitive`). */
+	isSensitive: boolean
+}
+
+/** Parsed response of a WhatsApp Flow (`galaxy_message`) carrying `wa_flow_response_params`. */
+export type FlowResponse = {
+	/** Flow ID (`wa_flow_response_params.flow_id`). */
+	flowId: string
+	/** Flow name (`wa_flow_response_params.flow_name`). */
+	flowName: string
+	/** Flow response bubble title (`wa_flow_response_params.title`). */
+	title: string
+	/** Every answered component across screens, in order. */
+	fields: FlowResponseField[]
+	/** Flattened answers keyed by field `name` (duplicate names keep the last value). */
+	answers: Record<string, unknown>
+}
+
 type InteractiveResponseBase = {
 	/** ID of the message that was answered (`contextInfo.stanzaId`). */
 	quotedId?: string
@@ -493,6 +562,8 @@ export type InteractiveResponse = InteractiveResponseBase &
 				params?: unknown
 				/** The answers, if this is the reply to a form. */
 				answers?: FormAnswers
+				/** Flattened Flow response, if this is a `galaxy_message` reply with `wa_flow_response_params`. */
+				flowResponse?: FlowResponse
 				/** `params.id` when it is a string, as sent for `single_select` rows. */
 				id?: string
 				/** The text of the reply. */

@@ -12,11 +12,11 @@ Ele cria o mesmo dispositivo vinculado que um [QR code](/pt-BR/authentication/qr
 Este script pede o número de telefone na primeira vez, vincula o dispositivo e, depois disso, conecta sem código:
 
 ```typescript
-import makeWASocket, { useMultiFileAuthState } from 'baileys'
+import makeWASocket, { useSqliteAuthState } from 'baileys'
 import { createInterface } from 'readline/promises'
 
 async function main() {
-  const { state, saveCreds } = await useMultiFileAuthState('auth_info_baileys')
+  const { state, saveCreds } = await useSqliteAuthState({ dbPath: './session.db' })
 
   let number = ''
   if (!state.creds.account) {

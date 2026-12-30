@@ -159,6 +159,35 @@ describe('messages that waited for a reconnect', () => {
 		expect(early.length).toBeLessThan(45)
 	})
 
+	it('sends the waiting messages before the update while a live message is still being handled', async () => {
+		const { sock, ws, receive, teardown } = await setup(1)
+		const seen: string[] = []
+		let resume!: () => void
+		const gate = new Promise<void>(resolve => (resume = resolve))
+		const { decryptMessage } = sock.signalRepository
+		sock.signalRepository.decryptMessage = async args => {
+			if (Buffer.from(args.ciphertext).toString() === 'LIVE') await gate
+			return decryptMessage(args)
+		}
+
+		sock.ev.on('messages.upsert', ({ messages }) => seen.push(...messages.map(({ key }) => key.id!)))
+		sock.ev.on('connection.update', update => update.receivedPendingNotifications && seen.push('done'))
+		try {
+			receive(2)
+			ws.emit('CB:ib,,offline', { tag: 'ib', attrs: {}, content: [{ tag: 'offline', attrs: { count: '2' } }] })
+			ws.emit('CB:message', {
+				tag: 'message',
+				attrs: { id: 'LIVE', from: '99900092@lid', type: 'text', t: '1700000000' },
+				content: [{ tag: 'enc', attrs: { v: '2', type: 'msg' }, content: Buffer.from('LIVE') }]
+			} satisfies BinaryNode)
+			await until(() => seen.includes('done'))
+			expect(seen).toEqual(['ID0', 'ID1', 'done'])
+		} finally {
+			resume()
+			await teardown()
+		}
+	})
+
 	it('stay together during the first sync of a new login', async () => {
 		expect(await receiveBacklog(450, 0)).toEqual({ early: [], seen: ['450 unread', '450 append', 'all received'] })
 	})
@@ -361,14 +390,14 @@ describe('messages that waited for a reconnect', () => {
 			sock.ev.on('messages.upsert', ({ messages }) => seen.push(...messages.map(({ key }) => key.id!)))
 			sock.ev.on('connection.update', ({ connection }) => connection === 'close' && seen.push('close'))
 			try {
-				receive(450)
+				receive(700)
 				for (let i = 0; i < turns; i++) await new Promise(resolve => setImmediate(resolve))
 				ws.drop()
 				await until(() => seen.includes('close'))
 				await new Promise(resolve => setTimeout(resolve, 20))
 				// what was decrypted can't come again; the rest was not answered, so the server still has it
 				expect(decrypted.length).toBeGreaterThan(0)
-				expect(decrypted.length).toBeLessThan(450)
+				expect(decrypted.length).toBeLessThan(700)
 				expect(seen).toEqual([...decrypted, 'close'])
 			} finally {
 				await teardown()
@@ -395,6 +424,38 @@ describe('messages that waited for a reconnect', () => {
 			await teardown()
 		}
 	})
+
+	it.each(['fails', 'gets no answer from the transport', 'is in progress while the connection ends'])(
+		'delivers a channel post once if its acknowledgement %s',
+		async how => {
+			const { sock, ws, teardown } = await setup(1)
+			const seen: string[] = []
+			sock.ev.on('messages.upsert', ({ messages }) => seen.push(...messages.map(({ key }) => key.id!)))
+			const { send } = ws
+			let asked = 0
+			ws.send = () => {
+				asked++
+				if (how === 'fails') throw new Error('write failed')
+				return true
+			}
+
+			try {
+				ws.emit('CB:message', {
+					tag: 'message',
+					attrs: { id: 'POST', server_id: '1', from: '120363000000000001@newsletter', type: 'text', t: '1700000000' },
+					content: [{ tag: 'plaintext', attrs: {}, content: proto.Message.encode({ conversation: 'post' }).finish() }]
+				} satisfies BinaryNode)
+				await until(() => asked > 0)
+				if (how !== 'fails') await (how.startsWith('is') ? sock.disconnect() : sock.end(undefined))
+				await new Promise(resolve => setTimeout(resolve, 150))
+				expect(seen).toEqual(['POST'])
+			} finally {
+				ws.send = send
+				await teardown()
+			}
+		},
+		20_000
+	)
 
 	it.each([
 		['with new stanzas', 100],
@@ -461,6 +522,33 @@ describe('messages that waited for a reconnect', () => {
 			expect(decrypted).toEqual(all)
 			expect(seen).toEqual(all)
 		} finally {
+			await teardown()
+		}
+	})
+
+	it('wires single-immediate yields after the first turn on the socket', async () => {
+		const { decrypted, receive, teardown } = await setup(1)
+		// a batch that takes 10 ms ends early, which would add pauses on a slow machine
+		const clock = jest.spyOn(performance, 'now').mockReturnValue(performance.now())
+		let immediates = 0
+		const realSetImmediate = globalThis.setImmediate
+		const spy = jest.spyOn(globalThis, 'setImmediate').mockImplementation(((
+			fn: (...args: unknown[]) => void,
+			...args: unknown[]
+		) => {
+			immediates++
+			return realSetImmediate(fn, ...args)
+		}) as typeof setImmediate)
+		try {
+			receive(60)
+			await until(() => decrypted.length === 60)
+			// 60 messages / batchSize 10 = 6 yields: 1 full nextTurn (2 immediates) + 5 single immediates = 7.
+			// Without yieldAgain wired in messages-recv.ts this takes 12 immediates.
+			expect(immediates).toBeGreaterThanOrEqual(6)
+			expect(immediates).toBeLessThanOrEqual(9)
+		} finally {
+			spy.mockRestore()
+			clock.mockRestore()
 			await teardown()
 		}
 	})

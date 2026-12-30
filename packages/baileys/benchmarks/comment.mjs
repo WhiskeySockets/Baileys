@@ -9,6 +9,7 @@ import {
 	formatSize,
 	GUIDE,
 	KINDS,
+	LIFETIME_PEAK,
 	MARKS,
 	MEMORY,
 	METRICS,
@@ -64,7 +65,7 @@ const copy = (value, what, most, isKey, copyValue) => {
 
 const isMetric = key => Object.hasOwn(METRICS, key)
 const isCase = name => typeof name === 'string' && CASE_NAME.test(name)
-const isMemory = name => Object.values(MEMORY).includes(name)
+const isMemory = name => name === LIFETIME_PEAK || Object.values(MEMORY).includes(name)
 const isPackage = name => PACKAGE_NAME.test(name)
 
 const copyNames = (names, what) => {
@@ -112,6 +113,7 @@ export const readNumbers = text => {
 					Array.isArray(metrics) && metrics.every(metric => typeof metric === 'string' && isMetric(metric)),
 					'metrics'
 				)
+				check(isObject(samples) && metrics.every(metric => Object.hasOwn(samples, metric)), 'samples')
 				return {
 					names: copyNames(names, 'names'),
 					metrics: [...new Set(metrics)],

@@ -362,7 +362,7 @@ await sock.sendMessage(announcementGroupJid, {
 })
 ```
 
-O Baileys cifra o comentário com o segredo da publicação. Se ele não viu a publicação, `getMessage` pode retorná-la, ou você pode passar o segredo em `messageSecret`. Um comentário identifica o autor da publicação pelo LID, então `sendMessage` lança um erro `Boom` com status 400 se esse LID não for conhecido, ou se o grupo não for o grupo de avisos de uma comunidade. Comentários não podem ser programados.
+O Baileys cifra o comentário com o segredo da publicação. Se ele não viu a publicação, ou não guardou o segredo dela por causa de [`persistAllMessageSecrets: false`](/pt-BR/concepts/message-delivery#guardar-menos-segredos), `getMessage` pode retorná-la, ou você pode passar o segredo em `messageSecret`. Sem o segredo, `sendMessage` lança um erro `Boom` com status 400. Um comentário identifica o autor da publicação pelo LID, então você recebe o mesmo erro se esse LID não for conhecido, ou se o grupo não for o grupo de avisos de uma comunidade. Comentários não podem ser programados.
 
 Comentários de outras pessoas chegam como mensagens novas em `messages.upsert`. `commentMetadata.commentParentKey` é a key da publicação:
 

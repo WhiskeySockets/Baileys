@@ -149,8 +149,8 @@ describe('the last message that waited for a reconnect', () => {
 		expect(await finishLate(3, 0)).toEqual([])
 	})
 
-	it('waits as before while something else holds the events back', async () => {
-		expect(await finishLate(3, 1, true)).toEqual([])
+	it('releases an earlier hold before reporting the end of catch-up', async () => {
+		expect((await finishLate(3, 1, true)).flat()).toEqual(idsOf(3))
 	})
 
 	it('is the only one that does not wait when they come one by one, with a live message among them', async () => {
@@ -173,4 +173,37 @@ describe('the last message that waited for a reconnect', () => {
 			await teardown()
 		}
 	})
+})
+
+it('reports pending notifications once after the last waiting message on a reconnect', async () => {
+	const { sock, seen, receive, endCatchUp, teardown } = await setup(1)
+	const reports: string[][] = []
+	sock.ev.on('connection.update', update => {
+		if (update.receivedPendingNotifications) reports.push(seen.flat())
+	})
+	try {
+		receive('A')
+		receive('B')
+		endCatchUp()
+		await until(() => seen.flat().length === 2 && reports.length > 0)
+		endCatchUp()
+		expect(reports).toEqual([['A', 'B']])
+	} finally {
+		await teardown()
+	}
+})
+
+it('keeps a hold the app starts on the pending notification update', async () => {
+	const { sock, seen, endCatchUp, teardown } = await setup(1)
+	sock.ev.on('connection.update', update => update.receivedPendingNotifications && sock.ev.buffer())
+	try {
+		endCatchUp()
+		sock.ev.emit('messages.upsert', { messages: [{ key: { id: 'HELD' } }], type: 'append' })
+		await new Promise(resolve => setTimeout(resolve, 20))
+		expect(seen).toEqual([])
+		sock.ev.flush()
+		expect(seen).toEqual([['HELD']])
+	} finally {
+		await teardown()
+	}
 })

@@ -60,6 +60,12 @@ const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
 const { makeMessagesRecvSocket } = await import('../../Socket/messages-recv')
 const { downloadMediaMessage, getContentType, normalizeMessageContent } = await import('../../Utils/messages')
 
+/** The key as WhatsApp gets it: without `device` and the other fields that only Baileys has. */
+const toWire = (key: proto.IMessageKey) => {
+	const { remoteJid, fromMe, id } = key
+	return { remoteJid, fromMe, id }
+}
+
 describe('sending associated messages', () => {
 	let sock: ReturnType<typeof makeMessagesRecvSocket>
 	let fetchUpload: jest.SpiedFunction<typeof fetch>
@@ -240,7 +246,7 @@ describe('sending associated messages', () => {
 		expect(Object.keys(inner!)).toEqual(['imageMessage'])
 		expect(child.messageContextInfo).toMatchObject({
 			messageSecret: expect.any(Uint8Array),
-			messageAssociation: { associationType: AssociationType.MEDIA_POLL, parentMessageKey: parent!.key }
+			messageAssociation: { associationType: AssociationType.MEDIA_POLL, parentMessageKey: toWire(parent!.key) }
 		})
 		expect(normalizeMessageContent(child)?.imageMessage).toMatchObject({ directPath: '/test-media', caption: 'Red' })
 		expect(getContentType(child)).toBe('pollCreationOptionImageMessage')
@@ -302,7 +308,7 @@ describe('sending associated messages', () => {
 		expect(explicit).toEqual(legacy)
 		expect(proto.MessageAssociation.decode(legacy!)).toMatchObject({
 			associationType: AssociationType.MEDIA_ALBUM,
-			parentMessageKey: parent
+			parentMessageKey: toWire(parent)
 		})
 	})
 

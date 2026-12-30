@@ -1,8 +1,51 @@
-import { calculateAgreement, calculateSignature, generateKeyPair, verifySignature } from 'baileys-core'
-import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'crypto'
+import {
+	calculateAgreement,
+	calculateSignature,
+	generateKeyPair,
+	hkdf as coreHkdf,
+	verifySignature
+} from 'baileys-core'
+import { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, randomBytes } from 'crypto'
 import { KEY_BUNDLE_TYPE } from '../Defaults'
 import type { KeyPair } from '../Types'
-export { md5, hkdf } from 'baileys-core'
+import { generateNativeX25519KeyPair, sharedX25519Key } from './x25519-native'
+export { md5 } from 'baileys-core'
+
+// On Bun, `hkdfSync` is much faster than the core. The core still handles everything unusual,
+// also empty arrays: a detached one looks the same, and has to be refused.
+const bunHkdf: typeof coreHkdf = (buffer, length, options) => {
+	const salt = options?.salt
+	const info = options?.info ?? ''
+	if (
+		options &&
+		typeof options === 'object' &&
+		buffer instanceof Uint8Array &&
+		buffer.length > 0 &&
+		(salt instanceof Uint8Array ? salt.length > 0 : salt === undefined || salt === null) &&
+		typeof info === 'string' &&
+		Number.isInteger(length) &&
+		length > 0 &&
+		length <= 255 * 32
+	) {
+		try {
+			return new Uint8Array(hkdfSync('sha256', buffer, salt ?? '', info, length))
+		} catch {
+			// `hkdfSync` has limits that the core doesn't have, such as 1024 bytes of info.
+		}
+	}
+
+	return coreHkdf(buffer, length, options)
+}
+
+/**
+ * Derives a key with HKDF-SHA256.
+ *
+ * @param buffer - the key to start from
+ * @param expanded_length - how many bytes to derive, up to 8160
+ * @param info - the salt and the context text, both optional
+ * @returns the derived bytes
+ */
+export const hkdf: typeof coreHkdf = process.versions.bun ? bunHkdf : coreHkdf
 
 // insure browser & node compatibility
 const { subtle } = globalThis.crypto
@@ -16,20 +59,27 @@ const { subtle } = globalThis.crypto
 export const generateSignalPubKey = (pubKey: Uint8Array | Buffer) =>
 	pubKey.length === 33 ? pubKey : Buffer.concat([KEY_BUNDLE_TYPE, pubKey])
 
+const coreGenerateKeyPair = (): KeyPair => {
+	const { pubKey, privKey } = generateKeyPair()
+	return {
+		private: Buffer.from(privKey),
+		// remove version byte
+		public: Buffer.from(pubKey.slice(1))
+	}
+}
+
+const bunGenerateKeyPair = (): KeyPair => generateNativeX25519KeyPair() ?? coreGenerateKeyPair()
+
+const coreSharedKey = (privateKey: Uint8Array, publicKey: Uint8Array) =>
+	Buffer.from(calculateAgreement(generateSignalPubKey(publicKey), privateKey))
+
+const bunSharedKey = (privateKey: Uint8Array, publicKey: Uint8Array) =>
+	sharedX25519Key(privateKey, publicKey) ?? coreSharedKey(privateKey, publicKey)
+
 /** Curve25519: makes key pairs and shared keys, and signs and checks data. */
 export const Curve = {
-	generateKeyPair: (): KeyPair => {
-		const { pubKey, privKey } = generateKeyPair()
-		return {
-			private: Buffer.from(privKey),
-			// remove version byte
-			public: Buffer.from(pubKey.slice(1))
-		}
-	},
-	sharedKey: (privateKey: Uint8Array, publicKey: Uint8Array) => {
-		const shared = calculateAgreement(generateSignalPubKey(publicKey), privateKey)
-		return Buffer.from(shared)
-	},
+	generateKeyPair: process.versions.bun ? bunGenerateKeyPair : coreGenerateKeyPair,
+	sharedKey: process.versions.bun ? bunSharedKey : coreSharedKey,
 	sign: (privateKey: Uint8Array, buf: Uint8Array) => Buffer.from(calculateSignature(privateKey, buf)),
 	verify: (pubKey: Uint8Array, message: Uint8Array, signature: Uint8Array) => {
 		try {
