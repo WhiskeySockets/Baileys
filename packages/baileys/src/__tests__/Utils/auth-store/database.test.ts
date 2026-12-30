@@ -217,6 +217,19 @@ describe.each(drivers)('a SQLite connection (%s)', driver => {
 		await close()
 		await expect(store.deleteAccount('alice')).rejects.toThrow('closed')
 	})
+
+	it('sees a column added after a cached SELECT *', async () => {
+		const sqlite = openSqliteDatabase(db)
+		db.exec('CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)')
+		db.exec("INSERT INTO items (id, name) VALUES (1, 'first')")
+		const before = await sqlite.autocommit(sql => sql.all('SELECT * FROM items WHERE id = ?', [1]))
+		expect(before).toEqual([{ id: 1, name: 'first' }])
+
+		db.exec("ALTER TABLE items ADD COLUMN extra TEXT NOT NULL DEFAULT 'added'")
+		const after = await sqlite.autocommit(sql => sql.all('SELECT * FROM items WHERE id = ?', [1]))
+		expect(after).toEqual([{ id: 1, name: 'first', extra: 'added' }])
+		await sqlite.close()
+	})
 })
 
 if (process.env.TEST_POSTGRES) {

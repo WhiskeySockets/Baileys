@@ -229,6 +229,29 @@ describe.each(DRIVERS)('the file of a store (%s)', driver => {
 		expect(readdirSync(dir)).toEqual([])
 	})
 
+	it('does not leave a WAL file capped below its autocheckpoint size', async () => {
+		let checked: { limit: number; walTarget: number } | undefined
+		class Watched extends (await loadDriver()) {
+			override exec(sql: string) {
+				const result = super.exec(sql)
+				const { journal_size_limit: limit } = this.prepare('PRAGMA journal_size_limit').get() as {
+					journal_size_limit: number
+				}
+				const { wal_autocheckpoint: pages } = this.prepare('PRAGMA wal_autocheckpoint').get() as {
+					wal_autocheckpoint: number
+				}
+				const { page_size: pageSize } = this.prepare('PRAGMA page_size').get() as { page_size: number }
+				checked = { limit, walTarget: 32 + pages * (24 + pageSize) }
+				return result
+			}
+		}
+		useDriver(Watched)
+		const store = await openStore()
+		expect(checked).toBeDefined()
+		expect(checked!.limit < 0 || checked!.limit >= checked!.walTarget).toBe(true)
+		await store.close()
+	})
+
 	it('is not there with :memory:, which keeps nothing', async () => {
 		const store = await openStore(':memory:')
 		await save(store, 'a', '111')

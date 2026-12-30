@@ -3,7 +3,8 @@ import type { Sql, SqlDatabase } from './database'
 /**
  * The tables that Baileys keeps accounts in. Their names, types and constraints are those of whatsmeow's `store/sqlstore`
  * (https://github.com/tulir/whatsmeow) at schema version 12, so that whatsmeow and its forks can use the same rows. They
- * go on from there with their own upgrades, which only add what Baileys doesn't need.
+ * go on from there with their own upgrades, which only add what Baileys doesn't need. One thing differs: new SQLite files
+ * keep `whatsmeow_message_secrets` in its primary key tree (`WITHOUT ROWID`), which every statement works with as well.
  */
 const TABLES: Record<string, string> = {
 	whatsmeow_device: `
@@ -290,7 +291,10 @@ export const isOnlyOurs = async (sql: Sql): Promise<boolean> =>
 const createTables = async (sql: Sql, tables: Record<string, string>) => {
 	for (const [table, definition] of Object.entries(tables)) {
 		// Each message adds a row here. Keep it in the primary key tree instead of writing a second tree as well.
-		const storage = sql.dialect === 'sqlite' && table === 'baileys_sql_keys' ? ' WITHOUT ROWID' : ''
+		const storage =
+			sql.dialect === 'sqlite' && (table === 'baileys_sql_keys' || table === 'whatsmeow_message_secrets')
+				? ' WITHOUT ROWID'
+				: ''
 		await sql.run(`CREATE TABLE ${table} (${definition}\n)${storage}`)
 	}
 }

@@ -40,6 +40,7 @@ export interface NodeSqliteDatabase {
 interface NodeSqliteStatement {
 	get(...params: unknown[]): unknown
 	run(...params: unknown[]): unknown
+	all?(...params: unknown[]): unknown[]
 	iterate(...params: unknown[]): Iterator<unknown>
 }
 
@@ -78,6 +79,7 @@ type SqliteDatabaseHandle = BetterSqliteDatabase | NodeSqliteDatabase | BunSqlit
 export interface SqliteStatement {
 	get(...params: unknown[]): unknown
 	run(...params: unknown[]): unknown
+	all?(...params: unknown[]): unknown[]
 	iterate(...params: unknown[]): Iterable<unknown>
 }
 
@@ -163,56 +165,103 @@ const runInSavepoint = (db: NodeSqliteDatabase | BunSqliteDatabase, fn: () => vo
 
 const wrapBuiltinSqlite = (
 	db: NodeSqliteDatabase | BunSqliteDatabase,
-	driver: 'node:sqlite' | 'bun:sqlite'
-): SqliteConnection => ({
-	driver,
-	exec: sql => {
-		db.exec(sql)
-	},
-	prepare: sql => {
-		const stmt = db.prepare(sql)
-		return {
-			get: (...params) => stmt.get(...params),
-			run: (...params) => stmt.run(...params),
-			iterate: (...params) => ({ [Symbol.iterator]: () => stmt.iterate(...params) })
-		}
-	},
-	// `DatabaseSync` has no transaction helper, so do what better-sqlite3's
-	// `.immediate` does: take the write lock up front and commit or roll
-	// back the whole call. Inside a transaction the caller opened, nest
-	// through a savepoint like better-sqlite3 does.
-	immediateTransaction: fn => arg => {
-		if (!beginImmediate(db)) {
-			runInSavepoint(db, () => fn(arg))
-			return
-		}
+	driver: 'node:sqlite' | 'bun:sqlite',
+	ownHandle = false
+): SqliteConnection => {
+	let beginStmt: NodeSqliteStatement | undefined
+	let beginImmediateStmt: NodeSqliteStatement | undefined
+	let commitStmt: NodeSqliteStatement | undefined
+	let rollbackStmt: NodeSqliteStatement | undefined
 
-		try {
-			fn(arg)
-			db.exec('COMMIT')
-		} catch (err) {
-			try {
-				db.exec('ROLLBACK')
-			} catch {
-				// SQLite may already have rolled back; the original error wins.
+	// Only bypass db.exec for unmodified handles opened directly by Baileys from the
+	// built-in driver class; caller-supplied handles or subclasses overriding exec()
+	// must keep observing BEGIN/COMMIT/ROLLBACK through db.exec().
+	const proto = Object.getPrototypeOf(db) as object | null
+	const hasDirectExec =
+		ownHandle &&
+		!Object.prototype.hasOwnProperty.call(db, 'exec') &&
+		proto !== null &&
+		Object.getPrototypeOf(proto) === Object.prototype
+
+	const exec = (sql: string) => {
+		if (hasDirectExec) {
+			if (sql === 'BEGIN IMMEDIATE') {
+				;(beginImmediateStmt ??= db.prepare('BEGIN IMMEDIATE')).run()
+				return
 			}
 
-			throw err
+			if (sql === 'COMMIT') {
+				;(commitStmt ??= db.prepare('COMMIT')).run()
+				return
+			}
+
+			if (sql === 'ROLLBACK') {
+				;(rollbackStmt ??= db.prepare('ROLLBACK')).run()
+				return
+			}
+
+			if (sql === 'BEGIN') {
+				;(beginStmt ??= db.prepare('BEGIN')).run()
+				return
+			}
 		}
-	},
-	close: () => {
-		// Bun's plain close leaves retained prepared statements (and their
-		// native connection) alive. `close(true)` — Bun's `throwOnError`
-		// flag — finalizes them in current Bun, though Bun's docs only
-		// promise "throw if in use"; see BunSqliteDatabase.close. Node has
-		// no such flag and does not need one.
-		if (driver === 'bun:sqlite') {
-			;(db as BunSqliteDatabase).close(true)
-		} else {
-			db.close()
+
+		db.exec(sql)
+	}
+
+	return {
+		driver,
+		exec,
+		prepare: sql => {
+			const stmt = db.prepare(sql)
+			return {
+				get: (...params) => stmt.get(...params),
+				run: (...params) => stmt.run(...params),
+				...(stmt.all ? { all: (...params: unknown[]) => stmt.all!(...params) } : {}),
+				iterate: (...params) => ({ [Symbol.iterator]: () => stmt.iterate(...params) })
+			}
+		},
+		// `DatabaseSync` has no transaction helper, so do what better-sqlite3's
+		// `.immediate` does: take the write lock up front and commit or roll
+		// back the whole call. Inside a transaction the caller opened, nest
+		// through a savepoint like better-sqlite3 does.
+		immediateTransaction: fn => arg => {
+			if (!beginImmediate(db)) {
+				runInSavepoint(db, () => fn(arg))
+				return
+			}
+
+			try {
+				fn(arg)
+				exec('COMMIT')
+			} catch (err) {
+				try {
+					exec('ROLLBACK')
+				} catch {
+					// SQLite may already have rolled back; the original error wins.
+				}
+
+				throw err
+			}
+		},
+		close: () => {
+			beginStmt = undefined
+			beginImmediateStmt = undefined
+			commitStmt = undefined
+			rollbackStmt = undefined
+			// Bun's plain close leaves retained prepared statements (and their
+			// native connection) alive. `close(true)` — Bun's `throwOnError`
+			// flag — finalizes them in current Bun, though Bun's docs only
+			// promise "throw if in use"; see BunSqliteDatabase.close. Node has
+			// no such flag and does not need one.
+			if (driver === 'bun:sqlite') {
+				;(db as BunSqliteDatabase).close(true)
+			} else {
+				db.close()
+			}
 		}
 	}
-})
+}
 
 /**
  * Module loaders, kept in one object so the fallback order can be tested
@@ -304,7 +353,7 @@ export async function openSqlite(dbPath: string, driver: SqliteAuthStateDriver |
 		Database: NodeSqliteConstructor | BunSqliteConstructor,
 		builtinDriver: 'node:sqlite' | 'bun:sqlite'
 	) => {
-		const db = wrapBuiltinSqlite(new Database(dbPath), builtinDriver)
+		const db = wrapBuiltinSqlite(new Database(dbPath), builtinDriver, true)
 		// better-sqlite3 waits up to 5s on a locked database by default;
 		// the built-in drivers do not wait at all unless told to.
 		try {

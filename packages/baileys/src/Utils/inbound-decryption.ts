@@ -231,39 +231,63 @@ export const stopIfLeft = (inbound: InboundDecryption) => {
 	if (inbound.isStopped) throw stop()
 }
 
+class DestroyGuardedSignalStore implements SignalStore {
+	constructor(
+		private readonly base: SignalStore,
+		private readonly inbound: InboundDecryption
+	) {}
+
+	getLocalIdentity() {
+		return this.base.getLocalIdentity()
+	}
+
+	async loadSession(id: string) {
+		const session = await this.base.loadSession(id)
+		stopIfLeft(this.inbound)
+		return session
+	}
+
+	loadIdentity(id: string) {
+		return this.base.loadIdentity(id)
+	}
+
+	loadPreKey(id: number) {
+		return this.base.loadPreKey(id)
+	}
+
+	loadSignedPreKey(id: number) {
+		return this.base.loadSignedPreKey(id)
+	}
+
+	async loadSenderKey(id: string) {
+		const key = await this.base.loadSenderKey(id)
+		stopIfLeft(this.inbound)
+		return key
+	}
+
+	async transaction<T>(records: Parameters<NonNullable<SignalStore['transaction']>>[0], work: () => Promise<T>) {
+		const { inbound } = this
+		const done = await this.base.transaction!(records, async () => {
+			try {
+				return { result: await work() }
+			} catch (error) {
+				if (!inbound.isStopped) throw error
+			}
+		})
+		if (!done) throw stop()
+		return done.result
+	}
+
+	commit(writes: Parameters<SignalStore['commit']>[0]) {
+		stopIfLeft(this.inbound)
+		this.inbound.hasUsedKey = true
+		return this.base.commit(writes)
+	}
+}
+
 /**
  * The store for one received message, which stops its decryption when the socket is destroyed. A read may have waited
  * past that, so each one is followed by a check. Nothing else may use this store.
  */
-export const stopWhenDestroyed = (store: SignalStore, inbound: InboundDecryption): SignalStore => {
-	return {
-		...store,
-		loadSession: async id => {
-			const session = await store.loadSession(id)
-			stopIfLeft(inbound)
-			return session
-		},
-		loadSenderKey: async id => {
-			const key = await store.loadSenderKey(id)
-			stopIfLeft(inbound)
-			return key
-		},
-		// Stopping is no failure: the transaction ends normally, and saves what others put into it.
-		transaction: async (records, work) => {
-			const done = await store.transaction!(records, async () => {
-				try {
-					return { result: await work() }
-				} catch (error) {
-					if (!inbound.isStopped) throw error
-				}
-			})
-			if (!done) throw stop()
-			return done.result
-		},
-		commit: async writes => {
-			stopIfLeft(inbound)
-			inbound.hasUsedKey = true
-			return store.commit(writes)
-		}
-	}
-}
+export const stopWhenDestroyed = (store: SignalStore, inbound: InboundDecryption): SignalStore =>
+	new DestroyGuardedSignalStore(store, inbound)
