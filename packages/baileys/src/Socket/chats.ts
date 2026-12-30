@@ -136,6 +136,19 @@ export const buildProfilePictureQueryContent = (
 	return [picture]
 }
 
+const SERVER_PROP_KEYS = new Set([
+	'10518',
+	'privacy_token_sending_on_all_1_on_1_messages',
+	'9666',
+	'profile_scraping_privacy_token_in_photo_iq',
+	'14303',
+	'lid_trusted_token_issue_to_lid',
+	'3639',
+	'placeholder_message_resend_maximum_days_limit',
+	'4746',
+	'username_contact_display'
+])
+
 export const makeChatsSocket = (config: SocketConfig) => {
 	const {
 		logger,
@@ -1812,6 +1825,29 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 	const appPatch = (patchCreate: WAPatchCreate) => sendAppPatch(patchCreate)
 
+	const pickServerProps = (propsNode: BinaryNode): { [_: string]: string } => {
+		const picked: { [_: string]: string } = {}
+		const { content } = propsNode
+		if (!Array.isArray(content)) {
+			return picked
+		}
+
+		for (let i = 0; i < content.length; i++) {
+			const child = content[i]
+			if (child?.tag !== 'prop') {
+				continue
+			}
+
+			const { attrs } = child
+			const key = typeof attrs.name === 'string' ? attrs.name : attrs.config_code
+			if (key !== undefined && SERVER_PROP_KEYS.has(key)) {
+				picked[key] = attrs.value! || attrs.config_value!
+			}
+		}
+
+		return picked
+	}
+
 	/** fetch AB props */
 	const fetchProps = async () => {
 		const resultNode = await query({
@@ -1842,7 +1878,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				ev.emit('creds.update', authState.creds)
 			}
 
-			props = reduceBinaryNodeToDictionary(propsNode, 'prop')
+			props = pickServerProps(propsNode)
 		}
 
 		// Extract protocol-relevant AB props (only the ones we need)
