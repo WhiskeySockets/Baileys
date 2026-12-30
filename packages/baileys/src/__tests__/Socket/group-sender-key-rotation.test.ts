@@ -735,6 +735,8 @@ describe('group sender key rotation (#2297)', () => {
 			]
 		})
 		try {
+			await client.sock.signalRepository.getSenderKeyDistributionMessage({ group: GROUP_A, meId: ME_LID })
+			await client.sock.signalRepository.getSenderKeyDistributionMessage({ group: GROUP_B, meId: ME_LID })
 			await client.receiveNotification(identityChange('nolist-1', ALICE_LID, true))
 			await client.sock.relayMessage(GROUP_A, { conversation: 'after' }, { messageId: 'NL1' })
 			await client.sock.relayMessage(GROUP_B, { conversation: 'after' }, { messageId: 'NL2' })
@@ -847,6 +849,7 @@ describe('group sender key rotation (#2297)', () => {
 			initialRows: [[`sender-key-memory/${GROUP_A}`, { [CAROL_LID]: true }]]
 		})
 		try {
+			await client.sock.signalRepository.getSenderKeyDistributionMessage({ group: GROUP_A, meId: ME_LID })
 			await client.sock.groupSenderKeys.rotateForUser([evePn])
 			await client.sock.relayMessage(GROUP_A, { conversation: 'unknown' }, { messageId: 'UM1' })
 			expect(client.skdmsSent).toHaveLength(0)
@@ -876,6 +879,8 @@ describe('group sender key rotation (#2297)', () => {
 			]
 		})
 		try {
+			await client.sock.signalRepository.getSenderKeyDistributionMessage({ group: GROUP_A, meId: ME_LID })
+			await client.sock.signalRepository.getSenderKeyDistributionMessage({ group: GROUP_B, meId: ME_LID })
 			await client.sock.relayMessage(GROUP_A, { conversation: 'before' }, { messageId: 'UL1' })
 			await client.sock.groupSenderKeys.rotateForParticipants(GROUP_A, [davePn])
 			await client.sock.signalRepository.lidMapping.storeLIDPNMappings([{ pn: davePn, lid: CAROL_LID }])
@@ -1035,6 +1040,51 @@ describe('group sender key rotation (#2297)', () => {
 			})
 			await expect(client.sock.sendMessage(GROUP_A, { text: 'fails' })).rejects.toThrow('no metadata')
 			expect(client.rows.get(`sender-key-memory/${GROUP_A}`)).toBeUndefined()
+		} finally {
+			await client.end()
+		}
+	})
+})
+
+describe('group delivery when the stored sender key is missing', () => {
+	it.each(['same socket', 'new socket', 'new addressing mode'])('redistributes once on the %s', async scenario => {
+		let client = await setup()
+		try {
+			await client.sock.relayMessage(GROUP_A, { conversation: 'first' }, { messageId: 'A1' })
+			const previous = distributedKey(client.skdmsSent[0]!.bytes)
+			if (scenario === 'new addressing mode') {
+				// The group starts using our other address while the recipient devices stay the same.
+				client.groups[GROUP_A]!.addressingMode = WAMessageAddressingMode.PN
+			} else {
+				const [row] = client.senderKeyIdsForGroup(GROUP_A)
+				expect(client.rows.delete(row!)).toBe(true)
+				if (scenario === 'new socket') {
+					const initialRows = Array.from(client.rows)
+					await client.end()
+					client = await setup({ initialRows })
+				}
+			}
+
+			const saved: SignalDataSet[] = []
+			const save = client.keys.set
+			client.keys.set = async data => {
+				saved.push(data)
+				await save(data)
+			}
+
+			client.skdmsSent.length = 0
+			await client.sock.relayMessage(GROUP_A, { conversation: 'next' }, { messageId: 'A2' })
+			expect(client.skdmsSent.map(s => s.jid).sort()).toEqual([ALICE_LID, BOB_LID])
+			const [alice, bob] = client.skdmsSent.map(s => distributedKey(s.bytes))
+			expect(alice).toEqual(bob)
+			expect(alice!.signingKey).not.toEqual(previous.signingKey)
+			const writes = saved.filter(data => data['sender-key'])
+			expect(writes).toHaveLength(1)
+			expect(writes[0]?.['sender-key-memory']).toEqual({ [GROUP_A]: null })
+
+			client.skdmsSent.length = 0
+			await client.sock.relayMessage(GROUP_A, { conversation: 'later' }, { messageId: 'A3' })
+			expect(client.skdmsSent).toHaveLength(0)
 		} finally {
 			await client.end()
 		}
