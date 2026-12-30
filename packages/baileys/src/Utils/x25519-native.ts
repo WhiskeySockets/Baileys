@@ -142,7 +142,10 @@ export const toX25519PublicKey = (publicKey: Uint8Array): KeyObject | undefined 
 
 // Providers can expose the crypto API without supporting X25519. Let the core
 // handle failures and all-zero outputs so invalid inputs still produce the same errors.
-export const nativeX25519SharedKey = (privateKey?: KeyObject, publicKey?: KeyObject): Buffer | undefined => {
+export const nativeX25519SharedKey = (
+	privateKey?: KeyObject,
+	publicKey?: KeyObject
+): Buffer<ArrayBuffer> | undefined => {
 	if (!privateKey || !publicKey) return undefined
 	try {
 		const shared = crypto.diffieHellman({ privateKey, publicKey })
@@ -156,7 +159,7 @@ export const nativeX25519SharedKey = (privateKey?: KeyObject, publicKey?: KeyObj
 	}
 }
 
-export const sharedX25519Key = (privateKey: Uint8Array, publicKey: Uint8Array): Buffer | undefined => {
+export const sharedX25519Key = (privateKey: Uint8Array, publicKey: Uint8Array): Buffer<ArrayBuffer> | undefined => {
 	const priv = toX25519PrivateKey(privateKey)
 	if (!priv) return undefined
 	const pub = toX25519PublicKey(publicKey)
