@@ -107,6 +107,8 @@ export const decryptConditionalRevealMessage = (
 export type PendingScheduledMessage = {
 	/** The message. */
 	key: WAMessageKey
+	/** The number of the device that scheduled it. */
+	fromDevice?: number
 	/** The sender's name. */
 	pushName?: string | null
 	/** The sender's verified business name. */

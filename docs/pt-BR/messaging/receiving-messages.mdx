@@ -79,11 +79,41 @@ sock.ev.on('messages.upsert', ({ messages }) => {
 |---|---|
 | `remoteJid` | A conversa: uma pessoa, um grupo, um canal ou `status@broadcast` |
 | `participant` | Quem escreveu, em grupos e em Status |
-| `fromMe` | `true` quando a sua conta enviou, por este socket ou por outro dispositivo |
+| `fromMe` | `true` quando a sua conta enviou, por este socket ou por outro dispositivo. [`msg.fromDevice`](#deixar-uma-pessoa-assumir-a-conversa) diz qual |
 | `id` | O ID da mensagem. Ele só é único junto com a conversa, o remetente e `fromMe` |
 | `remoteJidAlt`, `participantAlt` | A mesma conversa ou pessoa com o outro tipo de ID, número de telefone ou LID, se o WhatsApp o enviou |
 
 `msg.pushName` é o nome que a pessoa escolheu para si. Veja [JIDs e LIDs](/pt-BR/concepts/jids) para associar os dois tipos de ID.
+
+## Deixar uma pessoa assumir a conversa
+
+Nas suas próprias mensagens, `msg.fromDevice` é o número do dispositivo que a enviou. O seu celular é sempre `0`. Dispositivos conectados, como o WhatsApp Web ou este socket, têm um número maior.
+
+Quando um bot divide a conta com pessoas, ele pode parar de responder assim que alguém responde pelo celular:
+
+```typescript
+const pausedChats = new Set<string>()
+
+sock.ev.on('messages.upsert', ({ messages }) => {
+  for (const msg of messages) {
+    if (msg.fromDevice === 0) {
+      pausedChats.add(msg.key.remoteJid!) // someone answered on the phone
+    }
+  }
+})
+```
+
+Reações e edições feitas no celular também contam. Para incluir quem responde pelo WhatsApp Web, pause em todos os números, menos o deste socket:
+
+```typescript
+import { jidDecode, type WAMessage } from 'baileys'
+
+// sock.user is only known once the account is linked, so read it for each message
+const isByHand = (msg: WAMessage) =>
+  msg.fromDevice !== undefined && msg.fromDevice !== jidDecode(sock.user?.id)?.device
+```
+
+`fromDevice` não existe nas mensagens de outras pessoas, nem quando o WhatsApp não diz qual foi o dispositivo, como nas [conversas antigas](/pt-BR/concepts/history-sync). Ele não faz parte do protobuf, então salve-o à parte se você guarda mensagens codificadas.
 
 ## Quando uma mensagem muda
 
