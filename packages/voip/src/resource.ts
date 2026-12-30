@@ -24,7 +24,7 @@ export class AudioResource<T = unknown> {
 	/** Milliseconds played so far. */
 	playbackDuration = 0
 	readonly volume?: { volume: number; setVolume(volume: number): void }
-	private frames: Int16Array[] = []
+	private frames: (Int16Array | undefined)[] = []
 	private head = 0
 	private readonly splitter = new FrameSplitter()
 	private sourceEnded = false
@@ -76,11 +76,12 @@ export class AudioResource<T = unknown> {
 
 	/** @internal The next frame, or undefined when none is buffered yet. */
 	read(): Int16Array | undefined {
-		const frame = this.head < this.frames.length ? this.frames[this.head++] : undefined
+		const frame = this.frames[this.head]
+		if (frame) this.frames[this.head++] = undefined
 		if (this.head >= this.frames.length) {
 			this.frames.length = 0
 			this.head = 0
-		} else if (this.head >= 32) {
+		} else if (this.head >= 32 && this.head * 2 >= this.frames.length) {
 			this.frames = this.frames.slice(this.head)
 			this.head = 0
 		}
