@@ -772,6 +772,11 @@ function _utf8(b, start, end) {
 	const len = end - start;
 	if (len === 0) return "";
 	if ($Buffer) {
+		if (len <= 24 && b[start] < 128) {
+			let i = start + 1;
+			while (i < end && b[i] < 128) i++;
+			if (i === end) return $Buffer.prototype.latin1Slice.call(b, start, end);
+		}
 		const s = $Buffer.prototype.utf8Slice.call(b, start, end);
 		if (!s.includes("\ufffd")) return s;
 	} else if (_utf8Dec !== null) {
