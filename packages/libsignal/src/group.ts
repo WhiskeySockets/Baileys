@@ -35,8 +35,23 @@ const nameOf = (groupId: string, handle: ProtocolAddress): string => {
 	}
 }
 
+const SURROGATE = /[\ud800-\udfff]/
+const DOT_OR_SURROGATE = /[.\ud800-\udfff]/
+
 /** The id a sender's record for `groupId` is stored under. */
 export const senderKeyId = (groupId: string, sender: SignalAddress): string => {
+	if (
+		typeof groupId === 'string' &&
+		typeof sender.name === 'string' &&
+		typeof sender.deviceId === 'number' &&
+		sender.deviceId >>> 0 === sender.deviceId &&
+		!DOT_OR_SURROGATE.test(sender.name) &&
+		!SURROGATE.test(groupId)
+	) {
+		return `${groupId}::${sender.name}::${sender.deviceId}`
+	}
+
+	// The core refuses the other values or changes them to fit.
 	const handle = new ProtocolAddress(sender.name, sender.deviceId)
 	try {
 		return nameOf(groupId, handle)
@@ -84,7 +99,7 @@ const runGroup = <T>(
 	work: (context: Context) => Promise<T>
 ): Promise<T> =>
 	withCoreAddress(sender, async handle => {
-		const id = nameOf(groupId, handle)
+		const id = senderKeyId(groupId, sender)
 		// `withLock` uses the store's transaction if it has one right now
 		const locked = Boolean(store.transaction)
 		return withLock(store, [{ type: 'sender-key', id }], async () => {

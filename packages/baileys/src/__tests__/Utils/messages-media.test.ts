@@ -2041,6 +2041,36 @@ describe('real media fixtures sidecars', () => {
 		}
 	})
 
+	const box = (type: string, size: number, wide = false) => {
+		const header = Buffer.alloc(wide ? 16 : 8)
+		header.writeUInt32BE(wide ? 1 : size + 8)
+		header.write(type, 4, 'latin1')
+		if (wide) header.writeBigUInt64BE(BigInt(size + 16), 8)
+		return Buffer.concat([header, Buffer.alloc(size, 7)])
+	}
+
+	const ftyp = box('ftyp', 24)
+	it.each([
+		['the index comes first', [ftyp, box('moov', 300), box('mdat', 5000)], true],
+		['the index comes last', [ftyp, box('mdat', 5000), box('moov', 300)], false],
+		['a long filler comes before the media', [ftyp, box('free', 90_000), box('mdat', 5000), box('moov', 300)], false],
+		['a box has a 64-bit size', [ftyp, box('free', 40, true), box('mdat', 5000, true), box('moov', 300)], false],
+		['a box has an impossible size', [ftyp, Buffer.from([0, 0, 0, 3, 0x66, 0x72, 0x65, 0x65]), box('mdat', 50)], true],
+		['it is not an MP4', [Buffer.from('OggS'), Buffer.alloc(500, 1), box('mdat', 50)], true]
+	])('sends a streaming sidecar only if the file plays while it downloads: %s', async (_, parts, hasSidecar) => {
+		const file = Buffer.concat(parts)
+		const chunks = Array.from({ length: Math.ceil(file.length / 7) }, (_, i) => file.subarray(i * 7, i * 7 + 7))
+		for (const media of [file, { stream: Readable.from(chunks) }]) {
+			const result = await encryptedStream(media, 'video', { mediaKey })
+			try {
+				expect(!!result.streamingSidecar?.length).toBe(hasSidecar)
+				expect(result.fileLength).toBe(file.length)
+			} finally {
+				await cleanupTempFile(result.encFilePath)
+			}
+		}
+	})
+
 	it('gates each sidecar strictly to its media type', async () => {
 		const progAsDoc = await encryptedStream(readFixture('progressive.jpg'), 'document', { mediaKey })
 		const animAsImage = await encryptedStream(readFixture('animated.webp'), 'image', { mediaKey })

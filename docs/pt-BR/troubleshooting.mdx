@@ -19,7 +19,7 @@ Isso é normal. O WhatsApp fecha a conexão com o código **515** depois que voc
 
 ### Nenhum QR code aparece
 
-O mais provável é que o seu estado de autenticação já tenha credenciais válidas. O Baileys então faz login sem QR code. Para parear de novo, apague o estado de autenticação (por exemplo, a pasta `auth_info_baileys/`) e reinicie.
+O mais provável é que o seu estado de autenticação já tenha credenciais válidas. O Baileys então faz login sem QR code. Para parear de novo, apague o estado de autenticação (por exemplo, `session.db` e os arquivos ao lado dele) e reinicie.
 
 Para ver o que acontece, registre a atualização inteira:
 
@@ -35,7 +35,7 @@ O Baileys não mostra o QR code sozinho. `printQRInTerminal` não tem efeito, en
 
 O Baileys informa `loggedOut` (**401**) quando o WhatsApp removeu o dispositivo. A sessão acabou:
 
-1. Apague o estado de autenticação, por exemplo com `rm -rf auth_info_baileys/`.
+1. Apague o estado de autenticação, por exemplo com `rm session.db*`.
 2. Reinicie e escaneie o novo QR code.
 3. Confirme que você salva as credenciais a cada `creds.update`, não só na primeira conexão. Perder uma atualização é o motivo mais comum de sessões que terminam sem aviso.
 

@@ -14,11 +14,14 @@ const upload: WAMediaUploadFunction = async () => ({
 	directPath: '/v/t62.7161-24/test.enc'
 })
 
-const video = Buffer.concat([
-	ftyp(),
-	mp4Box('mdat', Buffer.alloc(2048)),
-	mp4Box('moov', mvhd({ timescale: 1000, duration: 34_750 }), trak(tkhd({ width: 1920, height: 1080 }), 'vide'))
-])
+const mdat = mp4Box('mdat', Buffer.alloc(2048))
+const moov = mp4Box(
+	'moov',
+	mvhd({ timescale: 1000, duration: 34_750 }),
+	trak(tkhd({ width: 1920, height: 1080 }), 'vide')
+)
+const video = Buffer.concat([ftyp(), mdat, moov])
+const streamableVideo = Buffer.concat([ftyp(), moov, mdat])
 
 describe('prepareWAMessageMedia', () => {
 	it('fills in the duration & size of a video from the file', async () => {
@@ -167,9 +170,16 @@ describe('prepareWAMessageMedia', () => {
 	})
 
 	it('carries a streaming sidecar on the video message', async () => {
-		const { videoMessage } = await prepareWAMessageMedia({ video }, { upload })
+		const { videoMessage } = await prepareWAMessageMedia({ video: streamableVideo }, { upload })
 
 		expect(videoMessage?.streamingSidecar?.length).toBe(10)
+	})
+
+	it('leaves the streaming sidecar out for a video that cannot play while it downloads', async () => {
+		const { videoMessage } = await prepareWAMessageMedia({ video }, { upload })
+
+		expect(videoMessage?.seconds).toBe(35)
+		expect(videoMessage?.streamingSidecar).toBeFalsy()
 	})
 
 	it('carries a streaming sidecar on the audio message', async () => {
@@ -180,7 +190,9 @@ describe('prepareWAMessageMedia', () => {
 
 	it('replaces a caller-supplied streaming sidecar with the fresh one', async () => {
 		const stale = Buffer.alloc(10, 9)
-		const { videoMessage } = await prepareWAMessageMedia({ video, streamingSidecar: stale } as any, { upload })
+		const { videoMessage } = await prepareWAMessageMedia({ video: streamableVideo, streamingSidecar: stale } as any, {
+			upload
+		})
 
 		expect(videoMessage?.streamingSidecar?.length).toBe(10)
 		expect(Buffer.from(videoMessage!.streamingSidecar!)).not.toEqual(stale)

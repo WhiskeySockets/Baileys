@@ -113,6 +113,7 @@ export const DEFAULT_CONNECTION_CONFIG: SocketConfig = {
 	generateHighQualityLinkPreview: false,
 	enableAutoSessionRecreation: true,
 	enableRecentMessageCache: true,
+	persistAllMessageSecrets: true,
 	options: {},
 	appStateMacVerification: {
 		patch: false,

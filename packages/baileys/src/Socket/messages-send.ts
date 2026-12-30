@@ -11,6 +11,7 @@ import {
 	STATUS_EXPIRY_SECONDS,
 	WA_DEFAULT_EPHEMERAL
 } from '../Defaults'
+import { lookUpSession } from '../Signal/libsignal'
 import type {
 	AnyMessageContent,
 	AuthenticationCreds,
@@ -88,6 +89,7 @@ import {
 	prepareMessageForBot
 } from '../Utils/bot-message'
 import { makeBoundedLRU, OnDemandLRU } from '../Utils/bounded-lru'
+import { getChatKey } from '../Utils/chat-order'
 import { buildChatReport, readReportedJid } from '../Utils/chat-report'
 import { describeError } from '../Utils/describe-error'
 import {
@@ -157,7 +159,8 @@ import {
 	jidDecode,
 	jidEncode,
 	jidNormalizedUser,
-	S_WHATSAPP_NET
+	S_WHATSAPP_NET,
+	WADeviceId
 } from '../WABinary'
 import { USyncQuery, USyncUser } from '../WAUSync'
 import { deviceCacheKey, type DeviceWithJid, refusedCompanionRosters, resolveCachedDevices } from './device-cache'
@@ -434,6 +437,9 @@ const hasSameItems = (one: Set<string>, other: Set<string>) => {
 	return true
 }
 
+const isConnectionClosed = (err: unknown) =>
+	err instanceof Boom && err.output.statusCode === DisconnectReason.connectionClosed
+
 export const makeMessagesSocket = (
 	config: SocketConfig,
 	pendingMessageAcks = new Map<string, PendingNewsletterAck>(),
@@ -454,6 +460,7 @@ export const makeMessagesSocket = (
 	} = config
 	/** the last recipients of each chat, so messages to the same people share one set */
 	const lastRecipients = new OnDemandLRU<string, Set<string>>(256)
+	// Functions use what is taken out of `sock` here. One that used `sock` would keep all its functions in memory.
 	const sock = makeNewsletterSocket(config)
 	const {
 		ev,
@@ -915,7 +922,7 @@ export const makeMessagesSocket = (
 						'stored user device lists for bulk migration'
 					)
 				} catch (error) {
-					logger.warn({ error }, 'failed to store user device lists')
+					logger.warn({ err: describeError(error) }, 'failed to store user device lists')
 				}
 			}
 		}
@@ -1049,9 +1056,22 @@ export const makeMessagesSocket = (
 
 		logger.debug({ jids }, 'assertSessions call with jids')
 
+		// an app may check sessions before it connects
+		const wasOpen = ws.isOpen
+		const checkConnection = authState.keys.lidLayout
+			? () => {
+					if (!wasOpen || ws.isOpen) return
+					throw new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
+				}
+			: undefined
+
 		for (const jid of uniqueJids) {
 			if (!force && joinedLids?.get(jid) !== 'fetch') {
-				const sessionValidation = await signalRepository.validateSession(jid)
+				const sessionValidation = checkConnection
+					? await lookUpSession(signalRepository, 'validateSession', jid, checkConnection)
+					: await signalRepository.validateSession(jid)
+				// what a send encrypts after this could not go out any more
+				checkConnection?.()
 				if (sessionValidation.exists) {
 					ready?.add(jid)
 					continue
@@ -1114,18 +1134,28 @@ export const makeMessagesSocket = (
 		return didFetchNewSession
 	}
 
+	/** `assertSessions` allows a socket that has not connected yet, but what a send does with a session has to go out */
+	const assertOpenForSend = () => {
+		if (authState.keys.lidLayout && !ws.isOpen) {
+			throw new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
+		}
+	}
+
 	/**
 	 * Fetches the missing sessions before a fan-out without failing the send when WhatsApp refuses the keys of
 	 * some devices (a removed companion still in the device cache gets an <error> in its <user>). Like
 	 * WAWebSendMsgCreateFanoutStanza, which logs a failed ensureE2ESessions and goes on, devices left without a
 	 * session fail to encrypt and are dropped from the fan-out. Returns the fetch error, so a send that then
-	 * reaches no device fails with it. `ready` gets the devices that have a session, for the encryption.
+	 * reaches no device fails with it. With `lidLayout`, encrypting can move a session, so a send whose connection has
+	 * ended fails right away. `ready` gets the devices that have a session, for the encryption.
 	 */
 	const assertSessionsForSend = async (jids: string[], joinedLids: JoinedLids = new Map(), ready?: Set<string>) => {
 		try {
+			assertOpenForSend()
 			await ensureSessions(jids, false, joinedLids, ready)
 			return undefined
 		} catch (err) {
+			if (authState.keys.lidLayout && (isConnectionClosed(err) || !ws.isOpen)) throw err
 			logger.warn(
 				{ err: describeError(err), count: jids.length },
 				'could not fetch every session, sending to the devices that have one'
@@ -2099,7 +2129,7 @@ export const makeMessagesSocket = (
 							isJidBot(deviceJid) ||
 							isHostedLidUser(deviceJid) ||
 							isHostedPnUser(deviceJid) ||
-							device.device === 99
+							device.device === WADeviceId.COEXISTENCE
 						) {
 							continue
 						}
@@ -2271,7 +2301,7 @@ export const makeMessagesSocket = (
 							!isJidBot(deviceJid) &&
 							!isHostedLidUser(deviceJid) &&
 							!isHostedPnUser(deviceJid) &&
-							device.device !== 99
+							device.device !== WADeviceId.COEXISTENCE
 						) {
 							//todo: revamp all this logic
 							// the goal is to follow with what I said above for each group, and instead of a true false map of ids, we can set an array full of those the app has already sent pkmsgs
@@ -2323,6 +2353,7 @@ export const makeMessagesSocket = (
 
 						participants.push(...result.nodes)
 						newKeyHolders = result.nodes
+						if (isGroup && newKeyHolders.length) groupSenderKeys.startDelivery(jid)
 					}
 
 					binaryNodeContent.push({
@@ -2556,6 +2587,7 @@ export const makeMessagesSocket = (
 				)
 
 				// WAWebHandleRetryRequest ensures the requester's session before resending
+				assertOpenForSend()
 				await assertSessions([participant!.jid])
 
 				const { type, ciphertext: encryptedContent } = await signalRepository.encryptMessage({
@@ -2836,9 +2868,13 @@ export const makeMessagesSocket = (
 						return next
 					}, `sender-key-memory:${jid}`)
 					groupSenderKeys.onMemoryChanged(jid, memory)
+					if (isGroup) groupSenderKeys.endDelivery(jid)
 				} catch (err) {
 					groupSenderKeys.replaceBeforeNextSend(jid)
-					logger.warn({ msgId, err }, 'message sent but sender-key delivery markers could not be saved')
+					logger.warn(
+						{ msgId, err: describeError(err) },
+						'message sent but sender-key delivery markers could not be saved'
+					)
 				}
 			}
 
@@ -2897,7 +2933,13 @@ export const makeMessagesSocket = (
 		scheduledTimestamp: number
 	) => {
 		const pending: PendingScheduledMessage = {
-			key: { remoteJid: key.remoteJid, fromMe: true, id: key.id, participant: key.participant },
+			key: {
+				remoteJid: key.remoteJid,
+				fromMe: true,
+				id: key.id,
+				participant: key.participant,
+				device: jidDecode(authState.creds.me?.id)?.device
+			},
 			encIv: Buffer.from(scheduled.encIv).toString('base64'),
 			encPayload: Buffer.from(scheduled.encPayload).toString('base64'),
 			outerMessageSecret: Buffer.from(scheduled.messageSecret).toString('base64'),
@@ -2975,6 +3017,7 @@ export const makeMessagesSocket = (
 
 	const resetGroupSenderKeyMemory = (jid: string) =>
 		groupRelayMutex.mutex(jid, async () => {
+			groupSenderKeys.startDelivery(jid)
 			await authState.keys.transaction(
 				async () => authState.keys.set({ 'sender-key-memory': { [jid]: null } }),
 				`sender-key-memory:${jid}`
@@ -3007,20 +3050,25 @@ export const makeMessagesSocket = (
 					(jidDecode(jid)?.device ?? 0) === (jidDecode(device)?.device ?? 0)
 			)
 
-		await groupRelayMutex.mutex(groupJid, async () => {
-			const next = await authState.keys.transaction(async () => {
+		const forget = async () => {
+			const changed = await authState.keys.transaction(async () => {
 				const { [groupJid]: memory } = await authState.keys.get('sender-key-memory', [groupJid])
 				if (!memory) return
 				const kept = Object.fromEntries(Object.entries(memory).filter(([jid]) => !isDevice(jid)))
 				const found = Object.keys(kept).length < Object.keys(memory).length
 				// without a mapping the device may be listed under an address we can't match, so everyone gets the key again
 				if (found || !alternate) {
-					await authState.keys.set({ 'sender-key-memory': { [groupJid]: found ? kept : null } })
-					return found ? kept : null
+					const next = found ? kept : null
+					await authState.keys.set({ 'sender-key-memory': { [groupJid]: next } })
+					return { next, forgotten: Object.keys(memory).filter(jid => !next?.[jid]) }
 				}
 			}, `sender-key-memory:${groupJid}`)
-			if (next !== undefined) groupSenderKeys.onMemoryChanged(groupJid, next)
-		})
+			if (!changed) return
+			groupSenderKeys.onMemoryChanged(groupJid, changed.next)
+			groupSenderKeys.onDevicesForgotten(groupJid, changed.forgotten)
+		}
+
+		await groupSenderKeys.track(() => groupRelayMutex.mutex(groupJid, forget))
 	}
 
 	const ackTimeout = config.defaultQueryTimeoutMs
@@ -3301,6 +3349,7 @@ export const makeMessagesSocket = (
 	})
 
 	const emitOwnMessage = (fullMsg: WAMessage) => {
+		fullMsg.key.device = jidDecode(authState.creds.me?.id)?.device
 		if (config.emitOwnEvents) {
 			// Detached on purpose — `relayMessage` already returned. The
 			// upsert is a best-effort projection into the local event
@@ -3313,11 +3362,11 @@ export const makeMessagesSocket = (
 						// Keyed-mutex variant. The upsert is a
 						// per-chat operation (appends to that chat's
 						// history projection), so we acquire under the
-						// outgoing chat's remoteJid — same key the
+						// key of the outgoing chat — same key the
 						// inbound receive path uses, ensuring upsertMessage
 						// ordering stays consistent with any concurrent
 						// inbound message for the same chat.
-						messageMutex.mutex(fullMsg.key.remoteJid ?? '__no-chat__', () => upsertMessage(fullMsg, 'append')),
+						messageMutex.mutex(getChatKey(fullMsg.key.remoteJid), () => upsertMessage(fullMsg, 'append')),
 					logger,
 					{ op: 'emitOwnEvents.upsertMessage', msgId: fullMsg.key.id }
 				)
@@ -3685,7 +3734,7 @@ export const makeMessagesSocket = (
 		}
 
 		const chat = jidNormalizedUser(jid)
-		const parentChats = [key.remoteJid, key.remoteJidAlt].filter(Boolean).map(parent => jidNormalizedUser(parent!))
+		const parentChats = [key.remoteJid, key.remoteJidAlt].filter(Boolean).map(parent => jidNormalizedUser(parent))
 		if (parentChats.includes(chat)) {
 			return
 		}
@@ -3792,7 +3841,7 @@ export const makeMessagesSocket = (
 		unscheduleMessage,
 		issuePrivacyTokens,
 		reportChat,
-		assertSessions,
+		assertSessions: authState.keys.lidLayout ? afterTransaction(authState.keys, assertSessions) : assertSessions,
 		relayMessage,
 		sendGroupHistory,
 		resetGroupSenderKeyMemory,
@@ -3825,7 +3874,9 @@ export const makeMessagesSocket = (
 		fetchPrivacySettings,
 		sendPeerDataOperationMessage,
 		assertLoggedIn,
-		createParticipantNodes,
+		createParticipantNodes: authState.keys.lidLayout
+			? afterTransaction(authState.keys, createParticipantNodes)
+			: createParticipantNodes,
 		getUSyncDevices: afterTransaction(authState.keys, getUSyncDevices),
 		messageRetryManager,
 		updateMemberLabel,

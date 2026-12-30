@@ -16,7 +16,9 @@ import {
 	isJidStatusBroadcast,
 	isLidUser,
 	isPnUser,
-	jidNormalizedUser
+	jidDecode,
+	jidNormalizedUser,
+	WADeviceId
 	//	transferDevice
 } from '../WABinary'
 import { isBotJid } from './bot-message'
@@ -58,9 +60,12 @@ const storeMappingFromEnvelope = async (
 		try {
 			await repository.lidMapping.storeLIDPNMappings([{ lid: senderAlt, pn: sender }])
 			await repository.migrateSession(sender, senderAlt)
-			logger.debug({ sender, senderAlt }, 'Stored LID mapping from envelope')
+			logger.debug(
+				{ pnServer: jidDecode(sender)?.server, lidServer: jidDecode(senderAlt)?.server },
+				'Stored LID mapping from envelope'
+			)
 		} catch (error) {
-			logger.warn({ sender, senderAlt, error: describeError(error) }, 'Failed to store LID mapping')
+			logger.warn({ error: describeError(error) }, 'Failed to store LID mapping')
 		}
 	}
 }
@@ -198,6 +203,15 @@ export const unwrapDeviceSentMessage = (msg: proto.IMessage): proto.IMessage => 
 	inner.messageContextInfo = context
 
 	return inner
+}
+
+/** WhatsApp writes the phone, device 0, without a device number. Channels and bots have no devices. */
+const getSenderDevice = (author: string) => {
+	if (isJidNewsletter(author) || isBotJid(author)) {
+		return undefined
+	}
+
+	return jidDecode(author)?.device ?? WADeviceId.PRIMARY
 }
 
 /**
@@ -340,6 +354,7 @@ export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: strin
 				(isJidStatusBroadcast(chatId) && !fromMe ? stanza.attrs.username : undefined)
 			: undefined,
 		addressingMode: addressingContext.addressingMode,
+		device: getSenderDevice(author),
 		...(msgType === 'newsletter' && stanza.attrs.server_id ? { server_id: stanza.attrs.server_id } : {})
 	}
 

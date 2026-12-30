@@ -21,9 +21,9 @@ Não. O Baileys só funciona como dispositivo vinculado, como o WhatsApp Web. Um
 
 ## Rodando o Baileys
 
-### Devo usar `useMultiFileAuthState` em produção?
+### Devo usar `useMultiFileAuthState`?
 
-Não. Ele grava milhares de arquivos pequenos, o que serve para desenvolvimento e bots pequenos. Use [`useSqliteAuthState`](/pt-BR/authentication/session-management#sessões-em-sqlite) ou [o seu próprio banco de dados](/pt-BR/authentication/custom-auth-store).
+Não, ele está obsoleto: grava milhares de arquivos pequenos, e uma queda pode deixar uma mudança salva pela metade. Use [`useSqliteAuthState`](/pt-BR/authentication/session-management#sessões-em-sqlite) para um bot simples, e [`openSqliteAuthStore`](/pt-BR/authentication/sql-auth-store) para várias contas ou compatibilidade com o whatsmeow. [Seu próprio banco de dados](/pt-BR/authentication/custom-auth-store) também serve.
 
 ### Devo rodar o Baileys por conta própria em produção?
 

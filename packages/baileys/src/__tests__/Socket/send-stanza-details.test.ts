@@ -7,10 +7,12 @@ import type {
 	AnyMessageContent,
 	CommentOptions,
 	GroupMetadata,
+	MessageUpsertType,
 	MiscMessageGenerationOptions,
 	NativeFlowButton,
 	NativeFlowOptions,
 	SocketConfig,
+	WAMessage,
 	WAMessageKey
 } from '../../Types'
 import { WAMessageAddressingMode } from '../../Types'
@@ -31,6 +33,7 @@ const stored = new Map<string, { messageSecret: Uint8Array }>()
 const remember = jest.fn<(key: WAMessageKey, message: proto.IMessage) => void>()
 /** What the server says about any group */
 let serverGroup: Partial<GroupMetadata>
+const upsertMessage = jest.fn<(message: WAMessage, type: MessageUpsertType) => Promise<void>>()
 const registerSocketEndHandler = jest.fn<(handler: () => void) => void>()
 const registerConnectionEndHandler = jest.fn<(handler: () => void) => void>()
 
@@ -64,6 +67,7 @@ jest.unstable_mockModule('../../Socket/newsletter', () => ({
 		receiptMutex: makeKeyedMutex(),
 		notificationMutex: makeKeyedMutex(),
 		learnUsernames: () => {},
+		upsertMessage,
 		onUnexpectedError: (err: Error) => {
 			throw err
 		},
@@ -88,8 +92,8 @@ describe('details of the sent stanza', () => {
 		sendNode.mockResolvedValue(undefined)
 		sock = makeMessagesRecvSocket({
 			...DEFAULT_CONNECTION_CONFIG,
-			...config,
 			emitOwnEvents: false,
+			...config,
 			logger: P({ level: process.env.L ?? 'silent' })
 		})
 		await sock.userDevicesCache.set('11111@s.whatsapp.net', [])
@@ -155,6 +159,28 @@ describe('details of the sent stanza', () => {
 
 		return resend()
 	}
+
+	it.each(['22222:3@s.whatsapp.net', '22222:3@hosted'])(
+		'reports a message sent to the device %s after what goes on in its chat',
+		async device => {
+			await makeSock({ emitOwnEvents: true })
+			let finish!: () => void
+			const earlier = new Promise<void>(resolve => (finish = resolve))
+			const lock = sock.messageMutex.mutex(peerChat, () => earlier)
+			try {
+				const { message } = await send(device, { text: 'hi' })
+				await new Promise(resolve => setTimeout(resolve, 20))
+				expect(upsertMessage).not.toHaveBeenCalled()
+
+				finish()
+				await lock
+				await new Promise(resolve => setTimeout(resolve, 20))
+				expect(upsertMessage.mock.calls).toEqual([[message, 'append']])
+			} finally {
+				finish()
+			}
+		}
+	)
 
 	describe('reporting token', () => {
 		it.each([peerChat, group])('goes with a text to %s', async jid => {

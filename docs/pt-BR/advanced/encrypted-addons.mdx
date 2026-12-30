@@ -55,7 +55,7 @@ sock.ev.on('messages.upsert', ({ messages }) => {
 
 Para decifrar um add-on, o Baileys precisa do `messageSecret` da mensagem-pai. Ele procura em dois lugares, nesta ordem:
 
-1. **No próprio armazenamento.** Desde a 7.2.0 o Baileys guarda o segredo de toda mensagem que envia, recebe ou obtém pela sincronização de histórico no seu key store de autenticação, no tipo de key `message-secret`. Com um key store persistente, isso sobrevive a reinícios. Veja [Segredos das mensagens](/pt-BR/concepts/message-delivery#segredos-das-mensagens) para saber o que é guardado e quando é apagado.
+1. **No próprio armazenamento.** Desde a 7.2.0 o Baileys guarda o segredo de toda mensagem que envia, recebe ou obtém pela sincronização de histórico no seu key store de autenticação, no tipo de key `message-secret`. Com um key store persistente, isso sobrevive a reinícios. Veja [Segredos das mensagens](/pt-BR/concepts/message-delivery#segredos-das-mensagens) para saber o que é guardado e quando é apagado. Com `persistAllMessageSecrets: false`, só acrescenta os de enquetes, eventos e perguntas a bots.
 2. **No seu `getMessage`.** Quando o armazenamento não tem nada para a mensagem-pai, o Baileys chama [`getMessage`](/pt-BR/concepts/message-delivery#getmessage) com a key da mensagem-pai e lê `messageContextInfo.messageSecret` da mensagem que você retornar.
 
 As duas buscas também tentam a key da mensagem-pai com a outra forma de endereço, LID ou número de telefone. Veja [LID e PN](/pt-BR/concepts/jids).

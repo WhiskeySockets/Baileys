@@ -36,7 +36,7 @@ Você precisa do **Node.js 20 ou superior**, ou do **Bun 1.4.4 ou superior** (ve
 `makeWASocket` é o export padrão. Todo o resto são exports nomeados:
 
 ```typescript
-import makeWASocket, { useMultiFileAuthState, DisconnectReason } from 'baileys'
+import makeWASocket, { DisconnectReason, useSqliteAuthState } from 'baileys'
 ```
 
 O Baileys é um módulo ES. Defina `"type": "module"` no seu `package.json`, ou [carregue-o a partir do CommonJS](/pt-BR/migration/v7#só-esm) com `await import('baileys')`.
@@ -50,6 +50,7 @@ O Baileys funciona sem eles. Instale os que você precisar:
 | `sharp` ou `jimp` | Miniaturas de imagens, imagens grandes em prévias de links e atualização de fotos de perfil e de canais |
 | `link-preview-js` | [Prévias de links](/pt-BR/messaging/sending-messages#prévias-de-links) em mensagens de texto |
 | `better-sqlite3` | [Sessões em SQLite](#sessões-em-sqlite) em um Node.js sem `node:sqlite` |
+| `pg` | [Sessões em Postgres](/pt-BR/authentication/sql-auth-store#postgres) |
 | `audio-decode` | A forma de onda das mensagens de voz que você envia |
 | `ffmpeg` | Miniaturas de vídeos, e [mensagens de voz](/pt-BR/messaging/media-messages#mensagem-de-voz) enviadas com `convertAudio`. É um programa do seu sistema, não um pacote npm. |
 
@@ -61,7 +62,7 @@ Você precisa de um dos dois para `updateProfilePicture` e `newsletterUpdatePict
 
 ### Sessões em SQLite
 
-O `useSqliteAuthState`, a alternativa ao `useMultiFileAuthState` que já vem com o Baileys, guarda sessões em SQLite. Ele funciona com qualquer um destes:
+O `useSqliteAuthState` já vem com o Baileys e guarda a sessão em um único arquivo SQLite. Ele funciona com qualquer um destes:
 
 - **`better-sqlite3`**: instale com `npm install better-sqlite3`. O Baileys usa ele quando está instalado. Ele não roda no Bun.
 - **O `node:sqlite` embutido no Node**: não precisa instalar nada. Funciona sem flag no Node 22.13+ e 23.4+. O Node 22 mostra um `ExperimentalWarning` ao carregá-lo. O Baileys usa ele quando o `better-sqlite3` não pode ser carregado.

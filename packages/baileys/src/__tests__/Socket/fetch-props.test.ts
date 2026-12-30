@@ -194,4 +194,68 @@ describe('fetchProps on login init', () => {
 		expect(sock.serverProps.usernameContactDisplay).toBe(false)
 		expect(credsUpdates.some(u => u.lastPropHash === 'hash-init-1')).toBe(true)
 	})
+
+	it('skips creds.update when lastPropHash is unchanged on reconnect', async () => {
+		const creds = initAuthCreds()
+		creds.me = { id: '15551234567:1@s.whatsapp.net', lid: '100000000000001:1@lid', name: 'Test' }
+		creds.registered = true
+		creds.nextPreKeyId = 813
+		creds.lastPropHash = 'hash-same-1'
+
+		const credsUpdates: Array<Partial<typeof creds>> = []
+		let abtQueries = 0
+
+		const sock = makeWASocket({
+			...DEFAULT_CONNECTION_CONFIG,
+			auth: { creds, keys: makeKeys() },
+			fireInitQueries: true,
+			syncFullHistory: false,
+			shouldSyncHistoryMessage: () => false,
+			markOnlineOnConnect: false
+		})
+		teardown = () => sock.end(undefined)
+
+		sock.ev.on('creds.update', update => credsUpdates.push(update))
+
+		const ws = sock.ws as unknown as FakeSocketClient
+		ws.onSend = data => {
+			void decodeSentFrame(data).then(node => {
+				if (node.tag !== 'iq' || !node.attrs.id) return
+				const id = node.attrs.id
+				if (node.attrs.xmlns === 'encrypt' && getBinaryNodeChild(node, 'count')) {
+					ws.emit(`TAG:${id}`, {
+						tag: 'iq',
+						attrs: { from: S_WHATSAPP_NET, type: 'result', id },
+						content: [{ tag: 'count', attrs: { value: '800' } }]
+					})
+					return
+				}
+
+				if (node.attrs.xmlns === 'abt') {
+					abtQueries++
+					ws.emit(`TAG:${id}`, {
+						tag: 'iq',
+						attrs: { from: S_WHATSAPP_NET, type: 'result', id },
+						content: [{ tag: 'props', attrs: { hash: 'hash-same-1' }, content: [] }]
+					})
+					return
+				}
+
+				ws.emit(`TAG:${id}`, {
+					tag: 'iq',
+					attrs: { from: S_WHATSAPP_NET, type: 'result', id },
+					content: []
+				})
+			})
+		}
+
+		ws.emit('CB:success', {
+			tag: 'success',
+			attrs: { lid: '100000000000001:1@lid', t: '1700000000' }
+		})
+
+		await waitFor(() => abtQueries >= 1)
+		await pause()
+		expect(credsUpdates.some(u => u.lastPropHash !== undefined)).toBe(false)
+	})
 })
