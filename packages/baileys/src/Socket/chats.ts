@@ -2577,6 +2577,11 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			awaitingSyncTimeout = undefined
 		}
 
+		if (historySyncPausedTimeout) {
+			clearTimeout(historySyncPausedTimeout)
+			historySyncPausedTimeout = undefined
+		}
+
 		syncState = SyncState.Connecting
 		forgetPrivacySettings()
 	})
@@ -2584,6 +2589,11 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	registerSocketEndHandler(() => {
 		// A reconnect keeps the same socket and the phone has already received our history receipt.
 		historyDownloads?.abort()
+		messageSecretStore.close()
+		if (historySyncPausedTimeout) {
+			clearTimeout(historySyncPausedTimeout)
+			historySyncPausedTimeout = undefined
+		}
 
 		if (!config.placeholderResendCache && placeholderResendCache.close) {
 			placeholderResendCache.close()

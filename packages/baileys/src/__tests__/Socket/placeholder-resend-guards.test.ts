@@ -501,6 +501,79 @@ describe('placeholder resend guards (#2591)', () => {
 		}
 	})
 
+	it.each([true, false])(
+		'keeps a replacement cache entry during an overlapping read (old timer armed: %s)',
+		async armed => {
+			jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })
+			const shared = makeMapCache()
+			const first = setup({ sharedPlaceholderCache: shared })
+			const second = setup({ sharedPlaceholderCache: shared })
+			const key = { remoteJid: CONTACT, id: 'overlap', fromMe: false }
+			try {
+				if (armed) {
+					const original = first.sock.requestPlaceholderResend(key)
+					await jest.advanceTimersByTimeAsync(2100)
+					expect(await original).toBeTruthy()
+					shared.data.delete(key.id)
+				}
+
+				let release!: () => void
+				const gate = new Promise<void>(resolve => (release = resolve))
+				const get = shared.cache.get
+				shared.cache.get = async <T>(id: string) => {
+					await gate
+					return (await get<T>(id)) as T
+				}
+
+				const replacement = second.sock.requestPlaceholderResend(key)
+				if (!armed) void first.sock.requestPlaceholderResend(key)
+				await new Promise(resolve => setImmediate(resolve))
+				await first.end()
+				release()
+				await jest.advanceTimersByTimeAsync(2100)
+				expect(await replacement).toBeTruthy()
+				expect(await second.peerMessages()).toHaveLength(1)
+			} finally {
+				await first.end()
+				await second.end()
+			}
+		}
+	)
+
+	it('does not let a queued duplicate reserve the shared cache after its socket ends', async () => {
+		jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })
+		const shared = makeMapCache()
+		const first = setup({ sharedPlaceholderCache: shared })
+		const second = setup({ sharedPlaceholderCache: shared })
+		const key = { remoteJid: CONTACT, id: 'queued', fromMe: false }
+		let release!: () => void
+		const gate = new Promise<void>(resolve => (release = resolve))
+		const get = shared.cache.get
+		shared.cache.get = async <T>(id: string) => {
+			await gate
+			return (await get<T>(id)) as T
+		}
+
+		try {
+			const old = Promise.allSettled([
+				first.sock.requestPlaceholderResend(key),
+				first.sock.requestPlaceholderResend(key)
+			])
+			await new Promise(resolve => setImmediate(resolve))
+			await first.end()
+			const replacement = second.sock.requestPlaceholderResend(key)
+			release()
+			await jest.advanceTimersByTimeAsync(2100)
+			await old
+			expect(await replacement).toBeTruthy()
+			expect(await second.peerMessages()).toHaveLength(1)
+		} finally {
+			release()
+			await first.end()
+			await second.end()
+		}
+	})
+
 	it('still delivers a decrypted message when clearing its resend cache entry fails', async () => {
 		jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })
 		const plaintext = encodeWAMessage({ conversation: 'arrived despite cache error' })
