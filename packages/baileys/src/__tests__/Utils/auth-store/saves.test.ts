@@ -209,6 +209,17 @@ describe.each(DATABASES)('keys in %s', (_, makeDatabase) => {
 		expect(await state.keys.get('tctoken', [ownPn, ownLid])).toEqual({})
 	})
 
+	it('do not bring back a deleted privacy token from the other JID when a save of the same ID joins the group', async () => {
+		const { state } = await openPaired(track(await database.openStore()))
+		const [lid, pn] = ['9222@lid', '222@s.whatsapp.net']
+		const oldToken = { token: Buffer.from([1]), timestamp: '10' }
+		const newToken = { token: Buffer.from([2]), timestamp: '5' }
+		await state.keys.set({ 'lid-mapping': { '222': '9222', '9222_reverse': '222' } })
+		await state.keys.set({ tctoken: { [pn]: oldToken } })
+		await Promise.all([state.keys.set({ tctoken: { [lid]: null } }), state.keys.set({ tctoken: { [lid]: newToken } })])
+		expect(await state.keys.get('tctoken', [lid, pn])).toEqual({ [lid]: newToken, [pn]: newToken })
+	})
+
 	it('lose only the second session of a contact whose identity changed', async () => {
 		const { state } = await openPaired(track(await database.openStore()))
 		const ids = ['1_1.0', '2_1.0', '3_1.0', '4_1.0']

@@ -65,39 +65,10 @@ const metaOf = (table: RowTable): TableMeta => {
 
 const textOf = (value: SqlValue) => (value instanceof Uint8Array ? Buffer.from(value).toString('hex') : String(value))
 
-const rowKeyOf = (key: SqlValue[]): string => {
-	if (key.length === 2 && typeof key[0] === 'string' && typeof key[1] === 'string') {
-		return `${key[0]}\0${key[1]}`
-	}
+// no text in a database can have this character
+const rowKeyOf = (key: SqlValue[]) => key.map(textOf).join('\0')
 
-	if (key.length === 3 && typeof key[0] === 'string' && typeof key[1] === 'string' && typeof key[2] === 'string') {
-		return `${key[0]}\0${key[1]}\0${key[2]}`
-	}
-
-	if (
-		key.length === 4 &&
-		typeof key[0] === 'string' &&
-		typeof key[1] === 'string' &&
-		typeof key[2] === 'string' &&
-		typeof key[3] === 'string'
-	) {
-		return `${key[0]}\0${key[1]}\0${key[2]}\0${key[3]}`
-	}
-
-	// no text in a database can have this character
-	return key.map(textOf).join('\0')
-}
-
-const rowParams = ({ key, values }: Row): SqlValue[] => {
-	if (values!.length === 1) {
-		if (key.length === 2) return [key[0]!, key[1]!, values![0]!]
-		if (key.length === 3) return [key[0]!, key[1]!, key[2]!, values![0]!]
-		if (key.length === 4) return [key[0]!, key[1]!, key[2]!, key[3]!, values![0]!]
-		return [...key, values![0]!]
-	}
-
-	return [...key, ...values!]
-}
+const rowParams = ({ key, values }: Row): SqlValue[] => [...key, ...values!]
 
 /** Notes a change. It takes the place of an earlier one of the same row. */
 export const setRow = (changes: RowChanges, table: RowTable, key: SqlValue[], values?: SqlValue[]) => {
@@ -105,16 +76,7 @@ export const setRow = (changes: RowChanges, table: RowTable, key: SqlValue[], va
 }
 
 /** Several changes as one, where the last one of a row counts. */
-export const mergeRows = (all: RowChanges[]): RowChanges => {
-	if (all.length === 1) return all[0]!
-	const merged: RowChanges = []
-	for (let i = 0; i < all.length; i++) {
-		const some = all[i]!
-		for (let j = 0; j < some.length; j++) merged.push(some[j]!)
-	}
-
-	return merged
-}
+export const mergeRows = (all: RowChanges[]): RowChanges => all.flat()
 
 /** Groups rows by table and deduplicates by primary key, keeping the last change for each row. */
 const groupRows = (changes: RowChanges): Map<RowTable, Map<string, Row>> => {
@@ -129,30 +91,10 @@ const groupRows = (changes: RowChanges): Map<RowTable, Map<string, Row>> => {
 	return grouped
 }
 
-/** Whether some changes delete rows that earlier ones save under another key. Those can't be one statement. */
+/** Whether some changes delete rows of a table with aliases, and others save some. Those can't be one statement. */
 export const mustStayInOrder = (all: RowChanges[]) => {
-	if (all.length <= 1) return false
-	let saved: Set<RowTable> | undefined
-	for (let i = 0; i < all.length; i++) {
-		const changes = all[i]!
-		let batchSaved: Set<RowTable> | undefined
-		for (let j = 0; j < changes.length; j++) {
-			const { table, values } = changes[j]!
-			if (!table.hasAliases) continue
-			if (!values) {
-				if (saved?.has(table)) return true
-			} else {
-				;(batchSaved ??= new Set()).add(table)
-			}
-		}
-
-		if (batchSaved) {
-			saved ??= new Set()
-			for (const table of batchSaved) saved.add(table)
-		}
-	}
-
-	return false
+	const has = (isSaved: boolean) => all.flat().some(({ table, values }) => table.hasAliases && !!values === isSaved)
+	return all.length > 1 && has(true) && has(false)
 }
 
 const savedRows = (rows: Map<string, Row>) => {
@@ -204,22 +146,6 @@ const deletions = (sql: Sql, table: RowTable, rows: Map<string, Row>): Statement
 
 /** Saves the changes with one statement after the other, inside a transaction that has checked the owner. */
 export const saveRows = async (sql: Sql, changes: RowChanges) => {
-	if (changes.length === 1) {
-		const row = changes[0]!
-		if (!row.table.before && row.values) {
-			await sql.run(metaOf(row.table).singleInsertSql, rowParams(row))
-			return
-		}
-	} else if (changes.length === 2) {
-		const r0 = changes[0]!
-		const r1 = changes[1]!
-		if (r0.table !== r1.table && !r0.table.before && !r1.table.before && r0.values && r1.values) {
-			await sql.run(metaOf(r0.table).singleInsertSql, rowParams(r0))
-			await sql.run(metaOf(r1.table).singleInsertSql, rowParams(r1))
-			return
-		}
-	}
-
 	for (const [table, rows] of groupRows(changes)) {
 		const del = deletions(sql, table, rows)
 		for (let i = 0; i < del.length; i++) await sql.run(del[i]!.text, del[i]!.params)
@@ -275,22 +201,12 @@ export const saveOwnedRows = async (sql: Sql, changes: RowChanges, id: string, t
 	const only = onlySavedRow(changes)
 	if (only) {
 		const meta = metaOf(only.table)
-		const { key, values } = only
-		const params =
-			values!.length === 1 && key.length === 2
-				? [key[0]!, key[1]!, values![0]!, id, token]
-				: values!.length === 1 && key.length === 3
-					? [key[0]!, key[1]!, key[2]!, values![0]!, id, token]
-					: [...key, ...values!, id, token]
+		const params = [...rowParams(only), id, token]
 		if (sql.runChanges) {
 			return (await sql.runChanges(meta.ownedSqliteSql, params)) === 1
 		}
 
-		const rows = await sql.all(
-			sql.dialect === 'postgres' ? meta.ownedPgSql : `${meta.ownedSqliteSql} RETURNING 1`,
-			params
-		)
-		return rows.length === 1
+		return (await sql.all(meta.ownedPgSql, params)).length === 1
 	}
 
 	// A takeover must wait until the statement is done. SQLite already holds the write lock.
