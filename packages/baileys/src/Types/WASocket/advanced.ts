@@ -15,7 +15,6 @@ import type { SignalRepositoryWithLIDStore } from '../Signal'
 import type { CacheStore, PossiblyExtendedCacheStore } from '../Socket'
 import type { UsernameUpdate } from '../Username'
 
-/** Settings WhatsApp's server sends that change how Baileys behaves. */
 /** How long a privacy token counts. */
 export type TcTokenLifetime = {
 	/** The length of one period, in seconds. */
@@ -24,6 +23,7 @@ export type TcTokenLifetime = {
 	buckets: number
 }
 
+/** Settings WhatsApp's server sends that change how Baileys behaves. */
 export type ServerProps = {
 	/** Send a privacy token with messages in one-to-one chats. */
 	privacyTokenOn1to1: boolean

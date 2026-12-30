@@ -25,6 +25,7 @@ jest.unstable_mockModule('../../Socket/Client/websocket', () => ({ WebSocketClie
 const { default: makeWASocket } = await import('../../Socket')
 const { DEFAULT_CONNECTION_CONFIG, NOISE_WA_HEADER } = await import('../../Defaults')
 const { initAuthCreds } = await import('../../Utils/auth-utils')
+const { SERVER_PROP_CODES } = await import('../../Utils/server-props')
 const { decodeBinaryNode } = await import('../../WABinary')
 
 const PN = '100000000002@s.whatsapp.net'
@@ -46,14 +47,16 @@ type Socket = ReturnType<typeof makeWASocket>
 
 /** the nodes `tag` that `action` sends, with the group and lookup settings turned on or off */
 const sentBy = async (action: (sock: Socket) => Promise<unknown>, tag: string, enabled = true) => {
-	const value = enabled ? '1' : '0'
+	const values = Object.fromEntries([...SERVER_PROP_CODES.values()].map(code => [code, null as string | null]))
+	for (const code of ['11261', '11262', '40287']) values[code] = enabled ? '1' : '0'
 	const sock = makeWASocket({
 		...DEFAULT_CONNECTION_CONFIG,
 		auth: {
 			creds: {
 				...initAuthCreds(),
 				me: { id: '100000000001:1@s.whatsapp.net', name: 'Synthetic' },
-				serverProps: { hash: 'h', values: { '11261': value, '11262': value, '40287': value } }
+				lastPropHash: 'h',
+				serverProps: { hash: 'h', values }
 			},
 			keys: { get: async type => (stored[type] ?? {}) as never, set: async () => {} }
 		},

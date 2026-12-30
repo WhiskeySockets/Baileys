@@ -88,7 +88,7 @@ import {
 	refusalCode
 } from '../Utils/privacy-exceptions'
 import processMessage from '../Utils/process-message'
-import { applyServerProps, hasAllServerProps, type SavedServerProps, SERVER_PROP_CODES } from '../Utils/server-props'
+import { applyServerProps, type SavedServerProps, savedServerProps, SERVER_PROP_CODES } from '../Utils/server-props'
 import { makeSmallNodeCache } from '../Utils/small-node-cache'
 import { buildTcTokenFromJid, readTcToken } from '../Utils/tc-token-utils'
 import { normalizeUserJid } from '../Utils/user-jid'
@@ -1915,10 +1915,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	const fetchProps = async () => {
 		const { creds } = authState
 		// With a hash, the server only sends what changed since. That needs the values which came with it.
-		const saved =
-			hasAllServerProps(creds.serverProps) && creds.serverProps.hash === creds.lastPropHash
-				? creds.serverProps
-				: undefined
+		const saved = savedServerProps(creds)
 		const resultNode = await query({
 			tag: 'iq',
 			attrs: {

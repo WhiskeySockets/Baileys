@@ -21,9 +21,14 @@ for (const code of [...SERVER_PROP_CODES.values()]) SERVER_PROP_CODES.set(code, 
 
 export type SavedServerProps = NonNullable<AuthenticationCreds['serverProps']>
 
-/** settings saved by a version that used fewer of them have to be asked for again */
-export const hasAllServerProps = (saved: SavedServerProps | undefined): saved is SavedServerProps =>
-	!!saved?.values && [...SERVER_PROP_CODES.values()].every(code => code in saved.values)
+/** The saved settings, unless another version of Baileys saved fewer of them or got newer ones without saving them. */
+export const savedServerProps = ({
+	serverProps: saved,
+	lastPropHash
+}: AuthenticationCreds): SavedServerProps | undefined =>
+	saved?.values && saved.hash === lastPropHash && [...SERVER_PROP_CODES.values()].every(code => code in saved.values)
+		? saved
+		: undefined
 
 export const applyServerProps = (serverProps: ServerProps, values: SavedServerProps['values']) => {
 	const flag = (code: string, current: boolean) => {
@@ -60,7 +65,7 @@ export const applyServerProps = (serverProps: ServerProps, values: SavedServerPr
 }
 
 /** The settings saved in the credentials, or WA Web's defaults. The server doesn't send them again while they are unchanged. */
-export const makeServerProps = ({ serverProps: saved }: AuthenticationCreds): ServerProps => {
+export const makeServerProps = (creds: AuthenticationCreds): ServerProps => {
 	const serverProps: ServerProps = {
 		/** AB prop 10518: gate tctoken on 1:1 messages. Default true (safe: avoids 463). */
 		privacyTokenOn1to1: true,
@@ -79,7 +84,8 @@ export const makeServerProps = ({ serverProps: saved }: AuthenticationCreds): Se
 		/** AB prop 40287: send tctokens when looking someone up. WA Web default: false. */
 		privacyTokenOnLookup: false
 	}
-	if (saved?.values) {
+	const saved = savedServerProps(creds)
+	if (saved) {
 		applyServerProps(serverProps, saved.values)
 	}
 
