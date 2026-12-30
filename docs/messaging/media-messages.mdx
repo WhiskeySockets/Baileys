@@ -407,7 +407,7 @@ await sock.sendMessage(
 
 ### Sticker with sound
 
-Pass `sound` to send a sticker that plays audio. The sound must be Ogg Opus or MP4/M4A, at most 1 MB and 30 seconds. Baileys rejects any other file before uploading. Channels, statuses and bots do not accept stickers with sound.
+Pass `sound` to send a sticker that plays audio, at most 1 MB and 30 seconds. Ogg Opus and MP4/M4A are sent as they are; other audio, such as an MP3 file or Buffer, is converted to Ogg Opus with `ffmpeg`, which has to be installed. Channels, statuses and bots do not accept stickers with sound.
 
 ```typescript
 await sock.sendMessage(
@@ -458,6 +458,25 @@ await sock.sendMessage(
 - The preview needs `sharp`. Without it the pack is sent without one, and WhatsApp Web builds its own from the stickers.
 - `packId` is optional. Use 1 to 128 letters, digits, `.`, `_` and `-`.
 - Channels do not accept sticker packs.
+
+Give a sticker an `audio` to play when it is tapped, and send the pack as `audioStickerPack` (the same shape as `stickerPack`; a `stickerPack` with audio is sent the same way); stickers without audio can be mixed in. The audio can be at most 256 KB and 10 seconds. Ogg Opus and MP4/M4A are sent as they are; other audio, such as an MP3 file or Buffer, is converted to Ogg Opus with `ffmpeg`, which has to be installed. Channels, statuses and bots do not accept packs with audio.
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        audioStickerPack: {
+            name: 'Cats',
+            publisher: 'Baileys',
+            cover: { url: './Media/cover.png' },
+            stickers: [
+                { data: { url: './Media/cat-1.webp' }, emojis: ['😺'], audio: { url: './Media/meow.opus' } },
+                { data: { url: './Media/cat-2.webp' } }
+            ]
+        }
+    }
+)
+```
 
 Baileys checks all of this before uploading anything and throws a `Boom` error with status 400 when a pack breaks a rule.
 
