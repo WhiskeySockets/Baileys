@@ -13,6 +13,7 @@ import type {
 	NativeFlowButton,
 	NativeFlowOptions,
 	NativeFlowResponseOptions,
+	PaymentButton,
 	ReplyButton,
 	ReplyButtonsOptions,
 	TemplateButton,
@@ -193,8 +194,12 @@ export const buildNativeFlowButton = (
 				button.flowToken !== undefined ? requireNonEmptyText(button.flowToken, 'flowToken') : randomUUID()
 			const flowMessageVersion =
 				button.flowMessageVersion !== undefined
-					? requireNonEmptyText(button.flowMessageVersion, 'flowMessageVersion')
+					? requireNonEmptyText(button.flowMessageVersion, 'flowMessageVersion').trim()
 					: '3'
+			if (!/^\d+$/.test(flowMessageVersion) || Number(flowMessageVersion) < 3) {
+				throw new Boom("flowMessageVersion must be an integer string '3' or higher", { statusCode: 400 })
+			}
+
 			const flowAction = button.flowAction ?? 'navigate'
 			return {
 				name: GALAXY_NATIVE_FLOW,
@@ -1013,7 +1018,9 @@ const replyButtonToNativeFlow = (button: ReplyButton): ReplyNativeFlowButton => 
 export const replyButtonsToInteractive = (
 	options: ReplyButtonsOptions
 ): Omit<InteractiveMessageOptions, 'nativeFlow' | 'carousel'> & {
-	nativeFlow: Omit<NativeFlowOptions, 'buttons'> & { buttons: ReplyNativeFlowButton[] }
+	nativeFlow: Omit<NativeFlowOptions, 'buttons'> & {
+		buttons: Exclude<NativeFlowButton, PaymentButton | { type: 'cta_catalog' | 'catalog_message' | 'galaxy_message' }>[]
+	}
 } => {
 	if (!options.buttons.length) {
 		throw new Boom('buttons must not be empty', { statusCode: 400 })

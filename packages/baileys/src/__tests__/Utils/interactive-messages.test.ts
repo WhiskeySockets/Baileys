@@ -11,7 +11,8 @@ import {
 	getBizNodeForMessage,
 	getInteractiveResponse,
 	getNativeFlowName,
-	patchInteractiveMessageForDevice
+	patchInteractiveMessageForDevice,
+	replyButtonsToInteractive
 } from '../../Utils/interactive-messages'
 import {
 	assertMediaContent,
@@ -1224,9 +1225,15 @@ describe('typed catalog and WhatsApp Flows buttons', () => {
 			})
 		})
 
-		// Invalid flowId rejected with Boom 400
+		// Invalid flowId / flowMessageVersion rejected with Boom 400
 		expect(() => buildNativeFlowButton({ type: 'galaxy_message', text: 'Open', flowId: 'abc' })).toThrow(Boom)
 		expect(() => buildNativeFlowButton({ type: 'galaxy_message', text: '   ', flowId: '123' })).toThrow(Boom)
+		expect(() =>
+			buildNativeFlowButton({ type: 'galaxy_message', text: 'Open', flowId: '123', flowMessageVersion: '2' })
+		).toThrow(Boom)
+		expect(() =>
+			buildNativeFlowButton({ type: 'galaxy_message', text: 'Open', flowId: '123', flowMessageVersion: 'abc' })
+		).toThrow(Boom)
 
 		// Raw { name, params } button still works identically
 		const raw = buildNativeFlowButton({
@@ -1237,5 +1244,16 @@ describe('typed catalog and WhatsApp Flows buttons', () => {
 			name: 'galaxy_message',
 			buttonParamsJson: JSON.stringify({ flow_cta: 'Raw', flow_id: '111' })
 		})
+
+		// replyButtonsToInteractive return type keeps pre-PR button members assignable
+		const converted = replyButtonsToInteractive({
+			body: 'Choose',
+			buttons: [{ id: 'one', text: 'One' }]
+		})
+		converted.nativeFlow.buttons.push(
+			{ type: 'cta_url', text: 'Site', url: 'https://example.com' },
+			{ name: 'quick_reply', params: { id: 'two', display_text: 'Two' } }
+		)
+		expect(converted.nativeFlow.buttons).toHaveLength(3)
 	})
 })
