@@ -55,6 +55,8 @@ const setup = () => {
 	)
 	const save = (pn: number, lid: number, o?: object) =>
 		lids.storeLIDPNMappings([{ pn: `${pn}@s.whatsapp.net`, lid: `${lid}@lid` }], o)
+	const saveAll = (pairs: [pn: number, lid: number][]) =>
+		lids.storeLIDPNMappings(pairs.map(([pn, lid]) => ({ pn: `${pn}@s.whatsapp.net`, lid: `${lid}@lid` })))
 	const lid = async (pn: number) => (await lids.getLIDForPN(`${pn}@s.whatsapp.net`, { useUSync: false }))?.split('@')[0]
 	const pn = async (l: number) => (await lids.getPNForLID(`${l}@lid`))?.split(':')[0]
 	const tx = (id: string, work: () => Promise<unknown>) =>
@@ -73,7 +75,7 @@ const setup = () => {
 
 	const clearCache = () => (lids as unknown as { mappingCache: { flushAll(): void } }).mappingCache.flushAll()
 
-	return { rows, plan, slowReads, control, events, save, lid, pn, tx, halfPairs, clearCache }
+	return { rows, plan, slowReads, control, events, save, saveAll, lid, pn, tx, halfPairs, clearCache }
 }
 
 describe('saves of one contact that overlap', () => {
@@ -247,24 +249,6 @@ describe('half pairs in the cache', () => {
 })
 
 describe('a save that fails after some of its rows were stored', () => {
-	it('leaves no answer in the cache that the store no longer has', async () => {
-		const k = setup()
-		await k.save(1, 11)
-		k.plan.push({ fail: 'after', rows: 1 })
-		await expect(k.save(1, 12)).rejects.toThrow('disk full')
-		expect(k.rows.get('1')).toBe('12')
-		expect(await k.lid(1)).toBe('12')
-	})
-
-	it('leaves no answer for the contact that lost its LID', async () => {
-		const k = setup()
-		await k.save(2, 11)
-		k.plan.push({ fail: 'after', rows: 2 })
-		await expect(k.save(1, 11)).rejects.toThrow('disk full')
-		expect(k.rows.has('2')).toBe(false)
-		expect(await k.lid(2)).toBeUndefined()
-	})
-
 	it.each([1, 2, 3])('is completed by the next save when %i rows were stored', async rows => {
 		const k = setup()
 		await k.save(1, 11)
@@ -279,6 +263,66 @@ describe('a save that fails after some of its rows were stored', () => {
 			['12_reverse', '1']
 		])
 		expect(k.halfPairs()).toEqual([])
+	})
+
+	it('lets a contact that lost its LID in it take another one', async () => {
+		const k = setup()
+		await k.save(2, 11)
+		k.plan.push({ fail: 'after', rows: 2 })
+		await expect(k.save(1, 11)).rejects.toThrow('disk full')
+		expect(k.rows.has('2')).toBe(false)
+		expect(k.rows.get('11_reverse')).toBe('2')
+		await k.save(2, 12)
+		expect([...k.rows].sort()).toEqual([
+			['1', '11'],
+			['12_reverse', '2'],
+			['2', '12']
+		])
+	})
+
+	it.each([
+		['the number', '1', '12'],
+		['the LID', '12_reverse', '1']
+	])('does not take the old pair for saved when %s was stored', async (_, id, value) => {
+		const k = setup()
+		await k.save(1, 11)
+		k.plan.push({ fail: 'before' })
+		await expect(k.save(1, 12)).rejects.toThrow('disk full')
+		k.rows.set(id, value)
+		await k.save(1, 11)
+		expect([...k.rows].sort()).toEqual([
+			['1', '11'],
+			['11_reverse', '1']
+		])
+	})
+
+	it('can be repeated when it was the commit of a transaction', async () => {
+		const k = setup()
+		await k.save(1, 11)
+		await k.save(2, 12)
+		k.plan.push({ fail: 'before' })
+		await expect(k.tx('a', () => k.save(1, 12))).rejects.toThrow('disk full')
+		k.rows.set('1', '12').set('12_reverse', '1')
+		await k.save(1, 12)
+		expect(k.rows.get('1')).toBe('12')
+		expect(k.rows.get('12_reverse')).toBe('1')
+		expect(await k.lid(1)).toBe('12')
+		expect(await k.pn(12)).toBe('1')
+	})
+
+	it('can be repeated for many contacts at once', async () => {
+		const k = setup()
+		const users = Array.from({ length: 4000 }, (_, i) => 10_000 + i)
+		await k.saveAll(users.map(user => [user, user + 10_000]))
+		const moved = users.map((user): [number, number] => [user, user + 20_000])
+		k.plan.push({ fail: 'after', rows: 5000 })
+		await expect(k.saveAll(moved)).rejects.toThrow('disk full')
+		await k.saveAll(moved)
+		expect(k.rows.size).toBe(8000)
+		for (const [pn, lid] of moved) {
+			expect(k.rows.get(`${pn}`)).toBe(`${lid}`)
+			expect(k.rows.get(`${lid}_reverse`)).toBe(`${pn}`)
+		}
 	})
 })
 
