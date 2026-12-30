@@ -132,7 +132,7 @@ const setOwn = (
 
 const ownTable = <T extends KeyType>(type: T): KeyTable<T> => ({
 	read: (sql, { jid }, ids) => readOwn<SignalDataTypeMap[T]>(sql, jid, type, ids),
-	encode: ({ jid }, changes) => setOwn(new Map(), jid, type, changes),
+	encode: ({ jid }, changes) => setOwn([], jid, type, changes),
 	listIds: async (sql, { jid }, after) => {
 		const { rows, next } = await listRows(
 			sql,
@@ -217,7 +217,7 @@ const sharedTable = <T extends KeyType>(type: T, layout: Layout<T>): KeyTable<T>
 			return found
 		},
 		encode: (owner, changes) => {
-			const rows: RowChanges = new Map()
+			const rows: RowChanges = []
 			const saved = layout.after ? ([] as SqlValue[][]) : undefined
 			for (const [id, value] of changes) {
 				const key = layout.toKeys(id)
@@ -478,7 +478,7 @@ const appStateVersion: KeyTable<'app-state-sync-version'> = {
 					([index, { valueMac }]) => Buffer.from(index, 'base64').length === 32 && valueMac.length === 32
 				)
 			if (!isForGo) {
-				const own = setOwn(new Map(), jid, 'app-state-sync-version', [[name, state]])
+				const own = setOwn([], jid, 'app-state-sync-version', [[name, state]])
 				return async (sql: Sql) => {
 					await sql.run('DELETE FROM whatsmeow_app_state_version WHERE jid = ? AND name = ?', [jid, name])
 					await saveRows(sql, own)
@@ -489,7 +489,7 @@ const appStateVersion: KeyTable<'app-state-sync-version'> = {
 			const macs = new Map(
 				Object.entries(state.indexValueMap).map(([index, { valueMac }]) => [index, Buffer.from(valueMac)])
 			)
-			const own = setOwn(new Map(), jid, 'app-state-sync-version', [
+			const own = setOwn([], jid, 'app-state-sync-version', [
 				[name, chatAssignments ? ({ version, hash, chatAssignments } satisfies AppStateExtras) : null]
 			])
 			return async (sql: Sql) => {
@@ -784,7 +784,7 @@ const tcToken: KeyTable<'tctoken'> = {
 	encode: (owner, changes) => {
 		const { jid } = owner
 		const others = othersIn(owner, [])
-		const rows: RowChanges = new Map()
+		const rows: RowChanges = []
 		for (const [id, value] of changes) {
 			if (id === TC_TOKEN_INDEX_KEY) {
 				// only that there is one, for `listIds`
@@ -889,7 +889,7 @@ const messageSecret: KeyTable<'message-secret'> = {
 	},
 	encode: (owner, changes) => {
 		const { jid } = owner
-		const rows: RowChanges = new Map()
+		const rows: RowChanges = []
 		const removed: [string, string, string][] = []
 		for (const [id, value] of changes) {
 			const parts = parseSecretId(id)
@@ -914,12 +914,12 @@ const messageSecret: KeyTable<'message-secret'> = {
 				removed.flatMap(([chat, sender]) => [chat, sender])
 			)
 			const names = (name: string) => new Set([name, others.get(name) ?? name])
-			const outdated: RowChanges = new Map()
+			const outdated: RowChanges = []
 			for (const [chat, sender, message] of removed) {
 				for (const chatName of names(chat)) {
 					for (const senderName of names(sender)) {
 						setRow(outdated, SECRETS, [jid, chatName, senderName, message])
-						setOwn(outdated, jid, 'message-secret', [[secretId([chatName, senderName, message]), null]])
+						setOwnRow(outdated, jid, 'message-secret', secretId([chatName, senderName, message]), null)
 					}
 				}
 			}
@@ -971,6 +971,22 @@ const lidMapping: KeyTable<'lid-mapping'> = {
 		const found: Found<'lid-mapping'> = new Map()
 		const lids = ids.flatMap(id => (id.endsWith(REVERSE) ? [id.slice(0, -REVERSE.length)] : []))
 		const pns = ids.filter(id => !id.endsWith(REVERSE))
+		if (sql.dialect === 'sqlite') {
+			for (const [column, users] of [
+				['lid', lids],
+				['pn', pns]
+			] as const) {
+				if (!users.length) continue
+				const { condition, param } = sql.among(column, users)
+				for (const { lid, pn } of await sql.all(`SELECT lid, pn FROM whatsmeow_lid_map WHERE ${condition}`, [param])) {
+					if (column === 'lid') found.set(`${String(lid)}${REVERSE}`, pn as string)
+					else found.set(pn as string, lid as string)
+				}
+			}
+
+			return found
+		}
+
 		const parts: { text: string; param: SqlValue }[] = []
 		if (lids.length) {
 			const { condition, param } = sql.among('lid', lids)
@@ -1095,6 +1111,8 @@ const TABLES: { [T in KeyType]: KeyTable<T> } = {
 	'message-secret': messageSecret
 }
 
+const KEY_TYPES = Object.keys(TABLES) as KeyType[]
+
 /** Reads records of one type. */
 export const readKeys = async <T extends KeyType>(
 	sql: Sql,
@@ -1110,7 +1128,8 @@ export const readKeys = async <T extends KeyType>(
 /** Encodes changes of any types. The result saves them, inside a transaction. */
 export const encodeKeys = (owner: KeyOwner, data: SignalDataSet): Save | undefined => {
 	const saves: Save[] = []
-	for (const type of Object.keys(TABLES) as KeyType[]) {
+	for (let i = 0; i < KEY_TYPES.length; i++) {
+		const type = KEY_TYPES[i]!
 		// a missing value has always been skipped by the JSON-based stores
 		const records = data[type]
 		if (!records) continue

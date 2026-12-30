@@ -8,6 +8,7 @@ import { sessionFromGo } from '../../../Utils/auth-store/records'
 import { delay } from '../../../Utils/generics'
 import { type AuthStore, openPostgresAuthStore } from '../../../Utils/open-auth-store'
 import {
+	ALL_DATABASES,
 	DATABASES,
 	dump,
 	fixtureRows,
@@ -558,5 +559,90 @@ if (postgres) {
 			expect(await saved()).toEqual([undefined])
 			expect(await database.query('SELECT their_id FROM whatsmeow_sessions')).toEqual([{ their_id: '9333_1:8' }])
 		})
+
+		it('caps concurrent pool connections for overlapping reads of the same key', async () => {
+			const { Pool } = (await import('pg')).default
+			const pool = new Pool({ connectionString: database.address, max: 5, connectionTimeoutMillis: 300 })
+			pool.on('error', () => {})
+			pools.push(pool)
+			let current = 0
+			let peak = 0
+			const store = track(
+				await openPostgresAuthStore({
+					pool: {
+						connect: async () => {
+							current++
+							peak = Math.max(peak, current)
+							const client = await pool.connect()
+							return {
+								query: async (...query) => {
+									await delay(5)
+									return client.query(...query)
+								},
+								release: error => {
+									current--
+									client.release(error)
+								}
+							}
+						}
+					},
+					logger: silent
+				})
+			)
+			const alice = await openPaired(store, 'alice', '444:5@s.whatsapp.net', '9444:5@lid')
+			const bob = await openPaired(store, 'bob', '555:5@s.whatsapp.net', '9555:5@lid')
+			await alice.state.keys.set({ 'sender-key-memory': { [GROUP]: { '1:1@lid': true } } })
+			peak = 0
+			const reads = Array.from({ length: 40 }, () => alice.state.keys.get('sender-key-memory', [GROUP]))
+			const otherSave = delay(15).then(() => bob.state.keys.set({ 'device-list': { q: ['1'] } }))
+			const results = await Promise.allSettled([...reads, otherSave])
+			expect(peak).toBeLessThanOrEqual(3)
+			expect(results.every(({ status }) => status === 'fulfilled')).toBe(true)
+		})
 	})
 }
+
+describe.each(ALL_DATABASES)('isolation of driver and decode errors in %s', (_, makeDatabase) => {
+	beforeEach(async () => {
+		database = await makeDatabase()
+	})
+	afterEach(async () => {
+		await Promise.allSettled(stores.map(store => store.close()))
+		stores = []
+		await database.drop()
+	})
+
+	it('isolates an unbindable value from healthy saves of the same and other accounts', async () => {
+		const store = track(await database.openStore())
+		const alice = await openPaired(store, 'alice', '444:5@s.whatsapp.net', '9444:5@lid')
+		const bob = await openPaired(store, 'bob', '555:5@s.whatsapp.net', '9555:5@lid')
+		const bad = {
+			'message-secret': { '1@s.whatsapp.net_2@s.whatsapp.net_ABC': { secret: undefined as never, timestampS: 1 } }
+		}
+		const results = await Promise.allSettled([
+			alice.state.keys.set(bad),
+			alice.state.keys.set({ session: { '2_1.0': record } }),
+			alice.state.keys.set({ 'device-list': { y: ['1'] } }),
+			bob.state.keys.set({ session: { '3_1.0': record } }),
+			bob.state.keys.set({ 'device-list': { z: ['1'] } })
+		])
+		expect(statusOf(results)).toEqual(['rejected', 'fulfilled', 'fulfilled', 'fulfilled', 'fulfilled'])
+		expect(await alice.state.keys.get('device-list', ['y'])).toEqual({ y: ['1'] })
+		expect(await bob.state.keys.get('device-list', ['z'])).toEqual({ z: ['1'] })
+	})
+
+	it('isolates a corrupt stored row from healthy concurrent reads of the same type', async () => {
+		const store = track(await database.openStore())
+		const alice = await openPaired(store)
+		await alice.state.keys.set({ 'device-list': { good: ['1'], bad: ['1'], other: ['2'] } })
+		await database.query("UPDATE baileys_sql_keys SET value = '{oops' WHERE id = 'bad'")
+		const results = await Promise.allSettled([
+			alice.state.keys.get('device-list', ['good']),
+			alice.state.keys.get('device-list', ['bad']),
+			alice.state.keys.get('device-list', ['other'])
+		])
+		expect(statusOf(results)).toEqual(['fulfilled', 'rejected', 'fulfilled'])
+		expect(results[0]).toMatchObject({ value: { good: ['1'] } })
+		expect(results[2]).toMatchObject({ value: { other: ['2'] } })
+	})
+})

@@ -95,8 +95,11 @@ const inOrder = <T>(work: () => Promise<T>): Promise<T> => {
 const SQLITE_REFUSALS = { SQLITE_TOOBIG: 18, SQLITE_CONSTRAINT: 19, SQLITE_MISMATCH: 20, SQLITE_RANGE: 25 }
 
 const isSqliteRefusal = (error: unknown) => {
+	// `better-sqlite3` and `bun:sqlite` throw a TypeError for unbindable values; `node:sqlite` sets ERR_INVALID_ARG_TYPE
+	if (error instanceof TypeError || (error as { name?: unknown } | null)?.name === 'TypeError') return true
 	// only `node:sqlite` has the number here, and the others have the name in `code`
 	const { errcode, code } = error as { errcode?: unknown; code?: unknown }
+	if (code === 'ERR_INVALID_ARG_TYPE') return true
 	return Object.entries(SQLITE_REFUSALS).some(([name, number]) =>
 		typeof errcode === 'number' ? (errcode & 0xff) === number : String(code).startsWith(name)
 	)
@@ -125,18 +128,6 @@ export const openSqliteDatabase = (db: SqliteConnection): SqlDatabase => {
 		}
 
 		return params
-	}
-
-	const singleInsertSql = new Map<string, string>()
-	const insertOneSql = (table: string, columns: readonly string[], onConflict: string) => {
-		const cacheKey = `${table}\0${columns.join(',')}\0${onConflict}`
-		let text = singleInsertSql.get(cacheKey)
-		if (!text) {
-			text = `${insertInto(table, columns)}${placeholders(columns)} ${onConflict}`
-			singleInsertSql.set(cacheKey, text)
-		}
-
-		return text
 	}
 
 	const sql: Sql = {
@@ -172,18 +163,6 @@ export const openSqliteDatabase = (db: SqliteConnection): SqlDatabase => {
 		},
 		insert: async (table, columns, rows, onConflict) => {
 			if (!rows.length) return
-			if (rows.length === 1) {
-				const text = insertOneSql(table, columns, onConflict)
-				try {
-					prepare(text).run(...bind(rows[0]!))
-				} catch (error) {
-					statements.delete(text)
-					throw error
-				}
-
-				return
-			}
-
 			const prefix = insertInto(table, columns)
 			const row = placeholders(columns)
 			// Powers of two bound the statement cache. Even SQLite builds with a limit of 999 parameters fit a batch.

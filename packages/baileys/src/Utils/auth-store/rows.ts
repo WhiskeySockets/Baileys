@@ -4,7 +4,7 @@ import type { Sql, SqlValue } from './database'
 type Columns = Record<string, 'text' | 'bigint' | 'bytea' | 'boolean'>
 type Statement = { text: string; params: SqlValue[] }
 /** One row to save, or to delete if it has no values. */
-type Row = { key: SqlValue[]; values?: SqlValue[] }
+export type Row = { table: RowTable; key: SqlValue[]; values?: SqlValue[] }
 
 /** A table whose rows are only saved and deleted whole. */
 export type RowTable = {
@@ -18,8 +18,8 @@ export type RowTable = {
 	hasAliases?: boolean
 }
 
-/** What to save, by table and by the key of the row. There is one change for each row, so their order doesn't matter. */
-export type RowChanges = Map<RowTable, Map<string, Row>>
+/** What to save. Kept flat until merged or grouped so single-row saves allocate no maps or key strings. */
+export type RowChanges = Row[]
 
 type TableMeta = {
 	keyNames: string[]
@@ -28,6 +28,7 @@ type TableMeta = {
 	names: string[]
 	types: string[]
 	onConflict: string
+	singleInsertSql: string
 	ownedSqliteSql: string
 	ownedPgSql: string
 }
@@ -44,9 +45,9 @@ const metaOf = (table: RowTable): TableMeta => {
 	const onConflict =
 		`ON CONFLICT (${keyNames.join(', ')}) DO UPDATE SET ` +
 		colNames.map(name => `${name} = excluded.${name}`).join(', ')
-	const insert =
-		`INSERT INTO ${table.name} (${names.join(', ')}) SELECT ${names.map(() => '?').join(', ')} ` +
-		'FROM baileys_sql_accounts WHERE id = ? AND owner = ?'
+	const cols = names.join(', ')
+	const ph = names.map(() => '?').join(', ')
+	const owned = `INSERT INTO ${table.name} (${cols}) SELECT ${ph} FROM baileys_sql_accounts WHERE id = ? AND owner = ?`
 	meta = {
 		keyNames,
 		prefixKeys: keyNames.slice(0, -1),
@@ -54,8 +55,9 @@ const metaOf = (table: RowTable): TableMeta => {
 		names,
 		types,
 		onConflict,
-		ownedSqliteSql: `${insert} ${onConflict}`,
-		ownedPgSql: `${insert} FOR UPDATE ${onConflict} RETURNING 1`
+		singleInsertSql: `INSERT INTO ${table.name} (${cols}) VALUES (${ph}) ${onConflict}`,
+		ownedSqliteSql: `${owned} ${onConflict}`,
+		ownedPgSql: `${owned} FOR UPDATE ${onConflict} RETURNING 1`
 	}
 	tableMetaCache.set(table, meta)
 	return meta
@@ -86,44 +88,67 @@ const rowKeyOf = (key: SqlValue[]): string => {
 	return key.map(textOf).join('\0')
 }
 
+const rowParams = ({ key, values }: Row): SqlValue[] => {
+	if (values!.length === 1) {
+		if (key.length === 2) return [key[0]!, key[1]!, values![0]!]
+		if (key.length === 3) return [key[0]!, key[1]!, key[2]!, values![0]!]
+		if (key.length === 4) return [key[0]!, key[1]!, key[2]!, key[3]!, values![0]!]
+		return [...key, values![0]!]
+	}
+
+	return [...key, ...values!]
+}
+
 /** Notes a change. It takes the place of an earlier one of the same row. */
 export const setRow = (changes: RowChanges, table: RowTable, key: SqlValue[], values?: SqlValue[]) => {
-	let rows = changes.get(table)
-	if (!rows) changes.set(table, (rows = new Map()))
-	rows.set(rowKeyOf(key), { key, values })
+	changes.push({ table, key, values })
 }
 
 /** Several changes as one, where the last one of a row counts. */
 export const mergeRows = (all: RowChanges[]): RowChanges => {
 	if (all.length === 1) return all[0]!
-	const merged: RowChanges = new Map()
-	for (const changes of all) {
-		for (const [table, rows] of changes) {
-			let target = merged.get(table)
-			if (!target) merged.set(table, (target = new Map()))
-			for (const [id, row] of rows) target.set(id, row)
-		}
+	const merged: RowChanges = []
+	for (let i = 0; i < all.length; i++) {
+		const some = all[i]!
+		for (let j = 0; j < some.length; j++) merged.push(some[j]!)
 	}
 
 	return merged
+}
+
+/** Groups rows by table and deduplicates by primary key, keeping the last change for each row. */
+const groupRows = (changes: RowChanges): Map<RowTable, Map<string, Row>> => {
+	const grouped = new Map<RowTable, Map<string, Row>>()
+	for (let i = 0; i < changes.length; i++) {
+		const row = changes[i]!
+		let rows = grouped.get(row.table)
+		if (!rows) grouped.set(row.table, (rows = new Map()))
+		rows.set(rowKeyOf(row.key), row)
+	}
+
+	return grouped
 }
 
 /** Whether some changes delete rows that earlier ones save under another key. Those can't be one statement. */
 export const mustStayInOrder = (all: RowChanges[]) => {
 	if (all.length <= 1) return false
 	let saved: Set<RowTable> | undefined
-	for (const changes of all) {
-		for (const [table, rows] of changes) {
+	for (let i = 0; i < all.length; i++) {
+		const changes = all[i]!
+		let batchSaved: Set<RowTable> | undefined
+		for (let j = 0; j < changes.length; j++) {
+			const { table, values } = changes[j]!
 			if (!table.hasAliases) continue
-			let hasSaved = false
-			let hasRemoved = false
-			for (const { values } of rows.values()) {
-				if (values) hasSaved = true
-				else hasRemoved = true
+			if (!values) {
+				if (saved?.has(table)) return true
+			} else {
+				;(batchSaved ??= new Set()).add(table)
 			}
+		}
 
-			if (saved?.has(table) && hasRemoved) return true
-			if (hasSaved) (saved ??= new Set()).add(table)
+		if (batchSaved) {
+			saved ??= new Set()
+			for (const table of batchSaved) saved.add(table)
 		}
 	}
 
@@ -132,16 +157,8 @@ export const mustStayInOrder = (all: RowChanges[]) => {
 
 const savedRows = (rows: Map<string, Row>) => {
 	const out: SqlValue[][] = []
-	for (const { key, values } of rows.values()) {
-		if (!values) continue
-		if (values.length === 1) {
-			if (key.length === 2) out.push([key[0]!, key[1]!, values[0]!])
-			else if (key.length === 3) out.push([key[0]!, key[1]!, key[2]!, values[0]!])
-			else if (key.length === 4) out.push([key[0]!, key[1]!, key[2]!, key[3]!, values[0]!])
-			else out.push([...key, values[0]!])
-		} else {
-			out.push([...key, ...values])
-		}
+	for (const row of rows.values()) {
+		if (row.values) out.push(rowParams(row))
 	}
 
 	return out
@@ -187,11 +204,29 @@ const deletions = (sql: Sql, table: RowTable, rows: Map<string, Row>): Statement
 
 /** Saves the changes with one statement after the other, inside a transaction that has checked the owner. */
 export const saveRows = async (sql: Sql, changes: RowChanges) => {
-	for (const [table, rows] of changes) {
+	if (changes.length === 1) {
+		const row = changes[0]!
+		if (!row.table.before && row.values) {
+			await sql.run(metaOf(row.table).singleInsertSql, rowParams(row))
+			return
+		}
+	} else if (changes.length === 2) {
+		const r0 = changes[0]!
+		const r1 = changes[1]!
+		if (r0.table !== r1.table && !r0.table.before && !r1.table.before && r0.values && r1.values) {
+			await sql.run(metaOf(r0.table).singleInsertSql, rowParams(r0))
+			await sql.run(metaOf(r1.table).singleInsertSql, rowParams(r1))
+			return
+		}
+	}
+
+	for (const [table, rows] of groupRows(changes)) {
 		const del = deletions(sql, table, rows)
 		for (let i = 0; i < del.length; i++) await sql.run(del[i]!.text, del[i]!.params)
 		const saved = savedRows(rows)
-		if (saved.length) {
+		if (saved.length === 1) {
+			await sql.run(metaOf(table).singleInsertSql, saved[0])
+		} else if (saved.length) {
 			const meta = metaOf(table)
 			await sql.insert(table.name, meta.names, saved, meta.onConflict)
 		}
@@ -202,22 +237,31 @@ export const saveRows = async (sql: Sql, changes: RowChanges) => {
 const MAX_ROWS = 1000
 
 /** The only change, if it saves a row and needs nothing else. */
-const onlySavedRow = (changes: RowChanges) => {
-	if (changes.size !== 1) return undefined
-	const entry = changes.entries().next().value
-	if (!entry) return undefined
-	const [table, rows] = entry
-	if (table.before || rows.size !== 1) return undefined
+export const onlySavedRow = (changes: RowChanges): Row | undefined => {
+	if (changes.length === 0) return undefined
+	if (changes.length === 1) {
+		const row = changes[0]!
+		return !row.table.before && row.values ? row : undefined
+	}
+
+	const firstTable = changes[0]!.table
+	if (firstTable.before) return undefined
+	for (let i = 1; i < changes.length; i++) {
+		if (changes[i]!.table !== firstTable) return undefined
+	}
+
+	const rows = groupRows(changes).get(firstTable)!
+	if (rows.size !== 1) return undefined
 	const row = rows.values().next().value
-	if (!row?.values) return undefined
-	return { table, row }
+	return row?.values ? row : undefined
 }
 
 /** Whether `saveOwnedRows` can save the changes. SQLite can't change several tables in one statement. */
 export const fitsOneStatement = (dialect: Sql['dialect'], changes: RowChanges) => {
 	if (dialect === 'sqlite') return !!onlySavedRow(changes)
+	if (changes.length <= MAX_ROWS) return true
 	let count = 0
-	for (const rows of changes.values()) count += rows.size
+	for (const rows of groupRows(changes).values()) count += rows.size
 	return count <= MAX_ROWS
 }
 
@@ -231,7 +275,7 @@ export const saveOwnedRows = async (sql: Sql, changes: RowChanges, id: string, t
 	const only = onlySavedRow(changes)
 	if (only) {
 		const meta = metaOf(only.table)
-		const { key, values } = only.row
+		const { key, values } = only
 		const params =
 			values!.length === 1 && key.length === 2
 				? [key[0]!, key[1]!, values![0]!, id, token]
@@ -253,7 +297,7 @@ export const saveOwnedRows = async (sql: Sql, changes: RowChanges, id: string, t
 	const owned = `FROM baileys_sql_accounts WHERE id = ? AND owner = ?${sql.dialect === 'postgres' ? ' FOR UPDATE' : ''}`
 	// Every part reads `account`. So each waits for the lock on that row, and does nothing after a takeover.
 	const parts: Statement[] = [{ text: `SELECT id ${owned}`, params: [id, token] }]
-	for (const [table, rows] of changes) {
+	for (const [table, rows] of groupRows(changes)) {
 		for (const { text, params } of deletions(sql, table, rows)) {
 			parts.push({ text: `${text} AND EXISTS (SELECT 1 FROM account)`, params })
 		}

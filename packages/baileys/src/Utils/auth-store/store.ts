@@ -37,7 +37,15 @@ import {
 import { importLids, readAll } from './import'
 import { clearKeys, encodeKeys, type KeyOwner, listKeyIds, readKeys, type Save, saveWith } from './keys'
 import { addPhoneAddress, moveAllToLid } from './lid-rows'
-import { fitsOneStatement, mergeRows, mustStayInOrder, type RowChanges, saveOwnedRows, saveRows } from './rows'
+import {
+	fitsOneStatement,
+	mergeRows,
+	mustStayInOrder,
+	onlySavedRow,
+	type RowChanges,
+	saveOwnedRows,
+	saveRows
+} from './rows'
 import { isOnlyOurs, prepareSchema } from './schema'
 
 type LockedRow = { id: string; jid: string | null; owner: string; next_pre_key_id: number }
@@ -271,6 +279,34 @@ const saveEach = async (db: SqlDatabase, saves: RowSave[]) => {
 	}
 }
 
+/** Saves a SQLite batch whose entries are all single-row owned inserts, matching master's low-overhead path in one commit. */
+const saveSqliteOwnedBatch = async (db: SqlDatabase, saves: RowSave[]): Promise<void> => {
+	let replaced: Map<Handle, unknown> | undefined
+	try {
+		await db.transaction(async sql => {
+			replaced?.clear()
+			for (let i = 0; i < saves.length; i++) {
+				const save = saves[i]!
+				if (replaced?.has(save.handle)) continue
+				if (await saveOwnedRows(sql, save.rows, save.handle.id, save.handle.token)) continue
+				;(replaced ??= new Map()).set(
+					save.handle,
+					replacedError('Another process or socket has this account, or it was deleted')
+				)
+			}
+		})
+		if (!replaced?.size) return
+		for (const save of saves) if (replaced.has(save.handle)) save.failure = { error: replaced.get(save.handle) }
+	} catch (error) {
+		if (!db.isRefusal(error)) {
+			for (const save of saves) save.failure = { error }
+			return
+		}
+
+		await saveEach(db, saves)
+	}
+}
+
 /** Saves some rows with one commit. If the database refuses the rows of one save, the others are saved without it. */
 const saveTogether = async (db: SqlDatabase, saves: RowSave[]): Promise<void> => {
 	if (saves.length === 1) {
@@ -293,6 +329,11 @@ const saveTogether = async (db: SqlDatabase, saves: RowSave[]): Promise<void> =>
 			save.failure = { error }
 		}
 
+		return
+	}
+
+	if (db.dialect === 'sqlite' && saves.every(save => !save.handle.nextToken && onlySavedRow(save.rows))) {
+		await saveSqliteOwnedBatch(db, saves)
 		return
 	}
 
@@ -380,25 +421,33 @@ const readTogether = async (db: SqlDatabase, reads: KeyRead[]): Promise<void> =>
 		}
 	}
 
-	await Promise.all(
-		batches.map(async ({ handle: { owner }, type, ids, some }) => {
-			if (!owner) return
-			try {
-				const found = await db.autocommit(sql => readKeys(sql, owner, type, [...ids]))
-				for (const read of some) {
-					for (const id of read.ids) if (found.has(id)) read.found.set(id, found.get(id))
-				}
-			} catch (error) {
-				let failure: KeyRead['failure'] = some.length === 1 || !db.isRefusal(error) ? { error } : undefined
-				for (const read of some) {
-					if (!failure) await readTogether(db, [read])
-					// as in `saveEach`
-					else read.failure = failure
-					if (read.failure && !db.isRefusal(read.failure.error)) failure = read.failure
-				}
+	const runBatch = async ({ handle: { owner }, type, ids, some }: (typeof batches)[number]) => {
+		if (!owner) return
+		try {
+			const found = await db.autocommit(sql => readKeys(sql, owner, type, [...ids]))
+			for (const read of some) {
+				for (const id of read.ids) if (found.has(id)) read.found.set(id, found.get(id))
 			}
-		})
-	)
+		} catch (error) {
+			let failure: KeyRead['failure'] = some.length === 1 || db.isTemporary?.(error) ? { error } : undefined
+			for (const read of some) {
+				if (!failure) await readTogether(db, [read])
+				// as in `saveEach`
+				else read.failure = failure
+				if (read.failure && db.isTemporary?.(read.failure.error)) failure = read.failure
+			}
+		}
+	}
+
+	const MAX_CONCURRENT_READS = 2
+	let next = 0
+	const worker = async () => {
+		while (next < batches.length) await runBatch(batches[next++]!)
+	}
+
+	const workers = Math.min(MAX_CONCURRENT_READS, batches.length)
+	if (workers === 1) await worker()
+	else await Promise.all(Array.from({ length: workers }, worker))
 }
 
 const makeQueue = (db: SqlDatabase): Pick<Handle, 'inOrder' | 'saveInOrder' | 'readInOrder'> => {
