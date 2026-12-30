@@ -6,8 +6,9 @@ import type { BinaryNode } from '../../WABinary'
 
 class FakeSocketClient extends AbstractSocketClient {
 	sent: Uint8Array[] = []
+	open = true
 	get isOpen() {
-		return true
+		return this.open
 	}
 	get isClosed() {
 		return false
@@ -121,12 +122,16 @@ const retryReceipt = ({
 	]
 })
 
+/** `refused`: an error for the device in a good answer, `silent`: no answer at all */
+type KeyAnswer = 'keys' | 'none' | 'error' | 'refused' | 'silent'
+
 const setup = async ({
 	sessionInfo = { baseKey: BASE_KEY, registrationId: 1000 },
 	enableRecentMessageCache = true,
 	enableAutoSessionRecreation = false,
 	learnsLidOnLookup = false,
-	keyAnswer = 'none'
+	keyAnswer = 'none',
+	defaultQueryTimeoutMs = 60_000
 }: {
 	sessionInfo?: { baseKey: Uint8Array; registrationId: number } | null
 	enableRecentMessageCache?: boolean
@@ -134,7 +139,8 @@ const setup = async ({
 	/** the LID is unknown until the session is looked up, like when that asks the server */
 	learnsLidOnLookup?: boolean
 	/** what WhatsApp answers when it is asked for the keys of a device */
-	keyAnswer?: 'keys' | 'none' | 'error'
+	keyAnswer?: KeyAnswer
+	defaultQueryTimeoutMs?: number | null
 } = {}) => {
 	const creds = initAuthCreds()
 	creds.me = { id: ME_PN, lid: ME_LID, name: 'Me' }
@@ -145,6 +151,8 @@ const setup = async ({
 	const deleteSession = jest.fn(async () => {
 		currentSession = null
 	})
+
+	const validateSession = jest.fn(async () => ({ exists: currentSession !== null }))
 
 	const rows = new Map<string, unknown>()
 	const storeMapping = () => {
@@ -161,6 +169,7 @@ const setup = async ({
 		maxMsgRetryCount: 5,
 		enableRecentMessageCache,
 		enableAutoSessionRecreation,
+		defaultQueryTimeoutMs: defaultQueryTimeoutMs ?? undefined,
 		getMessage: async () => ({ conversation: 'hello' }),
 		auth: {
 			creds,
@@ -181,7 +190,7 @@ const setup = async ({
 		},
 		makeSignalRepository: (auth, logger, pnFromLIDUSync) => ({
 			...DEFAULT_CONNECTION_CONFIG.makeSignalRepository(auth, logger, pnFromLIDUSync),
-			validateSession: async () => ({ exists: currentSession !== null }),
+			validateSession,
 			getSessionInfo: async () => {
 				storeMapping()
 				return currentSession
@@ -195,6 +204,22 @@ const setup = async ({
 	const ws = sock.ws as unknown as FakeSocketClient
 	const answered = new Set<string>()
 	const sentNodes: BinaryNode[] = []
+	const answerKeys = (request: BinaryNode, answer: 'keys' | 'error' | 'refused') => {
+		const [key] = request.content as BinaryNode[]
+		const refusal = { tag: 'error', attrs: { code: '503', text: 'service-unavailable' } }
+		const users = (key!.content as BinaryNode[]).map(({ attrs }) => ({
+			tag: 'user',
+			attrs,
+			content: answer === 'keys' ? flatKeyBundle(1000) : [refusal]
+		}))
+		const id = request.attrs.id!
+		sock.ws.emit(`TAG:${id}`, {
+			tag: 'iq',
+			attrs: { id, type: answer === 'error' ? 'error' : 'result', from: S_WHATSAPP_NET },
+			content: answer === 'error' ? [refusal] : [{ tag: 'list', attrs: {}, content: users }]
+		})
+	}
+
 	const pump = async () => {
 		while (sentNodes.length < ws.sent.length) {
 			sentNodes.push(await decodeSentFrame(ws.sent[sentNodes.length]!))
@@ -205,20 +230,7 @@ const setup = async ({
 			if (node.tag !== 'iq' || !id || answered.has(id)) continue
 			answered.add(id)
 			if (node.attrs.xmlns === 'encrypt' && node.attrs.type === 'get' && keyAnswer !== 'none') {
-				const [key] = node.content as BinaryNode[]
-				const users = (key!.content as BinaryNode[]).map(({ attrs }) => ({
-					tag: 'user',
-					attrs,
-					content: flatKeyBundle(1000)
-				}))
-				sock.ws.emit(`TAG:${id}`, {
-					tag: 'iq',
-					attrs: { id, type: keyAnswer === 'keys' ? 'result' : 'error', from: S_WHATSAPP_NET },
-					content:
-						keyAnswer === 'keys'
-							? [{ tag: 'list', attrs: {}, content: users }]
-							: [{ tag: 'error', attrs: { code: '503', text: 'service-unavailable' } }]
-				})
+				if (keyAnswer !== 'silent') answerKeys(node, keyAnswer)
 				continue
 			}
 
@@ -252,6 +264,13 @@ const setup = async ({
 				await new Promise(resolve => setTimeout(resolve, 5))
 			}
 		},
+		ws,
+		sock,
+		answerKeys,
+		setKeyAnswer: (answer: KeyAnswer) => {
+			keyAnswer = answer
+		},
+		validateSession,
 		injectE2ESession,
 		deleteSession,
 		keyFetches: async () => {
@@ -352,7 +371,7 @@ describe('session recreation on outgoing retry (#3556)', () => {
 		}
 	)
 
-	it.each(['none', 'error'] as const)(
+	it.each(['none', 'error', 'refused'] as const)(
 		'resends on the old session when the answer for the keys is %s',
 		async keyAnswer => {
 			const client = await setup({ enableAutoSessionRecreation: true, keyAnswer })
@@ -374,7 +393,113 @@ describe('session recreation on outgoing retry (#3556)', () => {
 			await client.receive(first({ error: '7' }))
 			await client.receive(first({ error: '7' }, { id: 'MSG_OTHER' }))
 			expect(client.injectE2ESession).toHaveBeenCalledTimes(1)
+			expect(await client.keyFetches()).toHaveLength(1)
 			expect(await client.resent()).toEqual(['MSG_FIRST_RETRY', 'MSG_OTHER'])
+		} finally {
+			await client.end()
+		}
+	})
+
+	it('does not look up the session of a device again before the hour is over', async () => {
+		// without a session, only the check before the resend and the resend itself look
+		const client = await setup({ enableAutoSessionRecreation: true, keyAnswer: 'none' })
+		try {
+			await client.receive(retryReceipt({ id: 'MSG_PLAIN', count: 1 }))
+			const plain = client.validateSession.mock.calls.length
+			await client.receive(first({ error: '7' }))
+			const replacing = client.validateSession.mock.calls.length - plain
+			await client.receive(first({ error: '7' }, { id: 'MSG_OTHER' }))
+			const waiting = client.validateSession.mock.calls.length - plain - replacing
+			expect(replacing).toBe(plain + 1)
+			expect(waiting).toBe(plain)
+		} finally {
+			await client.end()
+		}
+	})
+
+	it.each(['none', 'refused', 'keys'] as const)(
+		'recreates the session on a second retry after a first one was answered with %s',
+		async keyAnswer => {
+			const client = await setup({ enableAutoSessionRecreation: true, keyAnswer })
+			try {
+				await client.receive(first({ error: '7' }))
+				expect(client.deleteSession).not.toHaveBeenCalled()
+				client.setKeyAnswer('keys')
+				await client.receive(first({ error: '7' }, { count: 2 }))
+				expect(client.deleteSession).toHaveBeenCalledTimes(1)
+				expect(client.deleteSession).toHaveBeenCalledWith([PEER_LID_DEVICE], 'default')
+				expect(await client.keyFetches()).toHaveLength(2)
+				expect(client.injectE2ESession).toHaveBeenLastCalledWith(expect.objectContaining({ onlyIfMissing: true }))
+				expect(await client.resent()).toEqual(['MSG_FIRST_RETRY', 'MSG_FIRST_RETRY'])
+			} finally {
+				await client.end()
+			}
+		}
+	)
+
+	it('leaves the hourly limit of incoming recovery alone', async () => {
+		const client = await setup({ enableAutoSessionRecreation: true, keyAnswer: 'keys' })
+		try {
+			await client.receive(first({ error: '7' }))
+			const { messageRetryManager, signalRepository } = client.sock
+			const address = signalRepository.jidToSignalProtocolAddress(PEER_LID_DEVICE)
+			expect(messageRetryManager!.shouldRecreateSession(address, true).recreate).toBe(true)
+		} finally {
+			await client.end()
+		}
+	})
+
+	it.each([
+		['the configured timeout when that is shorter', 100, 0, 3000],
+		['5 seconds when queries have no timeout', null, 4500, 8000]
+	] as const)(
+		'waits for the keys at most %s, and ignores a late answer',
+		async (_, defaultQueryTimeoutMs, least, most) => {
+			const client = await setup({ enableAutoSessionRecreation: true, keyAnswer: 'silent', defaultQueryTimeoutMs })
+			try {
+				const start = Date.now()
+				const received = client.receive(first({ error: '7' }))
+				const outcome = await Promise.race([
+					received.then(() => 'resent'),
+					new Promise(resolve => setTimeout(resolve, most, 'still waiting'))
+				])
+				expect(outcome).toBe('resent')
+				expect(Date.now() - start).toBeGreaterThanOrEqual(least)
+				expect(await client.resent()).toEqual(['MSG_FIRST_RETRY'])
+
+				const [request] = await client.keyFetches()
+				client.answerKeys(request!, 'keys')
+				await new Promise(resolve => setTimeout(resolve, 50))
+				expect(client.injectE2ESession).not.toHaveBeenCalled()
+				expect(client.deleteSession).not.toHaveBeenCalled()
+			} finally {
+				await client.end()
+			}
+		},
+		15_000
+	)
+
+	it.each([
+		['before the answer', false],
+		['right after the answer', true]
+	])('neither injects nor resends when the connection ends %s', async (_, isAnswered) => {
+		const client = await setup({ enableAutoSessionRecreation: true, keyAnswer: 'silent' })
+		try {
+			const received = client.receive(first({ error: '7' }))
+			let request: BinaryNode | undefined
+			while (!request) {
+				await new Promise(resolve => setTimeout(resolve, 5))
+				request = (await client.keyFetches())[0]
+			}
+
+			if (isAnswered) client.answerKeys(request, 'keys')
+			client.ws.open = false
+			client.ws.emit('close')
+			if (!isAnswered) client.answerKeys(request, 'keys')
+			await received
+			expect(client.injectE2ESession).not.toHaveBeenCalled()
+			expect(client.deleteSession).not.toHaveBeenCalled()
+			expect(await client.resent()).toEqual([])
 		} finally {
 			await client.end()
 		}

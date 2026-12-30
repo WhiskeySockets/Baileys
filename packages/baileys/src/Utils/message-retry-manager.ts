@@ -348,7 +348,7 @@ export class MessageRetryManager {
 			this.sessionRecreateHistory.set(jid, now)
 			this.statistics.sessionRecreations++
 			return {
-				reason: 'over an hour since last recreation',
+				reason: 'retry count > 1 and over an hour since last recreation',
 				recreate: true
 			}
 		}

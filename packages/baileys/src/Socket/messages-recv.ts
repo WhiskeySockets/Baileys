@@ -307,6 +307,9 @@ const isLeftToServer = async (config: SocketConfig, chat: string | null | undefi
 	return config.autoConnect !== false || (await arrival.isSentAgain) !== false
 }
 
+/** How long a resend waits for the keys that replace a session on a first retry */
+const REPLACEMENT_KEYS_TIMEOUT_MS = 5000
+
 const assertWsOpen = (ws: { isOpen: boolean }) => {
 	if (!ws.isOpen) throw new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
 }
@@ -379,6 +382,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	/** fallback base-key cache for repeated retries when messageRetryManager is disabled */
 	const fallbackBaseKeys = new OnDemandLRU<string, Uint8Array>(1024, {
 		ttl: 15 * 60 * 1000,
+		ttlAutopurge: true
+	})
+
+	/** devices whose session was replaced on a first retry in the last hour */
+	const firstRetryReplacements = new OnDemandLRU<string, true>(10_000, {
+		ttl: 60 * 60 * 1000,
 		ttlAutopurge: true
 	})
 
@@ -3141,11 +3150,16 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				? await signalRepository.lidMapping.getLIDForPN(jid, { useUSync: false })
 				: undefined
 		// without reason="identity", which the server refuses here with a 406
-		const result = await query({
-			tag: 'iq',
-			attrs: { xmlns: 'encrypt', type: 'get', to: S_WHATSAPP_NET },
-			content: [{ tag: 'key', attrs: {}, content: [{ tag: 'user', attrs: { jid: lid || jid } }] }]
-		})
+		const result = await query(
+			{
+				tag: 'iq',
+				attrs: { xmlns: 'encrypt', type: 'get', to: S_WHATSAPP_NET },
+				content: [{ tag: 'key', attrs: {}, content: [{ tag: 'user', attrs: { jid: lid || jid } }] }]
+			},
+			// the resend and the other receipts of the chat wait for this. No timeout is `undefined` or 0
+			Math.min(config.defaultQueryTimeoutMs || Infinity, REPLACEMENT_KEYS_TIMEOUT_MS)
+		)
+		assertWsOpen(ws)
 		await parseAndInjectE2ESessions(result, signalRepository)
 	}
 
@@ -3298,14 +3312,31 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 		// A first retry alone says nothing about the session, so WA Web resends on it. Some devices never ask a second
 		// time though (#3556), so the session is replaced right away when the receipt says that it can't be used.
-		const isFirstRetry = retryCount <= 1
+		// This has a limit of its own, so it never keeps a later retry from recreating the session.
 		if (
 			hasMessage &&
 			enableAutoSessionRecreation &&
 			messageRetryManager &&
+			retryCount <= 1 &&
 			!injectedFromBundle &&
-			(!isFirstRetry || isSessionUnusable(remoteJid, retryNode))
+			isSessionUnusable(remoteJid, retryNode) &&
+			!firstRetryReplacements.has(sessionId)
 		) {
+			firstRetryReplacements.set(sessionId, true)
+			try {
+				const hasSession = assertOpen
+					? await lookUpSession(signalRepository, 'validateSession', participant, assertOpen)
+					: await signalRepository.validateSession(participant)
+				// without a session, the assertSessions below fetches the keys
+				if (hasSession.exists) await replaceSession(participant)
+			} catch (error) {
+				// nothing can be sent again on a connection that has ended
+				assertWsOpen(ws)
+				logger.warn({ error: describeError(error), participant }, 'failed to replace the session on a first retry')
+			}
+		}
+
+		if (hasMessage && enableAutoSessionRecreation && messageRetryManager && retryCount > 1 && !injectedFromBundle) {
 			try {
 				const hasSession = assertOpen
 					? await lookUpSession(signalRepository, 'validateSession', participant, assertOpen)
@@ -3314,10 +3345,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				shouldRecreateSession = result.recreate
 				recreateReason = result.reason
 
-				if (shouldRecreateSession && isFirstRetry) {
-					// without a session, the assertSessions below fetches the keys
-					if (hasSession.exists) await replaceSession(participant)
-				} else if (shouldRecreateSession) {
+				if (shouldRecreateSession) {
 					logger.debug({ participant, retryCount, reason: recreateReason }, 'recreating session for outgoing retry')
 					await signalRepository.deleteSession([participant], 'default')
 				}
@@ -4700,6 +4728,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		chatOrder.releaseAll()
 		newsletterServerIds.clear()
 		fallbackBaseKeys.clear()
+		firstRetryReplacements.clear()
 		sentMessageRecipients.clear()
 
 		// a cache passed in by the caller can outlive this socket, so don't leave entries that block later requests
