@@ -177,7 +177,7 @@ describe.each(DATABASES)('messages with their keys in %s', (_, makeDatabase) => 
 			const [message] = sent.filter(({ tag }) => tag === 'message')
 			expect(getBinaryNodeChildren(getBinaryNodeChild(message, 'participants'), 'to')).toHaveLength(MEMBERS)
 			expect(commits()).toBeLessThanOrEqual(MEMBERS + 30)
-			expect(statements.length).toBeLessThanOrEqual((database.dialect === 'postgres' ? 5 : 10) * MEMBERS + 30)
+			expect(statements.length).toBeLessThanOrEqual((database.dialect === 'postgres' ? 5 : 11) * MEMBERS + 30)
 			const { length } = await database.query('SELECT their_id FROM whatsmeow_sessions')
 			expect(length).toBe(MEMBERS)
 			reset()

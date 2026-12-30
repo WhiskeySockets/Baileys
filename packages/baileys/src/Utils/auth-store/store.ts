@@ -301,32 +301,14 @@ const saveTogether = async (db: SqlDatabase, saves: RowSave[]): Promise<void> =>
 		return
 	}
 
-	let all: { handle: Handle; rows: RowChanges }[]
-	const firstHandle = saves[0]!.handle
-	let sameHandle = true
-	for (let i = 1; i < saves.length; i++) {
-		if (saves[i]!.handle !== firstHandle) {
-			sameHandle = false
-			break
-		}
+	const byHandle = new Map<Handle, RowChanges[]>()
+	for (const { handle, rows } of saves) {
+		const some = byHandle.get(handle)
+		if (some) some.push(rows)
+		else byHandle.set(handle, [rows])
 	}
 
-	if (sameHandle) {
-		all = [{ handle: firstHandle, rows: mergeRows(saves.map(({ rows }) => rows)) }]
-	} else {
-		const byHandle = new Map<Handle, RowSave[]>()
-		for (const save of saves) {
-			const list = byHandle.get(save.handle)
-			if (list) list.push(save)
-			else byHandle.set(save.handle, [save])
-		}
-
-		all = []
-		for (const [handle, some] of byHandle) {
-			all.push({ handle, rows: mergeRows(some.map(({ rows }) => rows)) })
-		}
-	}
-
+	const all = [...byHandle].map(([handle, some]) => ({ handle, rows: mergeRows(some) }))
 	const first = all[0]!
 	const isOneStatement = all.length === 1 && !first.handle.nextToken && fitsOneStatement(db.dialect, first.rows)
 	let replaced: Map<Handle, unknown> | undefined
