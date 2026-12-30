@@ -1709,11 +1709,18 @@ export const makeChatsSocket = (config: SocketConfig) => {
 					lifetime: serverProps.tcTokenLifetime
 				})
 			: undefined
+		// The server doesn't answer a subscription to a phone number. WA Web (WAWebSendPresenceSubscriptionJob)
+		// always subscribes to the LID.
+		const lid = isPnUser(normalizedToJid)
+			? await getLIDForPN(normalizedToJid).catch(err => {
+					logger.warn({ err: describeError(err) }, 'failed to look up the LID for a presence subscription')
+				})
+			: undefined
 
 		return sendNode({
 			tag: 'presence',
 			attrs: {
-				to: toJid,
+				to: lid ? jidNormalizedUser(lid) : isUserJid ? normalizedToJid : toJid,
 				id: generateMessageTag(),
 				type: 'subscribe'
 			},
@@ -1733,8 +1740,10 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		if (tag === 'presence') {
 			presence = {
 				lastKnownPresence: attrs.type === 'unavailable' ? 'unavailable' : 'available',
-				lastSeen: attrs.last && attrs.last !== 'deny' ? +attrs.last : undefined,
-				groupOnlineCount: attrs.count ? +attrs.count : undefined
+				// besides a time, `last` can be deny, none or error (WASmaxPresenceServerUpdateRPC)
+				lastSeen: /^\d+$/.test(attrs.last ?? '') ? +attrs.last! : undefined,
+				// a group with nobody online comes as unavailable, without a count
+				groupOnlineCount: attrs.count ? +attrs.count : isJidGroup(jid) && attrs.type === 'unavailable' ? 0 : undefined
 			}
 		} else if (Array.isArray(content) && content[0]) {
 			const [firstChild] = content

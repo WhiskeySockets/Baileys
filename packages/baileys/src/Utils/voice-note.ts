@@ -574,26 +574,44 @@ export async function* joinOpusFrames(chunks: AsyncIterable<Buffer>) {
 const FFMPEG_FORMATS =
 	'aac,ac3,aiff,amr,amrnb,amrwb,asf,avi,caf,flac,matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mp3,mpegts,ogg,wav,w64'
 
-/** a voice note of 16 kbit/s and this size plays for more than 8 hours */
-const MAX_FFMPEG_OUTPUT = 64 * 1024 * 1024
+/** How ffmpeg encodes audio to Ogg Opus, and how long it may take */
+export type OpusEncoding = {
+	/** what the audio is called in errors, for example `'voice note'` */
+	label: string
+	channels: number
+	sampleRate: number
+	bitrate: string
+	application: 'voip' | 'audio'
+	maxOutputBytes: number
+	timeoutMs: number
+}
 
-/** an hour of audio takes about a minute on a busy computer, so ffmpeg is most likely stuck if it needs this long */
-const FFMPEG_TIMEOUT_MS = 10 * 60_000
+/** WA Web's recorder: speech, mono, 16 kHz, 16 kbit/s (WAPttComposerOpusRecorder) */
+const VOICE_NOTE_ENCODING: OpusEncoding = {
+	label: 'voice note',
+	channels: 1,
+	sampleRate: 16000,
+	bitrate: '16k',
+	// a voice note of 16 kbit/s and this size plays for more than 8 hours
+	application: 'voip',
+	maxOutputBytes: 64 * 1024 * 1024,
+	// an hour of audio takes about a minute on a busy computer, so ffmpeg is most likely stuck if it needs this long
+	timeoutMs: 10 * 60_000
+}
 
-/** Encodes audio like WA Web's recorder: speech, mono, 16 kHz, 16 kbit/s (WAPttComposerOpusRecorder) */
-const runFfmpeg = (path: string, signal?: AbortSignal | null) =>
+const runFfmpeg = (path: string, signal: AbortSignal | null | undefined, encoding: OpusEncoding) =>
 	new Promise<Buffer>((resolve, reject) => {
 		signal?.throwIfAborted()
 		const args = [
 			['-v', 'error', '-nostdin'],
 			['-protocol_whitelist', 'file', '-format_whitelist', FFMPEG_FORMATS, '-i', `file:${path}`],
-			['-map', '0:a:0', '-map_metadata', '-1', '-ac', '1', '-ar', '16000'],
-			['-c:a', 'libopus', '-b:a', '16k', '-application', 'voip', '-f', 'ogg', 'pipe:1']
+			['-map', '0:a:0', '-map_metadata', '-1', '-ac', String(encoding.channels), '-ar', String(encoding.sampleRate)],
+			['-c:a', 'libopus', '-b:a', encoding.bitrate, '-application', encoding.application, '-f', 'ogg', 'pipe:1']
 		].flat()
 		const options = {
 			encoding: 'buffer',
-			maxBuffer: MAX_FFMPEG_OUTPUT,
-			timeout: FFMPEG_TIMEOUT_MS,
+			maxBuffer: encoding.maxOutputBytes,
+			timeout: encoding.timeoutMs,
 			killSignal: 'SIGKILL'
 		} as const
 		// execFile reports an abort before the process has ended, and Windows can't delete a file that is still open.
@@ -606,12 +624,12 @@ const runFfmpeg = (path: string, signal?: AbortSignal | null) =>
 			} else if (!error) {
 				resolve(stdout)
 			} else if (error.code === 'ENOENT') {
-				reject(new Boom('Converting a voice note needs ffmpeg, which was not found', { statusCode: 500 }))
+				reject(new Boom(`Converting a ${encoding.label} needs ffmpeg, which was not found`, { statusCode: 500 }))
 			} else if (error.killed && error.signal === 'SIGKILL' && !error.code) {
-				reject(new Boom('ffmpeg took too long to convert the voice note', { statusCode: 408 }))
+				reject(new Boom(`ffmpeg took too long to convert the ${encoding.label}`, { statusCode: 408 }))
 			} else {
 				reject(
-					new Boom('ffmpeg could not convert the voice note', {
+					new Boom(`ffmpeg could not convert the ${encoding.label}`, {
 						statusCode: 400,
 						data: { stderr: stderr.toString().slice(-1000) }
 					})
@@ -621,19 +639,20 @@ const runFfmpeg = (path: string, signal?: AbortSignal | null) =>
 		signal?.addEventListener('abort', kill, { once: true })
 	})
 
-const encodeVoiceNote = async (media: WAMediaUpload, opts?: ReadOptions) => {
+/** Encodes audio to Ogg Opus with ffmpeg, which has to be installed */
+export const encodeOpus = async (media: WAMediaUpload, encoding: OpusEncoding, opts?: ReadOptions) => {
 	const localPath = localPathOf(media)
 	if (localPath !== undefined) {
-		return runFfmpeg(localPath, opts?.signal)
+		return runFfmpeg(localPath, opts?.signal, encoding)
 	}
 
 	// ffmpeg has to jump around in some files, like M4A, and can't do that in a pipe
-	const path = join(tmpdir(), 'voice-note' + generateMessageIDV2())
+	const path = join(tmpdir(), encoding.label.replace(/ /g, '-') + generateMessageIDV2())
 	const file = createWriteStream(path, { mode: 0o600 })
 	try {
 		// readChunks ends the source when the signal is aborted, and so the pipeline
 		await pipeline(readChunks(media, opts), file)
-		return await runFfmpeg(path, opts?.signal)
+		return await runFfmpeg(path, opts?.signal, encoding)
 	} finally {
 		// a file that is still being opened would appear again after its removal
 		if (!file.closed) {
@@ -693,7 +712,7 @@ export const prepareVoiceNote = async (
 
 	logger?.debug({ issues }, 'converting voice note')
 	const needsEncoding = !issues || issues.some(issue => issue !== 'single-frame-packets')
-	const audio = needsEncoding ? await encodeVoiceNote(source, opts) : source
+	const audio = needsEncoding ? await encodeOpus(source, VOICE_NOTE_ENCODING, opts) : source
 	const chunks = joinOpusFrames(readChunks(audio, opts))
 	if (!Buffer.isBuffer(audio)) {
 		return { stream: Readable.from(chunks, { objectMode: false }) }

@@ -3,13 +3,18 @@ import type { proto } from 'protococktail'
 import { promisify } from 'util'
 import { inflateRaw } from 'zlib'
 import { isAnimatedWebp } from './messages-media'
-import { isWebp, MAX_STICKER_PACK_EMOJIS, MAX_STICKER_PACK_ENTRY_BYTES, MAX_STICKERS_PER_PACK } from './sticker-pack'
+import {
+	isWebp,
+	MAX_STICKER_PACK_ARCHIVE_BYTES,
+	MAX_STICKER_PACK_EMOJIS,
+	MAX_STICKER_PACK_ENTRY_BYTES,
+	MAX_STICKER_PACK_UNPACKED_BYTES,
+	MAX_STICKERS_PER_PACK
+} from './sticker-pack'
 
 const inflate = promisify(inflateRaw)
 
 /** the limits WA Web unpacks a sticker pack with (WAWebMediaBoundedUnzip.STICKER_PACK_ZIP_LIMITS) */
-const MAX_ARCHIVE_BYTES = 64 * 1024 * 1024
-const MAX_UNPACKED_BYTES = 61 * 1024 * 1024
 const MAX_ENTRIES = 128
 
 /** the sounds in a pack, which are not stickers (WAWebStickerPackSoundEntries) */
@@ -128,7 +133,7 @@ const listZipEntries = (zip: Buffer) => {
 
 		names.add(name)
 		unpackedBytes += size
-		if (size > MAX_STICKER_PACK_ENTRY_BYTES || unpackedBytes > MAX_UNPACKED_BYTES) {
+		if (size > MAX_STICKER_PACK_ENTRY_BYTES || unpackedBytes > MAX_STICKER_PACK_UNPACKED_BYTES) {
 			throw invalid('its files are too large')
 		}
 
@@ -220,7 +225,7 @@ export const readStickerPack = async (
 		throw invalid('it has too many stickers or emojis')
 	}
 
-	if (archive.length > MAX_ARCHIVE_BYTES) {
+	if (archive.length > MAX_STICKER_PACK_ARCHIVE_BYTES) {
 		throw invalid('it is too large')
 	}
 
