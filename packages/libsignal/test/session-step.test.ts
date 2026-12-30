@@ -1,4 +1,5 @@
 import { describe, expect, it } from '@jest/globals'
+import * as nodeCrypto from 'node:crypto'
 import * as core from 'baileys-core'
 import {
 	addressToString,
@@ -15,6 +16,7 @@ import { fromCoreError } from '../src/errors.js'
 import type { LegacyEntryJson } from '../src/legacy-session-codec.js'
 import { withCoreAddress } from '../src/lock.js'
 import { isLegacySessionRecord, toStoredSession, toTypedRecord } from '../src/session-format.js'
+import { advanceSessionNodeCrypto, decodeSignalMessage, hasNodeCrypto } from '../src/session-ratchet.js'
 import { stepSession } from '../src/session-step.js'
 import { Party, text } from './helpers.js'
 
@@ -489,7 +491,7 @@ describe('the next message of an open session', () => {
 		).toBeUndefined()
 		expect(stepSession(row, local, peer, true, dataViewPayload as unknown as Uint8Array)).toBeUndefined()
 
-		// Verify end-to-end encrypt() with Float32Array public identity rejects via full path just like master
+		// End-to-end encrypt() with a Float32Array public identity falls back to the full path and rejects
 		const badStore: SignalStore = {
 			...alice.store(),
 			getLocalIdentity: async () => ({
@@ -501,6 +503,162 @@ describe('the next message of an open session', () => {
 		// Bob still decrypts a valid message after the rejected attempt
 		const ok = await encrypt(alice.store(), b, text('still-good'))
 		expect(await decrypt(bob.store(), a, ok)).toEqual(text('still-good'))
+	})
+
+	short('refuses a low-order X25519 ratchet key in stepSession and decrypt', async () => {
+		const { alice, bob } = await pair()
+		const buildLowOrderWhisper = (lowByte: number) => {
+			const pub = new Uint8Array(33)
+			pub[0] = 0x05
+			pub[1] = lowByte
+			return Buffer.concat([
+				Buffer.of(0x33, 0x0a, 33),
+				pub,
+				Buffer.of(0x10, 0x00, 0x18, 0x00, 0x22, 16),
+				Buffer.alloc(16),
+				Buffer.alloc(8)
+			])
+		}
+
+		for (const lowByte of [0, 1]) {
+			const payload = buildLowOrderWhisper(lowByte)
+			const runStep = () => step(bob, a, false, payload)
+			// Either falls back (undefined) or throws BadMac/InvalidMessage; never returns plaintext.
+			try {
+				expect(runStep()).toBeUndefined()
+			} catch (err) {
+				expect(err).toBeInstanceOf(Error)
+			}
+
+			await expect(decrypt(bob.store(), a, { type: 'msg', ciphertext: payload })).rejects.toThrow()
+		}
+	})
+
+	it('falls back to the core when createDecipheriv throws on current or skipped message keys', async () => {
+		if (!hasNodeCrypto()) return
+		const { alice, bob } = await pair()
+		const skippedMsg = await encrypt(alice.store(), b, text('skipped'))
+		const currentMsg = await encrypt(alice.store(), b, text('current'))
+		const brokenCrypto = {
+			...nodeCrypto,
+			createDecipheriv: () => {
+				throw new Error('unsupported')
+			}
+		}
+
+		const runWithBrokenDecipher = (payload: Uint8Array) => {
+			const entry = entriesOf(rowOf(bob, a)).pop()!
+			const ratchet = entry.currentRatchet!
+			const chains = entry._chains!
+			const ours = ratchet.ephemeralKeyPair!.pubKey!
+			const theirs = ratchet.lastRemoteEphemeralKey!
+			const receiving = chains[theirs]!
+			return advanceSessionNodeCrypto(
+				false,
+				bob.identity.public,
+				bob.identities.get(addressToString(a))!,
+				[
+					ratchet.rootKey!,
+					ratchet.ephemeralKeyPair!.privKey!,
+					ours,
+					chains[ours]!.chainKey!.key!,
+					theirs,
+					receiving.chainKey!.key!
+				],
+				[ratchet.previousCounter!, chains[ours]!.chainKey!.counter! + 1, receiving.chainKey!.counter! + 1],
+				[],
+				payload,
+				receiving.messageKeys,
+				brokenCrypto
+			)
+		}
+
+		// Current-chain receive returns undefined instead of a padding error when createDecipheriv fails.
+		expect(runWithBrokenDecipher(currentMsg.ciphertext)).toBeUndefined()
+		// Decrypting currentMsg populates skippedMsg's key in messageKeys.
+		expect(await decrypt(bob.store(), a, currentMsg)).toEqual(text('current'))
+		// Skipped-key receive also returns undefined when createDecipheriv fails.
+		expect(runWithBrokenDecipher(skippedMsg.ciphertext)).toBeUndefined()
+		expect(await decrypt(bob.store(), a, skippedMsg)).toEqual(text('skipped'))
+	})
+
+	it('refuses invalid wire fields (field 0, wrong wire types) and messages over 16 MiB', async () => {
+		const validPub = generateIdentityKeyPair().public
+		const fieldBytes = (num: number, bytes: Uint8Array) =>
+			Buffer.concat([Buffer.of((num << 3) | 2, bytes.length), Buffer.from(bytes)])
+		const mac = Buffer.alloc(8)
+		const baseBody = Buffer.concat([
+			fieldBytes(1, validPub),
+			Buffer.of(0x10, 0x00, 0x18, 0x00),
+			fieldBytes(4, Buffer.alloc(16))
+		])
+		// Valid frame decodes.
+		expect(decodeSignalMessage(Buffer.concat([Buffer.of(0x33), baseBody, mac]))).toBeDefined()
+		// Field 0 is refused.
+		expect(decodeSignalMessage(Buffer.concat([Buffer.of(0x33), Buffer.of(0x00, 0x01), baseBody, mac]))).toBeUndefined()
+		// Field 1 with wire type 0 (not 2) is refused.
+		expect(decodeSignalMessage(Buffer.concat([Buffer.of(0x33), Buffer.of((1 << 3) | 0, 0), baseBody, mac]))).toBeUndefined()
+		// Field 4 with wire type 0 (not 2) is refused.
+		expect(decodeSignalMessage(Buffer.concat([Buffer.of(0x33), Buffer.of((4 << 3) | 0, 0), baseBody, mac]))).toBeUndefined()
+		// Field 2 with wire type 2 (not 0) is refused.
+		expect(
+			decodeSignalMessage(Buffer.concat([Buffer.of(0x33), fieldBytes(2, Buffer.of(1)), baseBody, mac]))
+		).toBeUndefined()
+		// Field 3 with wire type 2 (not 0) is refused.
+		expect(
+			decodeSignalMessage(Buffer.concat([Buffer.of(0x33), fieldBytes(3, Buffer.of(1)), baseBody, mac]))
+		).toBeUndefined()
+
+		// Messages over 16 MiB fall back so the core enforces the protobuf size limit.
+		const { alice, bob } = await pair()
+		const huge = new Uint8Array(16 * 1024 * 1024 + 1)
+		expect(step(alice, b, true, huge)).toBeUndefined()
+		await expect(encrypt(alice.store(), b, huge)).rejects.toThrow(/protobuf size limit/)
+		expect(decodeSignalMessage(huge)).toBeUndefined()
+	})
+
+	short('matches the core on live row objects and falls back when a row is edited', async () => {
+		const { alice, bob } = await pair()
+		// Run several turns so older receiver chains accumulate on the live row.
+		for (let i = 0; i < 4; i++) {
+			const m1 = await encrypt(alice.store(), b, text(`a-${i}`))
+			expect(m1.ciphertext.buffer.byteLength).toBe(m1.ciphertext.length)
+			const p1 = await decrypt(bob.store(), a, m1)
+			expect(p1).toEqual(text(`a-${i}`))
+			expect(p1.buffer.byteLength).toBe(p1.length)
+
+			const m2 = await encrypt(bob.store(), a, text(`b-${i}`))
+			const p2 = await decrypt(alice.store(), b, m2)
+			expect(p2).toEqual(text(`b-${i}`))
+			expect(p2.buffer.byteLength).toBe(p2.length)
+		}
+
+		// Live row object stored directly in alice.sessions matches full().
+		const live = rowOf(alice, b)
+		expect(step(alice, b, true, text('live-ok'), live)).toStrictEqual(await full(alice, b, true, text('live-ok')))
+
+		// Editing indexInfo, an older receiver chain, or adding an extra field makes stepSession fall back.
+		const entry = entriesOf(live)[0]!
+		const origUsed = entry.indexInfo!.used
+		entry.indexInfo!.used = 99
+		expect(step(alice, b, true, text('mut-used'), live)).toBeUndefined()
+		entry.indexInfo!.used = origUsed
+
+		const chainKeys = Object.keys(entry._chains!)
+		expect(chainKeys.length).toBeGreaterThan(2)
+		const olderChain = entry._chains![chainKeys[1]!]!
+		const origOlderType = olderChain.chainType
+		olderChain.chainType = 1
+		expect(step(alice, b, true, text('mut-older-chain'), live)).toBeUndefined()
+		olderChain.chainType = origOlderType
+		;(live as Record<string, unknown>).extra = 1
+		expect(step(alice, b, true, text('mut-extra'), live)).toBeUndefined()
+		delete (live as Record<string, unknown>).extra
+
+		// Restored live row matches full().
+		expect(step(alice, b, true, text('live-restored'), live)).toStrictEqual(
+			await full(alice, b, true, text('live-restored'))
+		)
 	})
 })
 
