@@ -423,6 +423,21 @@ describe('MessageRetryManager.deleteRecentMessage', () => {
 	})
 })
 
+it('forgets a direct message after one lookup, unless it is kept for other devices', () => {
+	const m = new MessageRetryManager(silent, 5)
+	const jid = '2@s.whatsapp.net'
+	const cache = m['recentMessagesMap']
+	const lookups = [jest.spyOn(cache, 'get'), jest.spyOn(cache, 'peek')]
+	m.addRecentMessage(jid, 'plain', { conversation: 'a' })
+	m.addRecentMessage(jid, 'kept', { conversation: 'b' }, { sendOverrides: {} })
+	m.getRecentMessage(jid, 'plain')
+	m.markRetrySuccess('plain', jid)
+	expect(lookups.flatMap(lookup => lookup.mock.calls)).toHaveLength(1)
+	m.markRetrySuccess('kept', jid, true)
+	expect(m.getRecentMessage(jid, 'plain')).toBeUndefined()
+	expect(m.getRecentMessage(jid, 'kept')).toBeDefined()
+})
+
 it('keeps a group payload available to subsequent recipients while enforcing revocation and eviction', () => {
 	const m = new MessageRetryManager(silent, 5, { maxMessages: 2 })
 	const group = '1@g.us'
