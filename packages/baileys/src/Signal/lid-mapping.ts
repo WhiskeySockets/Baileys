@@ -116,8 +116,8 @@ type PairNode = {
 	lid: string
 	pnExp: number
 	lidExp: number
-	prev?: PairNode
-	next?: PairNode
+	prev: PairNode | undefined
+	next: PairNode | undefined
 }
 
 /**
@@ -210,7 +210,15 @@ class LIDPairCache {
 			byPn.set(pnUser, victim)
 			byLid.set(lidUser, victim)
 		} else {
-			const node: PairNode = { pn: pnUser, lid: lidUser, pnExp: exp, lidExp: exp }
+			// Every field from the start: V8 would move an object that gets `prev` and `next` later, at twice the memory.
+			const node: PairNode = {
+				pn: pnUser,
+				lid: lidUser,
+				pnExp: exp,
+				lidExp: exp,
+				prev: undefined,
+				next: undefined
+			}
 			byPn.set(pnUser, node)
 			byLid.set(lidUser, node)
 			this.count++
