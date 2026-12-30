@@ -92,6 +92,35 @@ describe('presenceSubscribe', () => {
 	})
 })
 
+describe('presenceSubscribe when the LID lookup fails', () => {
+	it('subscribes to the number', async () => {
+		const { sock, ws } = makeSocket()
+		const subscriptions: BinaryNode[] = []
+		const send = ws.send.bind(ws)
+		ws.send = (bytes, done) => {
+			void decodeFrame(Buffer.from(bytes)).then(node => {
+				if (node.tag === 'presence') {
+					subscriptions.push(node)
+				} else if (node.attrs.xmlns === 'usync') {
+					const { id } = node.attrs
+					ws.emit(`TAG:${id}`, {
+						tag: 'iq',
+						attrs: { from: S_WHATSAPP_NET, type: 'error', id },
+						content: [{ tag: 'error', attrs: { code: '500', text: 'internal-server-error' } }]
+					})
+				}
+			})
+			return send(bytes, done)
+		}
+
+		await sock.presenceSubscribe(PN)
+		await new Promise(resolve => setTimeout(resolve, 20))
+
+		expect(subscriptions.map(node => node.attrs.to)).toEqual([PN])
+		await sock.end(undefined)
+	})
+})
+
 describe('presence.update', () => {
 	const receive = async (node: BinaryNode) => {
 		const { sock, ws } = makeSocket()

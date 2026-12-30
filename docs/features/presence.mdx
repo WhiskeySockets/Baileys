@@ -38,7 +38,7 @@ If no updates arrive, check these:
 
 - Your account has to be `available`. While it is offline, WhatsApp holds the updates back.
 - A subscription ends with the connection. Call `presenceSubscribe` again each time `connection.update` says `open`.
-- Updates about a person come under their LID, also if you subscribed with their phone number. To compare them with a number, ask for it with `sock.signalRepository.lidMapping.getPNForLID(id)`.
+- Updates about a person come under their LID, also if you subscribed with their phone number. `await sock.signalRepository.lidMapping.getPNForLID(id)` gives you the phone number's JID, or `null`. Pass it through `jidNormalizedUser` before you compare it, as it can have a device in it.
 
 ## Show that you are typing
 

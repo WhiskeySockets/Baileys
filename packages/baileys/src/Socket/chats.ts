@@ -1734,7 +1734,11 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			: undefined
 		// The server doesn't answer a subscription to a phone number. WA Web (WAWebSendPresenceSubscriptionJob)
 		// always subscribes to the LID.
-		const lid = isPnUser(normalizedToJid) ? await getLIDForPN(normalizedToJid) : undefined
+		const lid = isPnUser(normalizedToJid)
+			? await getLIDForPN(normalizedToJid).catch(err => {
+					logger.warn({ err: describeError(err) }, 'failed to look up the LID for a presence subscription')
+				})
+			: undefined
 
 		return sendNode({
 			tag: 'presence',
