@@ -1555,7 +1555,7 @@ export const uploadWithNodeHttp = async (
 		})
 
 		let bytesTaken = 0
-		const takeParts = function* (file: Buffer) {
+		function* takeParts(file: Buffer) {
 			while (bytesTaken < file.length) {
 				const start = bytesTaken
 				bytesTaken = Math.min(start + MEMORY_PART_SIZE, file.length)
