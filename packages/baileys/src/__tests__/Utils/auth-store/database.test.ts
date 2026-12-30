@@ -274,6 +274,36 @@ it('survives a Postgres connection that is lost in the moment it opens', async (
 	expect(pool.listenerCount('acquire')).toBe(listeners)
 })
 
+it('survives a Postgres connection that times out on connect and is lost on acquire', async () => {
+	const { EventEmitter } = await import('events')
+	const poolEmitter = new EventEmitter()
+	let releasedWith: Error | undefined
+	let resolveConnect!: (client: unknown) => void
+	const pool = {
+		connect: () => new Promise<never>(resolve => (resolveConnect = resolve as (client: unknown) => void)),
+		on: poolEmitter.on.bind(poolEmitter),
+		removeListener: poolEmitter.removeListener.bind(poolEmitter)
+	}
+	const postgres = openPostgresDatabase(pool, silent, 30)
+	try {
+		await expect(postgres.autocommit(sql => sql.all('SELECT 1'))).rejects.toThrow('no answer within 0.03 seconds')
+		const client = Object.assign(new EventEmitter(), {
+			query: async () => ({ rows: [] }),
+			release: (error?: Error) => {
+				releasedWith = error
+			}
+		})
+		poolEmitter.emit('acquire', client)
+		const fatal = Object.assign(new Error('terminating connection'), { severity: 'FATAL', code: '57P01' })
+		client.emit('error', fatal)
+		resolveConnect(client)
+		await new Promise(resolve => setImmediate(resolve))
+		expect(releasedWith).toBe(fatal)
+	} finally {
+		await postgres.close()
+	}
+})
+
 if (process.env.TEST_POSTGRES) {
 	it.each([
 		['off', 'on'],

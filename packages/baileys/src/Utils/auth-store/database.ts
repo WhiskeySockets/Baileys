@@ -323,8 +323,10 @@ const LONG_FACTOR = 30
 const within = async <T>(limitMs: number, work: Promise<T>): Promise<T> => {
 	let timer: ReturnType<typeof setTimeout> | undefined
 	const late = new Promise<never>((_, reject) => {
-		const error = new Error(`The connection to Postgres gave no answer within ${limitMs / 1000} seconds`)
-		timer = setTimeout(() => reject(error), limitMs)
+		timer = setTimeout(
+			() => reject(new Error(`The connection to Postgres gave no answer within ${limitMs / 1000} seconds`)),
+			limitMs
+		)
 	})
 	try {
 		return await Promise.race([work, late])
@@ -341,11 +343,14 @@ export const openPostgresDatabase = (pool: PostgresPool, logger: ILogger, limitM
 		logger.warn({ message, code }, 'lost an idle connection to Postgres')
 	// The pool stops listening before `connect` resolves. If the same data from the server also says that the connection
 	// is lost, `pg` reports it in between, and the next query fails.
+	const lostOnAcquire = new WeakMap<PostgresClient, Error>()
 	const onAcquire = (client: PostgresClient) => {
-		const ignore = () => {}
+		const record = (error: Error) => {
+			lostOnAcquire.set(client, error)
+		}
 
-		client.on?.('error', ignore)
-		process.nextTick(() => client.removeListener?.('error', ignore))
+		client.on?.('error', record)
+		process.nextTick(() => client.removeListener?.('error', record))
 	}
 
 	pool.on?.('error', onIdleLost)
@@ -394,8 +399,12 @@ export const openPostgresDatabase = (pool: PostgresPool, logger: ILogger, limitM
 			return await within(limitMs, connecting)
 		} catch (error) {
 			// it can still come, and nobody else would give it back
-			connecting.then(
-				client => client.release(),
+			void connecting.then(
+				client => {
+					const lost = lostOnAcquire.get(client)
+					lostOnAcquire.delete(client)
+					client.release(lost)
+				},
 				() => {}
 			)
 			throw error
@@ -407,7 +416,8 @@ export const openPostgresDatabase = (pool: PostgresPool, logger: ILogger, limitM
 	const withClient = async <T>(work: (query: Query) => Promise<T>, { isLong }: TransactionOptions = {}): Promise<T> => {
 		const client = await connect()
 		let limit = limitMs
-		let broken: Error | undefined
+		let broken: Error | undefined = lostOnAcquire.get(client)
+		lostOnAcquire.delete(client)
 		const onLost = (error: Error) => {
 			broken = error
 		}
@@ -419,8 +429,9 @@ export const openPostgresDatabase = (pool: PostgresPool, logger: ILogger, limitM
 				if (isLong) limit = limitMs * LONG_FACTOR
 				return answer
 			} catch (error) {
-				// Only the server gives a severity. Without its answer, the statement can still be under way.
-				if (!(error as { severity?: unknown }).severity) onLost(error as Error)
+				// Only the server gives a severity. Without its answer, the statement can still be under way; FATAL closes it.
+				const severity = (error as { severity?: unknown }).severity
+				if (!severity || severity === 'FATAL') onLost(error as Error)
 				throw error
 			}
 		}
