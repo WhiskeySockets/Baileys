@@ -652,6 +652,31 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 			expect((await state.keys.get('session', ['peer'])).peer?.[0]).toBe(5)
 			close()
 		})
+
+		itBuiltIn('calls exec() for COMMIT and ROLLBACK on a caller-supplied subclass', async () => {
+			const Base = (await sqliteDriverLoaders[driver]()) as unknown as new (path: string) => NodeSqliteDatabase
+			const seen: string[] = []
+			// Named like the built-in class so a name/prototype check cannot bypass the subclass override.
+			class DatabaseSync extends Base {
+				override exec(sql: string) {
+					seen.push(sql)
+					return super.exec(sql)
+				}
+			}
+
+			const database = new DatabaseSync(':memory:')
+			const { state, close } = await useSqliteAuthState({ dbPath: ':memory:', database })
+			seen.length = 0
+			await state.keys.set({ session: { a: sampleSession(1), b: sampleSession(2) } })
+			expect(seen).toContain('COMMIT')
+
+			seen.length = 0
+			const circular: any = {}
+			circular.self = circular
+			await expect(state.keys.set({ session: { a: sampleSession(3), bad: circular } })).rejects.toThrow()
+			expect(seen).toContain('ROLLBACK')
+			close()
+		})
 	})
 
 	it.each([false, true])('leaves the type index as it was (already present: %s)', async existing => {

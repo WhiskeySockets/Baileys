@@ -10,6 +10,8 @@ export interface Sql {
 	readonly dialect: 'sqlite' | 'postgres'
 	all(text: string, params?: SqlValue[]): Promise<SqlRow[]>
 	run(text: string, params?: SqlValue[]): Promise<void>
+	/** Runs a write statement and returns the number of affected rows when the driver reports it without RETURNING. */
+	runChanges?(text: string, params?: SqlValue[]): Promise<number>
 	/** Inserts rows, with `onConflict` as the end of the statement. No two rows may have the same key. */
 	insert(table: string, columns: readonly string[], rows: SqlValue[][], onConflict: string): Promise<void>
 	/** A condition for a column whose value is in a list, and the one parameter it takes. */
@@ -123,11 +125,15 @@ export const openSqliteDatabase = (db: SqliteConnection): SqlDatabase => {
 		all: async (text, params = []) => {
 			const stmt = prepare(text)
 			const bound = bind(params)
-			return (stmt.all ? stmt.all(...bound) : [...stmt.iterate(...bound)]) as SqlRow[]
+			// node:sqlite's cached StatementSync.all() can keep an earlier column list for SELECT * after ALTER TABLE.
+			const useAll = stmt.all && (db.driver !== 'node:sqlite' || !text.includes('*'))
+			return (useAll ? stmt.all!(...bound) : [...stmt.iterate(...bound)]) as SqlRow[]
 		},
 		run: async (text, params = []) => {
 			prepare(text).run(...bind(params))
 		},
+		runChanges: async (text, params = []) =>
+			Number((prepare(text).run(...bind(params)) as { changes: number | bigint }).changes),
 		insert: async (table, columns, rows, onConflict) => {
 			if (!rows.length) return
 			const prefix = insertInto(table, columns)
