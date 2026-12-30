@@ -21,6 +21,22 @@ describe('makeLockManager', () => {
 		await legacy.withLock(ref, () => expect(legacy.isLocked(ref)).toBe(true))
 	})
 
+	it('defers duplicate refs to one lock and reports only held locks', async () => {
+		const locks = makeLockManager()
+		const ref = { namespace: 'session', id: 'alice' }
+		let started = false
+		const pending = locks.withLocks([ref, { ...ref }], () => {
+			started = true
+			expect(locks.isLocked(ref)).toBe(true)
+		})
+		expect(started).toBe(false)
+		expect(locks.isLocked(ref)).toBe(false)
+		expect(locks.isFree?.(ref)).toBe(false)
+		await pending
+		expect(started).toBe(true)
+		expect(locks.isLocked(ref)).toBe(false)
+	})
+
 	it('serializes work on the same ref', async () => {
 		const locks = makeLockManager()
 		let active = 0
@@ -318,6 +334,30 @@ describe('makeLockManager', () => {
 			])
 
 			expect(maxConcurrency).toBeGreaterThanOrEqual(2)
+		})
+
+		it('coalesces duplicate free refs on the fast path and releases cleanly', async () => {
+			const locks = makeLockManager()
+			const a = { namespace: 'pre-key', id: '1' }
+			const b = { namespace: 'pre-key', id: '2' }
+			const order: string[] = []
+
+			const first = locks.withLocks([a, b, a], async () => {
+				expect(locks.isLocked(a)).toBe(true)
+				expect(locks.isLocked(b)).toBe(true)
+				await delay(5)
+				order.push('first')
+			})
+			const second = locks.withLock(a, () => {
+				order.push('second')
+			})
+			await Promise.all([first, second])
+
+			expect(order).toEqual(['first', 'second'])
+			expect(locks.isLocked(a)).toBe(false)
+			expect(locks.isLocked(b)).toBe(false)
+			expect(locks.isFree?.(a)).toBe(true)
+			expect(locks.isFree?.(b)).toBe(true)
 		})
 	})
 })
