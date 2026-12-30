@@ -14,7 +14,6 @@ import type {
 	ChatModification,
 	ChatMutation,
 	ChatNoteInput,
-	Contact,
 	LTHashState,
 	MessageUpsertType,
 	PresenceData,
@@ -951,21 +950,6 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}
 	}
 
-	/** remember the usernames of synced contacts (the last value the app got) without emitting `contacts.update` */
-	const rememberContactUsernames = (contacts: Pick<Contact, 'id' | 'lid' | 'username'>[]) => {
-		for (const contact of contacts) {
-			const username = parseLearnedUsername(contact.username)
-			if (!contact.id || (!username && !knownUsernames.size)) continue
-
-			const lid = usernameOwner(contact.lid || contact.id)
-			if (!isLidUser(lid) || shouldIgnoreJid(lid) || (contact.id !== lid && shouldIgnoreJid(contact.id))) continue
-
-			if (username) cacheUsername(lid, username)
-			// the app got the contact without it, so the next message with a username has to report it again
-			else knownUsernames.delete(lid)
-		}
-	}
-
 	/** emit `contacts.update` for usernames learned from WhatsApp, the way WA Web updates its contact records */
 	const learnUsernames = (
 		updates: (UsernameUpdate & { timestamp?: number })[],
@@ -1321,7 +1305,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				// WhatsApp Web drops the secrets of messages these actions delete
 				void messageSecretStore.applySyncAction(mutation)
 				// a collection synced for the first time holds past deletions, the chat may have new messages since
-				const { deleteChatAction, clearChatAction, contactAction, lidContactAction } = mutation.syncAction.value ?? {}
+				const { deleteChatAction, clearChatAction } = mutation.syncAction.value ?? {}
 				if (isFirstSync && (deleteChatAction || clearChatAction)) return
 
 				processSyncAction(
@@ -1332,17 +1316,6 @@ export const makeChatsSocket = (config: SocketConfig) => {
 					logger,
 					aliases
 				)
-
-				const contact = contactAction ?? lidContactAction
-				if (
-					contact &&
-					mutation.operation !== proto.SyncdMutation.SyncdOperation.REMOVE &&
-					mutation.index[1]
-				) {
-					rememberContactUsernames([
-						{ id: mutation.index[1], lid: contactAction?.lidJid || undefined, username: contact.username }
-					])
-				}
 			}
 		}
 	}
@@ -2521,8 +2494,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				// history-sync downloads inside processMessage.
 				getMediaHost,
 				upsertType: type,
-				isBlockedNonAdminMessage,
-				rememberContactUsernames
+				isBlockedNonAdminMessage
 			})
 		])
 

@@ -6,7 +6,6 @@ import type {
 	BaileysEventEmitter,
 	CacheStore,
 	Chat,
-	Contact,
 	CoreEventSink,
 	GroupMetadata,
 	GroupParticipant,
@@ -93,8 +92,6 @@ type ProcessMessageContext = {
 	 * parent up here before `getMessage`.
 	 */
 	messageSecretStore?: MessageSecretStore
-	/** Called with the contacts of a history sync right after they are emitted, even if a buffer holds them back. */
-	rememberContactUsernames?: (contacts: Contact[]) => void
 	/** Set for a history chunk whose notification is kept until it is finished. Otherwise it counts as processed at once. */
 	historyChunk?: HistoryChunk
 }
@@ -768,7 +765,6 @@ const processMessage = async (
 		getMediaHost,
 		upsertType,
 		messageSecretStore,
-		rememberContactUsernames,
 		historyChunk,
 		isBlockedNonAdminMessage
 	}: ProcessMessageContext
@@ -965,7 +961,6 @@ const processMessage = async (
 							chunkOrder: histNotification.chunkOrder,
 							peerDataRequestSessionId: histNotification.peerDataRequestSessionId
 						})
-						rememberContactUsernames?.(data.contacts)
 						historyChunk?.onReported(isConversationHistorySync)
 						getFirstSync(ev)?.addChats(data.chats)
 					}

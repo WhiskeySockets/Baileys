@@ -392,7 +392,6 @@ describe('learning usernames from WhatsApp', () => {
 		expect(client.sock.getKnownUsername(CONTACT_LID)).toBeUndefined()
 
 		client.sock.learnUsernames([{ id: CONTACT_LID, username: 'after.end' }])
-		await client.syncHistory({ id: CONTACT_LID, username: 'after.history' })
 		expect(client.sock.getKnownUsername(CONTACT_LID)).toBeUndefined()
 	})
 
@@ -424,7 +423,7 @@ describe('learning usernames from WhatsApp', () => {
 		expect(usernames(client.updates)).toEqual([{ id: '200000000000001@lid', username: 'user.1' }])
 	})
 
-	it('ignores overlong, empty, or non-string usernames without throwing or clearing a known name', async () => {
+	it('ignores overlong, empty, or non-string usernames without throwing or clearing a known name', () => {
 		client.sock.ev.flush()
 		const maxName = 'a'.repeat(35)
 		client.sock.learnUsernames([{ id: CONTACT_LID, username: `@${maxName}` }])
@@ -438,74 +437,15 @@ describe('learning usernames from WhatsApp', () => {
 			{ id: CONTACT_LID, username: '' },
 			{ id: CONTACT_LID, username: 123 as unknown as string }
 		])
-		await client.syncHistory({ id: '300000000000001@lid', username: 'b'.repeat(50_000) })
 		client.sock.ev.flush()
 
 		expect(client.sock.getKnownUsername(CONTACT_LID)).toBe(maxName)
-		expect(client.sock.getKnownUsername('300000000000001@lid')).toBeUndefined()
 		expect(usernames(client.updates)).toEqual([])
 	})
 
-	it('knows a username from the history while events are buffered', async () => {
-		client.sock.ev.buffer()
+	it('reports a username from a message after the history brought it', async () => {
 		await client.syncHistory({ id: CONTACT_LID, username: 'john' })
-		expect(client.sock.ev.isBuffering()).toBe(true)
-		expect(client.sock.getKnownUsername(CONTACT_LID)).toBe('john')
-	})
-
-	it.each<[string, string, proto.IConversation]>([
-		['LID', CONTACT_LID, { id: CONTACT_LID, username: 'john' }],
-		['PN with LID', CONTACT_PN, { id: CONTACT_PN, lidJid: CONTACT_LID, username: 'john' }]
-	])('does not cache history usernames for a jid shouldIgnoreJid excludes (%s)', async (_, ignored, conversation) => {
-		await client.teardown()
-		client = await setup(jid => jid === ignored)
-		await client.syncHistory(conversation)
-		expect(client.sock.getKnownUsername(CONTACT_LID)).toBeUndefined()
-	})
-
-	it.each<[string, proto.IConversation, boolean]>([
-		['LID, buffered', { id: CONTACT_LID, username: 'new.name' }, true],
-		['LID, unbuffered', { id: CONTACT_LID, username: 'new.name' }, false],
-		['PN with LID, buffered', { id: CONTACT_PN, lidJid: CONTACT_LID, username: 'new.name' }, true],
-		['PN with LID, unbuffered', { id: CONTACT_PN, lidJid: CONTACT_LID, username: 'new.name' }, false]
-	])(
-		'lets history sync update the cache with a newer username without corrective updates (%s)',
-		async (_, conv, buffered) => {
-			const historyContacts: Contact[] = []
-			client.sock.ev.on('messaging-history.set', ({ contacts }) => historyContacts.push(...contacts))
-			await settle(10)
-			client.sock.ev.flush()
-			client.sock.learnUsernames([{ id: CONTACT_LID, username: 'old.name' }])
-			client.updates.length = 0
-
-			if (buffered) client.sock.ev.buffer()
-			await client.syncHistory(conv)
-			if (buffered) {
-				expect(historyContacts).toEqual([])
-				client.sock.ev.flush()
-			} else {
-				await settle(150)
-			}
-
-			expect(historyContacts).toEqual([expect.objectContaining({ id: conv.id, username: 'new.name' })])
-			expect(usernames(client.updates)).toEqual([])
-			expect(client.sock.getKnownUsername(CONTACT_LID)).toBe('new.name')
-
-			// later live message with the synced name does not re-emit; a different name does
-			await client.receive(message({ id: 'msg-same', from: CONTACT_LID, username: 'new.name' }))
-			expect(usernames(client.updates)).toEqual([])
-			await client.receive(message({ id: 'msg-next', from: CONTACT_LID, username: 'newer.name' }))
-			expect(usernames(client.updates)).toEqual([{ id: CONTACT_LID, username: 'newer.name' }])
-		}
-	)
-
-	it.each<[string, proto.IConversation]>([
-		['LID', { id: CONTACT_LID }],
-		['PN with LID', { id: CONTACT_PN, lidJid: CONTACT_LID }]
-	])('reports a username again after the history brought the contact without it (%s)', async (_, conversation) => {
-		client.sock.learnUsernames([{ id: CONTACT_LID, username: 'john' }])
-		await client.syncHistory(conversation)
-		client.updates.length = 0
+		client.sock.ev.flush()
 		await client.receive(message({ from: CONTACT_LID, username: 'john' }))
 		expect(usernames(client.updates)).toEqual([{ id: CONTACT_LID, username: 'john' }])
 	})

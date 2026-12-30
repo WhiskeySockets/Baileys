@@ -111,7 +111,7 @@ const usernames = await sock.fetchUsernames(lid)
 // [{ id: lid, username: 'jane.doe' }] or [{ id: lid, username: null }]
 ```
 
-The socket caches up to 5,000 usernames it has seen (including those from contact and history sync) so it does not emit the same value repeatedly. When an entry is dropped from the cache, its username can be reported again. The cache is released when the socket closes.
+The socket caches up to 5,000 usernames it has seen, so it does not emit the same value repeatedly. When an entry is dropped from the cache, its username can be reported again. The cache is released when the socket closes.
 
 ### When someone removes their username
 
