@@ -940,7 +940,7 @@ describe.each(DATABASES)('one %s database in both libraries', (_, makeDatabase) 
 					]
 				}
 
-				const indexes = await query<{ tbl_name: string }>(
+				const indexes = await query<{ name: string; tbl_name: string }>(
 					"SELECT m.name, m.tbl_name, i.name AS col FROM sqlite_master m, pragma_index_info(m.name) i WHERE m.type = 'index' ORDER BY m.name, i.seqno"
 				)
 				return { schema, indexes: indexes.filter(({ tbl_name: table }) => !own.test(table)) }
@@ -959,8 +959,17 @@ describe.each(DATABASES)('one %s database in both libraries', (_, makeDatabase) 
 			return [columns, constraints, indexes].map(rows => rows.filter(({ table_name: table }) => !own.test(table)))
 		}
 
-		// Bob's database is whatsmeow's own
-		expect(await readSchema(database)).toEqual(await readSchema(bobsDatabase))
+		// Bob's database is whatsmeow's own. In SQLite Baileys keeps message secrets in the primary key tree, so that table
+		// has no index for its key, and its key columns can't be NULL. The columns and all statements are the same.
+		const secrets = 'whatsmeow_message_secrets'
+		const theirs = await readSchema(bobsDatabase)
+		if (!Array.isArray(theirs)) {
+			theirs.indexes = theirs.indexes.filter(({ name }) => name !== `sqlite_autoindex_${secrets}_1`)
+			const [columns] = theirs.schema[secrets] as [{ pk: number; notnull: number }[]]
+			for (const column of columns) if (column.pk) column.notnull = 1
+		}
+
+		expect(await readSchema(database)).toEqual(theirs)
 		const version = 'SELECT version, compat FROM whatsmeow_version'
 		expect(await database.query(version)).toEqual(await bobsDatabase.query(version))
 	})

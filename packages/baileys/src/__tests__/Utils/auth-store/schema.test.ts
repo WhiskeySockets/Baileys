@@ -58,6 +58,13 @@ describe.each(ALL_DATABASES)('the tables in %s', (_, makeDatabase) => {
 		await open()
 		expect(await readSchema()).toEqual(schema)
 		expect(await dump(database)).toEqual(contents)
+		if (database.dialect === 'sqlite') {
+			const sqlByTable = new Map(
+				schema.filter(row => row.type === 'table').map(row => [String(row.name), String(row.sql)])
+			)
+			expect(sqlByTable.get('baileys_sql_keys')).toMatch(/WITHOUT ROWID$/i)
+			expect(sqlByTable.get('whatsmeow_message_secrets')).toMatch(/WITHOUT ROWID$/i)
+		}
 	})
 
 	it('are made once when two stores open an empty database together', async () => {
