@@ -716,6 +716,33 @@ describe('messages-recv per-device sender migration cache', () => {
 		}
 	})
 
+	it('reads two messages of one sender in different chats when both wait for the same move', async () => {
+		const ctx = await setup()
+		try {
+			const peer = await makePeer(ctx.creds, ctx.keys, PEER_PN, PEER_LID, 95)
+			const attrs = { from: PEER_LID, sender_pn: PEER_PN, addressing_mode: 'lid' }
+			const groupAttrs = { from: GROUP, participant: PEER_LID, participant_pn: PEER_PN, addressing_mode: 'lid' }
+			expect((await ctx.deliver(await peer.encryptStanza('both-1', 'one', attrs))).text).toBe('one')
+			await saveUnderPhoneNumber(ctx.shared)
+
+			const move = ctx.pauseNextMigrate()
+			const two = await peer.encryptStanza('both-2', 'two', attrs)
+			const three = await peer.encryptStanza('both-3', 'three', groupAttrs)
+			ctx.ws.emit('CB:message', two)
+			ctx.ws.emit('CB:message', three)
+			await move.started
+			// the other message fails to decrypt too, and waits for this move
+			await sleep(50)
+			expect(ctx.received).toHaveLength(1)
+			move.release()
+			await until(() => ctx.received.length === 3)
+			expect(ctx.received.map(({ text }) => text).sort()).toEqual(['one', 'three', 'two'])
+			expect(ctx.received.every(({ stub }) => stub === undefined)).toBe(true)
+		} finally {
+			await ctx.teardown()
+		}
+	})
+
 	it('finds a session left under the phone number after the LID session is deleted', async () => {
 		const ctx = await setup()
 		try {

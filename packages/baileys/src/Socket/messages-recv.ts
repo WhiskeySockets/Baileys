@@ -336,6 +336,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	/** Sender devices (`pnUser:device` -> `lidUser`) whose PN→LID move already ran on this connection. */
 	const migratedSenders = new OnDemandLRU<string, string>(4096)
 	let sessionWriteEpoch = 0
+	/** goes up with each move that found a session */
+	let sessionMoveCount = 0
 	const messagesSocket = makeMessagesSocket(
 		config,
 		pendingMessageAcks,
@@ -3921,7 +3923,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		known: boolean,
 		inbound: InboundDecryption,
 		connection: number
-	): Promise<number | undefined> => {
+	): Promise<boolean> => {
 		// The server sends the message again on the next connection, which may learn a newer LID meanwhile.
 		const move: InboundDecryption = {
 			isLeftToNextSocket: () =>
@@ -3932,26 +3934,25 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			checkConnection()
 			const migrate: (pn: string, lid: string, inbound: InboundDecryption) => Promise<unknown> =
 				signalRepository.migrateSession
-			let migrated = 0
 			try {
 				const res = inboundMigrations.has(migrate)
 					? await migrate(pn, lid, move)
 					: await signalRepository.migrateSession(pn, lid)
-				migrated = (res as { migrated?: number } | undefined)?.migrated ?? 0
+				if ((res as { migrated?: number } | undefined)?.migrated) sessionMoveCount++
 			} catch (err) {
 				if (move.isStopped || !known) throw err
 				logger.warn({ err: describeError(err) }, 'failed to move sessions of a known sender')
-				return undefined
+				return false
 			}
 
 			// the pair may be out of date by now, or when the save has its lock
 			checkConnection()
 			await signalRepository.lidMapping.storeLIDPNMappings([{ lid, pn }], { checkConnection })
-			return move.isStopped ? undefined : migrated
+			return !move.isStopped
 		} catch (err) {
 			if (!move.isStopped) throw err
 			inbound.isStopped = true
-			return undefined
+			return false
 		}
 	}
 
@@ -4049,9 +4050,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 					if (senderKey) migratedSenders.delete(senderKey)
 					const epoch = sessionWriteEpoch
-					const moved = await moveSender(pn, lid, known, inbound, connection)
+					const isMoveDone = await moveSender(pn, lid, known, inbound, connection)
 					if (
-						moved !== undefined &&
+						isMoveDone &&
 						hasSessionWriteHook &&
 						senderKey &&
 						epoch === sessionWriteEpoch &&
@@ -4075,6 +4076,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			// and signal-layer state stay consistent.
 			const turn = processMessageInTurn(node, msg.key?.remoteJid, arrival, inbound, async release => {
 				let isWantedHistory: boolean | undefined
+				const movesBefore = sessionMoveCount
 				await decrypt()
 
 				// A shared store can gain a PN session from another process after our first move.
@@ -4093,11 +4095,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						reason !== MISSING_KEYS_ERROR_TEXT &&
 						reason !== UNSUPPORTED_STATUS_SESSION_ERROR_TEXT
 					) {
-						const moved = await migrationLocks.withLock({ namespace: 'lid-migration', id: alt! }, () =>
+						await migrationLocks.withLock({ namespace: 'lid-migration', id: alt! }, () =>
 							moveSender(pn, lid, true, inbound, connection)
 						)
 						if (inbound.isStopped) return
-						if ((moved ?? 0) > 0) {
+						// A message in another chat may have moved the session meanwhile, and then this move finds nothing.
+						if (sessionMoveCount !== movesBefore) {
 							msg.messageStubType = msg.messageStubParameters = undefined
 							await decrypt()
 						}
