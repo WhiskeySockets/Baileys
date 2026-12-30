@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { resetPeak, runCases } from './measure.mjs'
+import { renewBufferPool, resetPeak, runCases } from './measure.mjs'
 
 test('stops the batch when a timed-out case still owns the counters', async () => {
 	const started = []
@@ -28,4 +28,16 @@ test('the peak covers the process lifetime if Linux refuses a reset', () => {
 		resetPeak(() => {}),
 		true
 	)
+})
+
+test('small buffers start at the same place of a new block, whatever was allocated before', () => {
+	const places = [0, 1, 5000, 20_000, 32_000].map(size => {
+		const before = Buffer.allocUnsafe(8).buffer
+		Buffer.allocUnsafe(size)
+		renewBufferPool()
+		const { buffer, byteOffset } = Buffer.allocUnsafe(8)
+		assert.notEqual(buffer, before)
+		return byteOffset
+	})
+	assert.equal(new Set(places).size, 1)
 })
