@@ -60,7 +60,13 @@ import {
 	unixTimestampSeconds,
 	xmppSignedPreKey
 } from '../Utils'
-import { afterTransaction, captureContext, outsideTransactions, sealedTransaction } from '../Utils/async-context'
+import {
+	afterTransaction,
+	captureContext,
+	outsideTransactions,
+	runOutsideContext,
+	sealedTransaction
+} from '../Utils/async-context'
 import { describeError } from '../Utils/describe-error'
 import { makeEventBufferWith } from '../Utils/event-buffer'
 import { flushEvents } from '../Utils/flush-events'
@@ -254,30 +260,108 @@ export const makeSocket = (config: SocketConfig) => {
 			? Promise.reject(new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed }))
 			: sendFrame(data)
 
+	type PendingWrite = {
+		/** on the monotonic clock, so that a change of the system time moves no deadline */
+		since: number
+		onTimeout: () => void
+	}
+	const pendingWrites = new Set<PendingWrite>()
+	let pendingWriteTimer: NodeJS.Timeout | undefined
+
+	const clearIdlePendingWriteTimer = () => {
+		if (pendingWriteTimer && pendingWrites.size === 0) {
+			clearTimeout(pendingWriteTimer)
+			pendingWriteTimer = undefined
+		}
+	}
+
+	// The timer outlives the write that starts it, so it must not keep the transaction of that write in memory.
+	const startPendingWriteTimer = (ms: number) => {
+		pendingWriteTimer = runOutsideContext(() => setTimeout(onPendingWriteTimer, ms))
+	}
+
+	const onPendingWriteTimer = () => {
+		pendingWriteTimer = undefined
+		const now = performance.now()
+		// all writes have the same timeout, so the oldest one comes first
+		for (const entry of pendingWrites) {
+			const left = connectTimeoutMs - (now - entry.since)
+			if (left > 0) {
+				startPendingWriteTimer(Math.ceil(left))
+				break
+			}
+
+			pendingWrites.delete(entry)
+			entry.onTimeout()
+		}
+	}
+
+	const addPendingWrite = (onTimeout: () => void): PendingWrite => {
+		const entry: PendingWrite = { since: performance.now(), onTimeout }
+		pendingWrites.add(entry)
+		if (pendingWriteTimer) {
+			if (pendingWrites.size === 1) {
+				pendingWriteTimer.ref?.()
+			}
+		} else {
+			startPendingWriteTimer(connectTimeoutMs)
+		}
+
+		return entry
+	}
+
+	const removePendingWrite = (entry: PendingWrite) => {
+		if (!pendingWrites.delete(entry)) {
+			return
+		}
+
+		if (pendingWrites.size === 0 && pendingWriteTimer) {
+			if (closed || status === 'closing' || status === 'closed') {
+				clearTimeout(pendingWriteTimer)
+				pendingWriteTimer = undefined
+			} else {
+				pendingWriteTimer.unref?.()
+			}
+		}
+	}
+
 	const sendFrame = async (data: Uint8Array | Buffer): Promise<void> => {
 		if (!ws.isOpen) {
 			throw new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
 		}
 
 		const bytes = noise.encodeFrame(data)
-		let timer: NodeJS.Timeout | undefined
-		try {
-			const written = await new Promise<boolean>((resolve, reject) => {
-				if (connectTimeoutMs) {
-					timer = setTimeout(() => resolve(false), connectTimeoutMs)
+		const written = await new Promise<boolean>((resolve, reject) => {
+			let settled = false
+			let entry: PendingWrite | undefined
+
+			ws.send(bytes, err => {
+				if (settled) return
+				settled = true
+				if (entry) {
+					removePendingWrite(entry)
+					entry = undefined
 				}
 
-				ws.send(bytes, err => (err ? reject(err) : resolve(true)))
+				if (err) reject(err)
+				else resolve(true)
 			})
-			if (!written) {
-				// created after the await, where the stack still names the callers that wait for this write
-				throw new Boom('Timed Out', {
-					statusCode: DisconnectReason.timedOut,
-					data: { stack: new Error('the write did not finish in time').stack }
+
+			if (!settled && connectTimeoutMs) {
+				entry = addPendingWrite(() => {
+					if (settled) return
+					settled = true
+					entry = undefined
+					resolve(false)
 				})
 			}
-		} finally {
-			clearTimeout(timer)
+		})
+		if (!written) {
+			// created after the await, where the stack still names the callers that wait for this write
+			throw new Boom('Timed Out', {
+				statusCode: DisconnectReason.timedOut,
+				data: { stack: new Error('the write did not finish in time').stack }
+			})
 		}
 	}
 
@@ -1506,6 +1590,7 @@ export const makeSocket = (config: SocketConfig) => {
 			stopKeepAlive()
 			clearTimeout(qrTimer)
 			clearTimeout(preKeyCheckTimer)
+			clearIdlePendingWriteTimer()
 			// the QR on screen belonged to this connection; the next one gets its own from pair-device
 			refreshPairingQR = undefined
 			stopOfflineCatchUp()
@@ -1735,6 +1820,7 @@ export const makeSocket = (config: SocketConfig) => {
 		stopKeepAlive()
 		clearTimeout(qrTimer)
 		clearTimeout(preKeyCheckTimer)
+		clearIdlePendingWriteTimer()
 		refreshPairingQR = undefined
 		stopOfflineCatchUp()
 		abortPendingWaiters(pendingWaiterAborts, error)

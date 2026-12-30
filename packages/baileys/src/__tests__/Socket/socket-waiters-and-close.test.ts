@@ -727,5 +727,85 @@ describe('socket waiters and close lifecycle', () => {
 				await clear()
 			}
 		})
+
+		it.each([-3_600_000, 3_600_000])('keeps the write timeout when the system clock moves by %d ms', async shift => {
+			const { state, clear } = await makeSession()
+			const sock = makeSocket({
+				...DEFAULT_CONNECTION_CONFIG,
+				auth: state,
+				autoConnect: false,
+				connectTimeoutMs: 100
+			})
+			const ws = sock.ws as unknown as FakeSocketClient
+			ws.state = 'open'
+			const realNow = Date.now
+			try {
+				ws.hangNextSend = true
+				const first = sock.sendRawMessage(Buffer.from([0, 1])).catch(err => err)
+				await new Promise(resolve => setTimeout(resolve, 60))
+				ws.hangNextSend = true
+				const started = performance.now()
+				const second = sock.sendRawMessage(Buffer.from([0, 2])).catch(err => err)
+				Date.now = () => realNow() + shift
+
+				expect((await raceTimeout(first, 1_000)).output.statusCode).toBe(DisconnectReason.timedOut)
+				expect((await raceTimeout(second, 1_000)).output.statusCode).toBe(DisconnectReason.timedOut)
+				expect(performance.now() - started).toBeGreaterThanOrEqual(95)
+			} finally {
+				Date.now = realNow
+				await sock.destroy()
+				await clear()
+			}
+		})
+
+		it('times out staggered stalled writes at their own deadlines via one shared timer', async () => {
+			const { state, clear } = await makeSession()
+			const sock = makeSocket({
+				...DEFAULT_CONNECTION_CONFIG,
+				auth: state,
+				autoConnect: false,
+				connectTimeoutMs: 40
+			})
+			const ws = sock.ws as unknown as FakeSocketClient
+			ws.state = 'open'
+			try {
+				// Fast async write arms the shared timer and finishes well before connectTimeoutMs.
+				const origSend = ws.send.bind(ws)
+				let firstCb: ((err?: Error) => void) | undefined
+				ws.send = (_data, cb) => {
+					firstCb = cb
+					return true
+				}
+
+				const fastWrite = sock.sendRawMessage(Buffer.from([0, 1]))
+				firstCb?.()
+				await fastWrite
+
+				// Wait half a timeout window, then start two staggered stalled writes.
+				ws.send = origSend
+				await new Promise(resolve => setTimeout(resolve, 20))
+				ws.hangNextSend = true
+				const t1 = Date.now()
+				const p1 = sock.sendRawMessage(Buffer.from([0, 2])).catch(err => ({ err, elapsed: Date.now() - t1 }))
+				await new Promise(resolve => setTimeout(resolve, 20))
+				ws.hangNextSend = true
+				const t2 = Date.now()
+				const p2 = sock.sendRawMessage(Buffer.from([0, 3])).catch(err => ({ err, elapsed: Date.now() - t2 }))
+
+				const [r1, r2] = (await Promise.all([p1, p2])) as [
+					{ err: Boom; elapsed: number },
+					{ err: Boom; elapsed: number }
+				]
+				expect(r1.err).toBeInstanceOf(Boom)
+				expect(r1.err.output.statusCode).toBe(DisconnectReason.timedOut)
+				expect(r1.elapsed).toBeGreaterThanOrEqual(30)
+				expect(r2.err).toBeInstanceOf(Boom)
+				expect(r2.err.output.statusCode).toBe(DisconnectReason.timedOut)
+				expect(r2.elapsed).toBeGreaterThanOrEqual(30)
+			} finally {
+				await sock.destroy()
+				await clear()
+			}
+		})
 	})
 })
