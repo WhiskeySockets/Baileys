@@ -133,8 +133,6 @@ export class Call extends EventEmitter {
 	 */
 	private videoQueue: Promise<void> = Promise.resolve()
 	private grouped: boolean
-	private cachedPeer: string | undefined
-	private readonly useCachedPeer: boolean
 	private unsubscribePcm: (() => void) | undefined
 	/** Connected participants of the last roster, by user jid. */
 	private connected = new Map<string, GroupCallParticipant>()
@@ -161,21 +159,12 @@ export class Call extends EventEmitter {
 		super()
 		this.grouped = options.kind === 'group'
 		this.sendingVideo = options.video ?? false
-		const wasmWithPush = this.wasm as WasmCall & {
-			onPcm?: (cb: (frame: Int16Array) => void) => () => void
-		}
-		const hasPushPcm = typeof wasmWithPush.onPcm === 'function'
-		this.useCachedPeer = hasPushPcm
-		if (hasPushPcm) this.cachedPeer = this.wasm.peer
 		this.videoReceiver = new VideoReceiver({ requestKeyframe: () => this.wasm.requestPeerKeyframe(true) })
-		this.receiver = new CallReceiver(
-			() => (this.useCachedPeer ? (this.cachedPeer ?? (this.cachedPeer = this.wasm.peer)) : this.peer),
-			this.videoReceiver
-		)
+		this.receiver = new CallReceiver(() => this.peer, this.videoReceiver)
 		this.current = { status: direction === 'outgoing' ? CallStatus.Offering : CallStatus.Connecting }
 		void this.pumpEvents()
-		if (hasPushPcm) {
-			this.unsubscribePcm = wasmWithPush.onPcm!((frame: Int16Array) => this.receiver.frame(frame)) as () => void
+		if (typeof wasm.onPcm === 'function') {
+			this.unsubscribePcm = wasm.onPcm((frame: Int16Array) => this.receiver.frame(frame)) as () => void
 		} else {
 			void this.pumpAudio()
 		}
@@ -464,7 +453,6 @@ export class Call extends EventEmitter {
 
 	/** @internal Re-reads the engine's phase. */
 	refresh(): void {
-		if (this.useCachedPeer) this.cachedPeer = this.wasm.peer
 		if (this.current.status === CallStatus.Ended) return
 		const phase = this.wasm.phase()
 		// The engine never moves a group or call-link call to `active`: it has no single media-ready
