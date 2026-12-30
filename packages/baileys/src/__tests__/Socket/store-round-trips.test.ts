@@ -81,7 +81,7 @@ const answerKeys = (() => {
 		}))
 })()
 
-type Statement = { sql: string; isDone?: boolean }
+type Statement = { sql: string; hasRun?: boolean; isDone?: boolean }
 
 const MEMBERS = 100
 
@@ -95,13 +95,20 @@ describe.each(DATABASES)('messages with their keys in %s', (_, makeDatabase) => 
 
 	const saves = (sql: string) => /INSERT INTO whatsmeow_(sessions|sender_keys|identity_keys)/.test(sql)
 
+	/** These are saved once the statement has run, others when their transaction is committed. */
+	const isOwnCommit = (sql: string) => /^WITH account|^INSERT INTO.* FROM baileys_sql_accounts/.test(sql)
+
 	const setup = async (members: number) => {
 		database = await makeDatabase()
 		store = await database.openWithHook((sql, when) => {
 			if (when === 'before') {
 				statements.push({ sql })
 			} else {
-				statements.find(statement => statement.sql === sql && !statement.isDone)!.isDone = true
+				const statement = statements.find(statement => statement.sql === sql && !statement.hasRun)!
+				statement.hasRun = true
+				statement.isDone = !saves(sql) || isOwnCommit(sql)
+				// one transaction runs at a time
+				if (sql === 'COMMIT') for (const save of statements) if (save.hasRun) save.isDone = true
 			}
 		})
 		const { state, saveCreds } = await store.account('alice')
@@ -154,10 +161,7 @@ describe.each(DATABASES)('messages with their keys in %s', (_, makeDatabase) => 
 		sent = []
 	}
 
-	const commits = () =>
-		statements.filter(
-			({ sql }) => sql === 'COMMIT' || /^WITH account|^INSERT INTO.* FROM baileys_sql_accounts/.test(sql)
-		).length
+	const commits = () => statements.filter(({ sql }) => sql === 'COMMIT' || isOwnCommit(sql)).length
 
 	beforeEach(() => {
 		statements = []
