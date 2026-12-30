@@ -40,6 +40,7 @@ export interface NodeSqliteDatabase {
 interface NodeSqliteStatement {
 	get(...params: unknown[]): unknown
 	run(...params: unknown[]): unknown
+	all?(...params: unknown[]): unknown[]
 	iterate(...params: unknown[]): Iterator<unknown>
 }
 
@@ -78,6 +79,7 @@ type SqliteDatabaseHandle = BetterSqliteDatabase | NodeSqliteDatabase | BunSqlit
 export interface SqliteStatement {
 	get(...params: unknown[]): unknown
 	run(...params: unknown[]): unknown
+	all?(...params: unknown[]): unknown[]
 	iterate(...params: unknown[]): Iterable<unknown>
 }
 
@@ -174,6 +176,7 @@ const wrapBuiltinSqlite = (
 		return {
 			get: (...params) => stmt.get(...params),
 			run: (...params) => stmt.run(...params),
+			...(stmt.all ? { all: (...params: unknown[]) => stmt.all!(...params) } : {}),
 			iterate: (...params) => ({ [Symbol.iterator]: () => stmt.iterate(...params) })
 		}
 	},
