@@ -955,17 +955,23 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	const rememberContactUsernames = (contacts: Pick<Contact, 'id' | 'lid' | 'username'>[]) => {
 		for (const contact of contacts) {
 			const username = parseLearnedUsername(contact.username)
-			if (!username || !contact.id) continue
+			if (!contact.id || (!username && !knownUsernames.size)) continue
 
 			const lid = usernameOwner(contact.lid || contact.id)
 			if (!isLidUser(lid) || shouldIgnoreJid(lid) || (contact.id !== lid && shouldIgnoreJid(contact.id))) continue
 
-			cacheUsername(lid, username)
+			if (username) cacheUsername(lid, username)
+			// the app got the contact without it, so the next message with a username has to report it again
+			else knownUsernames.delete(lid)
 		}
 	}
 
 	/** emit `contacts.update` for usernames learned from WhatsApp, the way WA Web updates its contact records */
-	const learnUsernames = (updates: UsernameUpdate[], timestamp?: number | string, explicit?: boolean) => {
+	const learnUsernames = (
+		updates: (UsernameUpdate & { timestamp?: number })[],
+		timestamp?: number | string,
+		explicit?: boolean
+	) => {
 		const ts = parseServerTimestamp(timestamp)
 		let contacts: { id: string; username: string | undefined }[] | undefined
 		for (const update of updates) {
@@ -987,7 +993,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				continue
 			}
 
-			if (isStaleUsername(id, ts)) continue
+			if (isStaleUsername(id, update.timestamp ?? ts)) continue
 
 			cacheUsername(id, value, explicitAt)
 			// a removed username is sent as an explicit `undefined`, which Object.assign and spreads apply
@@ -1329,7 +1335,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 				const contact = contactAction ?? lidContactAction
 				if (
-					contact?.username &&
+					contact &&
 					mutation.operation !== proto.SyncdMutation.SyncdOperation.REMOVE &&
 					mutation.index[1]
 				) {

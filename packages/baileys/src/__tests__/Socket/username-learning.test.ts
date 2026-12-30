@@ -499,6 +499,17 @@ describe('learning usernames from WhatsApp', () => {
 		}
 	)
 
+	it.each<[string, proto.IConversation]>([
+		['LID', { id: CONTACT_LID }],
+		['PN with LID', { id: CONTACT_PN, lidJid: CONTACT_LID }]
+	])('reports a username again after the history brought the contact without it (%s)', async (_, conversation) => {
+		client.sock.learnUsernames([{ id: CONTACT_LID, username: 'john' }])
+		await client.syncHistory(conversation)
+		client.updates.length = 0
+		await client.receive(message({ from: CONTACT_LID, username: 'john' }))
+		expect(usernames(client.updates)).toEqual([{ id: CONTACT_LID, username: 'john' }])
+	})
+
 	it('keys the username of a hosted device by the plain LID', async () => {
 		const attrs = { from: '200000000000001:99@hosted.lid', sender_pn: CONTACT_PN }
 		await client.receive(message({ ...attrs, username: 'shop' }))
@@ -566,6 +577,36 @@ describe('learning usernames from WhatsApp', () => {
 		expect(client.updates).toEqual([
 			{ id: CONTACT_LID, username: 'john' },
 			{ id: '300000000000001@lid', username: 'jane' }
+		])
+	})
+
+	it("keeps an explicit removal when an aggregated receipt was sent before it, by each reader's time", async () => {
+		await client.receive(message({ from: CONTACT_LID, username: 'john', t: '1700000100' }))
+		await client.receive(
+			mex('UsernameDeleteNotification', { xwa2_notify_username_delete: { lid: CONTACT_LID } }, '1700000200')
+		)
+		client.updates.length = 0
+		const receipt = (id: string, t: string): BinaryNode => ({
+			tag: 'receipt',
+			attrs: { id, from: GROUP, type: 'read' },
+			content: [
+				{
+					tag: 'participants',
+					attrs: { key: id },
+					content: [
+						{ tag: 'user', attrs: { jid: CONTACT_LID, t, participant_username: 'john' } },
+						{ tag: 'user', attrs: { jid: '300000000000001@lid', t: '1700000150', participant_username: 'jane' } }
+					]
+				}
+			]
+		})
+
+		await client.receive(receipt('msg-1', '1700000150'))
+		expect(client.updates).toEqual([{ id: '300000000000001@lid', username: 'jane' }])
+		await client.receive(receipt('msg-2', '1700000250'))
+		expect(client.updates).toEqual([
+			{ id: '300000000000001@lid', username: 'jane' },
+			{ id: CONTACT_LID, username: 'john' }
 		])
 	})
 

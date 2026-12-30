@@ -445,6 +445,40 @@ describe('initial app-state sync when history sync is disabled or skipped (#1957
 		}
 	)
 
+	it.each<[string, string, proto.ISyncActionValue]>([
+		['a contact', PEER, { contactAction: { fullName: 'Peer', lidJid: PEER_LID } }],
+		['a LID contact', PEER_LID, { lidContactAction: { fullName: 'Peer' } }]
+	])('reports a username again after %s was synced without it', async (_, id, syncAction) => {
+		store['app-state-sync-key'] = { [SYNC_KEY_ID]: syncKey }
+		const { sock } = setup({ accountSyncCounter: 1 })
+		sock.learnUsernames([{ id: PEER_LID, username: 'peer.name' }])
+		const { patch, state } = await encodeSyncdPatch(
+			{
+				type: 'regular_high',
+				apiVersion: 6,
+				operation: proto.SyncdMutation.SyncdOperation.SET,
+				index: ['contact', id],
+				syncAction
+			},
+			SYNC_KEY_ID,
+			newLTHashState(),
+			async () => syncKey
+		)
+		const content = proto.SyncdPatch.encode({ ...patch, version: { version: state.version } }).finish()
+		const patches: BinaryNode[] = [{ tag: 'patch', attrs: {}, content }]
+		query.mockImplementation(async node => {
+			const reply = emptyCollectionReply(node)
+			getBinaryNodeChild(getBinaryNodeChild(reply, 'sync'), 'collection')!.content = patches.splice(0)
+			return reply
+		})
+		const updates: unknown[] = []
+		ev.on('contacts.update', u => updates.push(...u))
+
+		await sock.resyncAppState(['regular_high'], false)
+		sock.learnUsernames([{ id: PEER_LID, username: 'peer.name' }])
+		expect(updates).toEqual([{ id: PEER_LID, username: 'peer.name' }])
+	})
+
 	it('does not seed a username from a REMOVE contact mutation', async () => {
 		store['app-state-sync-key'] = { [SYNC_KEY_ID]: syncKey }
 		const { sock } = setup({ accountSyncCounter: 1 })
