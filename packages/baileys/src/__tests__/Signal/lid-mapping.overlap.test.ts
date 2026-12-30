@@ -265,19 +265,27 @@ describe('a save that fails after some of its rows were stored', () => {
 		expect(k.halfPairs()).toEqual([])
 	})
 
-	it('lets a contact that lost its LID in it take another one', async () => {
+	it.each<[string, (k: ReturnType<typeof setup>) => Promise<unknown> | undefined]>([
+		['nothing', () => undefined],
+		['a lookup of the other contact', k => k.lid(1)],
+		['a successful repetition', k => k.save(1, 11)]
+	])('lets a contact that lost its LID in it take another one after %s', async (_, between) => {
 		const k = setup()
 		await k.save(2, 11)
 		k.plan.push({ fail: 'after', rows: 2 })
 		await expect(k.save(1, 11)).rejects.toThrow('disk full')
 		expect(k.rows.has('2')).toBe(false)
 		expect(k.rows.get('11_reverse')).toBe('2')
+		await between(k)
 		await k.save(2, 12)
-		expect([...k.rows].sort()).toEqual([
-			['1', '11'],
-			['12_reverse', '2'],
-			['2', '12']
-		])
+		expect([...k.rows].filter(([, user]) => user === '2')).toEqual([['12_reverse', '2']])
+		expect(k.rows.get('1')).toBe('11')
+		expect(k.rows.get('2')).toBe('12')
+		k.clearCache()
+		expect(await k.lid(1)).toBe('11')
+		expect(await k.pn(11)).not.toBe('2')
+		expect(await k.lid(2)).toBe('12')
+		expect(await k.pn(12)).toBe('2')
 	})
 
 	it.each([
@@ -293,6 +301,22 @@ describe('a save that fails after some of its rows were stored', () => {
 		expect([...k.rows].sort()).toEqual([
 			['1', '11'],
 			['11_reverse', '1']
+		])
+	})
+
+	it('keeps the row of the contact that has the LID in the end', async () => {
+		const k = setup()
+		await k.save(2, 11)
+		k.plan.push({ fail: 'after', rows: 2 })
+		await expect(k.save(1, 11)).rejects.toThrow('disk full')
+		await k.save(1, 11)
+		await k.save(2, 12)
+		expect(k.rows.get('11_reverse')).toBe('1')
+		k.clearCache()
+		await k.save(2, 11)
+		expect([...k.rows].sort()).toEqual([
+			['11_reverse', '2'],
+			['2', '11']
 		])
 	})
 

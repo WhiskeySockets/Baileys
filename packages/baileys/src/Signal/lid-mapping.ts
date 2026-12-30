@@ -385,6 +385,11 @@ export class LIDMappingStore {
 					}, 'lid-mapping')
 				} catch (err) {
 					this.hasFailed = true
+					// A lookup may drop the cached LID of a contact that lost its row, but the next save must remove the other row.
+					const displaced = [...(deletions ?? [])].filter(
+						([key]) => !key.endsWith('_reverse') && !this.mappingCache.get(`failed:${key}`)
+					)
+					for (const [pnUser, lidUser] of displaced) this.mappingCache.set(`failed:${pnUser}`, lidUser)
 					for (const { pnUser, lidUser } of writes) this.mappingCache.set(`failed:${pnUser}`, lidUser)
 					throw err
 				}
