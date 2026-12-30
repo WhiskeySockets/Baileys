@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from 'crypto'
 import { proto } from 'protococktail'
-import type { WAMessage, WAMessageKey } from '../Types'
+import type { WAMessageKey } from '../Types'
 import { type BinaryNode, getBinaryNodeChild, getBinaryNodeChildren, jidNormalizedUser } from '../WABinary'
 import { aesDecryptGCM, aesEncryptGCM } from './crypto'
 import { isViewOnceContent } from './future-proof-message'
@@ -107,8 +107,8 @@ export const decryptConditionalRevealMessage = (
 export type PendingScheduledMessage = {
 	/** The message. */
 	key: WAMessageKey
-	/** Which of your own devices scheduled it. */
-	sentFrom?: WAMessage['sentFrom']
+	/** The number of the device that scheduled it. */
+	fromDevice?: number
 	/** The sender's name. */
 	pushName?: string | null
 	/** The sender's verified business name. */

@@ -79,7 +79,7 @@ sock.ev.on('messages.upsert', ({ messages }) => {
 |---|---|
 | `remoteJid` | The chat: a person, a group, a channel or `status@broadcast` |
 | `participant` | Who wrote it, in groups and for Status |
-| `fromMe` | `true` when your account sent it, from this socket or another device. [`msg.sentFrom`](#let-a-person-take-over-a-chat) says which |
+| `fromMe` | `true` when your account sent it, from this socket or another device. [`msg.fromDevice`](#let-a-person-take-over-a-chat) says which |
 | `id` | The ID of the message. It is unique only together with the chat, the sender and `fromMe` |
 | `remoteJidAlt`, `participantAlt` | The same chat or person with the other kind of ID, phone number or LID, if WhatsApp sent it |
 
@@ -87,31 +87,32 @@ sock.ev.on('messages.upsert', ({ messages }) => {
 
 ## Let a person take over a chat
 
-When a bot shares its account with people, `msg.sentFrom` tells you which device wrote one of your own messages:
+On your own messages, `msg.fromDevice` is the number of the device that sent it. Your phone is always `0`. Linked devices, such as WhatsApp Web or this socket, have a higher number.
 
-| `msg.sentFrom` | Sent from |
-|---|---|
-| `'this-device'` | This socket |
-| `'phone'` | WhatsApp on your phone |
-| `'other-device'` | Another linked device, such as WhatsApp Web |
-
-So a bot can go quiet as soon as someone answers by hand:
+When a bot shares its account with people, it can go quiet as soon as someone answers from the phone:
 
 ```typescript
 const pausedChats = new Set<string>()
 
 sock.ev.on('messages.upsert', ({ messages }) => {
   for (const msg of messages) {
-    if (msg.sentFrom === 'phone' || msg.sentFrom === 'other-device') {
-      pausedChats.add(msg.key.remoteJid!) // someone is answering by hand
+    if (msg.fromDevice === 0) {
+      pausedChats.add(msg.key.remoteJid!) // someone answered on the phone
     }
   }
 })
 ```
 
-Reactions and edits made by hand count too.
+Reactions and edits made on the phone count too. To include people who answer in WhatsApp Web, pause on every number except the one of this socket:
 
-`sentFrom` is missing when someone else sent the message, or when WhatsApp doesn't say which device it was, as for [old chats](/concepts/history-sync). It isn't part of the protobuf, so save it separately if you store encoded messages.
+```typescript
+import { jidDecode, type WAMessage } from 'baileys'
+
+const ownDevice = jidDecode(sock.user?.id)?.device
+const isByHand = (msg: WAMessage) => msg.fromDevice !== undefined && msg.fromDevice !== ownDevice
+```
+
+`fromDevice` is missing on messages from other people, and when WhatsApp doesn't say, as for [old chats](/concepts/history-sync). It isn't part of the protobuf, so save it separately if you store encoded messages.
 
 ## When a message changes
 

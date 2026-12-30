@@ -48,11 +48,12 @@ export type PollAddOptionMessage = {
 export type WAMessage = proto.IWebMessageInfo & {
 	key: WAMessageKey
 	/**
-	 * Which of your own devices sent the message: this socket, your phone, or another linked device such as
-	 * WhatsApp Web. Missing when someone else sent it, and when WhatsApp doesn't say, as for messages from the
-	 * history. Not part of the protobuf, so stores that keep only the encoded message drop it.
+	 * On your own messages, the number of the device that sent it. 0 is your phone, and linked devices such as
+	 * WhatsApp Web or this socket have a higher one. Missing on messages from others, and when WhatsApp doesn't
+	 * say, as for the history. The JIDs in `key` never have a device number. Not part of the protobuf, so stores
+	 * that keep only the encoded message drop it.
 	 */
-	sentFrom?: 'this-device' | 'phone' | 'other-device'
+	fromDevice?: number
 	/**
 	 * Whether a status was posted for the poster's contacts, a group or a channel. Missing for ordinary messages,
 	 * even ones that quote or mention a status.
