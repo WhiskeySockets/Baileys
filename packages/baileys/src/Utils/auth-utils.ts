@@ -20,7 +20,13 @@ import { delay, generateRegistrationId } from './generics'
 import { LiveMap } from './live-map'
 import { type LockRef, makeLockManager } from './lock-manager'
 import type { ILogger } from './logger'
-import { memberInsert, withMemberInsert, withRollback, withSessionWatch } from './member-pairs'
+import {
+	type MappingTransaction,
+	mappingTransactions,
+	memberInsert,
+	withMemberInsert,
+	withSessionWatch
+} from './member-pairs'
 import { PreKeyManager } from './pre-key-manager'
 import { SignalKeyCache } from './signal-key-cache'
 
@@ -43,7 +49,13 @@ interface TransactionContext {
 	heldLocks: Set<string>
 	/** Sealed by `transactWith` after the work() promise resolves; further writes from detached async become no-ops. */
 	sealed: boolean
-	onRollback?: (() => void)[]
+	onEnd?: MappingTransaction['onEnd']
+}
+
+const finishTransaction = (ctx: TransactionContext, committed: boolean) => {
+	const callbacks = ctx.onEnd
+	ctx.onEnd = undefined
+	for (const finish of callbacks ?? []) finish(committed, !committed && !!ctx.saving)
 }
 
 const LEGACY_NAMESPACE = '__legacy__'
@@ -183,7 +195,7 @@ export function makeCacheableSignalKeyStore(
 		writing.set(key, others + 1)
 	}
 
-	const endWrite = async (key: string) => {
+	const endWrite = (key: string) => {
 		const others = writing.get(key)! - 1
 		if (others) {
 			writing.set(key, others)
@@ -191,12 +203,51 @@ export function makeCacheableSignalKeyStore(
 		}
 
 		writing.delete(key)
-		if (outdated.size && outdated.has(key)) await remove(key)
+		if (outdated.size && outdated.has(key)) void remove(key)
 	}
 
 	/** What is being written now can be older than what the store has */
 	const distrustWrites = () => {
 		for (const key of writing.keys()) outdated.set(key, undefined)
+	}
+
+	/**
+	 * Gives the built-in cache what the store has saved. It answers at once, so many keys need no pause between them.
+	 * `null` deletes: a cached `null` would hide what other processes write to the store later.
+	 */
+	const updateBuiltIn = (data: SignalDataSet) => {
+		let updated = 0
+		for (const type in data) {
+			const records: { [id: string]: unknown } = data[type as keyof SignalDataTypeMap]!
+			for (const id in records) {
+				const key = getUniqueId(type, id)
+				if (isOutdated(key)) continue
+				const value = records[id]
+				if (value === null || value === undefined) builtIn.del(key)
+				else builtIn.set(key, value)
+				updated++
+			}
+		}
+
+		return updated
+	}
+
+	/** Does the same for a cache that was passed in, and waits for each key. */
+	const updateCache = async (data: SignalDataSet) => {
+		let updated = 0
+		for (const type in data) {
+			const records: { [id: string]: unknown } = data[type as keyof SignalDataTypeMap]!
+			for (const id in records) {
+				const key = getUniqueId(type, id)
+				if (isOutdated(key)) continue
+				const value = records[id]
+				if (value === null || value === undefined) await cache.del(key)
+				else await cache.set(key, value)
+				updated++
+			}
+		}
+
+		return updated
 	}
 
 	const cached: SignalKeyStore = {
@@ -321,29 +372,7 @@ export function makeCacheableSignalKeyStore(
 						if (pendingReads.size) keys.forEach(key => pendingReads.delete(key))
 					}
 
-					let updated = 0
-					for (const type in data) {
-						for (const id in data[type as keyof SignalDataTypeMap]) {
-							const value = data[type as keyof SignalDataTypeMap]![id]
-							const key = getUniqueId(type, id)
-							if (isOutdated(key)) continue
-
-							// `null` is the delete sentinel — evict rather than
-							// caching `null`. Otherwise the read path (post-
-							// tombstone filter) would treat the slot as a cache
-							// hit and short-circuit the store lookup, masking
-							// any later writes from sibling adapters until TTL.
-							const isDeleted = value === null || value === undefined
-							const isBuiltIn = !_cache && type === 'lid-mapping'
-							if (isBuiltIn && isDeleted) builtIn.del(key)
-							else if (isBuiltIn) builtIn.set(key, value)
-							else if (isDeleted) await cache.del(key)
-							else await cache.set(key, value)
-
-							updated += 1
-						}
-					}
-
+					const updated = _cache ? await updateCache(data) : updateBuiltIn(data)
 					logger?.trace({ keys: updated }, 'updated cache after durable write')
 				} catch (error) {
 					// Nobody knows what was saved: a connection can be lost after the save. So the
@@ -755,15 +784,12 @@ export const addTransactionCapability = (
 					ctx.sealed = true
 					ctx.saving = commitWithRetry(ctx.mutations)
 					await ctx.saving
-					ctx.onRollback = undefined
+					if (ctx.onEnd) finishTransaction(ctx, true)
 					logger.trace({ dbQueries: ctx.dbQueries }, 'transaction completed')
 					return result
 				} catch (err) {
 					ctx.sealed = true
-					if (ctx.onRollback) {
-						for (const undo of ctx.onRollback) undo()
-						ctx.onRollback = undefined
-					}
+					if (ctx.onEnd) finishTransaction(ctx, false)
 
 					logger.error({ err: describeError(err) }, 'transaction failed, rolling back')
 					throw err
@@ -818,15 +844,12 @@ export const addTransactionCapability = (
 					ctx.sealed = true
 					ctx.saving = commitWithRetry(ctx.mutations)
 					await ctx.saving
-					ctx.onRollback = undefined
+					if (ctx.onEnd) finishTransaction(ctx, true)
 					logger.trace({ dbQueries: ctx.dbQueries }, 'transactWith completed')
 					return result
 				} catch (err) {
 					ctx.sealed = true
-					if (ctx.onRollback) {
-						for (const undo of ctx.onRollback) undo()
-						ctx.onRollback = undefined
-					}
+					if (ctx.onEnd) finishTransaction(ctx, false)
 
 					logger.error({ err: describeError(err) }, 'transactWith failed, rolling back')
 					throw err
@@ -853,12 +876,7 @@ export const addTransactionCapability = (
 				}
 			: {})
 	}
-	withRollback(keys, undo => {
-		const ctx = txStorage.getStore()
-		if (!ctx) return
-		if (ctx.sealed) undo()
-		else (ctx.onRollback ??= []).push(undo)
-	})
+	mappingTransactions.set(keys, txStorage.getStore)
 	transactionContexts.set(keys, () => {
 		const ctx = txStorage.getStore()
 		if (!ctx?.sealed) return

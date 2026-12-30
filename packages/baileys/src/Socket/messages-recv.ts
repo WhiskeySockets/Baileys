@@ -88,7 +88,12 @@ import {
 	isGroupHistoryReceiver,
 	processGroupHistoryBundle
 } from '../Utils/group-history'
-import { destroyedEmitters, type InboundDecryption, inboundMigrations } from '../Utils/inbound-decryption'
+import {
+	type InboundDecryption,
+	inboundMigrations,
+	InboundReceiver,
+	type OpenMessage
+} from '../Utils/inbound-decryption'
 import { getBizNodeForMessage } from '../Utils/interactive-messages'
 import { LiveMap } from '../Utils/live-map'
 import { makeLockManager } from '../Utils/lock-manager'
@@ -246,11 +251,52 @@ const getPlaceholderResends = (cache: object | undefined) => {
 /** WAWebPostMessageHighRetryCountMetric.MAX_RETRY */
 const MAX_WIRE_RETRY_COUNT = 5
 
-/** how long the end of a connection waits for messages that are being processed */
-const MAX_OPEN_MESSAGE_WAIT_MS = 2_000
-
 /** how long the end of the catch-up waits for the messages before it */
 const MAX_OFFLINE_END_WAIT_MS = 20_000
+
+const EXCLUDED_PLACEHOLDER_UNAVAILABLE_TYPES = new Set([
+	'sender_drop',
+	'acp_unavailable_fanout',
+	'bot_unavailable_fanout',
+	'hosted',
+	'hosted_unavailable_fanout',
+	'view_once_unavailable_fanout',
+	'view_once'
+])
+
+const getExcludedUnavailableType = (node: BinaryNode): string | undefined => {
+	const unavailableNode = getBinaryNodeChild(node, 'unavailable')
+	if (!unavailableNode) return undefined
+	const unavailableType = unavailableNode.attrs?.type
+	if (unavailableType && EXCLUDED_PLACEHOLDER_UNAVAILABLE_TYPES.has(unavailableType)) {
+		return unavailableType
+	}
+
+	if (unavailableNode.attrs?.hosted === 'true') {
+		return 'hosted'
+	}
+
+	// WAWebUnavailableFanoutPlaceholderType: an <unavailable> stanza with a <bot> child
+	// maps to BOT_UNAVAILABLE_FANOUT without asking the phone for a resend
+	if (getBinaryNodeChild(node, 'bot')) {
+		return 'bot_unavailable_fanout'
+	}
+
+	return undefined
+}
+
+const isExcludedPlaceholderNode = (node: BinaryNode): boolean => !!getExcludedUnavailableType(node)
+
+/** The connection a message came from. The socket may have reconnected when the message is processed. */
+type Arrival = { connection: number; isSentAgain?: Promise<boolean> }
+
+const isLeftToServer = async (config: SocketConfig, chat: string | null | undefined, arrival: Arrival) => {
+	// WA Web fetches missing channel posts itself (WAWebNewsletterOfflineGapFill), so don't count on the server
+	if (isJidNewsletter(chat ?? undefined)) return false
+	// after a logout the server sends nothing again, so the message is read, unless the socket is destroyed:
+	// nobody would get it, and the app may be deleting the auth state
+	return config.autoConnect !== false || (await arrival.isSentAgain) !== false
+}
 
 export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const { logger, retryRequestDelayMs, maxMsgRetryCount, getMessage, shouldIgnoreJid, enableAutoSessionRecreation } =
@@ -261,14 +307,17 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const sentMessageRecipients = new OnDemandLRU<string, Set<string>>(1024)
 	/** Direct messages that were sent again to devices they missed */
 	const sentToMissedDevices = new OnDemandLRU<string, true>(1024)
-	// not part of the socket an app gets
-	const { assertLoggedIn, ...sock } = makeMessagesSocket(
+	const messagesSocket = makeMessagesSocket(
 		config,
 		pendingMessageAcks,
 		newsletterServerIds,
 		sentMessageRecipients,
 		sentToMissedDevices
 	)
+	const { assertLoggedIn } = messagesSocket
+	// not part of the socket an app gets
+	delete (messagesSocket as Partial<typeof messagesSocket>).assertLoggedIn
+	const sock: Omit<typeof messagesSocket, 'assertLoggedIn'> = messagesSocket
 	const {
 		userDevicesCache,
 		devicesMutex,
@@ -305,7 +354,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		placeholderResendCache,
 		scheduledMessageCache,
 		messageSecretStore,
-		getMediaHost
+		getMediaHost,
+		serverProps,
+		generateMessageTag
 	} = sock
 	const isBlockedNonAdminMessage = makeNonAdminMessageCheck(config, signalRepository.lidMapping, logger)
 
@@ -536,41 +587,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const requestedPlaceholderResends = new OnDemandLRU<string, true>(4096)
 	const autoPlaceholderResendEnabled = config.enableAutoPlaceholderResend !== false
 
-	const EXCLUDED_PLACEHOLDER_UNAVAILABLE_TYPES = new Set([
-		'sender_drop',
-		'acp_unavailable_fanout',
-		'bot_unavailable_fanout',
-		'hosted',
-		'hosted_unavailable_fanout',
-		'view_once_unavailable_fanout',
-		'view_once'
-	])
-
-	const getExcludedUnavailableType = (node: BinaryNode): string | undefined => {
-		const unavailableNode = getBinaryNodeChild(node, 'unavailable')
-		if (!unavailableNode) return undefined
-		const unavailableType = unavailableNode.attrs?.type
-		if (unavailableType && EXCLUDED_PLACEHOLDER_UNAVAILABLE_TYPES.has(unavailableType)) {
-			return unavailableType
-		}
-
-		if (unavailableNode.attrs?.hosted === 'true') {
-			return 'hosted'
-		}
-
-		// WAWebUnavailableFanoutPlaceholderType: an <unavailable> stanza with a <bot> child
-		// maps to BOT_UNAVAILABLE_FANOUT without asking the phone for a resend
-		if (getBinaryNodeChild(node, 'bot')) {
-			return 'bot_unavailable_fanout'
-		}
-
-		return undefined
-	}
-
-	const isExcludedPlaceholderNode = (node: BinaryNode): boolean => !!getExcludedUnavailableType(node)
-
 	const getPlaceholderMaxAgeSeconds = (): number => {
-		const days = sock.serverProps?.placeholderMessageResendMaxDays
+		const days = serverProps?.placeholderMessageResendMaxDays
 		return typeof days === 'number' && Number.isFinite(days) && days >= 0
 			? days * 24 * 60 * 60
 			: PLACEHOLDER_MAX_AGE_SECONDS
@@ -1996,7 +2014,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			const getPNForLID = signalRepository.lidMapping.getPNForLID.bind(signalRepository.lidMapping)
 			const issueJid = await resolveIssuanceJid(
 				normalizedJid,
-				sock.serverProps.lidTrustedTokenIssueToLid,
+				serverProps.lidTrustedTokenIssueToLid,
 				getLIDForPN,
 				getPNForLID
 			)
@@ -2715,7 +2733,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					attrs: {
 						to: S_WHATSAPP_NET,
 						type: 'set',
-						id: sock.generateMessageTag(),
+						id: generateMessageTag(),
 						xmlns: 'md'
 					},
 					content: [
@@ -3438,8 +3456,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	/** from the end of a connection until the next one is open */
 	let isConnectionOver = false
 	/** messages that are being processed, and must reach the app before the connection counts as closed */
-	const openMessages = new Set<symbol>()
-	let onMessagesDone: (() => void) | undefined
+	const openMessages = new InboundReceiver(authState.creds, ev, logger)
 	/** settles when the connection ends: whether the server sends again what was not answered. Unset before the first one. */
 	let isSentAgain: Promise<boolean> | undefined
 	/** the last connection that ended with a logout; the server never sends again what came up to then */
@@ -3449,17 +3466,6 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		isConnectionOver = false
 		isSentAgain = new Promise(resolve => (setSentAgain = resolve))
 	})
-	/** the connection a message came from: the socket may have connected again by the time it is needed */
-	const getArrival = () => ({ connection: endedConnections, isSentAgain })
-
-	/** Whether a message whose connection has ended is left alone, for the server to send it again */
-	const isLeftToServer = async (chat: string | null | undefined, arrival: ReturnType<typeof getArrival>) => {
-		// WA Web fetches missing channel posts itself (WAWebNewsletterOfflineGapFill), so don't count on the server
-		if (isJidNewsletter(chat ?? undefined)) return false
-		// after a logout the server sends nothing again, so the message is read, unless the socket is destroyed:
-		// nobody would get it, and the app may be deleting the auth state
-		return config.autoConnect !== false || (await arrival.isSentAgain) !== false
-	}
 
 	/**
 	 * Processes a message when it's the turn of its chat. If its connection has ended by then, it is left alone, and
@@ -3469,46 +3475,25 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const processMessageInTurn = (
 		node: BinaryNode,
 		chat: string | null | undefined,
-		arrival: ReturnType<typeof getArrival>,
+		arrival: Arrival,
+		message: OpenMessage,
 		work: (release: () => void) => Promise<void>
 	) =>
 		messageMutex.mutex(chat ?? '__no-chat__', async () => {
 			// nothing is awaited while the connection is open: its end must see this message in `openMessages`
 			const isOver = isConnectionOver || arrival.connection !== endedConnections
-			if (isOver && (await isLeftToServer(chat, arrival))) {
+			if (isOver && (await isLeftToServer(config, chat, arrival))) {
 				logger.debug({ msgId: node.attrs.id }, 'connection ended before the message was processed')
 				return
 			}
 
-			const message = Symbol()
-			const release = () => {
-				if (openMessages.delete(message) && !openMessages.size) onMessagesDone?.()
-			}
-
+			const release = () => openMessages.release(message)
 			openMessages.add(message)
 			try {
 				await work(release)
 			} finally {
 				release()
 			}
-		})
-
-	/** Waits until the messages that are being processed have reached the app */
-	const finishOpenMessages = () =>
-		new Promise<void>(resolve => {
-			const timer = setTimeout(() => {
-				logger.warn({ messages: openMessages.size }, 'messages took too long to finish before the connection closed')
-				// they go on, but the next connection must not wait for them again
-				openMessages.clear()
-				finish()
-			}, MAX_OPEN_MESSAGE_WAIT_MS)
-			const finish = () => {
-				clearTimeout(timer)
-				onMessagesDone = undefined
-				resolve()
-			}
-
-			onMessagesDone = finish
 		})
 
 	/**
@@ -3561,7 +3546,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const handleBotMessage = async (node: BinaryNode, encNode: BinaryNode) => {
 		const metaNode = getBinaryNodeChild(node, 'meta')
 		const botNode = getBinaryNodeChild(node, 'bot')
-		const arrival = getArrival()
+		const arrival = { connection: endedConnections, isSentAgain }
 		let acked = false
 		const nack = async (reason: string, extra?: object) => {
 			logger.debug({ msgId: node.attrs.id, from: node.attrs.from, reason, ...extra }, 'could not decrypt msmsg')
@@ -3582,7 +3567,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			}
 
 			const { fullMessage: msg, author } = decoded
-			await processMessageInTurn(node, msg.key.remoteJid, arrival, async () => {
+			await processMessageInTurn(node, msg.key.remoteJid, arrival, {}, async () => {
 				const result = await decryptMessageAddon(
 					{
 						key: msg.key,
@@ -3702,11 +3687,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			return handleBotMessage(node, encNode)
 		}
 
-		const arrival = getArrival()
+		const arrival = { connection: endedConnections, isSentAgain }
 		// a retry receipt, or the ack in its place, belongs to the connection that delivered the message
 		const connection = offlineConnections.get(node) ?? endedConnections
 		const inbound: InboundDecryption = {
-			isLeftToNextSocket: () => destroyedEmitters.has(ev) && connection > loggedOutConnection
+			isLeftToNextSocket: () => openMessages.isDestroyed && connection > loggedOutConnection
 		}
 		const handled = handledMessages.get(connection) ?? { open: 0, stopped: 0 }
 		handledMessages.set(connection, handled)
@@ -3772,7 +3757,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			// messages decrypt in parallel. Same-chat messages still
 			// serialize so the per-chat history append, receipt projection,
 			// and signal-layer state stay consistent.
-			await processMessageInTurn(node, msg.key?.remoteJid, arrival, async release => {
+			await processMessageInTurn(node, msg.key?.remoteJid, arrival, inbound, async release => {
 				await decrypt()
 
 				if (
@@ -4168,7 +4153,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 							const tcStorageJid = await resolveTcTokenJid(ackFrom, getLIDForPN)
 							const issueJid = await resolveIssuanceJid(
 								ackFrom,
-								sock.serverProps.lidTrustedTokenIssueToLid,
+								serverProps.lidTrustedTokenIssueToLid,
 								getLIDForPN,
 								getPNForLID
 							)
@@ -4230,6 +4215,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		ev.buffer()
 		await execTask()
 		flushEvents(ev, logger)
+		openMessages.checkDelivered()
 
 		function execTask() {
 			return exec(node, false).catch(err => onUnexpectedError(err, identifier))
@@ -4513,7 +4499,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		sendActiveReceipts = false
 		passkeyRequiredNotified = false
 		lastReachoutTimelockRefreshTs = undefined
-		if (openMessages.size) return finishOpenMessages()
+		return openMessages.endConnection()
 	})
 
 	async function pruneExpiredTcTokens() {
@@ -4582,8 +4568,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 	}
 
-	return {
-		...sock,
+	return Object.assign(sock, {
 		sendMessageAck,
 		sendRetryRequest,
 		rejectCall,
@@ -4593,5 +4578,5 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		requestPlaceholderResend,
 		importGroupHistoryBundle,
 		messageRetryManager
-	}
+	})
 }
