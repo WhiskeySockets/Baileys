@@ -157,6 +157,9 @@ const DIRTY_BITS = new Map<BaileysEvent, number>(Object.entries(BUFFERABLE_EVENT
 /** Buffers that a `conditional` callback got. It can change any part of them. */
 const shownData = new WeakSet<BufferedEventData>()
 
+/** Held history whose sync chunks all came without `isLatest`, as the answers to a request for history do */
+const historyWithoutIsLatest = new WeakSet<BufferedEventData['historySets']>()
+
 type BaileysBufferableEventEmitter = BaileysEventEmitter & {
 	/** Calls your handler with all events that happened together, in one object. */
 	process(handler: (events: BaileysEventData) => void | Promise<void>): () => void
@@ -391,8 +394,8 @@ export const makeEventBufferWith = (
 
 		// A count above 0 adds to the one the app has, so a read goes out before the messages that came after it
 		const reads: ChatUpdate[] = []
-		for (const [id, sinceRead] of readChats) {
-			if (!sentReads.has(sinceRead) && (data.chatUpdates[id]?.unreadCount ?? 0) > 0) reads.push({ id, unreadCount: 0 })
+		for (const id of readChats.keys()) {
+			if ((data.chatUpdates[id]?.unreadCount ?? 0) > 0) reads.push({ id, unreadCount: 0 })
 		}
 
 		if (shownData.has(data)) dirtyMask = DIRTY_ALL
@@ -572,36 +575,6 @@ export const makeEventBufferWith = (
 				return true
 			}
 
-			let previousHistory: BaileysEventMap['messaging-history.set'] | undefined
-			if (isBuffering && event === 'messaging-history.set' && !data.historySets.empty) {
-				const incoming = evData as BaileysEventMap['messaging-history.set']
-				const incomingIsSyncChunk = incoming.syncType !== undefined && incoming.syncType !== null
-				const bufferedIsSyncChunk = data.historySets.syncType !== undefined && data.historySets.syncType !== null
-				const incomingRequestId = incoming.peerDataRequestSessionId ?? null
-				const bufferedRequestId = data.historySets.peerDataRequestSessionId ?? null
-				if (incomingIsSyncChunk && bufferedIsSyncChunk && bufferedRequestId !== incomingRequestId) {
-					// A recent snapshot sends its own copy. Otherwise the history cache suppresses
-					// the repeated chat, so only the pending copy can carry its new end marker.
-					if (incoming.syncType !== proto.HistorySync.HistorySyncType.RECENT_CONVERSATIONS_ON_DEMAND) {
-						for (const { id, endOfHistoryTransferType } of incoming.chats) {
-							const held = data.historySets.chats[id || '']
-							if (held && endOfHistoryTransferType !== undefined && endOfHistoryTransferType !== null) {
-								held.endOfHistoryTransferType = endOfHistoryTransferType
-							}
-						}
-					}
-
-					// these chats take their read along, so the flush must not send it again after later messages
-					for (const id in data.historySets.chats) {
-						const sinceRead = readChats.get(id)
-						if (sinceRead) sentReads.add(sinceRead)
-					}
-
-					previousHistory = buildHistorySetEvent(data.historySets)
-					data.historySets = makeBufferData().historySets
-				}
-			}
-
 			if (dirtyBit) {
 				// before `append`: what it added before an error still goes out, and a callback can flush
 				dirtyMask |= dirtyBit
@@ -616,15 +589,6 @@ export const makeEventBufferWith = (
 					evData,
 					logger
 				)
-				// A listener can flush again or throw. Give the incoming request its own buffer before calling it.
-				if (previousHistory) {
-					try {
-						send([{ 'messaging-history.set': previousHistory }])
-					} catch (err) {
-						logger.error({ err }, 'a listener failed on buffered history')
-					}
-				}
-
 				return true
 			}
 
@@ -904,6 +868,8 @@ function append<E extends BufferableEvent>(
 			// a set without a syncType (an imported group history bundle) must not reset the sync state
 			const isSyncChunk = eventData.syncType !== undefined && eventData.syncType !== null
 			if (isSyncChunk) {
+				if (eventData.isLatest !== undefined) historyWithoutIsLatest.delete(data.historySets)
+				else if ((data.historySets.syncType ?? null) === null) historyWithoutIsLatest.add(data.historySets)
 				data.historySets.syncType = eventData.syncType
 			}
 
@@ -927,11 +893,7 @@ function append<E extends BufferableEvent>(
 				data.historySets.peerDataRequestSessionId = eventData.peerDataRequestSessionId
 			}
 
-			if (eventData.isLatest !== undefined) {
-				const next = eventData.isLatest || Boolean(explicitHistoryIsLatest.get(data.historySets))
-				explicitHistoryIsLatest.set(data.historySets, next)
-				data.historySets.isLatest = next
-			}
+			data.historySets.isLatest = eventData.isLatest || data.historySets.isLatest
 
 			break
 		case 'chats.upsert':
@@ -1310,7 +1272,7 @@ function append<E extends BufferableEvent>(
 		) {
 			logger.debug({ chatId: chat.id }, 'decrementing chat counter')
 			chat.unreadCount -= 1
-			if (chat.unreadCount === 0 && (!sinceRead || sentReads.has(sinceRead))) {
+			if (chat.unreadCount === 0 && !sinceRead) {
 				delete chat.unreadCount
 			}
 
@@ -1318,34 +1280,6 @@ function append<E extends BufferableEvent>(
 		}
 
 		return false
-	}
-}
-
-/** Reads that went out with a history batch before the flush, by their set in `ReadChats` */
-const sentReads = new WeakSet<Set<string>>()
-
-const explicitHistoryIsLatest = new WeakMap<BufferedEventData['historySets'], boolean>()
-
-function buildHistorySetEvent(historySets: BufferedEventData['historySets']): BaileysEventMap['messaging-history.set'] {
-	return {
-		chats: Object.values(historySets.chats),
-		messages: Object.values(historySets.messages),
-		contacts: Object.values(historySets.contacts),
-		...(historySets.statuses
-			? {
-					// some may have expired while the buffer was held
-					statuses: historySets.statuses
-						.filter(post => toNumber(post.messageTimestamp) > unixTimestampSeconds() - STATUS_EXPIRY_SECONDS)
-						.sort((a, b) => toNumber(a.messageTimestamp) - toNumber(b.messageTimestamp))
-				}
-			: {}),
-		...(historySets.lidPnMappings ? { lidPnMappings: [...historySets.lidPnMappings.values()] } : {}),
-		pastParticipants: historySets.pastParticipants,
-		syncType: historySets.syncType,
-		progress: historySets.progress,
-		isLatest: explicitHistoryIsLatest.get(historySets),
-		chunkOrder: historySets.chunkOrder,
-		peerDataRequestSessionId: historySets.peerDataRequestSessionId
 	}
 }
 
@@ -1359,7 +1293,26 @@ function consolidateEvents(
 
 	if (dirtyMask & DIRTY_HISTORY && !data.historySets.empty) {
 		hasAny = true
-		map['messaging-history.set'] = buildHistorySetEvent(data.historySets)
+		map['messaging-history.set'] = {
+			chats: Object.values(data.historySets.chats),
+			messages: Object.values(data.historySets.messages),
+			contacts: Object.values(data.historySets.contacts),
+			...(data.historySets.statuses
+				? {
+						// some may have expired while the buffer was held
+						statuses: data.historySets.statuses
+							.filter(post => toNumber(post.messageTimestamp) > unixTimestampSeconds() - STATUS_EXPIRY_SECONDS)
+							.sort((a, b) => toNumber(a.messageTimestamp) - toNumber(b.messageTimestamp))
+					}
+				: {}),
+			...(data.historySets.lidPnMappings ? { lidPnMappings: [...data.historySets.lidPnMappings.values()] } : {}),
+			pastParticipants: data.historySets.pastParticipants,
+			syncType: data.historySets.syncType,
+			progress: data.historySets.progress,
+			isLatest: historyWithoutIsLatest.has(data.historySets) ? undefined : data.historySets.isLatest,
+			chunkOrder: data.historySets.chunkOrder,
+			peerDataRequestSessionId: data.historySets.peerDataRequestSessionId
+		}
 	}
 
 	if (dirtyMask & DIRTY_CHAT_UPSERTS) {
