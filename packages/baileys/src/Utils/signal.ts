@@ -74,9 +74,9 @@ const { _generatePreKeyBatch: makeBatch, __wasmSimdActive: wasmSimdActive } = co
 	__wasmSimdActive?: boolean
 }
 const SIMD_BATCH_MIN_KEYS = 28
-// On runtimes with native X25519 keygen, keep the first large batch native so a single
-// login in a fresh process avoids one-time WASM JIT compilation, then batch from the second on.
-let nativeLargeBatchSeen = false
+// Keep the first 8 large batches native on Bun so the one-time ~10 ms WASM JIT cost stays <= 2.5% of cumulative CPU.
+const SIMD_BATCH_START_AFTER_NATIVE = 8
+let nativeLargeBatchesSeen = 0
 
 // Each key half gets its own 32-byte backing buffer so public.buffer never shares
 // memory with private key bytes and retaining one key never pins another.
@@ -136,13 +136,13 @@ export const generateOrGetPreKeys = (creds: AuthenticationCreds, range: number) 
 	const newPreKeys: { [id: number]: KeyPair } = {}
 	if (remaining > 0) {
 		// Use the SIMD batch when available; on runtimes with native X25519 keygen,
-		// require active WASM SIMD and at least 28 keys, keeping the first large batch native.
+		// require active WASM SIMD, at least 28 keys, and 8 prior native large batches.
 		const canBatch =
 			typeof makeBatch === 'function' &&
 			(hasNativeX25519KeyPair ? wasmSimdActive === true && remaining >= SIMD_BATCH_MIN_KEYS : remaining >= 2)
-		const useBatch = canBatch && (!hasNativeX25519KeyPair || nativeLargeBatchSeen)
-		if (canBatch && hasNativeX25519KeyPair && !nativeLargeBatchSeen) {
-			nativeLargeBatchSeen = true
+		const useBatch = canBatch && (!hasNativeX25519KeyPair || nativeLargeBatchesSeen >= SIMD_BATCH_START_AFTER_NATIVE)
+		if (canBatch && hasNativeX25519KeyPair && !useBatch) {
+			nativeLargeBatchesSeen++
 		}
 
 		if (useBatch) {

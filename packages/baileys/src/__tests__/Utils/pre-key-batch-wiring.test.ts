@@ -1,4 +1,4 @@
-import { describe, expect, it, jest } from '@jest/globals'
+import { beforeEach, describe, expect, it, jest } from '@jest/globals'
 import * as core from 'baileys-core'
 
 // Exercise the batch path with a deterministic spy wrapper around the core.
@@ -12,15 +12,44 @@ const batch = jest.fn((count: number, out?: Uint8Array) => {
 
 	return bytes
 })
-jest.unstable_mockModule('baileys-core', () => ({ ...core, _generatePreKeyBatch: batch, __wasmSimdActive: true }))
+
+const mockCore = () => {
+	jest.unstable_mockModule('baileys-core', () => ({ ...core, _generatePreKeyBatch: batch, __wasmSimdActive: true }))
+}
+
+mockCore()
 
 const { initAuthCreds } = await import('../../Utils/auth-utils')
 const { Curve, generateSignalPubKey } = await import('../../Utils/crypto')
-const { generateOrGetPreKeys } = await import('../../Utils/signal')
 const { hasNativeX25519KeyPair } = await import('../../Utils/x25519-native')
 
+// Load signal.ts fresh per test so module-level batch counters and scratch state never leak across tests.
+const loadSignalFresh = async (tag: string): Promise<typeof import('../../Utils/signal')> => {
+	if (process.versions.bun) {
+		const url = new URL('../../Utils/signal.ts', import.meta.url)
+		url.searchParams.set('case', tag)
+		return import(url.href) as Promise<typeof import('../../Utils/signal')>
+	}
+
+	jest.resetModules()
+	mockCore()
+	return import('../../Utils/signal')
+}
+
+const reachBatchPath = (generateOrGetPreKeys: typeof import('../../Utils/signal').generateOrGetPreKeys) => {
+	if (!hasNativeX25519KeyPair) return
+	for (let i = 0; i < 8; i++) {
+		generateOrGetPreKeys(initAuthCreds(), 28)
+	}
+}
+
+beforeEach(() => {
+	batch.mockClear()
+})
+
 describe('Batched key generation', () => {
-	it('copies four independent credential pairs and clears packed batch arrays', () => {
+	it('copies four independent credential pairs and clears packed batch arrays', async () => {
+		const { generateOrGetPreKeys } = await loadSignalFresh('warmup')
 		const creds = initAuthCreds()
 		if (hasNativeX25519KeyPair) {
 			expect(batch).not.toHaveBeenCalled()
@@ -51,11 +80,18 @@ describe('Batched key generation', () => {
 			expect(newPreKeys[1]?.private.byteLength).toBe(32)
 			expect(newPreKeys[28]?.public.byteLength).toBe(32)
 
-			const { newPreKeys: secondBatch } = generateOrGetPreKeys(initAuthCreds(), 28)
+			for (let i = 1; i < 8; i++) {
+				const { newPreKeys: nativeBatch } = generateOrGetPreKeys(initAuthCreds(), 28)
+				expect(batch).not.toHaveBeenCalled()
+				expect(nativeBatch[1]?.private.byteLength).toBe(32)
+				expect(nativeBatch[28]?.public.byteLength).toBe(32)
+			}
+
+			const { newPreKeys: ninthBatch } = generateOrGetPreKeys(initAuthCreds(), 28)
 			expect(batch).toHaveBeenLastCalledWith(28, expect.any(Uint8Array))
 			expect(batch).toHaveBeenCalledTimes(1)
-			expect(secondBatch[1]?.private.byteLength).toBe(32)
-			expect(secondBatch[28]?.public.byteLength).toBe(32)
+			expect(ninthBatch[1]?.private.byteLength).toBe(32)
+			expect(ninthBatch[28]?.public.byteLength).toBe(32)
 		} else {
 			expect(batch).toHaveBeenLastCalledWith(28, expect.any(Uint8Array))
 			expect(batch).toHaveBeenCalledTimes(2)
@@ -70,8 +106,13 @@ describe('Batched key generation', () => {
 	})
 })
 
-it('gives every key half its own 32-byte backing buffer', () => {
+it('gives every key half its own 32-byte backing buffer', async () => {
+	const { generateOrGetPreKeys } = await loadSignalFresh('buffers')
+	reachBatchPath(generateOrGetPreKeys)
+	batch.mockClear()
+
 	const { newPreKeys } = generateOrGetPreKeys(initAuthCreds(), 61)
+	expect(batch).toHaveBeenLastCalledWith(61, expect.any(Uint8Array))
 	const pairs = Object.values(newPreKeys)
 	const buffers = pairs.flatMap(pair => [pair.private.buffer, pair.public.buffer])
 	expect(new Set(buffers).size).toBe(122)
@@ -82,7 +123,11 @@ it('gives every key half its own 32-byte backing buffer', () => {
 	}
 })
 
-it('clears reusable scratch if the generator throws after writing to it', () => {
+it('clears reusable scratch if the generator throws after writing to it', async () => {
+	const { generateOrGetPreKeys } = await loadSignalFresh('cleanup')
+	reachBatchPath(generateOrGetPreKeys)
+	batch.mockClear()
+
 	const creds = initAuthCreds()
 	let scratch: Uint8Array | undefined
 	batch.mockImplementationOnce((_count, out) => {
@@ -91,5 +136,6 @@ it('clears reusable scratch if the generator throws after writing to it', () => 
 		throw new Error('batch interrupted')
 	})
 	expect(() => generateOrGetPreKeys(creds, 60)).toThrow('batch interrupted')
+	expect(scratch).toBeDefined()
 	expect(scratch?.every(byte => byte === 0)).toBe(true)
 })
