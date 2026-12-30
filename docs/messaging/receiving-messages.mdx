@@ -79,7 +79,8 @@ sock.ev.on('messages.upsert', ({ messages }) => {
 |---|---|
 | `remoteJid` | The chat: a person, a group, a channel or `status@broadcast` |
 | `participant` | Who wrote it, in groups and for Status |
-| `fromMe` | `true` when your account sent it, from this socket or another device. [`msg.fromDevice`](#let-a-person-take-over-a-chat) says which |
+| `fromMe` | `true` when your account sent it, from this socket or another device. `device` says which |
+| `device` | The device it was sent from. `0` is the sender's phone, and linked devices, such as WhatsApp Web or this socket, have a higher number |
 | `id` | The ID of the message. It is unique only together with the chat, the sender and `fromMe` |
 | `remoteJidAlt`, `participantAlt` | The same chat or person with the other kind of ID, phone number or LID, if WhatsApp sent it |
 
@@ -87,16 +88,14 @@ sock.ev.on('messages.upsert', ({ messages }) => {
 
 ## Let a person take over a chat
 
-On your own messages, `msg.fromDevice` is the number of the device that sent it. Your phone is always `0`. Linked devices, such as WhatsApp Web or this socket, have a higher number.
-
-When a bot shares its account with people, it can go quiet as soon as someone answers from the phone:
+When a bot shares its account with people, it can go quiet as soon as someone answers from the phone, which is always device `0`:
 
 ```typescript
 const pausedChats = new Set<string>()
 
 sock.ev.on('messages.upsert', ({ messages }) => {
   for (const msg of messages) {
-    if (msg.fromDevice === 0) {
+    if (msg.key.fromMe && msg.key.device === 0) {
       pausedChats.add(msg.key.remoteJid!) // someone answered on the phone
     }
   }
@@ -106,14 +105,14 @@ sock.ev.on('messages.upsert', ({ messages }) => {
 Reactions and edits made on the phone count too. To include people who answer in WhatsApp Web, pause on every number except the one of this socket:
 
 ```typescript
-import { jidDecode, type WAMessage } from 'baileys'
+import { jidDecode, type WAMessageKey } from 'baileys'
 
 // sock.user is only known once the account is linked, so read it for each message
-const isByHand = (msg: WAMessage) =>
-  msg.fromDevice !== undefined && msg.fromDevice !== jidDecode(sock.user?.id)?.device
+const isByHand = (key: WAMessageKey) =>
+  key.fromMe && key.device !== undefined && key.device !== jidDecode(sock.user?.id)?.device
 ```
 
-`fromDevice` is missing on messages from other people, and when WhatsApp doesn't say, as for [old chats](/concepts/history-sync). It isn't part of the protobuf, so save it separately if you store encoded messages.
+`key.device` is missing for channels and bots, and when WhatsApp doesn't say, as for [old chats](/concepts/history-sync). `remoteJid` and `participant` never include it, so a person always has the same JID. `device` isn't part of the protobuf, so save it separately if you store encoded messages.
 
 ## When a message changes
 

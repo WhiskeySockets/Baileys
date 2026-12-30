@@ -832,16 +832,18 @@ describe('a phone-number envelope with a new LID', () => {
 	})
 })
 
-describe('fromDevice', () => {
+describe('key.device', () => {
 	it.each<[string, Record<string, string>, number | undefined]>([
 		['our phone, in a direct chat', { from: ME_ID, recipient: PEER_ID }, 0],
 		['our phone, in a group', { from: GROUP_ID, participant: ME_LID }, 0],
 		['our phone, on Status', { from: 'status@broadcast', participant: ME_ID }, 0],
 		['a linked device of ours', { from: '111111111111111:34@lid', recipient: '222222222222222@lid' }, 34],
-		['someone else', { from: PEER_ID }, undefined],
-		['a linked device of someone else', { from: GROUP_ID, participant: '5511888888888:7@s.whatsapp.net' }, undefined]
-	])('is set for our own devices only: %s', (_, attrs, expected) => {
+		['the phone of someone else', { from: PEER_ID }, 0],
+		['a linked device of someone else', { from: GROUP_ID, participant: '5511888888888:7@s.whatsapp.net' }, 7],
+		['a channel', { from: '120363000000000000@newsletter' }, undefined],
+		['a bot', { from: '867051314767696@bot' }, undefined]
+	])('names the device that sent it: %s', (_, attrs, expected) => {
 		const stanza = message({ id: 'FD', ...attrs })
-		expect(decodeMessageNode(stanza, ME_ID, ME_LID).fullMessage.fromDevice).toBe(expected)
+		expect(decodeMessageNode(stanza, ME_ID, ME_LID).fullMessage.key.device).toBe(expected)
 	})
 })
