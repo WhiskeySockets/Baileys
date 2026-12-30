@@ -257,6 +257,16 @@ Every option of `makeWASocket()`. All of them have a default except `auth`.
   Keep the messages you sent in memory, to send them again when someone can't decrypt one. See `recentMessageCache`.
 </ResponseField>
 
+<ResponseField name="persistAllMessageSecrets" type="boolean" default="true">
+  Save the `messageSecret` of every message in the auth key store, so the encrypted messages that point at it (its
+  addons) can be decrypted later.
+
+  With `false`, Baileys only saves the secrets of polls, events and prompts for Meta AI or another bot. That means
+  fewer database writes. Encrypted edits, reactions and comments on other messages then need `getMessage`.
+
+  See [Message secrets](/concepts/message-delivery#message-secrets).
+</ResponseField>
+
 <ResponseField name="recentMessageCache" type="RecentMessageCacheOptions">
   Size and reconnect retention of the in-memory cache of sent messages that
   answers retry receipts. Used only while `enableRecentMessageCache` is `true`.

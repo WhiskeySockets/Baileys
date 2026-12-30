@@ -310,6 +310,17 @@ export type SocketConfig = {
 	enableRecentMessageCache: boolean
 
 	/**
+	 * Save the `messageSecret` of every message in the auth key store, so the encrypted messages that point at it (its
+	 * addons) can be decrypted later.
+	 *
+	 * With `false`, Baileys only saves the secrets of polls, events and prompts for Meta AI or another bot. That means
+	 * fewer database writes. Encrypted edits, reactions and comments on other messages then need `getMessage`.
+	 * @default true
+	 * @see https://baileys.wiki/concepts/message-delivery#message-secrets
+	 */
+	persistAllMessageSecrets?: boolean
+
+	/**
 	 * Size and reconnect retention of the in-memory cache of sent messages that
 	 * answers retry receipts. Used only while `enableRecentMessageCache` is `true`.
 	 *

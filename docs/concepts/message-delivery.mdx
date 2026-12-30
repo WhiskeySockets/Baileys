@@ -240,6 +240,14 @@ Baileys deletes a record when WhatsApp Web would lose the secret. WhatsApp Web k
 
 Other records are kept as long as the auth state. whatsmeow keeps them until the device is removed. Each record takes about 100 bytes in a JSON-based store. With `useMultiFileAuthState` each record is a separate small file, which is one more reason to use a database-backed store in production.
 
+### Save fewer secrets
+
+Set `persistAllMessageSecrets: false` to save only the secrets of polls, events and prompts for Meta AI or another bot. Those are the messages that usually get encrypted replies. In a busy account this saves a database write for almost every message.
+
+Baileys doesn't save the other secrets and doesn't keep a list of them in memory. To decrypt an encrypted edit, reaction or comment on one of those messages, it asks your `getMessage`. Return the full message with its `messageContextInfo`. Without it, you don't get these edits, reactions and comments in readable form.
+
+### Deleted chats
+
 Deleting the records of a cleared or deleted chat needs `listIds` on your key store, as do the bundled stores. Without it Baileys can only drop the records it still holds in memory. When a chat is cleared but its starred messages stay, Baileys keeps all secrets of that chat, because it doesn't know which messages are starred.
 
 <Warning>
