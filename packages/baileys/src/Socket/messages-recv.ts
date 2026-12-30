@@ -18,6 +18,7 @@ import type {
 	LIDMapping,
 	MessageReceiptType,
 	MessageRelayOptions,
+	MinimalMessage,
 	NewChatMessageCapInfo,
 	SocketConfig,
 	WACallEvent,
@@ -101,6 +102,7 @@ import { makeKeyedMutex } from '../Utils/make-mutex'
 import { nextTurn } from '../Utils/map-yielding'
 import type { RetryReason } from '../Utils/message-retry-manager'
 import { makeOfflineNodeProcessor, type MessageType } from '../Utils/offline-node-processor'
+import { PendingHistory } from '../Utils/pending-history'
 import { getPreKeyUploadWait } from '../Utils/prekey-digest'
 import {
 	cancelledScheduledMessageCacheKey,
@@ -2787,21 +2789,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	}
 
 	/**
-	 * In-memory cache of storage JIDs with stored tctokens, seeded from the persisted index.
-	 * Used to coalesce writes during a session; pruning always re-reads the persisted index
-	 * to cover writes made by other layers (e.g. history sync).
+	 * In-memory cache of storage JIDs with stored tctokens, populated from the
+	 * persisted index on first prune. Used to coalesce writes during a session;
+	 * `commitTcTokenWithIndex` always merges with the persisted index on flush.
 	 */
 	const tcTokenKnownJids = new Set<string>()
-
-	const tcTokenIndexLoaded = (async () => {
-		try {
-			const jids = await readTcTokenIndex(authState.keys)
-			for (const jid of jids) tcTokenKnownJids.add(jid)
-			logger.debug({ count: tcTokenKnownJids.size }, 'loaded tctoken index')
-		} catch (err: any) {
-			logger.warn({ err: err?.message }, 'failed to load tctoken index')
-		}
-	})()
 
 	let tcTokenIndexTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -3705,6 +3697,20 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		if (!inbound.isStopped) await signalRepository.lidMapping.storeLIDPNMappings([{ lid, pn }])
 	}
 
+	const sendHistoryReceipt = ({ key }: MinimalMessage) =>
+		sendReceipt(jidNormalizedUser(key.remoteJid!), undefined, [key.id!], 'hist_sync')
+
+	const pendingHistory = new PendingHistory({
+		creds: authState.creds,
+		ev,
+		logger,
+		secrets: messageSecretStore,
+		shouldSync: config.shouldSyncHistoryMessage,
+		isOwnJid: jid => sameAddress(jid, authState.creds.me?.id) || sameAddress(jid, authState.creds.me?.lid),
+		sendReceipt: sendHistoryReceipt,
+		upsert: upsertInboundMessage
+	})
+
 	/** per connection: messages that are being handled, and those left for the next socket */
 	const handledMessages = new Map<number, { open: number; stopped: number }>()
 
@@ -3785,6 +3791,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			// serialize so the per-chat history append, receipt projection,
 			// and signal-layer state stay consistent.
 			await processMessageInTurn(node, msg.key?.remoteJid, arrival, inbound, async release => {
+				let isWantedHistory: boolean | undefined
 				await decrypt()
 
 				if (
@@ -3980,6 +3987,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 							type = 'inactive'
 						}
 
+						// before the receipt, after which the server doesn't send it again
+						isWantedHistory = pendingHistory.receive(msg)
 						acked = true
 						await answerBeforeClose(node, () =>
 							sendReceipt(
@@ -4000,11 +4009,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						if (isAnyHistoryMsg) {
 							// its download can take long
 							release()
-							const jid = jidNormalizedUser(msg.key.remoteJid!)
-							// TODO: investigate
-							await sendReceipt(jid, undefined, [msg.key.id!], 'hist_sync').catch(error =>
-								logger.error({ error, msgId: msg.key.id }, 'failed to send history sync receipt')
-							)
+							// a chunk that is processed gets this receipt when it is finished
+							if (!isWantedHistory) {
+								await sendHistoryReceipt(msg).catch(error =>
+									logger.error({ error, msgId: msg.key.id }, 'failed to send history sync receipt')
+								)
+							}
 						}
 					} else {
 						acked = true
@@ -4033,7 +4043,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 				cleanMessage(msg, authState.creds.me!.id, authState.creds.me!.lid!)
 
-				await upsertInboundMessage(msg, node.attrs.offline ? 'append' : 'notify')
+				const upsertType = node.attrs.offline ? 'append' : 'notify'
+				if (isWantedHistory) await pendingHistory.process(msg, upsertType)
+				else await upsertInboundMessage(msg, upsertType, isWantedHistory)
 				maybeAutoImportGroupHistory(msg)
 			})
 		} catch (error) {
@@ -4285,6 +4297,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			isWsOpen: () => ws.isOpen,
 			onUnexpectedError,
 			yieldToEventLoop: nextTurn,
+			// A single immediate is enough while still in the previous check phase.
+			yieldAgain: () => new Promise(resolve => setImmediate(resolve)),
 			onEmpty: finishOfflineEnd
 		}
 	)
@@ -4442,8 +4456,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			})
 	}
 
-	ev.on('connection.update', ({ isOnline, connection }) => {
+	ev.on('connection.update', ({ isOnline, connection, receivedPendingNotifications }) => {
+		if (receivedPendingNotifications) pendingHistory.onCaughtUp()
+
 		if (connection === 'open') {
+			pendingHistory.onLogin()
 			// What waited goes to the app while it is handled. The first sync builds chats out of history and settings, so
 			// its events stay together
 			try {
@@ -4522,6 +4539,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		offlineNodeProcessor.clear(node => !!callHandlerAcks.get(node) || !!isJidNewsletter(node.attrs.from))
 		setSentAgain?.(!isLoggedOut)
 		if (isLoggedOut) loggedOutConnection = endedConnections - 1
+		pendingHistory.onConnectionEnd(isLoggedOut)
 		requestedPlaceholderResends.clear()
 		sendActiveReceipts = false
 		passkeyRequiredNotified = false
@@ -4531,16 +4549,13 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 	async function pruneExpiredTcTokens() {
 		try {
-			await tcTokenIndexLoaded
-
 			// Union with the persisted index picks up JIDs added by other layers
 			// (history sync) without needing inter-module wiring.
 			const persisted = await readTcTokenIndex(authState.keys)
-			const allJids = new Set<string>(tcTokenKnownJids)
-			for (const jid of persisted) allJids.add(jid)
-			if (!allJids.size) return
+			for (const jid of persisted) tcTokenKnownJids.add(jid)
+			if (!tcTokenKnownJids.size) return
 
-			const jids = [...allJids]
+			const jids = [...tcTokenKnownJids]
 			const allTokens = await authState.keys.get('tctoken', jids)
 
 			type TcTokenWriteValue = null | { token: Buffer; timestamp?: string; senderTimestamp?: number }
@@ -4595,7 +4610,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 	}
 
+	const { logout } = sock
 	return Object.assign(sock, {
+		logout: (msg?: string) => pendingHistory.logout(() => logout(msg)),
 		sendMessageAck,
 		sendRetryRequest: authState.keys.lidLayout ? afterTransaction(authState.keys, sendRetryRequest) : sendRetryRequest,
 		rejectCall,

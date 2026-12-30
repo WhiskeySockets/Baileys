@@ -174,6 +174,21 @@ describe("Signal CBC provider", () => {
     for (const spy of spies) expect(spy).toHaveBeenCalled();
     expect(await openInWasm(sealed)).toEqual(input);
   });
+
+  it.each(notBytes)(
+    "falls back to WASM when a runtime cipher final returns %s after valid update bytes",
+    async (_, value) => {
+      const input = Buffer.alloc(20_000, 7);
+      const broken = { update: () => Buffer.alloc(16, 1), final: () => value };
+      const spies = (["createCipheriv", "createDecipheriv"] as const).map((name) =>
+        jest.spyOn(nodeCrypto, name).mockReturnValue(broken as never),
+      );
+      const sealed = await seal(input);
+      expect(Buffer.from((await sealed.open()).plaintext)).toEqual(input);
+      for (const spy of spies) expect(spy).toHaveBeenCalled();
+      expect(await openInWasm(sealed)).toEqual(input);
+    },
+  );
 });
 
 describe("Signal key agreement", () => {
