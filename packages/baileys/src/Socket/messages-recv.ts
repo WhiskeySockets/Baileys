@@ -1779,7 +1779,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 	/** Tells slow work that its connection is gone, even if the socket has connected again since */
 	let endedConnections = 0
-	registerConnectionEndHandler(() => {
+	/** connections that ended with a logout: the server never sends their messages again */
+	const loggedOutConnections = new Set<number>()
+	registerConnectionEndHandler(error => {
+		const { statusCode } = (error as Boom | undefined)?.output ?? {}
+		if (statusCode === DisconnectReason.loggedOut) loggedOutConnections.add(endedConnections)
 		endedConnections += 1
 	})
 	/** for a message in the offline queue: its place in the chat, and the connection that delivered it, for its retry receipt */
@@ -3569,7 +3573,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const openMessages = new InboundReceiver(authState.creds, ev, logger)
 	/** settles when the connection ends: whether the server sends again what was not answered. Unset before the first one. */
 	let isSentAgain: Promise<boolean> | undefined
-	/** the last connection that ended with a logout; the server never sends again what came up to then */
+	/** the last connection that ended with a logout; what came up to then belongs to the account before it */
 	let loggedOutConnection = -1
 	let setSentAgain: ((isSentAgain: boolean) => void) | undefined
 	ws.on('open', () => {
@@ -3784,7 +3788,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		// The server sends the message again on the next connection, which may learn a newer LID meanwhile.
 		const move: InboundDecryption = {
 			isLeftToNextSocket: () =>
-				inbound.isLeftToNextSocket() || (connection !== endedConnections && connection > loggedOutConnection)
+				inbound.isLeftToNextSocket() || (connection !== endedConnections && !loggedOutConnections.has(connection))
 		}
 		const checkConnection = () => stopIfLeft(move)
 		try {
@@ -3839,7 +3843,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		// a retry receipt, or the ack in its place, belongs to the connection that delivered the message
 		const connection = slot?.connection ?? endedConnections
 		const inbound: InboundDecryption = {
-			isLeftToNextSocket: () => openMessages.isDestroyed && connection > loggedOutConnection
+			isLeftToNextSocket: () => openMessages.isDestroyed && !loggedOutConnections.has(connection)
 		}
 		const handled = handledMessages.get(connection) ?? { open: 0, stopped: 0 }
 		handledMessages.set(connection, handled)
