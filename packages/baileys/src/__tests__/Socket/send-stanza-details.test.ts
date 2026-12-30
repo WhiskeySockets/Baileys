@@ -200,6 +200,44 @@ describe('details of the sent stanza', () => {
 			expect((await requestAgain(group, node.attrs.id!, peerChat))?.attrs.edit).toBe(edit)
 		})
 
+		// WA Web gives an interactive message type="text" and no mediatype, whatever its header holds
+		// (WAWebE2EProtoUtils.typeAttributeFromProtobuf, WAWebBackendJobsCommon.mediaTypeFromProtobuf). Its <biz> names
+		// the flow of the first button (WAWebE2EProtoUtils.getBizNativeFlowName); `mixed` is what Baileys always sends.
+		it.each<[string, proto.Message.InteractiveMessage.IHeader]>([
+			['no media', { title: 'Hi' }],
+			['an image', { imageMessage: { directPath: '/image' } }],
+			['a video', { videoMessage: { directPath: '/video' } }],
+			['a document', { documentMessage: { directPath: '/document' } }],
+			['a location', { locationMessage: { degreesLatitude: 1, degreesLongitude: 2 } }],
+			['a product', { productMessage: { product: { productImage: { directPath: '/image' } } } }],
+			['a thumbnail', { jpegThumbnail: Buffer.from('abc') }]
+		])('sends a header with %s as text, with the usual biz node', async (_, header) => {
+			const buttons = [{ name: 'quick_reply', buttonParamsJson: '{"display_text":"Yes","id":"a"}' }]
+			const native = { nativeFlowMessage: { buttons, messageVersion: 1 } }
+			const usual = await send(peerChat, interactive)
+			const biz = getBinaryNodeChildren(usual.node, 'biz')
+			expect(biz).toHaveLength(1)
+			for (const content of [{ header, ...native }, { carouselMessage: { cards: [{ header, ...native }] } }]) {
+				const { node } = await send(peerChat, { raw: { interactiveMessage: content } })
+				for (const stanza of [node, await requestAgain(peerChat, node.attrs.id!)]) {
+					expect(stanza?.attrs.type).toBe('text')
+					const to = getBinaryNodeChild(getBinaryNodeChild(stanza, 'participants'), 'to')
+					const enc = getBinaryNodeChild(stanza, 'enc') ?? getBinaryNodeChild(to, 'enc')
+					expect(enc?.attrs).not.toHaveProperty('mediatype')
+					expect(getBinaryNodeChildren(stanza, 'biz')).toEqual(biz)
+				}
+
+				const sent = contentOf(node).interactiveMessage
+				const sentHeader = (sent?.carouselMessage?.cards?.[0] ?? sent)?.header
+				const { Header } = proto.Message.InteractiveMessage
+				const plain = (value: proto.Message.InteractiveMessage.IHeader) =>
+					Header.toObject(Header.fromObject(value), { bytes: String })
+				expect(plain(sentHeader!)).toMatchObject(plain(header))
+				const hasMedia = !header.title && !header.jpegThumbnail
+				expect(!!sentHeader?.hasMediaAttachment).toBe(hasMedia)
+			}
+		})
+
 		it('merges meta once and replaces biz without changing the supplied nodes', async () => {
 			const biz = { tag: 'biz', attrs: { custom: '1' } }
 			const extra = { tag: 'extra', attrs: {} }

@@ -145,6 +145,15 @@ export type RawMediaUpload = {
 	upload?: WAMediaUpload
 }
 
+/** An image that Baileys turns into the `jpegThumbnail` of a raw message. Needs `sharp` or `jimp`. */
+export type RawThumbnailUpload = {
+	/**
+	 * The image, up to 16 MB. A document and a link preview also get a larger version, which is uploaded; for a link
+	 * preview, that is the image itself, of any size. If it fails, the message is sent without the thumbnail.
+	 */
+	upload?: WAMediaUpload
+}
+
 type RawBytes =
 	| Uint8Array
 	| string
@@ -160,7 +169,9 @@ type RawField<T> = T extends Uint8Array
 	: T extends Long | number
 		? T | string
 		: T extends object
-			? { [K in keyof T]: RawField<T[K]> } & (keyof WAGenericMediaMessage extends keyof T ? RawMediaUpload : unknown)
+			? {
+					[K in keyof T]: RawField<T[K]> | (K extends 'jpegThumbnail' ? RawThumbnailUpload : never)
+				} & (keyof WAGenericMediaMessage extends keyof T ? RawMediaUpload : unknown)
 			: T
 
 /** A WhatsApp message in protobuf or JSON form. Media can include an `upload` at any depth. */

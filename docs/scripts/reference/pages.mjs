@@ -192,7 +192,7 @@ const baileys = [
         description: 'Everything sendMessage() can send.',
         guides: ['/messaging/sending-messages', '/messaging/media-messages', '/messaging/message-actions'],
         names: [
-          'AnyMessageContent', 'AnyRegularMessageContent', 'AnyMediaMessageContent', 'RawMessage', 'RawMediaUpload', 'WAMediaUpload', 'WAMediaPayloadURL',
+          'AnyMessageContent', 'AnyRegularMessageContent', 'AnyMediaMessageContent', 'RawMessage', 'RawMediaUpload', 'RawThumbnailUpload', 'WAMediaUpload', 'WAMediaPayloadURL',
           'WAMediaPayloadStream', 'AlbumMessageOptions', 'StickerPackOptions', 'StickerPackSticker', 'StickerReactionContent',
           'CaptionEditOptions', 'CommentOptions', 'GroupInviteInfo', 'GroupMention', 'ButtonReplyInfo', 'WASendableProduct',
           'WALocationMessage', 'WAUrlInfo'

@@ -11,6 +11,8 @@ const MAX_PREVIEW_EDGE = 480
 /** the thumbnail inside the message is made smaller until it fits (MICRO_THUMBNAIL_MAX_FILE_SIZE_BYTES) */
 const MAX_INLINE_BYTES = 1300
 const INLINE_EDGES = [64, 48, 32, 16, 8]
+/** the longest side of a thumbnail that has no larger version, in pixels. As wide as that of a link preview */
+const THUMBNAIL_EDGE = 192
 /** the largest image that is read, as for the images of a sticker pack */
 const MAX_SOURCE_BYTES = 16 * 1024 * 1024
 /** the document doesn't wait longer than this for its preview */
@@ -130,25 +132,17 @@ const prepareDocumentPreview = async (
 	}
 }
 
-/**
- * Starts to make the two previews WA Web sends with a PDF (WAWebDocumentUploadEnrichment,
- * WAWebMediaUploadMediaWithPrep): a tiny one inside the message and a larger one that is uploaded, encrypted with
- * the media key of the document. Without a media key, as in channels, only the tiny one is made.
- *
- * @returns `result`, which never rejects and is `undefined` if there is no preview after 30 seconds or it failed, and
- * `cancel`, for when the document itself could not be sent
- */
-export const startDocumentPreview = (
-	image: WAMediaUpload,
-	mediaKey: Buffer<ArrayBuffer> | undefined,
-	options: MessageContentGenerationOptions
+const startPreview = (
+	prepare: (signal: AbortSignal) => Promise<DocumentPreview>,
+	options: MessageContentGenerationOptions,
+	name: string
 ) => {
 	const controller = new AbortController()
 	const { signal } = controller
 	const callerSignal = options.options?.signal
 	const abortWithCaller = () => controller.abort(callerSignal?.reason)
 	const timer = setTimeout(
-		() => controller.abort(new Boom('the document preview took too long', { statusCode: 408 })),
+		() => controller.abort(new Boom(`the ${name} took too long`, { statusCode: 408 })),
 		PREVIEW_TIMEOUT_MS
 	)
 	// an upload or a decoder that hangs can't be stopped, but the document doesn't wait for it
@@ -162,10 +156,10 @@ export const startDocumentPreview = (
 	}
 
 	let isCancelled = false
-	const result = Promise.race([aborted, prepareDocumentPreview(image, mediaKey, options, signal)])
+	const result = Promise.race([aborted, prepare(signal)])
 		.catch(err => {
 			if (!isCancelled) {
-				options.logger?.warn({ err }, 'failed to prepare the preview of a document')
+				options.logger?.warn({ err }, `failed to prepare the ${name}`)
 			}
 
 			return undefined
@@ -181,4 +175,35 @@ export const startDocumentPreview = (
 			controller.abort()
 		}
 	}
+}
+
+/**
+ * Starts to make the two previews WA Web sends with a PDF (WAWebDocumentUploadEnrichment,
+ * WAWebMediaUploadMediaWithPrep): a tiny one inside the message and a larger one that is uploaded, encrypted with
+ * the media key of the document. Without a media key, as in channels, only the tiny one is made.
+ *
+ * @returns `result`, which never rejects and is `undefined` if there is no preview after 30 seconds or it failed, and
+ * `cancel`, for when the document itself could not be sent
+ */
+export const startDocumentPreview = (
+	image: WAMediaUpload,
+	mediaKey: Buffer<ArrayBuffer> | undefined,
+	options: MessageContentGenerationOptions
+) => startPreview(signal => prepareDocumentPreview(image, mediaKey, options, signal), options, 'preview of a document')
+
+/**
+ * Makes the JPEG for a `jpegThumbnail` that nothing larger goes with, such as the one of a location.
+ *
+ * @returns the thumbnail, or `undefined` if it took over 30 seconds or failed
+ */
+export const makeThumbnail = async (image: WAMediaUpload, options: MessageContentGenerationOptions) => {
+	const { result } = startPreview(
+		async signal => {
+			const { data } = await fitInside(await readImage(image, options.options, signal), THUMBNAIL_EDGE)
+			return { jpegThumbnail: data }
+		},
+		options,
+		'thumbnail'
+	)
+	return (await result)?.jpegThumbnail
 }

@@ -11,7 +11,6 @@ await sock.sendMessage(jid, {
     interactiveMessage: {
       header: {
         title: 'Our new menu',
-        hasMediaAttachment: true,
         imageMessage: { upload: { url: './menu.jpg' } }
       },
       body: { text: 'Do you want to book a table?' },
@@ -19,7 +18,8 @@ await sock.sendMessage(jid, {
         buttons: [{
           name: 'quick_reply',
           buttonParamsJson: JSON.stringify({ display_text: 'Book', id: 'book' })
-        }]
+        }],
+        messageVersion: 1
       }
     }
   }
@@ -61,6 +61,49 @@ To pass on a message you received, use [`forward`](/messaging/sending-messages#f
 
 A stream can be read only once, so use a `Buffer` or `{ url }` to send to more than one chat.
 
+## Headers of interactive messages
+
+A header holds one kind of media. It is the same for the header of a carousel card. Baileys always sets `hasMediaAttachment` when there is media and you left it out, because WhatsApp Web ignores the media without it. The rest depends on the field:
+
+| Field in `header` | What Baileys fills in | What you set |
+|---|---|---|
+| `imageMessage` | With `upload`: the file fields, the size of the picture and its thumbnail. | Nothing more. |
+| `videoMessage` | With `upload`: the file fields, the size of the picture, the length and the thumbnail. | Nothing more. |
+| `documentMessage` | With `upload`: the file fields. Without `mimetype` and `fileName`, these are `application/pdf` and `file`. | `mimetype` and `fileName`. A thumbnail, if you want one. |
+| `locationMessage` | Nothing in it. | `degreesLatitude` and `degreesLongitude`. `name`, `address` and a thumbnail are optional. |
+| `productMessage` | With `upload` on `product.productImage`: the same as for an image. | `businessOwnerJid` and the fields of `product`, such as `productId`, `title`, `currencyCode` and `priceAmount1000`. |
+| `jpegThumbnail` | With `upload`: the small JPEG. `hasMediaAttachment` stays out, as this isn't media that can be opened. | Nothing more. |
+
+- The thumbnail of a video needs `ffmpeg`. The other pictures need `sharp` or `jimp`.
+- A `hasMediaAttachment` that you set yourself stays as it is.
+- Baileys doesn't fill in `messageVersion` of `nativeFlowMessage` and `carouselMessage`. Set it to `1`: WhatsApp Web shows a placeholder without it.
+- WhatsApp Web doesn't show a location in a header.
+
+## Thumbnails
+
+`jpegThumbnail` is the small picture inside a message. It takes the bytes of a JPEG, or `upload` with an image that Baileys makes it from:
+
+```typescript
+await sock.sendMessage(jid, {
+  raw: {
+    extendedTextMessage: {
+      text: 'Our menu: https://example.com/menu',
+      matchedText: 'https://example.com/menu',
+      title: 'Menu',
+      jpegThumbnail: { upload: { url: './menu.jpg' } }
+    }
+  }
+})
+```
+
+| Where | What Baileys makes |
+|---|---|
+| `extendedTextMessage`, a link preview | A small thumbnail. The image itself is uploaded for the large preview. The preview needs `matchedText`, the link as it is in `text`. |
+| `documentMessage` | A small thumbnail, and a version of up to 480 pixels that is uploaded, as with [`previewImage`](/messaging/media-messages#document). |
+| Everywhere else, such as a location or a header | A thumbnail of up to 192 pixels. Nothing is uploaded. |
+
+This needs `sharp` or `jimp`. In channels nothing extra is uploaded, so only the small thumbnail is sent. The image can have up to 16 MB, except for a link preview outside channels, which has no limit. If the thumbnail can't be made, for example because the file doesn't exist, the message is sent without it and the logger gets a warning.
+
 ## Paste a message as JSON
 
 `raw` also takes JSON. Enums can be names, such as `'REVOKE'`, and bytes can be base64 or what `JSON.stringify` makes of a `Buffer`.
@@ -77,7 +120,8 @@ await sock.sendMessage(jid, { raw })
 Baileys checks the whole message before it uploads anything, and throws a `Boom` error with status 400 when:
 
 - a field doesn't exist or has the wrong type. The error has the full path, such as `interactiveMessage.header.imageMesage`.
-- `upload` is on something that isn't media, or isn't a file.
+- `upload` is on something that isn't media or a `jpegThumbnail`, or isn't a file.
+- a header has two kinds of media.
 - the message has no content.
 
 It doesn't check whether WhatsApp shows the message. For buttons, see [Interactive message internals](/advanced/interactive-internals).

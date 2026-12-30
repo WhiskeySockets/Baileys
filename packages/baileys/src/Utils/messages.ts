@@ -53,7 +53,7 @@ import {
 import { prepareChatThemeMessage } from './chat-theme'
 import { validateEvent, validatePoll } from './content-checks'
 import { sha256 } from './crypto'
-import { startDocumentPreview } from './document-preview'
+import { makeThumbnail, startDocumentPreview } from './document-preview'
 import { getFutureProofMessage, isViewOnceContent, wrapContent } from './future-proof-message'
 import { generateMessageIDV2, getKeyAuthor, toNumber, unixTimestampSeconds } from './generics'
 import { hasGroupStatusWrapper, isGroupStatusAddon, wrapGroupStatusMessage } from './group-status'
@@ -1101,11 +1101,59 @@ const getContextInfoCarrier = (content: WAMessageContent) => {
 	return payload && typeof payload === 'object' ? (payload as { contextInfo?: proto.IContextInfo | null }) : undefined
 }
 
+/** The larger image of a link preview, as the fields of the text */
+const toLargeThumbnail = (img: proto.Message.IImageMessage) => ({
+	thumbnailDirectPath: img.directPath,
+	mediaKey: img.mediaKey,
+	mediaKeyTimestamp: img.mediaKeyTimestamp,
+	thumbnailWidth: img.width,
+	thumbnailHeight: img.height,
+	thumbnailSha256: img.fileSha256,
+	thumbnailEncSha256: img.fileEncSha256
+})
+
+/**
+ * Makes `jpegThumbnail` and, where a message has one, the larger version that is uploaded. Channels get no larger one.
+ * As with `previewImage`, a message is sent without its thumbnail if that fails.
+ */
+const prepareRawThumbnail = async (
+	image: WAMediaUpload,
+	message: object,
+	options: MessageContentGenerationOptions
+): Promise<Record<string, unknown> | undefined> => {
+	const isNewsletter = isJidNewsletter(options.jid)
+	if (message instanceof WAProto.Message.DocumentMessage && message.mediaKey?.length && !isNewsletter) {
+		return startDocumentPreview(image, Buffer.from(message.mediaKey), options).result
+	}
+
+	if (!(message instanceof WAProto.Message.ExtendedTextMessage) || isNewsletter) {
+		const jpegThumbnail = await makeThumbnail(image, options)
+		return jpegThumbnail ? { jpegThumbnail } : undefined
+	}
+
+	try {
+		// like the image of a link preview that Baileys makes: no jid and no cache, as its key is for thumbnails only
+		const { imageMessage } = await prepareWAMessageMedia(
+			{ image },
+			{ ...options, jid: undefined, mediaCache: undefined, mediaTypeOverride: 'thumbnail-link' }
+		)
+		return imageMessage?.jpegThumbnail?.length
+			? { jpegThumbnail: imageMessage.jpegThumbnail, ...toLargeThumbnail(imageMessage) }
+			: undefined
+	} catch (err) {
+		options.logger?.warn({ err }, 'failed to prepare the thumbnail of a link preview')
+	}
+}
+
 const prepareRawMessage = async (
 	message: RawMessage,
 	options: MessageContentGenerationOptions & MiscMessageGenerationOptions
 ) => {
-	const { message: raw, uploads } = parseRawMessage(message, media => prepareWAMessageMedia(media, options))
+	const { message: raw, uploads } = parseRawMessage(
+		message,
+		media => prepareWAMessageMedia(media, options),
+		(image, target) => prepareRawThumbnail(image, target, options)
+	)
 	const inner = normalizeMessageContent(raw)
 	if (!inner || !hasContent(inner)) throw new Boom('Raw message has no content', { statusCode: 400 })
 	const { jid, scheduledTimestamp, quoted, statusAudience, groupStatus } = options
@@ -1202,13 +1250,7 @@ export const generateWAMessageContent = async (
 
 			const img = urlInfo.highQualityThumbnail
 			if (img) {
-				extContent.thumbnailDirectPath = img.directPath
-				extContent.mediaKey = img.mediaKey
-				extContent.mediaKeyTimestamp = img.mediaKeyTimestamp
-				extContent.thumbnailWidth = img.width
-				extContent.thumbnailHeight = img.height
-				extContent.thumbnailSha256 = img.fileSha256
-				extContent.thumbnailEncSha256 = img.fileEncSha256
+				Object.assign(extContent, toLargeThumbnail(img))
 			}
 		}
 

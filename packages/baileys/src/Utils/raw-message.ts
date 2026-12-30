@@ -5,7 +5,9 @@ import type { AnyMediaMessageContent, RawMessage, WAMediaUpload } from '../Types
 import { BufferJSON } from './generics'
 
 type Fields = Record<string, unknown>
-type PrepareMedia = (media: AnyMediaMessageContent) => Promise<proto.IMessage>
+type PrepareMedia = (media: AnyMediaMessageContent & { previewImage?: WAMediaUpload }) => Promise<proto.IMessage>
+/** Makes the fields of a thumbnail. `message` still has its old ones */
+type PrepareThumbnail = (image: WAMediaUpload, message: object) => Promise<Fields | undefined>
 
 const invalid = (path: string) => new Boom(`Unknown or invalid raw message field: ${path}`, { statusCode: 400 })
 
@@ -52,6 +54,8 @@ const fileFields = new Set([
 	'thumbnailDirectPath',
 	'thumbnailSha256',
 	'thumbnailEncSha256',
+	'thumbnailWidth',
+	'thumbnailHeight',
 	'midQualityFileSha256',
 	'midQualityFileEncSha256',
 	'staticUrl',
@@ -66,6 +70,25 @@ const fileFields = new Set([
 	'firstScanSidecar',
 	'firstScanLength'
 ])
+
+/** These describe the larger version of a thumbnail, so they don't fit a new one. */
+const largeThumbnailFields = [
+	'thumbnailDirectPath',
+	'thumbnailSha256',
+	'thumbnailEncSha256',
+	'thumbnailWidth',
+	'thumbnailHeight'
+]
+
+/** The media of an interactive header. They share a oneof, so receivers keep only the last one. */
+const headerMedia = [
+	'documentMessage',
+	'imageMessage',
+	'videoMessage',
+	'locationMessage',
+	'productMessage',
+	'jpegThumbnail'
+]
 
 const viewOnceWrappers = new Set(['viewOnceMessage', 'viewOnceMessageV2', 'viewOnceMessageV2Extension'])
 
@@ -89,6 +112,7 @@ const uploadMedia = async (
 	ptv: boolean,
 	viewOnce: boolean,
 	upload: WAMediaUpload,
+	previewImage: WAMediaUpload | undefined,
 	prepare: PrepareMedia
 ) => {
 	const fields = Object.fromEntries(Object.entries(child).filter(([name]) => !fileFields.has(name)))
@@ -98,12 +122,28 @@ const uploadMedia = async (
 	if (type === 'image' && (!fields.width || !fields.height)) delete options.jpegThumbnail
 	// View-once media never shares an upload with other messages.
 	if (viewOnce) options.viewOnce = true
+	if (previewImage) options.previewImage = previewImage
 	const prepared = await prepare({ ...options, [type]: upload, ptv } as AnyMediaMessageContent)
 	const payload = ptv ? prepared.ptvMessage : prepared[`${type}Message` as const]
 	if (!payload) throw new Boom('No media returned for raw upload', { statusCode: 502 })
 	// A channel upload handle belongs to the prepared object.
 	return Object.assign(payload, fields)
 }
+
+const replaceThumbnail = async (message: Fields, image: WAMediaUpload, prepare: PrepareThumbnail) => {
+	const thumbnail = await prepare(image, message)
+	for (const field of largeThumbnailFields) delete message[field]
+	if (message instanceof proto.Message.ExtendedTextMessage) {
+		// in a text, the key belongs to the thumbnail
+		delete message.mediaKey
+		delete message.mediaKeyTimestamp
+	}
+
+	Object.assign(message, thumbnail)
+}
+
+const isField = (message: object, key: string) =>
+	Object.prototype.propertyIsEnumerable.call(Object.getPrototypeOf(message), key)
 
 type EnumNames = () => Fields
 
@@ -122,7 +162,7 @@ const isSameScalar = (value: unknown, converted: unknown, key: string, names: En
 }
 
 /** Converts JSON, checks every field and collects uploads without opening any files or streams. */
-export const parseRawMessage = (raw: RawMessage, prepare: PrepareMedia) => {
+export const parseRawMessage = (raw: RawMessage, prepare: PrepareMedia, prepareThumbnail: PrepareThumbnail) => {
 	let source: Fields
 	let message: proto.Message
 	try {
@@ -133,6 +173,26 @@ export const parseRawMessage = (raw: RawMessage, prepare: PrepareMedia) => {
 	}
 
 	const uploads: (() => Promise<void>)[] = []
+	const thumbnails = new Map<object, WAMediaUpload>()
+	const addThumbnail = (child: Fields) => {
+		const image = thumbnails.get(child)
+		if (image) uploads.push(() => replaceThumbnail(child, image, prepareThumbnail))
+	}
+
+	const checkHeader = (header: proto.Message.InteractiveMessage.Header, path: string) => {
+		const media = headerMedia.filter(
+			name => (header as unknown as Fields)[name] || (name === 'jpegThumbnail' && thumbnails.has(header))
+		)
+		if (media.length > 1) {
+			throw new Boom(`A header can carry only one kind of media, not ${media.join(' and ')}: ${path}`, {
+				statusCode: 400
+			})
+		}
+
+		// WA Web ignores the media without it (WAWebParseInteractiveMessageProto). A thumbnail alone doesn't count
+		if (media.length && media[0] !== 'jpegThumbnail') header.hasMediaAttachment ??= true
+	}
+
 	// protobufjs silently drops unknown fields. Compare against the converted tree, including repeated messages.
 	const visit = (input: Fields, target: object, path: string, viewOnce: boolean, names: EnumNames) => {
 		const output = target as Fields
@@ -140,7 +200,18 @@ export const parseRawMessage = (raw: RawMessage, prepare: PrepareMedia) => {
 			const field = Array.isArray(input) ? `${path}[${key}]` : path ? `${path}.${key}` : key
 			const converted = output[key]
 			if (value === null || value === undefined) {
-				if (!Object.prototype.propertyIsEnumerable.call(Object.getPrototypeOf(output), key)) throw invalid(field)
+				if (!isField(output, key)) throw invalid(field)
+				continue
+			}
+
+			if (key === 'jpegThumbnail' && typeof value === 'object' && 'upload' in value) {
+				if (!isField(output, key)) throw invalid(field)
+				const { upload, ...rest } = value
+				const [other] = Object.keys(rest)
+				if (other) throw invalid(`${field}.${other}`)
+				if (upload === undefined) continue
+				if (!isUpload(upload)) throw invalid(`${field}.upload`)
+				thumbnails.set(output, upload)
 				continue
 			}
 
@@ -180,18 +251,29 @@ export const parseRawMessage = (raw: RawMessage, prepare: PrepareMedia) => {
 				if (!type) throw invalid(`${field}.upload`)
 				const outer = uploads.length
 				visit(rest, child, field, once, childNames)
-				if (upload === undefined) continue
+				if (upload === undefined) {
+					addThumbnail(child)
+					continue
+				}
+
 				if (!isUpload(upload)) throw invalid(`${field}.upload`)
+				// a document takes its preview along, as the larger version is encrypted with the key of the document
+				const image = thumbnails.get(child)
+				const previewImage = type === 'document' ? image : undefined
 				// the sound of a sticker has to be on it before the sticker itself is prepared
 				const nested = uploads.splice(outer)
 				uploads.push(async () => {
 					await Promise.all(nested.map(run => run()))
-					output[key] = await uploadMedia(child, type, key === 'ptvMessage', once, upload, prepare)
+					if (image && !previewImage) await replaceThumbnail(child, image, prepareThumbnail)
+					output[key] = await uploadMedia(child, type, key === 'ptvMessage', once, upload, previewImage, prepare)
 				})
 			} else {
 				visit(value as Fields, child, field, once, childNames)
+				addThumbnail(child)
 			}
 		}
+
+		if (target instanceof proto.Message.InteractiveMessage.Header) checkHeader(target, path)
 	}
 
 	visit(source, message, '', false, enumNames(message))

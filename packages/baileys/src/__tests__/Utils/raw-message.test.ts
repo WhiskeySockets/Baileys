@@ -1,10 +1,13 @@
 import { jest } from '@jest/globals'
-import { createHash } from 'crypto'
+import { createDecipheriv, createHash } from 'crypto'
+import { readFileSync } from 'fs'
 import Long from 'long'
 import { proto } from 'protococktail'
+import sharp from 'sharp'
 import { Readable } from 'stream'
-import type { RawMessage, WAMediaUploadFunction } from '../../Types'
+import type { RawMessage, WAMediaUpload, WAMediaUploadFunction } from '../../Types'
 import { generateWAMessage, generateWAMessageContent } from '../../Utils/messages'
+import { getMediaKeys } from '../../Utils/messages-media'
 import { rememberUploads } from '../../Utils/sent-uploads'
 import { ftyp, mp4Box, mvhd, tkhd, trak } from '../TestUtils/mp4'
 
@@ -238,5 +241,228 @@ describe('raw messages', () => {
 			'interactiveMessage.carouselMessage.cards[1].body.typo'
 		)
 		expect(upload).not.toHaveBeenCalled()
+	})
+
+	describe('interactive headers', () => {
+		const image = { upload: file, jpegThumbnail: 'YWJj', width: 1, height: 1 }
+		const headerOf = async (header: object) =>
+			(await build({ interactiveMessage: { header } } as RawMessage)).interactiveMessage!.header!
+
+		it.each([
+			['imageMessage', image],
+			['videoMessage', { ...image, seconds: 1 }],
+			['documentMessage', { upload: file, mimetype: 'application/pdf' }],
+			['locationMessage', { degreesLatitude: 1, degreesLongitude: 2 }],
+			['productMessage', { product: { productId: '1', productImage: image }, businessOwnerJid: jid }]
+		])('marks a header with %s as one with media', async (name, media) => {
+			expect(await headerOf({ [name]: media })).toMatchObject({ hasMediaAttachment: true, [name]: {} })
+			expect((await headerOf({ [name]: media, hasMediaAttachment: null })).hasMediaAttachment).toBe(true)
+			expect((await headerOf({ [name]: media, hasMediaAttachment: false })).hasMediaAttachment).toBe(false)
+		})
+
+		it.each([{ title: 'Hi' }, { jpegThumbnail: 'YWJj' }])('leaves the mark out for %j', async header => {
+			expect((await headerOf(header)).hasMediaAttachment).toBeNull()
+		})
+
+		it('marks carousel cards and headers inside wrappers', async () => {
+			const cards = [{ header: { imageMessage: image } }, { header: { title: 'Hi' } }]
+			const { viewOnceMessage } = await build({
+				viewOnceMessage: { message: { interactiveMessage: { carouselMessage: { cards } } } }
+			})
+			const sent = viewOnceMessage?.message?.interactiveMessage?.carouselMessage?.cards
+			expect(sent?.map(card => card.header?.hasMediaAttachment)).toEqual([true, null])
+			expect(cards[0]?.header).not.toHaveProperty('hasMediaAttachment')
+		})
+
+		it('uploads the image of a product', async () => {
+			const { productMessage } = await headerOf({
+				productMessage: { product: { productId: '1', productImage: image } }
+			})
+			expect(productMessage?.product).toMatchObject({ productId: '1', productImage: { directPath: '/image' } })
+		})
+
+		it.each([
+			{ imageMessage: image, videoMessage: image },
+			{ documentMessage: { upload: file }, locationMessage: { degreesLatitude: 1 } },
+			{ productMessage: { product: { productImage: image } }, imageMessage: image },
+			{ imageMessage: image, jpegThumbnail: 'YWJj' },
+			{ imageMessage: image, jpegThumbnail: { upload: file } }
+		])('refuses two kinds of media before uploading: %j', async header => {
+			const cards = [{ header: { imageMessage: image } }, { header }]
+			for (const raw of [{ header }, { carouselMessage: { cards } }]) {
+				await expect(build({ interactiveMessage: raw } as RawMessage)).rejects.toMatchObject({
+					message: expect.stringMatching(/only one kind of media.*header$/),
+					output: { statusCode: 400 }
+				})
+			}
+
+			expect(upload).not.toHaveBeenCalled()
+		})
+	})
+
+	describe('thumbnails from a file', () => {
+		const makePicture = (width: number, height: number) =>
+			sharp({ create: { width, height, channels: 3, background: '#c81e1e' } })
+				.png()
+				.toBuffer()
+		const sizeOf = async (thumbnail: Uint8Array | null | undefined) => {
+			const { format, width, height } = await sharp(thumbnail!).metadata()
+			return [format, width, height]
+		}
+
+		const uploaded = new Map<string, Buffer>()
+		const keep = jest.fn<WAMediaUploadFunction>(async (path, { mediaType }) => {
+			uploaded.set(mediaType, readFileSync(path))
+			return { mediaUrl: `https://example.test/${mediaType}`, directPath: `/${mediaType}` }
+		})
+		const decrypt = async (type: 'thumbnail-link' | 'thumbnail-document', key: Uint8Array | null | undefined) => {
+			const { cipherKey, iv } = await getMediaKeys(key, type)
+			const decipher = createDecipheriv('aes-256-cbc', cipherKey, iv)
+			return Buffer.concat([decipher.update(uploaded.get(type)!.subarray(0, -10)), decipher.final()])
+		}
+
+		const sha256 = (data: Buffer) => createHash('sha256').update(data).digest()
+
+		beforeEach(() => {
+			uploaded.clear()
+			keep.mockClear()
+		})
+
+		it('makes one of at most 192 pixels for a header and a location, without an upload', async () => {
+			const picture = await makePicture(800, 400)
+			const raw = {
+				interactiveMessage: { header: { jpegThumbnail: { upload: picture } } },
+				locationMessage: { degreesLatitude: 1, jpegThumbnail: { upload: { stream: Readable.from([picture]) } } }
+			}
+			const { interactiveMessage, locationMessage } = await build(raw)
+			expect(await sizeOf(interactiveMessage?.header?.jpegThumbnail)).toEqual(['jpeg', 192, 96])
+			expect(await sizeOf(locationMessage?.jpegThumbnail)).toEqual(['jpeg', 192, 96])
+			expect(upload).not.toHaveBeenCalled()
+			expect(raw.interactiveMessage.header.jpegThumbnail.upload).toBe(picture)
+		})
+
+		it('gives a link preview a small one and uploads the image for the large one', async () => {
+			const picture = await makePicture(800, 400)
+			const mediaCache = { get: jest.fn(), set: jest.fn(), del: jest.fn(), flushAll: jest.fn() }
+			const { extendedTextMessage } = await generateWAMessageContent(
+				{
+					raw: {
+						extendedTextMessage: {
+							text: 'https://example.test',
+							matchedText: 'https://example.test',
+							title: 'Example',
+							jpegThumbnail: { upload: picture },
+							thumbnailDirectPath: '/old',
+							mediaKey: 'YWJj'
+						}
+					}
+				},
+				{ upload: keep, jid, mediaCache: mediaCache as never }
+			)
+			expect(extendedTextMessage).toMatchObject({
+				title: 'Example',
+				thumbnailDirectPath: '/thumbnail-link',
+				thumbnailWidth: 800,
+				thumbnailHeight: 400,
+				thumbnailSha256: sha256(picture),
+				thumbnailEncSha256: sha256(uploaded.get('thumbnail-link')!)
+			})
+			expect(Number(extendedTextMessage?.mediaKeyTimestamp)).toBeGreaterThan(0)
+			expect(await decrypt('thumbnail-link', extendedTextMessage?.mediaKey)).toEqual(picture)
+			expect(await sizeOf(extendedTextMessage?.jpegThumbnail)).toEqual(['jpeg', 32, 16])
+			expect(mediaCache.set).not.toHaveBeenCalled()
+		})
+
+		it.each([
+			['that is uploaded', { upload: file }],
+			['that WhatsApp has already', { directPath: '/document', mediaKey: Buffer.alloc(32, 7) }]
+		])('makes both previews of a document %s', async (_, fields) => {
+			const documentMessage = {
+				...fields,
+				mimetype: 'application/pdf',
+				jpegThumbnail: { upload: await makePicture(800, 400) },
+				thumbnailWidth: 1
+			}
+			const { interactiveMessage } = await generateWAMessageContent(
+				{ raw: { interactiveMessage: { header: { documentMessage } } } },
+				{ upload: keep, jid }
+			)
+			const sent = interactiveMessage?.header?.documentMessage
+			expect(sent).toMatchObject({
+				directPath: '/document',
+				thumbnailDirectPath: '/thumbnail-document',
+				thumbnailWidth: 480,
+				thumbnailHeight: 240
+			})
+			expect(await sizeOf(await decrypt('thumbnail-document', sent?.mediaKey))).toEqual(['jpeg', 480, 240])
+			expect(await sizeOf(sent?.jpegThumbnail)).toEqual(['jpeg', 64, 32])
+		})
+
+		it('replaces the thumbnail of an image, uploaded or not', async () => {
+			const { imageMessage } = await build({
+				imageMessage: { upload: await makePicture(50, 50), jpegThumbnail: { upload: await makePicture(100, 20) } }
+			})
+			expect(imageMessage).toMatchObject({ directPath: '/image', width: 50, height: 50 })
+			expect(await sizeOf(imageMessage?.jpegThumbnail)).toEqual(['jpeg', 100, 20])
+			const jpegThumbnail = { upload: await makePicture(100, 20) }
+			const sent = await build({ imageMessage: { upload: undefined, directPath: '/mine', jpegThumbnail } })
+			expect(sent.imageMessage?.directPath).toBe('/mine')
+			expect(await sizeOf(sent.imageMessage?.jpegThumbnail)).toEqual(['jpeg', 100, 20])
+		})
+
+		it('uploads nothing extra in a channel', async () => {
+			const jpegThumbnail = { upload: await makePicture(800, 400) }
+			const { extendedTextMessage } = await generateWAMessageContent(
+				{ raw: { extendedTextMessage: { text: 'a.test', matchedText: 'a.test', jpegThumbnail } } },
+				{ upload: keep, jid: '123@newsletter' }
+			)
+			expect(await sizeOf(extendedTextMessage?.jpegThumbnail)).toEqual(['jpeg', 192, 96])
+			expect(extendedTextMessage?.thumbnailDirectPath).toBeFalsy()
+			expect(keep).not.toHaveBeenCalled()
+		})
+
+		it('sends the message without the thumbnail when the image cannot be read', async () => {
+			const logger = { warn: jest.fn(), debug: jest.fn(), info: jest.fn(), error: jest.fn(), trace: jest.fn() }
+			const jpegThumbnail = { upload: file }
+			const sent = await generateWAMessageContent(
+				{
+					raw: {
+						locationMessage: { degreesLatitude: 1, jpegThumbnail },
+						extendedTextMessage: { text: 'Hi', jpegThumbnail, thumbnailDirectPath: '/old', mediaKey: 'YWJj' }
+					}
+				},
+				{ upload: keep, logger: logger as never }
+			)
+			expect(sent.locationMessage?.jpegThumbnail).toBeFalsy()
+			expect(sent.extendedTextMessage?.text).toBe('Hi')
+			for (const field of ['jpegThumbnail', 'thumbnailDirectPath', 'mediaKey'] as const) {
+				expect(sent.extendedTextMessage?.[field]).toBeFalsy()
+			}
+
+			expect(logger.warn).toHaveBeenCalledTimes(2)
+		})
+
+		it.each<[object, string]>([
+			[{ locationMessage: { jpegThumbnail: { upload: { path: 'x' } } } }, 'locationMessage.jpegThumbnail.upload'],
+			[{ locationMessage: { jpegThumbnail: { upload: file, typo: 1 } } }, 'locationMessage.jpegThumbnail.typo'],
+			[{ contactMessage: { jpegThumbnail: { upload: file } } }, 'contactMessage.jpegThumbnail'],
+			[{ locationMessage: { name: { upload: file } } }, 'locationMessage.name']
+		])('refuses a wrong one before the first upload: %j', async (raw, path) => {
+			await expect(build({ imageMessage: { upload: file }, ...raw } as RawMessage)).rejects.toMatchObject({
+				message: expect.stringContaining(path),
+				output: { statusCode: 400 }
+			})
+			expect(upload).not.toHaveBeenCalled()
+		})
+
+		it('is typed on every jpegThumbnail and nowhere else', () => {
+			const picture: WAMediaUpload = { url: './map.jpg' }
+			const raw: RawMessage = {
+				locationMessage: { jpegThumbnail: { upload: picture } },
+				// @ts-expect-error other bytes can't be made from an image
+				imageMessage: { mediaKey: { upload: picture } }
+			}
+			expect(raw).toBeTruthy()
+		})
 	})
 })

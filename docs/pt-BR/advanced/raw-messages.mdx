@@ -11,7 +11,6 @@ await sock.sendMessage(jid, {
     interactiveMessage: {
       header: {
         title: 'Our new menu',
-        hasMediaAttachment: true,
         imageMessage: { upload: { url: './menu.jpg' } }
       },
       body: { text: 'Do you want to book a table?' },
@@ -19,7 +18,8 @@ await sock.sendMessage(jid, {
         buttons: [{
           name: 'quick_reply',
           buttonParamsJson: JSON.stringify({ display_text: 'Book', id: 'book' })
-        }]
+        }],
+        messageVersion: 1
       }
     }
   }
@@ -61,6 +61,49 @@ Para repassar uma mensagem que você recebeu, use [`forward`](/pt-BR/messaging/s
 
 Um stream só pode ser lido uma vez, então use um `Buffer` ou `{ url }` para enviar a mais de uma conversa.
 
+## Cabeçalhos de mensagens interativas
+
+Um cabeçalho leva um só tipo de mídia. O mesmo vale para o cabeçalho de um cartão de carrossel. O Baileys sempre define `hasMediaAttachment` quando há mídia e você não o informou, porque sem ele o WhatsApp Web ignora a mídia. O resto depende do campo:
+
+| Campo em `header` | O que o Baileys preenche | O que você define |
+|---|---|---|
+| `imageMessage` | Com `upload`: os campos do arquivo, o tamanho da imagem e a miniatura. | Mais nada. |
+| `videoMessage` | Com `upload`: os campos do arquivo, o tamanho da imagem, a duração e a miniatura. | Mais nada. |
+| `documentMessage` | Com `upload`: os campos do arquivo. Sem `mimetype` e `fileName`, são usados `application/pdf` e `file`. | `mimetype` e `fileName`. Uma miniatura, se quiser. |
+| `locationMessage` | Nada dentro dela. | `degreesLatitude` e `degreesLongitude`. `name`, `address` e uma miniatura são opcionais. |
+| `productMessage` | Com `upload` em `product.productImage`: o mesmo que em uma imagem. | `businessOwnerJid` e os campos de `product`, como `productId`, `title`, `currencyCode` e `priceAmount1000`. |
+| `jpegThumbnail` | Com `upload`: o JPEG pequeno. `hasMediaAttachment` fica de fora, pois isso não é mídia que se possa abrir. | Mais nada. |
+
+- A miniatura de um vídeo precisa do `ffmpeg`. As outras imagens precisam do `sharp` ou do `jimp`.
+- Um `hasMediaAttachment` definido por você fica como está.
+- O Baileys não preenche o `messageVersion` de `nativeFlowMessage` e `carouselMessage`. Defina-o como `1`: sem ele, o WhatsApp Web mostra um aviso no lugar da mensagem.
+- O WhatsApp Web não mostra uma localização no cabeçalho.
+
+## Miniaturas
+
+`jpegThumbnail` é a imagem pequena dentro de uma mensagem. Ele aceita os bytes de um JPEG, ou `upload` com uma imagem a partir da qual o Baileys o cria:
+
+```typescript
+await sock.sendMessage(jid, {
+  raw: {
+    extendedTextMessage: {
+      text: 'Our menu: https://example.com/menu',
+      matchedText: 'https://example.com/menu',
+      title: 'Menu',
+      jpegThumbnail: { upload: { url: './menu.jpg' } }
+    }
+  }
+})
+```
+
+| Onde | O que o Baileys cria |
+|---|---|
+| `extendedTextMessage`, uma prévia de link | Uma miniatura pequena. A própria imagem é enviada para a prévia grande. A prévia precisa de `matchedText`, o link como está em `text`. |
+| `documentMessage` | Uma miniatura pequena e uma versão de até 480 pixels, da qual é feito o upload, como em [`previewImage`](/pt-BR/messaging/media-messages#documento). |
+| Em qualquer outro lugar, como uma localização ou um cabeçalho | Uma miniatura de até 192 pixels. Nenhum upload é feito. |
+
+Isso precisa do `sharp` ou do `jimp`. Em canais não há upload extra, então só a miniatura pequena é enviada. A imagem pode ter até 16 MB, exceto em uma prévia de link fora de canais, que não tem limite. Se não for possível criar a miniatura, por exemplo porque o arquivo não existe, a mensagem é enviada sem ela e o logger recebe um aviso.
+
 ## Colar uma mensagem em JSON
 
 `raw` também aceita JSON. Enums podem ser nomes, como `'REVOKE'`, e bytes podem ser base64 ou o que `JSON.stringify` gera de um `Buffer`.
@@ -77,7 +120,8 @@ await sock.sendMessage(jid, { raw })
 O Baileys confere a mensagem inteira antes de fazer qualquer upload e lança um erro `Boom` com status 400 quando:
 
 - um campo não existe ou tem o tipo errado. O erro traz o caminho completo, como `interactiveMessage.header.imageMesage`.
-- `upload` está em algo que não é mídia, ou não é um arquivo.
+- `upload` está em algo que não é mídia nem um `jpegThumbnail`, ou não é um arquivo.
+- um cabeçalho tem dois tipos de mídia.
 - a mensagem não tem conteúdo.
 
 Ele não confere se o WhatsApp mostra a mensagem. Para botões, veja [Mensagens interativas por dentro](/pt-BR/advanced/interactive-internals).
