@@ -585,7 +585,9 @@ export const makeEventBufferWith = (
 					if (incoming.syncType !== proto.HistorySync.HistorySyncType.RECENT_CONVERSATIONS_ON_DEMAND) {
 						for (const { id, endOfHistoryTransferType } of incoming.chats) {
 							const held = data.historySets.chats[id || '']
-							if (held && endOfHistoryTransferType != null) held.endOfHistoryTransferType = endOfHistoryTransferType
+							if (held && endOfHistoryTransferType !== undefined && endOfHistoryTransferType !== null) {
+								held.endOfHistoryTransferType = endOfHistoryTransferType
+							}
 						}
 					}
 

@@ -307,6 +307,7 @@ it.each([false, true])('keeps the unread count sent with a history batch (the la
 		ev.emit('messages.upsert', { messages: [message(msgId)], type: 'notify' })
 		ev.emit('chats.update', [{ id, unreadCount: 1, messages: [{ message: message(msgId) }] }])
 	}
+
 	let unread = 0
 	ev.on('messaging-history.set', ({ chats }) => chats.forEach(chat => (unread = chat.unreadCount ?? 0)))
 	ev.on('chats.update', updates => {
