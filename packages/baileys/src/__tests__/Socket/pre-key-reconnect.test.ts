@@ -370,10 +370,12 @@ describe('pre-key uploads across connections', () => {
 		const a = account({})
 		await a.sock.end(undefined)
 		const made = jest.spyOn(Curve, 'generateKeyPair')
+		const { nextPreKeyId } = a.creds
 
 		await expect(a.sock.uploadPreKeys()).rejects.toMatchObject({ output: { statusCode: 428 } })
 
 		expect(made).not.toHaveBeenCalled()
+		expect(a.creds.nextPreKeyId).toBe(nextPreKeyId)
 		expect(a.disk.size).toBe(0)
 	})
 

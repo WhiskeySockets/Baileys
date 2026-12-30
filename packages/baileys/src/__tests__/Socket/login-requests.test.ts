@@ -398,10 +398,12 @@ describe('the requests after a login', () => {
 			await sock.disconnect()
 			void sock.connect().catch(() => {})
 			const generated = jest.spyOn(Curve, 'generateKeyPair')
+			const { nextPreKeyId } = sock.authState.creds
 			release()
 			await new Promise(resolve => setImmediate(resolve))
 
 			expect(generated).not.toHaveBeenCalled()
+			expect(sock.authState.creds.nextPreKeyId).toBe(nextPreKeyId)
 			for (const entry of ['upload', 'active', 'open']) expect(log).not.toContain(entry)
 		}
 	)
