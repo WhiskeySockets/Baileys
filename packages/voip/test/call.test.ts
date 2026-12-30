@@ -391,7 +391,8 @@ test('pushed audio follows a changed peer before the next phase refresh', async 
 		assert.equal(current.read()?.readInt16LE(0), i)
 	}
 	assert.equal(feed.readableLength, 320_000)
-	feed.read()
+	// Newer Node versions return one frame for each read, older ones all of them.
+	while (feed.read() !== null) continue
 	push(frameOf(999, 320))
 	assert.equal(feed.read()?.readInt16LE(0), 999)
 	await call.hangup()
