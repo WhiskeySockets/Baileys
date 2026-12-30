@@ -9,13 +9,18 @@ use wasm_bindgen::prelude::*;
 
 use crate::node_crypto::bytes;
 
+#[wasm_bindgen(
+    inline_js = "export function loadNodeCrypto() { return process.getBuiltinModule('node:crypto'); }"
+)]
+extern "C" {
+    #[wasm_bindgen(catch, js_name = loadNodeCrypto)]
+    fn load_node_crypto() -> Result<NodeCrypto, JsValue>;
+}
+
 #[wasm_bindgen]
 extern "C" {
     type NodeCrypto;
     type KeyObject;
-
-    #[wasm_bindgen(catch, js_namespace = process, js_name = getBuiltinModule)]
-    fn builtin_module(id: &str) -> Result<NodeCrypto, JsValue>;
 
     #[wasm_bindgen(method, structural, catch, js_name = createPrivateKey)]
     fn create_private_key(this: &NodeCrypto, options: &Object) -> Result<KeyObject, JsValue>;
@@ -30,7 +35,7 @@ extern "C" {
 // Importing the functions by name would stop the whole core from loading on a
 // runtime that lacks one of them.
 thread_local! {
-    static CRYPTO: Option<NodeCrypto> = builtin_module("node:crypto").ok();
+    static CRYPTO: Option<NodeCrypto> = load_node_crypto().ok();
 }
 
 fn with_crypto<T>(call: impl FnOnce(&NodeCrypto) -> Result<T, JsValue>) -> Result<T, JsValue> {

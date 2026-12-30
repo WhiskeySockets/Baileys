@@ -414,7 +414,7 @@ fn sender_key_id(name: &CoreSenderKeyName) -> String {
 /// The adapter otherwise persists canonical protobuf bytes.
 pub mod legacy_sender_key {
     use base64::{display::Base64Display, prelude::*};
-    use serde::{Deserialize, Serialize};
+    use serde::Serialize;
     use wacore_libsignal::protocol::error::Result as SignalResult;
     use wacore_libsignal::protocol::{
         SenderKeyRecord as CoreSenderKeyRecord, SenderKeyStateComponents,
@@ -524,88 +524,234 @@ pub mod legacy_sender_key {
         })
     }
 
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct StoredBytes<'a> {
-        #[serde(rename = "type")]
-        kind: &'a str,
-        data: &'a str,
-    }
+    struct Cursor<'a>(&'a [u8]);
 
-    impl StoredBytes<'_> {
-        fn decode(&self) -> Option<Vec<u8>> {
-            if self.kind != "Buffer" {
+    impl<'a> Cursor<'a> {
+        fn skip_ws(&mut self) {
+            while let Some(&b) = self.0.first() {
+                if matches!(b, b' ' | b'\t' | b'\n' | b'\r') {
+                    self.0 = &self.0[1..];
+                } else {
+                    break;
+                }
+            }
+        }
+
+        fn eat(&mut self, byte: u8) -> bool {
+            self.skip_ws();
+            if self.0.first() == Some(&byte) {
+                self.0 = &self.0[1..];
+                true
+            } else {
+                false
+            }
+        }
+
+        fn str(&mut self) -> Option<&'a str> {
+            self.skip_ws();
+            if *self.0.first()? != b'"' {
                 return None;
             }
-            BASE64_STANDARD.decode(self.data).ok()
+            let rest = &self.0[1..];
+            let mut i = 0;
+            while i < rest.len() {
+                let b = rest[i];
+                if b == b'"' {
+                    let s = std::str::from_utf8(&rest[..i]).ok()?;
+                    self.0 = &rest[i + 1..];
+                    return Some(s);
+                }
+                if b == b'\\' || b < 0x20 {
+                    return None;
+                }
+                i += 1;
+            }
+            None
+        }
+
+        fn u32(&mut self) -> Option<u32> {
+            self.skip_ws();
+            let first = *self.0.first()?;
+            if !first.is_ascii_digit() {
+                return None;
+            }
+            let mut n = (first - b'0') as u32;
+            let mut i = 1;
+            if first == b'0' {
+                if self.0.get(1).is_some_and(u8::is_ascii_digit) {
+                    return None;
+                }
+            } else {
+                while let Some(&b) = self.0.get(i) {
+                    if !b.is_ascii_digit() {
+                        break;
+                    }
+                    n = n.checked_mul(10)?.checked_add((b - b'0') as u32)?;
+                    i += 1;
+                }
+            }
+            self.0 = &self.0[i..];
+            Some(n)
+        }
+
+        fn next_field(&mut self, first: &mut bool) -> Option<Option<&'a str>> {
+            if *first {
+                *first = false;
+                if !self.eat(b'{') {
+                    return None;
+                }
+                if self.eat(b'}') {
+                    return Some(None);
+                }
+            } else if self.eat(b'}') {
+                return Some(None);
+            } else if !self.eat(b',') {
+                return None;
+            }
+            let key = self.str()?;
+            if !self.eat(b':') {
+                return None;
+            }
+            Some(Some(key))
+        }
+
+        fn next_elem(&mut self, first: &mut bool) -> Option<bool> {
+            if *first {
+                *first = false;
+                if !self.eat(b'[') {
+                    return None;
+                }
+                return Some(!self.eat(b']'));
+            }
+            if self.eat(b']') {
+                return Some(false);
+            }
+            self.eat(b',').then_some(true)
         }
     }
 
-    /// The chain key and each skipped message key.
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct StoredKey<'a> {
-        iteration: u32,
-        #[serde(borrow)]
-        seed: StoredBytes<'a>,
+    fn set_once<T>(slot: &mut Option<T>, value: T) -> Option<()> {
+        if slot.is_some() {
+            return None;
+        }
+        *slot = Some(value);
+        Some(())
     }
 
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct StoredSigningKey<'a> {
-        #[serde(borrow)]
-        public: StoredBytes<'a>,
-        private: StoredBytes<'a>,
+    fn parse_bytes(cursor: &mut Cursor<'_>) -> Option<Vec<u8>> {
+        let mut is_buffer = None;
+        let mut data = None;
+        let mut first = true;
+        while let Some(key) = cursor.next_field(&mut first)? {
+            match key {
+                "type" => {
+                    if cursor.str()? != "Buffer" {
+                        return None;
+                    }
+                    set_once(&mut is_buffer, ())?;
+                }
+                "data" => set_once(&mut data, cursor.str()?)?,
+                _ => return None,
+            }
+        }
+        is_buffer?;
+        BASE64_STANDARD.decode(data?).ok()
     }
 
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase", deny_unknown_fields)]
-    struct StoredState<'a> {
-        sender_key_id: u32,
-        #[serde(borrow)]
-        sender_chain_key: StoredKey<'a>,
-        sender_signing_key: StoredSigningKey<'a>,
-        sender_message_keys: Vec<StoredKey<'a>>,
+    fn parse_key(cursor: &mut Cursor<'_>) -> Option<(u32, Vec<u8>)> {
+        let mut iteration = None;
+        let mut seed = None;
+        let mut first = true;
+        while let Some(key) = cursor.next_field(&mut first)? {
+            match key {
+                "iteration" => set_once(&mut iteration, cursor.u32()?)?,
+                "seed" => set_once(&mut seed, parse_bytes(cursor)?)?,
+                _ => return None,
+            }
+        }
+        Some((iteration?, seed?))
+    }
+
+    fn parse_signing_key(cursor: &mut Cursor<'_>) -> Option<(Vec<u8>, Vec<u8>)> {
+        let mut public = None;
+        let mut private = None;
+        let mut first = true;
+        while let Some(key) = cursor.next_field(&mut first)? {
+            match key {
+                "public" => set_once(&mut public, parse_bytes(cursor)?)?,
+                "private" => set_once(&mut private, parse_bytes(cursor)?)?,
+                _ => return None,
+            }
+        }
+        Some((public?, private?))
+    }
+
+    fn parse_state(cursor: &mut Cursor<'_>) -> Option<SenderKeyStateStructure> {
+        let mut key_id = None;
+        let mut chain_key = None;
+        let mut signing_key = None;
+        let mut message_keys = None;
+        let mut first = true;
+        while let Some(key) = cursor.next_field(&mut first)? {
+            match key {
+                "senderKeyId" => set_once(&mut key_id, cursor.u32()?)?,
+                "senderChainKey" => set_once(&mut chain_key, parse_key(cursor)?)?,
+                "senderSigningKey" => set_once(&mut signing_key, parse_signing_key(cursor)?)?,
+                "senderMessageKeys" => {
+                    if message_keys.is_some() {
+                        return None;
+                    }
+                    let mut skipped = Vec::new();
+                    let mut first_elem = true;
+                    while cursor.next_elem(&mut first_elem)? {
+                        let (iteration, seed) = parse_key(cursor)?;
+                        if seed.len() != 32 {
+                            return None;
+                        }
+                        skipped.push(
+                            SenderMessageKey::default()
+                                .with_iteration(iteration)
+                                .with_seed(seed),
+                        );
+                    }
+                    message_keys = Some(skipped);
+                }
+                _ => return None,
+            }
+        }
+        let (iteration, seed) = chain_key?;
+        let (public, private) = signing_key?;
+        if seed.is_empty() || public.is_empty() {
+            return None;
+        }
+        Some(super::sender_state(
+            key_id?,
+            iteration,
+            seed,
+            public,
+            (!private.is_empty()).then_some(private),
+            message_keys?,
+        ))
     }
 
     /// The states of a row that `serialize` wrote, read without a JS object
     /// tree. Damaged fields and the layouts of older versions give `None`: the
     /// JS reader knows what to do with those.
+    #[inline(never)]
     pub fn parse(row: &str) -> Option<Vec<SenderKeyStateStructure>> {
-        let stored: Vec<StoredState> = serde_json::from_str(row).ok()?;
-        // serde also reads a struct from an array. The only arrays in a row are
-        // the list of states and the skipped keys of each state.
-        if row.bytes().filter(|byte| *byte == b'[').count() != 1 + stored.len() {
+        let mut cursor = Cursor(row.as_bytes());
+        let mut states = Vec::new();
+        let mut first = true;
+        while cursor.next_elem(&mut first)? {
+            states.push(parse_state(&mut cursor)?);
+        }
+        cursor.skip_ws();
+        if !cursor.0.is_empty() {
             return None;
         }
         // The row keeps the current state last; the core keeps it first.
-        stored.iter().rev().map(read_state).collect()
-    }
-
-    fn read_state(stored: &StoredState) -> Option<SenderKeyStateStructure> {
-        let not_empty = |bytes: &Vec<u8>| !bytes.is_empty();
-        let mut skipped = Vec::with_capacity(stored.sender_message_keys.len());
-        for key in &stored.sender_message_keys {
-            // the JS reader warns about a damaged one and keeps the rest
-            let seed = key.seed.decode().filter(|seed| seed.len() == 32)?;
-            skipped.push(
-                SenderMessageKey::default()
-                    .with_iteration(key.iteration)
-                    .with_seed(seed),
-            );
-        }
-        Some(super::sender_state(
-            stored.sender_key_id,
-            stored.sender_chain_key.iteration,
-            stored.sender_chain_key.seed.decode().filter(not_empty)?,
-            stored
-                .sender_signing_key
-                .public
-                .decode()
-                .filter(not_empty)?,
-            Some(stored.sender_signing_key.private.decode()?).filter(not_empty),
-            skipped,
-        ))
+        states.reverse();
+        Some(states)
     }
 }
 
@@ -745,6 +891,47 @@ mod legacy_sender_key_tests {
             text(record()).unwrap(),
             text(received).unwrap().replacen("[]", &late, 1),
         ]
+    }
+
+    #[test]
+    fn escaped_fields_and_damaged_rows_keep_the_js_result() {
+        use wasm_bindgen::JsCast;
+        let adapter = JsStorageAdapter::new(js_sys::Object::new().unchecked_into());
+        for row in rows() {
+            let original = JsStorageAdapter::migrate_sender_states(&row).unwrap();
+            for escaped in [
+                row.replace("senderKeyId", r"sender\u004beyId"),
+                row.replace("iteration", r"iter\u0061tion"),
+                row.replace("Buffer", r"Bu\u0066fer"),
+            ] {
+                assert!(legacy_sender_key::parse(&escaped).is_none());
+                assert_eq!(
+                    adapter
+                        .migrate_legacy_sender_key(escaped.as_bytes())
+                        .unwrap(),
+                    original
+                );
+            }
+            let read = |s: &str| {
+                let actual = adapter.migrate_legacy_sender_key(s.as_bytes());
+                let expected = JsStorageAdapter::migrate_sender_states(s);
+                assert_eq!(
+                    actual.map_err(|e| e.to_string()),
+                    expected.map_err(|e| e.to_string())
+                );
+            };
+            for end in 1..row.len() {
+                read(&row[..end]);
+            }
+            for v in ["01", "-0", "1e2", "4294967296", "null", "[]", "1.5"] {
+                read(&row.replace(":42,", &format!(":{v},")));
+            }
+            for v in [r"\ud800", r"\udfff", r"\ud800\udfff", "Other"] {
+                read(&row.replace("Buffer", v));
+            }
+            read(&format!("{row} null"));
+            read(&row.replace("[{", r#"[{"senderKeyId":0,"#));
+        }
     }
 
     #[test]

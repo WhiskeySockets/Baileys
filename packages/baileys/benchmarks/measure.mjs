@@ -18,6 +18,16 @@ const names = process.env.BENCH_CASES ? JSON.parse(process.env.BENCH_CASES) : Ob
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const collectGarbage = () => (globalThis.Bun ? globalThis.Bun.gc(true) : globalThis.gc())
 
+/**
+ * Node cuts small buffers out of one block of `Buffer.poolSize` bytes. How full it is depends on all the work before, and
+ * so does whether a case needs one block more. This gives every case a new block, filled to the same place.
+ */
+export const renewBufferPool = () => {
+	const take = () => Buffer.allocUnsafe((Buffer.poolSize >>> 1) - 8).buffer
+	const block = take()
+	while (take() === block);
+}
+
 const readHeap = () => {
 	const { used_heap_size: usedHeapSize, external_memory: externalMemory } = v8.getHeapStatistics()
 	return { usedHeapSize, externalMemory }
@@ -123,6 +133,7 @@ const measureCase = async (baileys, server, name, measure) => {
 	const { file, prepare, run, check, close } = await cases[name](baileys, server)
 	for (let round = 0; round < Number(rounds); round++) {
 		const input = await prepare?.(round)
+		renewBufferPool()
 		collectGarbage()
 		found.push(await measure(() => run(input), file, round))
 		await check?.(input)

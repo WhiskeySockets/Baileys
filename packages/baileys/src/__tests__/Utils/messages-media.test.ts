@@ -756,17 +756,45 @@ describe.each([
 		const { createConnection } = agent
 		agent.createConnection = () => net.connect((server.address() as net.AddressInfo).port, '127.0.0.1')
 
+		const OriginalHeaders = globalThis.Headers
+		const constructed = jest.fn()
+		globalThis.Headers = class extends OriginalHeaders {
+			constructor(init?: HeadersInit) {
+				super(init)
+				constructed()
+			}
+		}
+
 		try {
 			await expect(upload()).resolves.toMatchObject({ directPath: '/media' })
+			if (!bunVersion) expect(constructed).not.toHaveBeenCalled()
 			expect(received).toHaveLength(1)
+			expect(received[0]!.headers['content-type']).toBe('application/octet-stream')
+			expect(received[0]!.headers.origin).toBe('https://web.whatsapp.com')
 			expect(received[0]!.body).toBe(content)
 			expect(received[0]!.headers['content-length']).toBe(content.length.toString())
 			expect(received[0]!.headers['transfer-encoding']).toBeUndefined()
 		} finally {
+			globalThis.Headers = OriginalHeaders
 			agent.createConnection = createConnection
 			server.closeAllConnections()
 			await new Promise(resolve => server.close(resolve))
 		}
+	})
+
+	it('keeps supplied headers in the same order as Headers when passing them to a dispatcher', async () => {
+		const names: string[] = []
+		const dispatcher = {
+			dispatch: () => true,
+			request: async ({ headers, body }: { headers: Record<string, string>; body: Readable }) => {
+				names.push(...Object.keys(headers))
+				await toBuffer(body)
+				return { statusCode: 200, headers: {}, body: Readable.from([Buffer.from('{"direct_path":"/media"}')]) }
+			}
+		}
+
+		await upload(dispatcher, { headers: { 'X-Trace': 'id' } })
+		expect(names).toEqual(['content-type', 'origin', 'x-trace', 'Content-Length'])
 	})
 
 	it('sends the file through an undici dispatcher, also after a redirect', async () => {
@@ -780,6 +808,8 @@ describe.each([
 				body: Readable
 				headersTimeout?: number
 			}) => {
+				expect(options.headers['content-length']).toBeUndefined()
+				expect(options.headers.origin).toBe('https://web.whatsapp.com')
 				requests.push({
 					url: options.origin + options.path,
 					authorization: options.headers.authorization,
@@ -793,7 +823,7 @@ describe.each([
 			}
 		}
 
-		const headers = { authorization: 'secret' }
+		const headers = { authorization: 'secret', 'Content-Length': '1', Origin: 'https://other.example.com' }
 		await expect(upload(dispatcher, { headers })).resolves.toMatchObject({ directPath: '/media' })
 		const file = { length: content.length.toString(), body: content, idleTimeout: 60_000 }
 		expect(requests).toEqual([

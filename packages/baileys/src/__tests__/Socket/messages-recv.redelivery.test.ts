@@ -358,3 +358,52 @@ describe('a failed session move for a sender we already know', () => {
 		}
 	})
 })
+
+describe('two messages in one chat', () => {
+	it.each([false, true])(
+		'finishes the first session save before opening the next message (failure: %s)',
+		async fail => {
+			const { sock, ws, receipts, upserts, answers, teardown } = await setup()
+			let release = () => {}
+
+			const save = new Promise<void>(resolve => {
+				release = resolve
+			})
+			const calls: number[] = []
+			sock.signalRepository.decryptMessage = async ({ ciphertext }) => {
+				const id = Number(ciphertext[0])
+				calls.push(id)
+				if (id === 1) {
+					await save
+					if (fail) throw new Error('store busy')
+				}
+
+				return Buffer.concat([proto.Message.encode({ conversation: String(id) }).finish(), Buffer.of(1)])
+			}
+
+			try {
+				for (const id of [1, 2]) {
+					const stanza = stickerStanza()
+					stanza.attrs.id = 'ORDER' + id
+					stanza.attrs.type = 'text'
+					stanza.content = [{ tag: 'enc', attrs: { type: 'msg', v: '2' }, content: Buffer.of(id) }]
+					ws.emit('CB:message', stanza)
+				}
+
+				await waitFor(async () => calls.length > 0)
+				expect(await upserts()).toHaveLength(0)
+				expect(calls).toEqual([1])
+				expect(await receipts()).toHaveLength(0)
+				release()
+				await waitFor(async () => (await receipts()).length === 2)
+				expect(calls).toEqual([1, 2])
+				expect(await receipts()).toEqual(['ORDER1', 'ORDER2'])
+				expect(await answers()).toEqual([fail ? 'receipt retry' : 'receipt inactive', 'receipt inactive'])
+				expect((await upserts()).map(msg => msg.key.id)).toEqual(['ORDER1', 'ORDER2'])
+			} finally {
+				release()
+				await teardown()
+			}
+		}
+	)
+})

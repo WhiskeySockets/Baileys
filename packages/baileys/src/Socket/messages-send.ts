@@ -1,4 +1,3 @@
-import NodeCache from '@cacheable/node-cache'
 import { Boom, isBoom } from '@hapi/boom'
 import { randomBytes } from 'crypto'
 import { promises as fs } from 'fs'
@@ -129,6 +128,7 @@ import {
 	sentScheduledMessageCacheKey
 } from '../Utils/scheduled-messages'
 import { getSentUploads, rememberUploads } from '../Utils/sent-uploads'
+import { makeSmallNodeCache } from '../Utils/small-node-cache'
 import {
 	isRegularUser,
 	issueTcTokenIfNeeded,
@@ -471,17 +471,18 @@ export const makeMessagesSocket = (
 		registerConnectionEndHandler,
 		refreshMediaConn,
 		getMediaHost,
-		messageSecretStore
+		messageSecretStore,
+		user,
+		serverProps,
+		executeUSyncQuery,
+		getKnownUsername,
+		profilePictureUrl,
+		createCallLink
 	} = sock
 
 	const getLIDForPN = signalRepository.lidMapping.getLIDForPN.bind(signalRepository.lidMapping)
 
-	const userDevicesCache =
-		config.userDevicesCache ||
-		new NodeCache<FullJid[]>({
-			stdTTL: DEFAULT_CACHE_TTLS.USER_DEVICES, // 5 minutes
-			useClones: false
-		})
+	const userDevicesCache = config.userDevicesCache || makeSmallNodeCache<FullJid[]>(DEFAULT_CACHE_TTLS.USER_DEVICES) // 5 minutes
 	/** Serializes writes to userDevicesCache across USync refresh and device-notification handling. */
 	const devicesMutex = makeMutex()
 	// Created only after a mismatch. A group stays stale until a refresh succeeds, with one attempt a minute.
@@ -494,10 +495,7 @@ export const makeMessagesSocket = (
 	/** scheduled messages waiting to be revealed or posted, and reveal keys that came before their message */
 	const scheduledMessageCache: CacheStore =
 		config.scheduledMessageCache ||
-		(new NodeCache<string | PendingScheduledMessage>({
-			stdTTL: SCHEDULED_MESSAGE_RETENTION_SECONDS,
-			useClones: false
-		}) as CacheStore)
+		(makeSmallNodeCache<string | PendingScheduledMessage>(SCHEDULED_MESSAGE_RETENTION_SECONDS) as CacheStore)
 
 	// Initialize message retry manager if enabled
 	const messageRetryManager = enableRecentMessageCache
@@ -778,7 +776,7 @@ export const makeMessagesSocket = (
 			query.withUser(new USyncUser().withId(jid)) // todo: investigate - the idea here is that <user> should have an inline lid field with the lid being the pn equivalent
 		}
 
-		const result = await sock.executeUSyncQuery(query)
+		const result = await executeUSyncQuery(query)
 
 		if (result) {
 			const lidResults = result.list.filter(a => !!a.lid || !!a.pn)
@@ -2625,8 +2623,8 @@ export const makeMessagesSocket = (
 						}
 					}
 
-					if (sock.serverProps.usernameContactDisplay) {
-						const peerUsername = sock.getKnownUsername(destinationJid)
+					if (serverProps.usernameContactDisplay) {
+						const peerUsername = getKnownUsername(destinationJid)
 						if (peerUsername) {
 							peerRecipientAttrs.peer_recipient_username = peerUsername
 						}
@@ -2757,7 +2755,7 @@ export const makeMessagesSocket = (
 				}
 			}
 
-			if (tcTokenBuffer?.length && sock.serverProps.privacyTokenOn1to1) {
+			if (tcTokenBuffer?.length && serverProps.privacyTokenOn1to1) {
 				;(stanza.content as BinaryNode[]).push({
 					tag: 'tctoken',
 					attrs: {},
@@ -3272,7 +3270,7 @@ export const makeMessagesSocket = (
 		return result
 	}
 
-	const tcTokenSocket = { authState, signalRepository, serverProps: sock.serverProps, issuePrivacyTokens }
+	const tcTokenSocket = { authState, signalRepository, serverProps, issuePrivacyTokens }
 
 	const waUploadToServer = getWAUploadToServer(config, refreshMediaConn)
 	if (config.reuseUploads !== false) {
@@ -3775,7 +3773,7 @@ export const makeMessagesSocket = (
 			// the edit is built, and so checked, before a call link is created for it
 			if (eventEdit.call) {
 				const startTime = Math.floor(eventEdit.startDate.getTime() / 1000)
-				const token = await sock.createCallLink(eventEdit.call, { startTime })
+				const token = await createCallLink(eventEdit.call, { startTime })
 				if (!token) {
 					throw new Boom('WhatsApp returned no call link for the event', { statusCode: 502 })
 				}
@@ -3787,8 +3785,7 @@ export const makeMessagesSocket = (
 		}
 	}
 
-	return {
-		...sock,
+	return Object.assign(sock, {
 		userDevicesCache,
 		devicesMutex,
 		scheduledMessageCache,
@@ -4119,12 +4116,12 @@ export const makeMessagesSocket = (
 							uploadImage: generateHighQualityLinkPreview ? waUploadToServer : undefined
 						}),
 					//TODO: CACHE
-					getProfilePicUrl: sock.profilePictureUrl,
-					getCallLink: sock.createCallLink,
+					getProfilePicUrl: profilePictureUrl,
+					getCallLink: createCallLink,
 					upload: waUploadToServer,
 					mediaCache: config.mediaCache,
 					options: config.options,
-					messageId: generateMessageIDV2(sock.user?.id),
+					messageId: generateMessageIDV2(user?.id),
 					...options,
 					quoted,
 					statusAudience
@@ -4326,5 +4323,5 @@ export const makeMessagesSocket = (
 				return fullMsg
 			}
 		}
-	}
+	})
 }
