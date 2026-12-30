@@ -86,7 +86,18 @@ const batchBySize = (groups: { jid: string; size: number }[], max: number) => {
 
 export const makeGroupsSocket = (config: SocketConfig) => {
 	const sock = makeChatsSocket(config)
-	const { authState, ev, query, upsertMessage, learnUsernames, learnLIDMappings } = sock
+	const {
+		authState,
+		ev,
+		ws,
+		user,
+		query,
+		generateMessageTag,
+		upsertMessage,
+		learnUsernames,
+		learnLIDMappings,
+		cleanDirtyBits
+	} = sock
 
 	const storeLidMappings = async (pairs: LIDMapping[]) => {
 		await learnLIDMappings(pairs).catch(err =>
@@ -209,19 +220,19 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 		}
 
 		await storeLidMappings(lidMappings)
-		sock.ev.emit('groups.update', Object.values(data))
+		ev.emit('groups.update', Object.values(data))
 
 		return data
 	}
 
-	sock.ws.on('CB:ib,,dirty', async (node: BinaryNode) => {
+	ws.on('CB:ib,,dirty', async (node: BinaryNode) => {
 		const { attrs } = getBinaryNodeChild(node, 'dirty')!
 		if (attrs.type !== 'groups') {
 			return
 		}
 
 		await groupFetchAllParticipating()
-		await sock.cleanDirtyBits('groups')
+		await cleanDirtyBits('groups')
 	})
 
 	// The socket stores IQ errors in Boom.data. Preview callers need to distinguish unavailable and expired links.
@@ -287,7 +298,7 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 				{
 					key: {
 						remoteJid: inviteMessage.groupJid,
-						id: generateMessageIDV2(sock.user?.id),
+						id: generateMessageIDV2(user?.id),
 						fromMe: false,
 						participant: key.remoteJid
 					},
@@ -320,8 +331,8 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 			},
 			QueryIds.GROUP_UPDATE_PROPERTY,
 			XWAPaths.xwa2_group_update_property,
-			sock.query,
-			sock.generateMessageTag
+			query,
+			generateMessageTag
 		)
 		// WAWebMexUpdateGroupPropertyJob: any state other than ACTIVE is a failure
 		if (result?.state && result.state !== 'ACTIVE') {
@@ -334,8 +345,7 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 
 	const acceptCode = (code: string) => groupQuery('@g.us', 'set', [{ tag: 'invite', attrs: { code } }])
 
-	return {
-		...sock,
+	return Object.assign(sock, {
 		groupMetadata,
 		groupMetadataBatch,
 		groupCreate: async (subject: string, participants: string[], options: GroupCreateOptions = {}) => {
@@ -693,7 +703,7 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 			])
 		},
 		groupFetchAllParticipating
-	}
+	})
 }
 
 export const extractGroupMetadata = (result: BinaryNode) => {
