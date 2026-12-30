@@ -37,9 +37,38 @@ export const rememberMemberLabel = (ev: CoreEventSink, update: LabelUpdate, hist
 	return !isStale
 }
 
+// A phone response and a direct resend can carry the same edit under different outer IDs.
+const deliveredTags = new WeakMap<CoreEventSink, ReturnType<typeof makeBoundedLRU<string, true>>>()
+
 /** Publish a live or recovered member label, including clears. */
-export const publishMemberLabel = (ev: CoreEventSink, update: LabelUpdate, history = false) => {
-	if (rememberMemberLabel(ev, update, history)) ev.emit('group.member-tag.update', update)
+export const publishMemberLabel = (ev: CoreEventSink, update: LabelUpdate, history = false, messageId?: string) => {
+	if (!messageId || !update.participant) {
+		if (rememberMemberLabel(ev, update, history)) ev.emit('group.member-tag.update', update)
+		return
+	}
+
+	let seen = deliveredTags.get(ev)
+	if (!seen) {
+		seen = makeBoundedLRU<string, true>(10_000)
+		deliveredTags.set(ev, seen)
+	}
+
+	const key = (address: string) => JSON.stringify([update.groupId, jidNormalizedUser(address), messageId])
+	const primary = key(update.participant)
+	const alternate = update.participantAlt && key(update.participantAlt)
+	const duplicate = seen.has(primary) || (alternate && seen.has(alternate))
+	if (duplicate) {
+		// Link the addresses using the last accepted edit time, ignoring the copy's delivery time.
+		if (!alternate) return
+		rememberMemberLabel(ev, { ...update, labelTimestamp: undefined, messageTimestamp: undefined })
+	} else {
+		// A rejected copy can arrive later with a usable timestamp.
+		if (!rememberMemberLabel(ev, update, history)) return
+		ev.emit('group.member-tag.update', update)
+	}
+
+	seen.set(primary, true)
+	if (alternate) seen.set(alternate, true)
 }
 
 /** Restore labels embedded in conversation participants, without replaying messages. */

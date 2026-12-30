@@ -30,7 +30,7 @@ mod media;
 mod opus;
 #[cfg(target_arch = "wasm32")]
 mod relay;
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", test))]
 mod runtime;
 #[cfg(target_arch = "wasm32")]
 mod wire;

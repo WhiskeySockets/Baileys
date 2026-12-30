@@ -2,7 +2,7 @@ import { Boom } from '@hapi/boom'
 import { promises as fs } from 'fs'
 import type { proto } from 'protococktail'
 import type { MessageContentGenerationOptions, WAMediaUpload } from '../Types'
-import { getImageProcessingLibrary } from './media-image'
+import { getImageProcessingLibrary, turnUpright } from './media-image'
 import { readChunks } from './media-stream'
 import { encryptedStream } from './messages-media'
 
@@ -32,8 +32,7 @@ type DocumentPreview = Pick<
 const fitInside = async (image: Buffer, edge: number) => {
 	const lib = await getImageProcessingLibrary()
 	if ('sharp' in lib && typeof lib.sharp?.default === 'function') {
-		const { data, info } = await lib.sharp
-			.default(image)
+		const { data, info } = await turnUpright(lib.sharp.default(image))
 			.resize({ width: edge, height: edge, fit: 'inside', withoutEnlargement: true })
 			.jpeg({ quality: 50 })
 			.toBuffer({ resolveWithObject: true })

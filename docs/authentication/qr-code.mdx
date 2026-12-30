@@ -8,10 +8,10 @@ A QR code is the default way to link Baileys to a WhatsApp account. Baileys give
 ## Show the code
 
 ```typescript
-import makeWASocket, { useMultiFileAuthState } from 'baileys'
+import makeWASocket, { useSqliteAuthState } from 'baileys'
 import qrcode from 'qrcode-terminal'
 
-const { state, saveCreds } = await useMultiFileAuthState('auth_info_baileys')
+const { state, saveCreds } = await useSqliteAuthState({ dbPath: './session.db' })
 const sock = makeWASocket({ auth: state, autoConnect: false })
 
 sock.ev.on('creds.update', saveCreds)

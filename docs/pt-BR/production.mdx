@@ -11,10 +11,11 @@ Transparência: os mantenedores do Baileys Rajeh Taher ([@purpshell](https://git
 
 ### Guarde a sessão em um banco de dados
 
-Uma pasta de arquivos (`useMultiFileAuthState`) é para desenvolvimento. Em produção, use uma destas opções:
+Não a guarde em uma pasta de arquivos (`useMultiFileAuthState`), que está obsoleta. Use uma destas opções:
 
 - **[`useSqliteAuthState`](/pt-BR/authentication/session-management#sessões-em-sqlite)**, para números que ficam em uma única máquina. Ele já vem com o Baileys e grava cada mudança em uma transação.
-- **[Seu próprio store](/pt-BR/authentication/custom-auth-store)** em Postgres, MySQL ou outro banco transacional, quando várias máquinas compartilham as sessões.
+- **[`openSqliteAuthStore`](/pt-BR/authentication/sql-auth-store)**, para várias contas em uma máquina, ou **[`openPostgresAuthStore`](/pt-BR/authentication/sql-auth-store#postgres)**, quando várias máquinas compartilham as sessões. Só um socket por vez pode usar uma conta, e o whatsmeow pode assumir a partir do mesmo banco.
+- **[Seu próprio store](/pt-BR/authentication/custom-auth-store)** em MySQL ou outro banco transacional, ou em tabelas próprias.
 
 Para sair da pasta sem parear de novo, [mova a sessão](/pt-BR/authentication/session-management#mover-uma-sessão-para-outro-store).
 
@@ -40,6 +41,34 @@ Coloque as mensagens de saída em uma fila durável e envie a partir de um worke
 Mantenha uma fila por número, com ritmo próprio. Comece devagar com um número novo, escreva para quem espera receber suas mensagens e aumente o volume aos poucos. Nenhum ritmo torna seguras as mensagens indesejadas: os destinatários denunciam, e o WhatsApp bane o número.
 
 O WhatsApp também pode limitar uma conta por um tempo. Confira [os limites da sua conta](/pt-BR/features/account-limits) antes de aumentar o volume.
+
+### Inicie mais rápido no Node.js
+
+A partir do Node.js 22.10, o Node.js pode guardar em disco o código compilado do seu bot e dos pacotes dele, para que os próximos inícios não precisem compilar tudo de novo. Defina `NODE_COMPILE_CACHE` com uma pasta em que o seu processo possa gravar:
+
+```bash
+NODE_COMPILE_CACHE=./.cache/node node index.js
+```
+
+O Node.js grava o cache quando o processo termina por conta própria. Ele não grava nada se um sinal encerra o processo, e é assim que o Docker, o systemd e o PM2 param um bot que não trata `SIGTERM` ou `SIGINT`. Em vez disso, grave o cache assim que a conexão abrir:
+
+```javascript
+import module from 'node:module'
+
+sock.ev.on('connection.update', ({ connection }) => {
+  if (connection === 'open') module.flushCompileCache?.()
+})
+```
+
+Medimos o `import 'baileys'` no Node.js 24, sem o cache e a partir do segundo início, seis vezes cada:
+
+| | Sem o cache | A partir do segundo início |
+|---|---|---|
+| Instruções de CPU | 2,30 bilhões | 1,64 bilhão (29% a menos) |
+| Tempo de CPU | 0,21 s | 0,15 s |
+| Pico de memória | 88 MB | 92 MB |
+
+O primeiro início dá mais trabalho do que sem o cache, porque também cria os 3,6 MB de arquivos. Em um contêiner, mantenha a pasta em um volume; sem isso, todo início é um primeiro início. Depois que você atualiza o Node.js ou move o projeto, o próximo início cria o cache de novo. Os arquivos antigos ficam, então apague a pasta de vez em quando. O Bun não usa esse cache.
 
 ### Planeje as atualizações
 

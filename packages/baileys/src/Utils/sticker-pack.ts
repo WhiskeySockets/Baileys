@@ -6,7 +6,7 @@ import type { MessageContentGenerationOptions, StickerPackOptions, WAMediaUpload
 import { isJidNewsletter } from '../WABinary'
 import { sha256 } from './crypto'
 import { unixTimestampSeconds } from './generics'
-import { getImageProcessingLibrary } from './media-image'
+import { getImageProcessingLibrary, turnUpright } from './media-image'
 import { encryptedStream, getStream, isAnimatedWebp } from './messages-media'
 
 /** WA Web: WAWebStickerPackLimits.MAX_STICKERS_PER_PACK */
@@ -193,7 +193,7 @@ const toStickerWebp = async (data: Buffer, index: number, lib: ImageLibrary | un
 	}
 
 	try {
-		return await sharp(data, { animated: true })
+		return await turnUpright(sharp(data, { animated: true }))
 			.resize(STICKER_SIZE, STICKER_SIZE, { fit: 'contain', background: TRANSPARENT })
 			.webp()
 			.toBuffer()
@@ -205,7 +205,7 @@ const toStickerWebp = async (data: Buffer, index: number, lib: ImageLibrary | un
 const toTrayIcon = async (cover: Buffer, lib: ImageLibrary | undefined) => {
 	const sharp = getSharp(lib)
 	if (sharp) {
-		return sharp(cover)
+		return turnUpright(sharp(cover))
 			.resize(TRAY_ICON_SIZE, TRAY_ICON_SIZE, { fit: 'contain', background: TRANSPARENT })
 			.png()
 			.toBuffer()

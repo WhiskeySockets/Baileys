@@ -3,7 +3,7 @@ title: "Store de sessão próprio"
 description: "Guarde sessões em Postgres, MySQL ou em qualquer banco que várias máquinas compartilham."
 ---
 
-Escreva o seu próprio store quando várias máquinas compartilham as sessões, ou quando elas precisam ficar no banco que você já usa. Se um número fica em uma máquina só, o [`useSqliteAuthState`](/pt-BR/authentication/session-management#sessões-em-sqlite) já faz tudo isto.
+Escreva o seu próprio store quando várias máquinas compartilham as sessões, ou quando elas precisam ficar no banco que você já usa. Se um número fica em uma máquina só, o [`useSqliteAuthState`](/pt-BR/authentication/session-management#sessões-em-sqlite) já faz tudo isto. Para Postgres, use o [`openPostgresAuthStore`](/pt-BR/authentication/sql-auth-store), que cria as próprias tabelas.
 
 Uma sessão tem duas partes, e as duas precisam ser salvas e restauradas juntas. Perder qualquer uma quebra a sessão:
 
@@ -104,7 +104,7 @@ await sock.connect()
 - **Converta os valores de `app-state-sync-key`** com `proto.Message.AppStateSyncKeyData.fromObject`, ou o app state não pode ser decifrado.
 - **Grave cada chamada de `set` em uma transação.** Apague as entradas que são `null` e resolva só quando tudo estiver salvo. Senão, as mensagens falham ao enviar ou decifrar depois de um reinício.
 - **Aceite todos os tipos de chave** da tabela abaixo, inclusive `message-secret`. Um store que rejeita um tipo faz o Baileys registrar um aviso e perder esses dados.
-- **Implemente `listIds`.** O Baileys precisa dele para apagar os segredos das mensagens de uma conversa que você limpa ou apaga.
+- **Implemente `listIds`.** O Baileys precisa dele para apagar os segredos das mensagens de uma conversa que você limpa ou apaga. Sem ele, cada login lê todas as suas chaves de uso único.
 
 ## Interface do store
 
@@ -152,6 +152,8 @@ await sock.authState.keys.transactWith?.({ records: [{ type: 'session', id: addr
   }
 })
 ```
+
+Envie mensagens depois que a transação terminar, não dentro dela. Caso contrário, uma mensagem pode sair antes que o estado de criptografia seja salvo.
 
 O antigo `transaction(work, key)` está obsoleto.
 

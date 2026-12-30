@@ -4,40 +4,18 @@
 // - `prepare` makes new input for every run. It is not measured.
 // - `run` is measured. It must throw, or let `check` throw, when the result is wrong: a broken case is not a fast one.
 // - `check` and `close` run afterwards and are not measured.
+// - `file` is the SQLite file that the case works with, if there is one.
 import assert from 'node:assert/strict'
-import { connect, OWN_LID } from './client.mjs'
 import { logger } from './library.mjs'
 import { makeFrameSealer } from './noise-server.mjs'
-import { lidOf, makeChat, makePerson, messageNode, pnOf } from './people.mjs'
+import { groupNode, inOrder, lidOf, makeChat, makePerson, messageNode, pnOf, times } from './people.mjs'
+import { socketCases } from './socket-cases.mjs'
+import { storeCases } from './store-cases.mjs'
 
 const TEXT = 'The quick brown fox jumps over the lazy dog, and then it does it once more.'
 const GROUP = '120363000000000001@g.us'
 
-const times = (count, make) => Array.from({ length: count }, (_, index) => make(index))
-
-/** Like the real order of messages in one chat: one after the other. */
-const inOrder = async (items, work) => {
-	const results = []
-	for (const item of items) results.push(await work(item))
-	return results
-}
-
 const twenty = Array.from({ length: 20 })
-
-const makeGroupNode = members => ({
-	tag: 'iq',
-	attrs: { from: GROUP, id: '1234.5678-9', type: 'result' },
-	content: [
-		{
-			tag: 'group',
-			attrs: { id: GROUP.split('@')[0], subject: 'Benchmark', creation: '1750000000', addressing_mode: 'lid' },
-			content: times(members, index => ({
-				tag: 'participant',
-				attrs: { jid: lidOf(index), phone_number: pnOf(index), ...(index % 50 ? {} : { type: 'admin' }) }
-			}))
-		}
-	]
-})
 
 const makeNodes = () => times(100, index => messageNode(index, Buffer.alloc(180, index)))
 
@@ -82,16 +60,6 @@ const encodeChanges = async ({ encodeSyncdPatch, newLTHashState }, count) => {
 	return patches
 }
 
-const makeSessions = (count, seed) =>
-	Object.fromEntries(times(count, index => [`${90_000_000_000 + index}_1.0`, Buffer.alloc(900, seed + index)]))
-
-const loadSessions = ({ state }, sessions) => state.keys.get('session', Object.keys(sessions))
-
-const assertSessions = (found, sessions) => {
-	assert.equal(Object.keys(found).length, Object.keys(sessions).length)
-	for (const [id, session] of Object.entries(sessions)) assert(session.equals(found[id]), `session ${id} differs`)
-}
-
 export const cases = {
 	'binary: encode 100 messages': ({ encodeBinaryNode }) => {
 		const nodes = makeNodes()
@@ -112,7 +80,8 @@ export const cases = {
 	},
 
 	'binary: decode a group of 500': ({ encodeBinaryNode, decodeBinaryNode }) => {
-		const encoded = encodeBinaryNode(makeGroupNode(500))
+		const members = times(500, index => index)
+		const encoded = encodeBinaryNode({ tag: 'iq', attrs: { from: GROUP }, content: [groupNode(GROUP, members)] })
 		return { run: async () => assert.equal((await decodeBinaryNode(encoded)).content[0].content.length, 500) }
 	},
 
@@ -263,78 +232,6 @@ export const cases = {
 		}
 	},
 
-	'sqlite: save 200 sessions': async baileys => {
-		const store = await baileys.useSqliteAuthState({ dbPath: ':memory:' })
-		let round = 0
-		return {
-			prepare: () => makeSessions(200, round++),
-			run: session => store.state.keys.set({ session }),
-			check: async sessions => assertSessions(await loadSessions(store, sessions), sessions)
-		}
-	},
-
-	'sqlite: load 200 sessions': async baileys => {
-		const store = await baileys.useSqliteAuthState({ dbPath: ':memory:' })
-		const session = makeSessions(200, 0)
-		await store.state.keys.set({ session })
-		let found
-		return {
-			run: async () => {
-				found = await loadSessions(store, session)
-			},
-			check: () => assertSessions(found, session)
-		}
-	},
-
-	/** Real frames from a server on this machine, up to the event that an app gets. */
-	'socket: receive 200 messages': async (baileys, server) => {
-		const count = 200
-		const sock = await connect(baileys, server)
-		const greetings = []
-		for (const { lid, bundle } of await server.call('people')) {
-			await sock.signalRepository.injectE2ESession({ jid: lid, session: bundle })
-			greetings.push(await sock.signalRepository.encryptMessage({ jid: lid, data: Buffer.from('hello') }))
-		}
-
-		await server.call('greet', { from: OWN_LID, greetings })
-		return {
-			prepare: round => server.call('prepare', { to: OWN_LID, count, first: round * count }),
-			run: async () => {
-				let received = 0
-				const all = new Promise(resolve => {
-					sock.ev.on('messages.upsert', function listen({ messages }) {
-						received += messages.filter(({ message }) => message?.conversation).length
-						if (received < count) return
-						sock.ev.off('messages.upsert', listen)
-						resolve()
-					})
-				})
-				await server.call('burst')
-				await all
-			},
-			close: () => sock.end()
-		}
-	},
-
-	/** A new group each time, so that every member needs the key. */
-	'socket: send to a new group of 200': async (baileys, server) => {
-		const members = times(200, index => makePerson(baileys, 1000 + index))
-		const participants = members.map(({ lid, pn }) => ({ id: lid, phoneNumber: pn, admin: null }))
-		const sock = await connect(baileys, server, {
-			cachedGroupMetadata: async id => ({ id, addressingMode: 'lid', participants }),
-			// everyone has only their phone
-			userDevicesCache: {
-				get: key => [{ ...baileys.jidDecode(key), device: 0 }],
-				set: () => {},
-				del: () => {},
-				flushAll: () => {}
-			}
-		})
-		for (const { lid, bundle } of members) await sock.signalRepository.injectE2ESession({ jid: lid, session: bundle })
-		return {
-			prepare: round => `${120363000000000000n + BigInt(round)}@g.us`,
-			run: group => sock.sendMessage(group, { text: 'hello' }),
-			close: () => sock.end()
-		}
-	}
+	...storeCases,
+	...socketCases
 }

@@ -3,10 +3,12 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use futures::future::{Either, select};
-use js_sys::{Int16Array, Object, Promise, Uint8Array};
+use futures::future::{AbortHandle, Abortable, Either, select};
+use js_sys::{Function, Int16Array, Object, Promise, Uint8Array};
 use wacore::voip_control::signaling::CallPhase;
 use wacore::voip_control::{CallEvent, TimedVideoFrame};
+use wasm_bindgen::JsCast;
+use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::future_to_promise;
 use whatsapp_rust::voip::{
@@ -96,7 +98,7 @@ impl VoipCall {
 
     /// Queue one microphone frame. Returns false when the queue is full or the call ended.
     #[wasm_bindgen(js_name = pushPcm)]
-    pub fn push_pcm(&self, frame: Int16Array) -> bool {
+    pub fn push_pcm(&self, frame: &Int16Array) -> bool {
         self.ports.mic.try_send(frame.to_vec()).is_ok()
     }
 
@@ -110,6 +112,41 @@ impl VoipCall {
                 Err(_) => Ok(JsValue::UNDEFINED),
             }
         })
+    }
+
+    /// Streams decoded PCM frames directly to `callback(Int16Array)` until the call ends or the
+    /// returned unsubscribe function is called, avoiding a per-frame Promise allocation.
+    #[wasm_bindgen(js_name = onPcm)]
+    pub fn on_pcm(&self, callback: Function) -> Function {
+        let speaker = self.ports.speaker.clone();
+        let cancelled = Rc::new(Cell::new(false));
+        let (abort_handle, abort_reg) = AbortHandle::new_pair();
+        let flag = cancelled.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            let _ = Abortable::new(
+                async move {
+                    while !flag.get() {
+                        let Ok(frame) = speaker.recv().await else {
+                            break;
+                        };
+                        if flag.get() {
+                            break;
+                        }
+                        let pcm = Int16Array::from(frame.as_slice());
+                        // A throwing callback must not stop subsequent frames from arriving.
+                        let _ = callback.call1(&JsValue::UNDEFINED, &pcm);
+                    }
+                },
+                abort_reg,
+            )
+            .await;
+        });
+        let unsubscribe = Closure::<dyn FnMut()>::new(move || {
+            if !cancelled.replace(true) {
+                abort_handle.abort();
+            }
+        });
+        unsubscribe.into_js_value().unchecked_into()
     }
 
     /// Queue one Annex-B access unit with its 90 kHz timestamp. Returns false when the queue is

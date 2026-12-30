@@ -11,10 +11,11 @@ Disclosure: Baileys maintainers Rajeh Taher ([@purpshell](https://github.com/pur
 
 ### Store the session in a database
 
-A folder of files (`useMultiFileAuthState`) is for development. In production, use one of these:
+Don't keep it in a folder of files (`useMultiFileAuthState`), which is deprecated. Use one of these:
 
 - **[`useSqliteAuthState`](/authentication/session-management#sqlite-sessions)**, for numbers that stay on one machine. It ships with Baileys and writes each change in one transaction.
-- **[Your own store](/authentication/custom-auth-store)** on Postgres, MySQL or another transactional database, when several machines share the sessions.
+- **[`openSqliteAuthStore`](/authentication/sql-auth-store)**, for several accounts on one machine, or **[`openPostgresAuthStore`](/authentication/sql-auth-store#postgres)**, when several machines share the sessions. Only one socket at a time can use an account, and whatsmeow can take over from the same database.
+- **[Your own store](/authentication/custom-auth-store)** on MySQL or another transactional database, or in tables of your own.
 
 To leave the folder behind without pairing again, [move the session](/authentication/session-management#move-a-session-to-another-store).
 
@@ -40,6 +41,34 @@ Put outgoing messages in a durable queue and send from a worker, so a crash or a
 Keep one queue per number, with its own pace. Start a new number slowly, message people who expect to hear from you, and raise the volume gradually. No pace makes unwanted messages safe: recipients report them, and WhatsApp bans the number.
 
 WhatsApp can also limit an account for a while. Check [the limits of your account](/features/account-limits) before you raise the volume.
+
+### Start faster on Node.js
+
+From Node.js 22.10 on, Node.js can keep the compiled code of your bot and its packages on disk, so later starts don't have to compile it again. Set `NODE_COMPILE_CACHE` to a folder that your process can write to:
+
+```bash
+NODE_COMPILE_CACHE=./.cache/node node index.js
+```
+
+Node.js writes the cache when the process exits by itself. It writes nothing if a signal ends the process, which is how Docker, systemd and PM2 stop a bot that doesn't handle `SIGTERM` or `SIGINT`. Write the cache once the connection is open instead:
+
+```javascript
+import module from 'node:module'
+
+sock.ev.on('connection.update', ({ connection }) => {
+  if (connection === 'open') module.flushCompileCache?.()
+})
+```
+
+We measured `import 'baileys'` on Node.js 24, without the cache and from the second start on, six times each:
+
+| | Without the cache | From the second start on |
+|---|---|---|
+| CPU instructions | 2.30 billion | 1.64 billion (29% fewer) |
+| CPU time | 0.21 s | 0.15 s |
+| Peak memory | 88 MB | 92 MB |
+
+The first start does more work than without the cache, because it also creates the 3.6 MB of files. In a container, keep the folder in a volume, or every start is a first start. After you update Node.js or move your project, the next start builds the cache again. Old files stay, so delete the folder now and then. Bun doesn't use this cache.
 
 ### Plan for updates
 

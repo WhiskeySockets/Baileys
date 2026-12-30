@@ -4,6 +4,7 @@ import { EventEmitter } from 'node:events'
 import P from 'pino'
 import { proto } from 'protococktail'
 import type { MediaConnInfo, WAMessage } from '../../Types'
+import { makeEventBuffer } from '../../Utils/event-buffer'
 import { unpadRandomMax16 } from '../../Utils/generics'
 import { type BinaryNode, getBinaryNodeChild, getBinaryNodeChildren } from '../../WABinary'
 import { uploadThroughFetch } from '../TestUtils/runtime'
@@ -59,7 +60,7 @@ jest.unstable_mockModule('../../Socket/newsletter', () => ({
 			encryptGroupMessage
 		},
 		serverProps: {},
-		ev: Object.assign(new EventEmitter(), { buffer: () => {}, flush: () => {} }),
+		ev: makeEventBuffer(P({ level: 'silent' })),
 		ws: new EventEmitter(),
 		refreshMediaConn: async () => mediaConn,
 		registerSocketEndHandler: () => {},
@@ -518,6 +519,16 @@ describe('sendGroupHistory', () => {
 		expect(tos.map(t => t.attrs.jid)).toEqual(['92222@lid'])
 	})
 
+	it('sends one copy to my other devices when I am a receiver myself', async () => {
+		const sending = sock.sendGroupHistory(GROUP, [ME_LID, NEW_MEMBER], history, { sendNotice: false })
+		await waitForFirstSend()
+		const bundleNode = sendNode.mock.calls[0]![0]
+		ackBundle(sock, bundleNode)
+		await sending
+		const tos = getBinaryNodeChildren(getBinaryNodeChild(bundleNode, 'participants'), 'to')
+		expect(tos.map(t => t.attrs.jid)).toEqual(['91111@lid', '92222@lid'])
+	})
+
 	it('fails when a receiver has no device to deliver to', async () => {
 		await sock.userDevicesCache.set('92222@lid', [])
 		await expect(sock.sendGroupHistory(GROUP, [NEW_MEMBER], history, { sendNotice: false })).rejects.toThrow(
@@ -591,5 +602,142 @@ describe('sendGroupHistory', () => {
 			sock.sendGroupHistory(GROUP, [NEW_MEMBER], [{ ...history[0]!, messageTimestamp: now - 40 * 24 * 3600 }])
 		).rejects.toThrow(/none of the messages/)
 		expect(fetchUpload).not.toHaveBeenCalled()
+	})
+
+	describe('phone numbers and LIDs with the same digits', () => {
+		afterEach(() => {
+			groupMetadata.mockImplementation(async () => fullRoster)
+		})
+
+		const send = async (receivers: string[]) => {
+			const sending = sock.sendGroupHistory(GROUP, receivers, history, { sendNotice: false })
+			// surface a rejection instead of waiting for a send that never happens
+			await Promise.race([waitForFirstSend(), sending])
+			const bundleNode = sendNode.mock.calls[0]![0]
+			ackBundle(sock, bundleNode)
+			return { bundleNode, result: await sending }
+		}
+
+		const contents = (bundleNode: BinaryNode) =>
+			getBinaryNodeChildren(getBinaryNodeChild(bundleNode, 'participants'), 'to').map(to => ({
+				jid: to.attrs.jid,
+				message: decodeEnc(getBinaryNodeChild(to, 'enc'))
+			}))
+
+		it('sends the bundle, not my device copy, to a receiver whose LID has the digits of my phone number', async () => {
+			const collider = '11111@lid'
+			groupMetadata.mockImplementation(async () => ({
+				...fullRoster,
+				participants: [...fullRoster.participants, { id: collider }]
+			}))
+			await sock.userDevicesCache.set(collider, [{ user: '11111', server: 'lid', device: 0 }])
+
+			const { bundleNode } = await send([collider])
+			const sent = contents(bundleNode)
+			expect(sent.map(s => s.jid).sort()).toEqual(['11111@lid', '91111@lid'])
+			const receiver = sent.find(s => s.jid === collider)!.message
+			expect(receiver.deviceSentMessage).toBeFalsy()
+			expect(receiver.messageHistoryBundle).toBeTruthy()
+			expect(sent.find(s => s.jid === '91111@lid')!.message.deviceSentMessage?.destinationJid).toBe(GROUP)
+		})
+
+		it('fails when such a receiver has no device to deliver to', async () => {
+			const collider = '11111@lid'
+			groupMetadata.mockImplementation(async () => ({
+				...fullRoster,
+				participants: [...fullRoster.participants, { id: collider }]
+			}))
+			await sock.userDevicesCache.set(collider, [])
+
+			await expect(sock.sendGroupHistory(GROUP, [collider], history, { sendNotice: false })).rejects.toThrow(
+				/every receiver/
+			)
+			expect(sendNode).not.toHaveBeenCalled()
+		})
+
+		it('resolves a phone number to its participant even when an earlier LID has the same digits', async () => {
+			const collider = '22222@lid'
+			groupMetadata.mockImplementation(async () => ({
+				...fullRoster,
+				participants: [{ id: collider }, ...fullRoster.participants]
+			}))
+			await sock.userDevicesCache.set(collider, [{ user: '22222', server: 'lid', device: 0 }])
+
+			const { bundleNode, result } = await send(['22222@s.whatsapp.net'])
+			expect(
+				contents(bundleNode)
+					.map(s => s.jid)
+					.sort()
+			).toEqual(['91111@lid', '92222@lid'])
+			expect(result.bundle.message?.messageHistoryBundle?.messageHistoryMetadata?.historyReceivers).toEqual([
+				NEW_MEMBER
+			])
+		})
+
+		it('does not treat a LID as a participant because another participant has that phone number', async () => {
+			await expect(sock.sendGroupHistory(GROUP, ['22222@lid'], history, { sendNotice: false })).rejects.toThrow(
+				/none of the receivers/
+			)
+			expect(sendNode).not.toHaveBeenCalled()
+		})
+
+		it.each([NEW_MEMBER, '22222@lid'])(
+			'requires a delivered device for each receiver with overlapping digits (fails for %s)',
+			async failed => {
+				const collider = '22222@lid'
+				groupMetadata.mockImplementation(async () => ({
+					...fullRoster,
+					participants: [...fullRoster.participants, { id: collider }]
+				}))
+				await sock.userDevicesCache.set(collider, [{ user: '22222', server: 'lid', device: 0 }])
+				unencryptable.add(failed)
+
+				await expect(
+					sock.sendGroupHistory(GROUP, [NEW_MEMBER, collider], history, { sendNotice: false })
+				).rejects.toThrow(/every receiver/)
+				expect(sendNode).not.toHaveBeenCalled()
+			}
+		)
+
+		it('delivers to a receiver whose only device is hosted', async () => {
+			await sock.userDevicesCache.set(NEW_MEMBER, [{ user: '92222', server: 'hosted.lid', device: 99 }])
+
+			const { bundleNode } = await send([NEW_MEMBER])
+			const receiver = contents(bundleNode).find(s => s.jid === '92222:99@hosted.lid')
+			expect(receiver?.message.messageHistoryBundle).toBeTruthy()
+		})
+
+		it('wraps the bundle as a device copy for my hosted device', async () => {
+			await sock.userDevicesCache.set('91111@lid', [
+				{ user: '91111', server: 'lid', device: 1 },
+				{ user: '91111', server: 'hosted.lid', device: 99 }
+			])
+
+			const { bundleNode } = await send([NEW_MEMBER])
+			const mine = contents(bundleNode).find(s => s.jid === '91111:99@hosted.lid')
+			expect(mine?.message.deviceSentMessage?.destinationJid).toBe(GROUP)
+		})
+
+		it('sends the bundle to a phone number receiver whose digits match my LID', async () => {
+			const collider = '91111@s.whatsapp.net'
+			groupMetadata.mockImplementation(async () => ({
+				...fullRoster,
+				addressingMode: 'pn',
+				participants: [{ id: '11111@s.whatsapp.net', admin: 'admin' }, { id: collider }]
+			}))
+			await sock.userDevicesCache.set(collider, [{ user: '91111', server: 's.whatsapp.net', device: 0 }])
+			await sock.userDevicesCache.set('11111@s.whatsapp.net', [
+				{ user: '11111', server: 's.whatsapp.net', device: 0 },
+				{ user: '11111', server: 's.whatsapp.net', device: 1 }
+			])
+
+			const { bundleNode } = await send([collider])
+			const sent = contents(bundleNode)
+			expect(sent.map(s => s.jid).sort()).toEqual(['11111@s.whatsapp.net', collider])
+			const receiver = sent.find(s => s.jid === collider)!.message
+			expect(receiver.deviceSentMessage).toBeFalsy()
+			expect(receiver.messageHistoryBundle).toBeTruthy()
+			expect(sent.find(s => s.jid === '11111@s.whatsapp.net')!.message.deviceSentMessage?.destinationJid).toBe(GROUP)
+		})
 	})
 })

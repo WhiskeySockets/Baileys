@@ -38,6 +38,15 @@ type MessagesUpsert = {
 - `type: 'append'`: mensagens que este socket enviou, mensagens que esperaram enquanto você estava offline, mensagens sobre uma mudança no grupo e publicações de canais que chegam como notificação. As conversas antigas do celular não vêm aqui, e sim em [`messaging-history.set`](/pt-BR/concepts/history-sync).
 - `requestId` vem preenchido quando o celular enviou as mensagens porque o Baileys pediu, por exemplo depois de uma mensagem chegar como placeholder. Essas mensagens vêm em um evento próprio.
 
+## Depois de uma reconexão
+
+As mensagens que esperaram enquanto você estava offline chegam em vários eventos. O Baileys as entrega enquanto as processa, geralmente a cada 100 ms, junto com as atualizações de conversas, confirmações e outras mudanças desse intervalo.
+
+- Um evento `append` pode vir depois de `receivedPendingNotifications: true`, porque algumas mensagens ainda podem estar em processamento quando o servidor termina.
+- Uma edição, exclusão ou confirmação pode chegar em um evento posterior ao da mensagem, como acontece quando você está online. Se você salva mensagens de forma assíncrona, termine isso antes de tratar a mudança.
+- Um `unreadCount` positivo em `chats.update` conta mensagens novas, não todas as mensagens não lidas da conversa.
+- Durante a primeira sincronização de um novo login, o Baileys segura os eventos até a sincronização estar pronta. Nesse caso, eles geralmente chegam juntos, a menos que a sincronização demore.
+
 ## Encontrar o conteúdo
 
 O conteúdo está em `msg.message`, em um campo para cada tipo, como `conversation`, `extendedTextMessage` ou `imageMessage`. O WhatsApp coloca algumas mensagens dentro de outra: mensagens temporárias, mídia de visualização única, documentos com legenda, status de grupo e outras. Nesses casos, `getContentType(msg.message)` retorna o envelope, como `ephemeralMessage`. Desembrulhe a mensagem antes de lê-la:
@@ -70,11 +79,45 @@ sock.ev.on('messages.upsert', ({ messages }) => {
 |---|---|
 | `remoteJid` | A conversa: uma pessoa, um grupo, um canal ou `status@broadcast` |
 | `participant` | Quem escreveu, em grupos e em Status |
-| `fromMe` | `true` quando a sua conta enviou, por este socket ou por outro dispositivo |
+| `fromMe` | `true` quando a sua conta enviou, por este socket ou por outro dispositivo. `device` diz qual |
+| `device` | O dispositivo que enviou. `0` é o celular do remetente, e os dispositivos conectados, como o WhatsApp Web ou este socket, têm um número maior. Veja [`WADeviceId`](/pt-BR/concepts/jids#dispositivos-em-um-jid) |
 | `id` | O ID da mensagem. Ele só é único junto com a conversa, o remetente e `fromMe` |
 | `remoteJidAlt`, `participantAlt` | A mesma conversa ou pessoa com o outro tipo de ID, número de telefone ou LID, se o WhatsApp o enviou |
 
 `msg.pushName` é o nome que a pessoa escolheu para si. Veja [JIDs e LIDs](/pt-BR/concepts/jids) para associar os dois tipos de ID.
+
+## Deixar uma pessoa assumir a conversa
+
+Quando um bot divide a conta com pessoas, ele pode parar de responder assim que alguém responde pelo celular, que é sempre `WADeviceId.PRIMARY`:
+
+```typescript
+import { WADeviceId } from 'baileys'
+
+const pausedChats = new Set<string>()
+
+sock.ev.on('messages.upsert', ({ messages }) => {
+  for (const msg of messages) {
+    if (msg.key.fromMe && msg.key.device === WADeviceId.PRIMARY) {
+      pausedChats.add(msg.key.remoteJid!) // someone answered on the phone
+    }
+  }
+})
+```
+
+Reações e edições feitas no celular também contam. Para incluir quem responde pelo WhatsApp Web, pause em todos os dispositivos, menos este socket e a Plataforma do WhatsApp Business:
+
+```typescript
+import { jidDecode, WADeviceId, type WAMessageKey } from 'baileys'
+
+// sock.user is only known once the account is linked, so read it for each message
+const isByHand = (key: WAMessageKey) =>
+  key.fromMe &&
+  key.device !== undefined &&
+  key.device !== WADeviceId.COEXISTENCE &&
+  key.device !== jidDecode(sock.user?.id)?.device
+```
+
+`key.device` não existe em canais e bots, nem quando o WhatsApp não diz qual foi o dispositivo, como nas [conversas antigas](/pt-BR/concepts/history-sync). `remoteJid` e `participant` nunca o incluem, então uma pessoa tem sempre o mesmo JID. `device` não faz parte do protobuf, então salve-o à parte se você guarda mensagens codificadas.
 
 ## Quando uma mensagem muda
 

@@ -64,13 +64,14 @@ const baileys = [
         slug: 'auth-state',
         title: 'Auth state',
         description: 'Keep the login: the built-in stores, and the types for your own.',
-        guides: ['/authentication/session-management', '/authentication/custom-auth-store'],
+        guides: ['/authentication/session-management', '/authentication/sql-auth-store', '/authentication/custom-auth-store'],
         names: [
           'useSqliteAuthState', 'useMultiFileAuthState', 'migrateAuthState', 'makeCacheableSignalKeyStore', 'initAuthCreds',
-          'openSqliteAuthStore', 'BufferJSON', 'AuthFileCorruptError', 'AuthenticationState', 'AuthenticationCreds',
+          'openSqliteAuthStore', 'openPostgresAuthStore', 'BufferJSON', 'AuthFileCorruptError', 'AuthenticationState', 'AuthenticationCreds',
           'SignalKeyStore', 'SignalDataTypeMap', 'SignalDataSet', 'SignalDataType', 'SignalKeyStoreWithTransaction',
           'SignalKeyStoreWithRecordTransaction', 'TransactionScope', 'RecordRef', 'SignalAuthState', 'SignalCreds',
-          'MigrateAuthStateOptions', 'MigrateAuthStateResult', 'SqliteAuthStore', 'SqliteAuthStateDriver', 'AccountSettings',
+          'MigrateAuthStateOptions', 'MigrateAuthStateResult', 'SqliteAuthStateDriver', 'SqliteAuthStoreOptions', 'PostgresAuthStoreOptions',
+          'AuthStore', 'AuthStoreAccount', 'AuthStoreState', 'PostgresPool', 'PostgresClient', 'AccountSettings',
           'KeyPair', 'SignedKeyPair', 'CurveKeyPair', 'ProtocolAddress', 'SignalIdentity', 'LTHashState', 'MessageSecretRecord'
         ]
       }

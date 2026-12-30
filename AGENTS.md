@@ -111,6 +111,7 @@ Node ≥ 20 (enforced by `engines` and `preinstall`).
 | Format only | `pnpm format` |
 | Unit + integration tests | `pnpm test` |
 | End-to-end tests | `pnpm test:e2e` (requires the bartender mock server, see below) |
+| Interop tests with whatsmeow | `pnpm --filter baileys test:interop` (requires Go) |
 | Run the example | `pnpm example` |
 | Benchmarks | `pnpm --filter baileys bench --base <other checkout>/packages/baileys` (see [the guide](packages/baileys/benchmarks/README.md)) |
 | Regenerate protobufs | `pnpm --filter protococktail generate` |
@@ -119,6 +120,8 @@ Node ≥ 20 (enforced by `engines` and `preinstall`).
 | Audit deps | `pnpm audit` |
 
 `pnpm lint` runs `tsc` first, then ESLint. A green lint means no type errors.
+
+The tests of the store with whatsmeow's tables also run on Postgres when `TEST_POSTGRES` has the URL of a server. They make a database for each test and drop it afterwards, so the user in the URL has to be allowed to do that. Run them there after a change to `packages/baileys/src/Utils/auth-store/`. The **Run Tests** workflow has a server too.
 
 Public functions, options and types need a doc comment: it is what editors and the API reference show. `pnpm --filter baileys docs:coverage` counts the ones without, and CI fails when there is one, or when a comment starts with a lowercase word. The fields of inline object types count too. A new socket method also goes into its `WASocket*` type in `packages/baileys/src/Types/WASocket/`; a type test fails until it does. Socket methods, socket options, events and message options also need a mention in a guide, in English and pt-BR: `pnpm --filter baileys docs:guides` lists what is missing.
 
@@ -340,7 +343,7 @@ Tests are colocated by area: `src/__tests__/Socket/`, `src/__tests__/Utils/`, `s
 
 ## Benchmarks
 
-The **Benchmarks** workflow compares every pull request with its base: instructions, allocated memory, store calls, event-loop blocks and package size. A worse result never fails the pull request. [packages/baileys/benchmarks/README.md](packages/baileys/benchmarks/README.md) explains how to read the result and how to run the benchmarks. If yours is worse on purpose, say why in the PR description.
+The **Benchmarks** workflow merges every pull request into the newest base and compares it with that base on Node and Bun: instructions, allocated memory, SQL and store calls, time, memory with many connections and package size. A comment on the pull request lists every change beyond the noise, better or worse. A worse result never fails the pull request. [packages/baileys/benchmarks/README.md](packages/baileys/benchmarks/README.md) explains how to read the result and how to run the benchmarks. If yours is worse on purpose, say why in the PR description.
 
 ## Security-sensitive changes
 

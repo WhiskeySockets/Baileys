@@ -75,24 +75,42 @@ export const makeLockManager = (): LockManager => {
 		withLock: (ref, work) => withSingleLock(refKey(ref), work),
 		withLocks<T>(refs: readonly LockRef[], work: () => Promise<T> | T, { later = false } = {}): Promise<T> {
 			if (refs.length === 0) return Promise.resolve().then(work)
+			if (refs.length === 1) return withSingleLock(refKey(refs[0]!), work)
+
+			// One lock inside the other takes several promises for each. When nobody holds or waits for any of them,
+			// taking all at once has the same result — and needs neither deduplication nor sorting because all keys
+			// are claimed atomically in one synchronous tick.
+			if (!later && refs.length > 1) {
+				const rawKeys = new Array<string>(refs.length)
+				let allFree = true
+				let distinct = false
+				for (let i = 0; i < refs.length; i++) {
+					const key = refKey(refs[i]!)
+					rawKeys[i] = key
+					if (key !== rawKeys[0]) distinct = true
+					if (!km.isFree(key)) {
+						allFree = false
+						break
+					}
+				}
+
+				if (allFree) {
+					if (!distinct) return withSingleLock(rawKeys[0]!, work)
+					return km.withFreeKeys(rawKeys, async () => {
+						rawKeys.forEach(noteHeld)
+						try {
+							return await work()
+						} finally {
+							rawKeys.forEach(noteReleased)
+						}
+					})
+				}
+			}
 
 			// De-duplicate and sort to enforce a global acquisition order across
 			// all callers — this is what prevents `withLocks([a, b])` from
 			// deadlocking against `withLocks([b, a])`.
 			const keys = [...new Set(refs.map(refKey))].sort()
-
-			// One lock inside the other takes several promises for each. When nobody holds or waits for any of them,
-			// taking all at once has the same result.
-			if (!later && keys.length > 1 && keys.every(km.isFree)) {
-				return km.withFreeKeys(keys, async () => {
-					keys.forEach(noteHeld)
-					try {
-						return await work()
-					} finally {
-						keys.forEach(noteReleased)
-					}
-				})
-			}
 
 			// Acquire by recursive nesting — each level holds its own lock for the
 			// duration of the inner acquisitions and the final `work()` call. This

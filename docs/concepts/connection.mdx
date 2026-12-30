@@ -14,9 +14,9 @@ A socket goes through the same steps every time: it opens a WebSocket, logs in (
 **`autoConnect: false`.** The socket is created idle. You call `await sock.connect()` yourself. After a disconnect the socket stays usable: it reconnects by itself following `reconnect`, and you can call `connect()` again. Keep one socket per account for the life of your process.
 
 ```typescript
-import makeWASocket, { useMultiFileAuthState } from 'baileys'
+import makeWASocket, { useSqliteAuthState } from 'baileys'
 
-const { state, saveCreds } = await useMultiFileAuthState('auth')
+const { state, saveCreds } = await useSqliteAuthState({ dbPath: './session.db' })
 const sock = makeWASocket({ auth: state, autoConnect: false })
 sock.ev.on('creds.update', saveCreds)
 
@@ -39,7 +39,7 @@ With `autoConnect: false`, the `reconnect` option decides what happens after a d
 - `loggedOut` (401), `forbidden` (403), `multideviceMismatch` (411) and `connectionReplaced` (440): stop
 - a close from `disconnect()` or `logout()`: stop
 - the account is not paired yet, for example the QR codes ran out: stop
-- anything else: wait 1 s, 2 s, 4 s and so on, up to 30 s, plus up to 250 ms of jitter
+- anything else: wait 1 s, 2 s, 4 s and so on, up to 30 s, plus up to 250 ms of jitter. If the connection is lost (408 or 428) after it was open for 10 s or longer, the first attempt does not wait that 1 s
 
 A custom policy gets a `ReconnectContext`:
 
@@ -51,7 +51,7 @@ const sock = makeWASocket({
   autoConnect: false,
   reconnect: ctx => {
     // ctx.error, ctx.statusCode, ctx.initiatedBy ('local' | 'server' | 'transport'),
-    // ctx.attempt (1 for the first retry), ctx.isLoggedIn
+    // ctx.attempt (1 for the first retry), ctx.isLoggedIn, ctx.openForMs
     if (ctx.statusCode === DisconnectReason.unavailableService) return 60_000
     return defaultReconnectPolicy(ctx)
   }
@@ -67,16 +67,19 @@ With `autoConnect: false`, Baileys does all of this for you. Use this pattern wh
 ```typescript
 import makeWASocket, {
   DisconnectReason,
-  useMultiFileAuthState,
   makeCacheableSignalKeyStore,
+  useSqliteAuthState,
 } from 'baileys'
 import { Boom } from '@hapi/boom'
 import P from 'pino'
 
 const logger = P({ level: 'silent' })
+// open the file once, every new socket uses the same state
+const { state, saveCreds } = await useSqliteAuthState({ dbPath: './session.db' })
+let failures = 0
 
-async function connectToWhatsApp() {
-  const { state, saveCreds } = await useMultiFileAuthState('auth_info_baileys')
+function connectToWhatsApp() {
+  let openedAt = Infinity
 
   const sock = makeWASocket({
     auth: {
@@ -90,7 +93,7 @@ async function connectToWhatsApp() {
       const statusCode = (lastDisconnect?.error as Boom)?.output?.statusCode
 
       if (statusCode === DisconnectReason.loggedOut) {
-        console.log('Logged out. Delete the auth folder and re-scan to reconnect.')
+        console.log('Logged out. Stop the bot, delete session.db and link again.')
       } else if (statusCode === DisconnectReason.connectionReplaced) {
         console.log('Another client took over the session. Not reconnecting.')
       } else if (
@@ -99,12 +102,14 @@ async function connectToWhatsApp() {
       ) {
         console.log('WhatsApp refused the session. Not reconnecting.', statusCode)
       } else {
-        // 515 (restartRequired) after pairing is expected: reconnect at once.
-        // Wait a little after anything else, so a server error does not cause a reconnect loop.
-        const delay = statusCode === DisconnectReason.restartRequired ? 0 : 3_000
-        setTimeout(connectToWhatsApp, delay)
+        // Reconnect at once after pairing (515, restartRequired) and when a connection drops that was open for 10 seconds.
+        // Wait longer each time after anything else, so a server error does not cause a reconnect loop.
+        const wasOpen = Date.now() - openedAt >= 10_000
+        failures = wasOpen || statusCode === DisconnectReason.restartRequired ? 0 : failures + 1
+        setTimeout(connectToWhatsApp, failures && Math.min(500 * 2 ** failures, 30_000))
       }
     } else if (connection === 'open') {
+      openedAt = Date.now()
       console.log('Connected to WhatsApp')
     }
   })
