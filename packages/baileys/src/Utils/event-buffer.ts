@@ -410,10 +410,13 @@ export const makeEventBufferWith = (
 			typeof data.historySets.syncType === 'number' &&
 			(data.historySets.peerDataRequestSessionId || undefined) !== (peerDataRequestSessionId || undefined)
 		) {
+			const held = data
 			try {
 				sendHeld()
 			} catch (err) {
-				// the new history has nothing to do with it
+				// nothing was sent, so this would never end
+				if (data === held) throw err
+				// a listener failed, the new history has nothing to do with it
 				logger.error({ err }, 'a listener failed on held events')
 			}
 		}

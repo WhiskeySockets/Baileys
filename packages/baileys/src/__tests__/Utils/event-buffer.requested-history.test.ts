@@ -267,6 +267,30 @@ describe('history of requests in the buffer', () => {
 		ev.destroy()
 	})
 
+	it.each([
+		['when the history of another request arrives', 'b', 1],
+		['only on a flush without other history', 'a', 0]
+	])('throws once for held history that can not be put together: %s', (_, next, reads) => {
+		const { ev, add } = open()
+		let count = 0
+		const status = {
+			key: { id: 'status', fromMe: true },
+			get messageTimestamp(): number {
+				count++
+				throw new Error('bad timestamp')
+			}
+		}
+		ev.buffer()
+		add(answer('a', { statuses: [status] }))
+		const addNext = () => add(answer(next))
+		if (reads) expect(addNext).toThrow('bad timestamp')
+		else addNext()
+		expect(count).toBe(reads)
+		expect(() => ev.flush()).toThrow('bad timestamp')
+		expect(count).toBe(reads + 1)
+		ev.destroy()
+	})
+
 	it('sends what was held before an answer that fails', () => {
 		const { ev, listen, add, requests, finish } = open()
 		listen()
