@@ -556,7 +556,10 @@ export class LIDMappingStore {
 			const { lid, pn } = source
 			const reversed = isPn(lid) && isLid(pn)
 			if (!reversed && !(isLid(lid) && isPn(pn))) {
-				this.logger.warn(`Invalid LID-PN mapping: ${lid}, ${pn}`)
+				this.logger.warn(
+					{ lidServer: jidDecode(lid)?.server, pnServer: jidDecode(pn)?.server },
+					'Invalid LID-PN mapping'
+				)
 				continue
 			}
 
@@ -995,7 +998,7 @@ export class LIDMappingStore {
 	private resolveLIDPair(pn: string, decoded: NonNullable<ReturnType<typeof jidDecode>>, lidUser: string) {
 		const normalizedLidUser = lidUser.toString()
 		if (!normalizedLidUser) {
-			this.logger.warn(`Invalid or empty LID user for PN ${pn}: lidUser = "${lidUser}"`)
+			this.logger.warn('Invalid or empty LID user for PN')
 			return false
 		}
 
@@ -1030,7 +1033,7 @@ export class LIDMappingStore {
 			if (cached && typeof cached === 'string') {
 				const pair = this.resolveLIDPair(pn, decoded, cached)
 				if (!pair) {
-					this.logger.warn(`Invalid entry for ${pn} (pair not resolved)`)
+					this.logger.warn('Invalid LID-PN entry (pair not resolved)')
 					continue
 				}
 
@@ -1051,7 +1054,7 @@ export class LIDMappingStore {
 				if (cached && typeof cached === 'string') {
 					const pair = this.resolveLIDPair(pn, decoded, cached)
 					if (!pair) {
-						this.logger.warn(`Invalid entry for ${pn} (pair not resolved)`)
+						this.logger.warn('Invalid LID-PN entry (pair not resolved)')
 						continue
 					}
 

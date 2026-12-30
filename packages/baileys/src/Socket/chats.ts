@@ -1692,7 +1692,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 			presence = { lastKnownPresence: type }
 		} else {
-			logger.error({ tag, attrs, content }, 'recv invalid presence node')
+			logger.error({ tag }, 'recv invalid presence node')
 		}
 
 		if (presence) {
@@ -2482,7 +2482,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				// handled in groups.ts
 				break
 			default:
-				logger.info({ node }, 'received unknown sync')
+				logger.info({ type }, 'received unknown sync')
 				break
 		}
 	})
