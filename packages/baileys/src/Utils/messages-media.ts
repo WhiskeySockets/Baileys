@@ -56,7 +56,12 @@ import {
 } from './http-request'
 import type { ILogger } from './logger'
 import { getImageProcessingLibrary, turnUpright } from './media-image'
-import { createFirstFrameSidecar, createScansSidecar, createStreamingSidecar } from './media-sidecar'
+import {
+	createFirstFrameSidecar,
+	createScansSidecar,
+	createStreamableCheck,
+	createStreamingSidecar
+} from './media-sidecar'
 import { chunkToBuffer } from './media-stream'
 
 const getTmpFilesDirectory = () => tmpdir()
@@ -879,8 +884,9 @@ export const encryptedStream = async (
 	const hmac = Crypto.createHmac('sha256', macKey!).update(iv)
 	const sha256Plain = knownSha256 ? undefined : Crypto.createHash('sha256')
 	const sha256Enc = Crypto.createHash('sha256')
-	const streamingSidecarBuilder =
-		mediaType === 'video' || mediaType === 'audio' ? createStreamingSidecar(macKey!, iv) : undefined
+	const isPlayable = mediaType === 'video' || mediaType === 'audio'
+	const streamingSidecarBuilder = isPlayable ? createStreamingSidecar(macKey!, iv) : undefined
+	const streamableCheck = isPlayable ? createStreamableCheck() : undefined
 	const firstFrameSidecarBuilder = mediaType === 'sticker' ? createFirstFrameSidecar(macKey!, iv) : undefined
 	const scansSidecarBuilder = mediaType === 'image' ? createScansSidecar(macKey!, iv, logger) : undefined
 
@@ -904,6 +910,7 @@ export const encryptedStream = async (
 		}
 
 		sha256Plain?.update(slice)
+		streamableCheck?.update(slice)
 		firstFrameSidecarBuilder?.feedPlaintext(slice)
 		scansSidecarBuilder?.feedPlaintext(slice)
 		await onChunk(aes.update(slice))
@@ -947,7 +954,7 @@ export const encryptedStream = async (
 		const firstFrameDetails = firstFrameSidecarBuilder?.finalize(fileLength)
 		sha256Enc.update(mac)
 		streamingSidecarBuilder?.update(mac)
-		const streamingSidecar = streamingSidecarBuilder?.finalize()
+		const streamingSidecar = streamableCheck?.isStreamable() ? streamingSidecarBuilder?.finalize() : undefined
 
 		const fileSha256 = knownSha256 ?? sha256Plain!.digest()
 		const fileEncSha256 = sha256Enc.digest()
