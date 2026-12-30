@@ -1451,7 +1451,11 @@ export const makeSocket = (config: SocketConfig) => {
 					didStartBuffer = true
 				}
 
-				ev.emit('connection.update', { connection: 'connecting', receivedPendingNotifications: false, qr: undefined })
+				try {
+					ev.emit('connection.update', { connection: 'connecting', receivedPendingNotifications: false, qr: undefined })
+				} catch (error) {
+					logger.error({ error: describeError(error) }, 'a listener failed on connecting update')
+				}
 			})
 		}
 
@@ -2119,7 +2123,11 @@ export const makeSocket = (config: SocketConfig) => {
 		// the adv secret is read per render: companion_reg_refresh rotates it while a QR is shown
 		const renderQR = (ref: string) => {
 			const qr = buildPairingQRData(ref, noiseKeyB64, identityKeyB64, creds.advSecretKey, browser)
-			ev.emit('connection.update', { qr })
+			try {
+				ev.emit('connection.update', { qr })
+			} catch (error) {
+				logger.error({ error: describeError(error) }, 'a listener failed on QR update')
+			}
 		}
 
 		refreshPairingQR = () => {
@@ -2226,14 +2234,28 @@ export const makeSocket = (config: SocketConfig) => {
 
 		openedAt = performance.now()
 		if (node.attrs.lid !== authState.creds.me?.lid) {
-			ev.emit('creds.update', { me: { ...authState.creds.me!, lid: node.attrs.lid } })
+			try {
+				ev.emit('creds.update', { me: { ...authState.creds.me!, lid: node.attrs.lid } })
+			} catch (error) {
+				logger.error({ error: describeError(error) }, 'a listener failed on creds update during login')
+			}
 		}
+
+		// a listener can end the connection
+		if (currentConnection() !== generation) return
 
 		status = 'open'
 		reconnectAttempt = 0
 		// An application listener can throw before the remaining login work runs.
 		void sendUnifiedSession()
-		ev.emit('connection.update', { connection: 'open' })
+		try {
+			ev.emit('connection.update', { connection: 'open' })
+		} catch (error) {
+			logger.error({ error: describeError(error) }, 'a listener failed on open update')
+		}
+
+		if (currentConnection() !== generation) return
+
 		settleConnect()
 
 		// Validate our key-bundle against the server. The connection is open already, so nothing waits for it.
@@ -2254,9 +2276,9 @@ export const makeSocket = (config: SocketConfig) => {
 					// or falls back to stored session ids / primary device 0 plus our own device.
 					await signalRepository.migrateSession(myPN, myLID)
 
-					logger.info({ myPN, myLID }, 'Own LID session created successfully')
+					logger.info('Own LID session created successfully')
 				} catch (error) {
-					logger.error({ error: describeError(error), lid: myLID }, 'Failed to create own LID session')
+					logger.error({ error: describeError(error) }, 'Failed to create own LID session')
 				}
 			})
 		}
