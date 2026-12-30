@@ -132,6 +132,25 @@ describe('sender keys', () => {
 		expect(read(await groupDecrypt(bob.store(), group, aliceAddress, ciphertext))).toBe('same key')
 	})
 
+	it.each(['legacy', 'native'] as const)('reports a missing %s sender key only on creation', async senderKeyFormat => {
+		const alice = new Party('alice')
+		const created = jest.fn<() => void>()
+		const replaced = jest.fn<() => void>()
+		const send = () =>
+			groupEncrypt(alice.store(), group, aliceAddress, text('message'), {
+				senderKeyFormat,
+				onSenderKeyCreated: created,
+				onSenderKeyReplaced: replaced
+			})
+		await send()
+		await send()
+		expect(created).toHaveBeenCalledTimes(1)
+		alice.senderKeys.delete(senderKeyId(group, aliceAddress))
+		await send()
+		expect(created).toHaveBeenCalledTimes(2)
+		expect(replaced).not.toHaveBeenCalled()
+	})
+
 	it.each(['legacy', 'native'] as const)(
 		'replaces unreadable %s records only from a distribution',
 		async senderKeyFormat => {

@@ -59,7 +59,16 @@ import {
 	stopWhenDestroyed
 } from '../Utils/inbound-decryption'
 import type { ILogger } from '../Utils/logger'
-import { isHostedLidUser, isHostedPnUser, isLidUser, isPnUser, jidDecode, jidEncode, WAJIDDomains } from '../WABinary'
+import {
+	isHostedLidUser,
+	isHostedPnUser,
+	isJidGroup,
+	isLidUser,
+	isPnUser,
+	jidDecode,
+	jidEncode,
+	WAJIDDomains
+} from '../WABinary'
 import { LIDMappingStore } from './lid-mapping'
 
 /** Resolve before locking so PN and LID operations lock the same storage row. */
@@ -353,12 +362,19 @@ export function makeLibSignalRepository(
 
 		async encryptGroupMessage({ group, meId, data }) {
 			let senderKeyReplaced = false
+			const forgetHolders = async () => {
+				await parsedKeys.set({ 'sender-key-memory': { [group]: null } })
+				senderKeyReplaced = true
+			}
+
 			const encrypted = await groupEncrypt(store, group, jidToSignalProtocolAddress(meId), data, {
 				...options,
-				// This runs inside the sender key transaction. Its one save must invalidate the old holders too.
-				onSenderKeyReplaced: async () => {
-					await parsedKeys.set({ 'sender-key-memory': { [group]: null } })
-					senderKeyReplaced = true
+				// Invalidate stale holders in the same transaction that saves the new sender key.
+				onSenderKeyReplaced: forgetHolders,
+				onSenderKeyCreated: async () => {
+					if (!isJidGroup(group)) return
+					const holders = await parsedKeys.get('sender-key-memory', [group])
+					if (holders[group]) await forgetHolders()
 				}
 			})
 			return senderKeyReplaced ? { ...encrypted, senderKeyReplaced } : encrypted
