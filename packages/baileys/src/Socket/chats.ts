@@ -161,7 +161,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		appStateMacVerification,
 		shouldIgnoreJid,
 		shouldSyncHistoryMessage,
-		getMessage
+		getMessage,
+		persistAllMessageSecrets
 	} = config
 	const downloadOptions = config.fetchAgent ? { ...config.options, agent: config.fetchAgent } : (config.options ?? {})
 
@@ -291,7 +292,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		authState.keys,
 		() => authState.creds.me?.id,
 		logger,
-		signalRepository.lidMapping
+		signalRepository.lidMapping,
+		persistAllMessageSecrets
 	)
 
 	/** helper function to fetch the given app state sync key */
