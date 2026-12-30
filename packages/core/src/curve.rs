@@ -158,7 +158,8 @@ const EDWARDS_D2: Fe = from_radix51([
     1815898335770999,
     633789495995903,
 ]);
-// 1 * B in AffineNiels (y+x, y-x) from curve25519-dalek
+// 1 * B in AffineNiels (y+x, y-x) from curve25519-dalek (BSD-3-Clause),
+// Copyright (c) 2016-2021 isis agora lovecruft and Henry de Valence, see licenses/curve25519-dalek.txt.
 const BASE_Y_PLUS_X: Fe = from_radix51([
     3540182452943730,
     2497478415033846,

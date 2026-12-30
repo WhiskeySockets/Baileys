@@ -1,5 +1,7 @@
 // 4-way wasm32 SIMD fixed-base Curve25519 batch key generation.
-// Field arithmetic and Edwards formulas derived from curve25519-dalek 5.0.0 (MIT/BSD-3-Clause).
+// Field arithmetic and Edwards formulas derived from curve25519-dalek 5.0.0 (BSD-3-Clause),
+// Copyright (c) 2016-2021 isis agora lovecruft and Henry de Valence.
+// The license text is in licenses/curve25519-dalek.txt.
 #![allow(non_snake_case)]
 
 use core::arch::wasm32::*;
