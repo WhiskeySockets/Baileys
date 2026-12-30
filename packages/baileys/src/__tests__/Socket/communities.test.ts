@@ -180,6 +180,107 @@ describe('community queries', () => {
 		}
 	})
 
+	it.each(['communityMetadata', 'communityFetchAllParticipating', 'communityGetInviteInfo'] as const)(
+		'%s learns the usernames it returns',
+		async method => {
+			const community = parentGroupNode('120363000000000001', 'My Community')
+			community.attrs.creator = '200000000000001@lid'
+			community.attrs.creator_username = 'jane'
+			reply = request =>
+				request.tag !== 'iq' || request.attrs.xmlns !== 'w:g2'
+					? undefined
+					: iqResult(
+							request,
+							method === 'communityFetchAllParticipating'
+								? [{ tag: 'groups', attrs: {}, content: [community] }]
+								: [community]
+						)
+			const { sock, teardown } = await setup()
+			try {
+				await sock[method](method === 'communityGetInviteInfo' ? 'INVITE123' : '120363000000000001@g.us')
+				expect(sock.getKnownUsername('200000000000001@lid')).toBe('jane')
+			} finally {
+				await teardown()
+			}
+		}
+	)
+
+	it('communityGroupInfo, join requests, and participant updates learn usernames', async () => {
+		const PARENT = '120363000000000001@g.us'
+		const CHILD = '120363000000000002@g.us'
+		const subgroup = plainGroupNode('120363000000000002', 'Subgroup')
+		subgroup.attrs.creator = '200000000000001@lid'
+		subgroup.attrs.creator_username = 'sub.owner'
+		const participant: BinaryNode = {
+			tag: 'participant',
+			attrs: { jid: '200000000000004@lid', username: 'member.name' }
+		}
+		reply = request => {
+			if (request.tag !== 'iq' || request.attrs.xmlns !== 'w:g2') return undefined
+			const first = Array.isArray(request.content) ? request.content[0] : undefined
+			if (first?.tag === 'query_linked') {
+				return iqResult(request, [{ tag: 'linked_group', attrs: { jid: CHILD }, content: [subgroup] }])
+			}
+
+			if (first?.tag === 'membership_approval_requests') {
+				return iqResult(request, [
+					{
+						tag: 'membership_approval_requests',
+						attrs: {},
+						content: [
+							{
+								tag: 'membership_approval_request',
+								attrs: {
+									jid: '200000000000002@lid',
+									username: 'applicant',
+									requestor: '200000000000003@lid',
+									requestor_username: 'inviter'
+								}
+							}
+						]
+					}
+				])
+			}
+
+			if (first?.tag === 'membership_requests_action') {
+				return iqResult(request, [
+					{
+						tag: 'membership_requests_action',
+						attrs: {},
+						content: [{ tag: 'approve', attrs: {}, content: [participant] }]
+					}
+				])
+			}
+
+			if (first?.tag === 'admin') {
+				return iqResult(request, [
+					{
+						tag: 'admin',
+						attrs: {},
+						content: [{ tag: 'participant', attrs: { jid: '200000000000005@lid', username: 'new.admin' } }]
+					}
+				])
+			}
+
+			return undefined
+		}
+
+		const { sock, teardown } = await setup()
+		try {
+			await sock.communityGroupInfo(PARENT, CHILD)
+			await sock.communityRequestParticipantsList(PARENT)
+			await sock.communityRequestParticipantsUpdate(PARENT, ['200000000000004@lid'], 'approve')
+			await sock.communityParticipantsUpdate(PARENT, ['200000000000005@lid'], 'promote')
+			expect(sock.getKnownUsername('200000000000001@lid')).toBe('sub.owner')
+			expect(sock.getKnownUsername('200000000000002@lid')).toBe('applicant')
+			expect(sock.getKnownUsername('200000000000003@lid')).toBe('inviter')
+			expect(sock.getKnownUsername('200000000000004@lid')).toBe('member.name')
+			expect(sock.getKnownUsername('200000000000005@lid')).toBe('new.admin')
+		} finally {
+			await teardown()
+		}
+	})
+
 	it('communityFetchAllParticipating returns the parent groups from <groups>', async () => {
 		reply = request =>
 			request.tag === 'iq' && request.attrs.xmlns === 'w:g2'

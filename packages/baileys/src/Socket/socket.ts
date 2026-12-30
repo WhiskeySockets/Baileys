@@ -2247,6 +2247,8 @@ export const makeSocket = (config: SocketConfig) => {
 	// login complete
 	ws.on('CB:success', async (node: BinaryNode) => {
 		const generation = connectionGeneration
+		const onLoginStepFailed = (err: unknown) => logger.warn({ err }, 'failed to send initial passive iq')
+		let activeSettled: Promise<unknown> = Promise.resolve()
 		try {
 			updateServerTimeOffset(node)
 			// WAWebHandleSuccess refreshes the media hosts alongside the passive tasks. Nothing waits for them here:
@@ -2261,9 +2263,11 @@ export const makeSocket = (config: SocketConfig) => {
 				uploadPreKeysToServerIfRequired().then(resolve, reject)
 			}).catch((err: unknown) => logger.warn({ err }, 'pre-key check is still running, opening without it'))
 			if (generation !== connectionGeneration) return
-			await sendPassiveIq('active')
+			// WAWebPassiveModeManager doesn't wait for the answer either. The request is written before `open` is emitted,
+			// so whatever an app sends then goes out after it.
+			activeSettled = sendPassiveIq('active').catch(onLoginStepFailed)
 		} catch (err) {
-			logger.warn({ err }, 'failed to send initial passive iq')
+			onLoginStepFailed(err)
 		}
 
 		logger.info('opened connection to WA')
@@ -2287,7 +2291,12 @@ export const makeSocket = (config: SocketConfig) => {
 		if (currentConnection() !== generation) return
 
 		status = 'open'
-		reconnectAttempt = 0
+		// Not at `open`: if the server drops every connection right after the login, the reconnect delays must still grow.
+		// Set up before the event, as a listener can throw. Check `currentConnection()` so a drop that aborts `active`
+		// before the next `startConnection()` cannot reset `reconnectAttempt`.
+		void activeSettled.then(() => {
+			if (currentConnection() === generation) reconnectAttempt = 0
+		})
 		// An application listener can throw before the remaining login work runs.
 		void sendUnifiedSession()
 		try {
