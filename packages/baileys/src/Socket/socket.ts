@@ -165,6 +165,7 @@ export const makeSocket = (config: SocketConfig) => {
 		defaultQueryTimeoutMs,
 		transactionOpts,
 		qrTimeout,
+		markOnlineOnConnect,
 		makeSignalRepository
 	} = config
 
@@ -2466,16 +2467,23 @@ export const makeSocket = (config: SocketConfig) => {
 		if (!creds.accountSyncCounter || !ws.emit('offline-end', report)) report()
 	})
 
+	/** the availability last announced, which a name change must not alter */
+	let isOnline = markOnlineOnConnect
+	ev.on('connection.update', update => {
+		isOnline = update.isOnline ?? isOnline
+	})
+
 	// update credentials when required
 	ev.on('creds.update', update => {
 		const name = update.me?.name
 		// only when a new name has been received: most updates carry no `me`, and a nameless
 		// presence is encoded as a bare <presence/>, which the server treats as "available"
+		// the type goes along for the same reason (approach from zapo's sendPushNameUpdate)
 		if (name && creds.me?.name !== name) {
 			logger.debug('updated pushName')
 			sendNode({
 				tag: 'presence',
-				attrs: { name }
+				attrs: { type: isOnline ? 'available' : 'unavailable', name: name.replace(/@/g, '') }
 			}).catch(err => {
 				logger.warn({ trace: err.stack }, 'error in sending presence update on name change')
 			})

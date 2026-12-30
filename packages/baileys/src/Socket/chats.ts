@@ -1700,15 +1700,14 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 			await sendNode({ tag: 'presence', attrs })
 		} else {
-			const { server } = jidDecode(toJid)!
-			const isLid = server === 'lid'
+			if (!toJid || !jidDecode(toJid)) {
+				throw new Boom(`'${type}' needs the JID of a chat`, { statusCode: 400 })
+			}
 
+			// WA Web (WASmaxChatstateClientNotificationRPC) sends only `to`; the server knows who is typing
 			await sendNode({
 				tag: 'chatstate',
-				attrs: {
-					from: isLid ? me.lid! : me.id,
-					to: toJid!
-				},
+				attrs: { to: toJid },
 				content: [
 					{
 						tag: type === 'recording' ? 'composing' : type,
