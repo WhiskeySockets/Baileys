@@ -93,9 +93,6 @@ pub fn generate_signed_pre_key(
 mod batch {
     use super::*;
 
-    // 28 divides the 812 keys of a full upload and bounds the stack used by generate_chunk_into.
-    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
-    pub(super) const PRE_KEY_BATCH: usize = 28;
     pub(super) const PAIR_BYTES: usize = 2 * PRIVATE_KEY_LENGTH;
 
     /// Feeds pre-fetched platform random bytes directly to `CoreKeyPair::generate` without
@@ -159,38 +156,13 @@ mod batch {
         let mut bytes = Zeroizing::new(vec![0u8; total_bytes]);
         fill_platform_random(&mut bytes[..total_bytes / 2], fill)?;
 
-        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
-        let simd_count = if count >= PRE_KEY_BATCH {
-            count & !3
-        } else {
-            0
-        };
-        #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
-        let simd_count = 0;
-
-        for i in (simd_count..count).rev() {
+        for i in (0..count).rev() {
             let start = i * PRIVATE_KEY_LENGTH;
             let mut rng = SliceRng::new(&bytes[start..start + PRIVATE_KEY_LENGTH]);
             let pair = CoreKeyPair::generate(&mut rng);
             let dst = &mut bytes[i * PAIR_BYTES..(i + 1) * PAIR_BYTES];
             dst[..PRIVATE_KEY_LENGTH].copy_from_slice(pair.private_key.serialize());
             dst[PRIVATE_KEY_LENGTH..].copy_from_slice(pair.public_key.public_key_bytes());
-        }
-
-        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
-        if simd_count > 0 {
-            let table = crate::simd_prekeys::build_basepoint_table();
-            for start in (0..simd_count).step_by(PRE_KEY_BATCH).rev() {
-                let stop = (start + PRE_KEY_BATCH).min(simd_count);
-                bytes.copy_within(
-                    start * PRIVATE_KEY_LENGTH..stop * PRIVATE_KEY_LENGTH,
-                    start * PAIR_BYTES,
-                );
-                crate::simd_prekeys::generate_chunk_into(
-                    &table,
-                    &mut bytes[start * PAIR_BYTES..stop * PAIR_BYTES],
-                );
-            }
         }
 
         Ok(Some(bytes))

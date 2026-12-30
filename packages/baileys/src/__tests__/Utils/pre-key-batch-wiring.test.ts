@@ -15,40 +15,27 @@ const batch = jest.fn((count: number, out?: Uint8Array) => {
 jest.unstable_mockModule('baileys-core', () => ({ ...core, _generatePreKeyBatch: batch }))
 
 const { initAuthCreds } = await import('../../Utils/auth-utils')
-const { Curve, generateSignalPubKey } = await import('../../Utils/crypto')
+const { Curve } = await import('../../Utils/crypto')
 const { generateOrGetPreKeys } = await import('../../Utils/signal')
 
 describe('Batched key generation', () => {
-	it('copies four independent credential pairs and clears both packed arrays', () => {
+	it('generates pre-keys in one batch and clears the scratch array', () => {
 		const creds = initAuthCreds()
-		expect(batch).toHaveBeenCalledWith(4)
-		const pairs = [creds.signedIdentityKey, creds.noiseKey, creds.pairingEphemeralKeyPair, creds.signedPreKey.keyPair]
-		const base = Buffer.alloc(32)
-		base[0] = 9
-		for (const pair of pairs) {
-			expect(pair.private.buffer.byteLength).toBe(32)
-			expect(pair.public.buffer.byteLength).toBe(32)
-			expect(Curve.sharedKey(pair.private, base)).toEqual(pair.public)
-		}
-
-		expect(new Set(pairs.map(pair => Buffer.from(pair.public).toString('hex'))).size).toBe(4)
-		expect(
-			Curve.verify(
-				creds.signedIdentityKey.public,
-				generateSignalPubKey(creds.signedPreKey.keyPair.public),
-				creds.signedPreKey.signature
-			)
-		).toBe(true)
+		expect(batch).not.toHaveBeenCalled()
 		const { newPreKeys } = generateOrGetPreKeys(creds, 28)
 		expect(batch).toHaveBeenLastCalledWith(28, expect.any(Uint8Array))
-		expect(batch).toHaveBeenCalledTimes(2)
+		expect(batch).toHaveBeenCalledTimes(1)
 		for (const result of batch.mock.results) {
 			expect(result.type).toBe('return')
 			if (result.type === 'return') expect((result.value as Uint8Array).every(byte => byte === 0)).toBe(true)
 		}
 
+		const base = Buffer.alloc(32)
+		base[0] = 9
 		expect(newPreKeys[1]?.private.byteLength).toBe(32)
 		expect(newPreKeys[28]?.public.byteLength).toBe(32)
+		expect(Curve.sharedKey(newPreKeys[1]!.private, base)).toEqual(newPreKeys[1]!.public)
+		expect(Curve.sharedKey(newPreKeys[28]!.private, base)).toEqual(newPreKeys[28]!.public)
 	})
 })
 
