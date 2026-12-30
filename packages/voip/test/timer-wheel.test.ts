@@ -74,7 +74,11 @@ async function createLoopbackCall(VoipEngine: WasmModule['VoipEngine'], idx: num
 		tag: 'relay',
 		attrs: {},
 		content: [
-			{ tag: 'key', attrs: {}, content: Buffer.from(Buffer.from('0123456789abcdef0123456789abcdef').toString('base64')) },
+			{
+				tag: 'key',
+				attrs: {},
+				content: Buffer.from(Buffer.from('0123456789abcdef0123456789abcdef').toString('base64'))
+			},
 			{ tag: 'warp_mi_tag_len', attrs: {}, content: Buffer.from('4') },
 			{ tag: 'token', attrs: { id: '0' }, content: Buffer.from([0xaa, 0xbb, 0xcc, 0xdd]) },
 			{
@@ -86,7 +90,11 @@ async function createLoopbackCall(VoipEngine: WasmModule['VoipEngine'], idx: num
 	}
 
 	const dialRelay = createUdpDialer()
-	const makeHost = (ownLid: string, ownPn: string, onSend: (node: ReturnType<typeof decodeBinaryNode> extends Promise<infer T> ? T : never) => void) => {
+	const makeHost = (
+		ownLid: string,
+		ownPn: string,
+		onSend: (node: ReturnType<typeof decodeBinaryNode> extends Promise<infer T> ? T : never) => void
+	) => {
 		let req = 0
 		const waiters = new Map<string, (b: Uint8Array) => void>()
 		return {
@@ -108,7 +116,10 @@ async function createLoopbackCall(VoipEngine: WasmModule['VoipEngine'], idx: num
 				resolvePeer: async (jid: string) => jid.replace(/:\d+@/, '@'),
 				prepareKeys: async (peer: string, pt: Uint8Array) => {
 					const dev = peer.replace('@', ':1@')
-					return { deviceKeys: [{ jid: dev, type: 'msg' as const, ciphertext: Uint8Array.from(pt) }], ringDevices: [dev] }
+					return {
+						deviceKeys: [{ jid: dev, type: 'msg' as const, ciphertext: Uint8Array.from(pt) }],
+						ringDevices: [dev]
+					}
 				},
 				userDevices: async (users: string[]) => users.map(u => u.replace('@', ':1@')),
 				groupParticipants: async () => [],
@@ -274,7 +285,9 @@ test('shared timer wheel serves staggered concurrent calls, mid-callback hangup,
 	})
 
 	// Listener that throws on c2 must not starve c3 or c4.
-	const origEmit = c2.bobCall.receiver.speaking.emit.bind(c2.bobCall.receiver.speaking)
+	c2.bobCall.receiver.speaking.once('start', () => {
+		throw new Error('speaking listener failed')
+	})
 	c2.bobCall.receiver.subscribe().on('data', () => c2Frames++)
 	c3.bobCall.receiver.subscribe().on('data', () => {
 		const now = performance.now()
@@ -282,7 +295,6 @@ test('shared timer wheel serves staggered concurrent calls, mid-callback hangup,
 		lastC3 = now
 		c3Frames++
 	})
-	void origEmit
 
 	await new Promise(r => setTimeout(r, 900))
 	assert.ok(c1HungUp, 'c1 should have hung up inside callback')
