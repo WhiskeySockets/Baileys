@@ -3,7 +3,6 @@ import { EventEmitter } from 'node:events'
 import P from 'pino'
 import { makeEventBuffer } from '../../Utils/event-buffer'
 import type { URLGenerationOptions } from '../../Utils/link-preview'
-import type { BinaryNode } from '../../WABinary'
 
 const group = '33333@g.us'
 const getUrlInfo = jest.fn<(text: string, opts: URLGenerationOptions) => Promise<undefined>>()
@@ -33,7 +32,7 @@ jest.unstable_mockModule('../../Socket/newsletter', () => ({
 		onUnexpectedError: jest.fn(),
 		registerSocketEndHandler,
 		registerConnectionEndHandler: jest.fn(),
-		sendNode: async (_: BinaryNode) => {},
+		sendNode: async () => {},
 		messageSecretStore: { remember: jest.fn(), get: async () => undefined, forget: jest.fn() }
 	})
 }))

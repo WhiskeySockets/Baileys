@@ -77,6 +77,25 @@ describe('processMessage — protocolMessage guard (regression for blanket fromM
 		expect(updates[0][0].update.messageStubType).toBeDefined()
 	})
 
+	it.each(['REVOKE', 'MESSAGE_EDIT'] as const)(
+		'does not say that the changed message came from the device of the %s',
+		async type => {
+			const { ctx, updates } = makeContext()
+			const msg = inbound(
+				'msg-device',
+				true,
+				protocolMessage(proto.Message.ProtocolMessage.Type[type], { editedMessage: { conversation: 'edited' } })
+			)
+			msg.key.device = 7
+
+			await processMessage(msg, ctx as any)
+
+			expect(updates[0][0].key).toMatchObject({ id: 'target-msg-id', fromMe: true })
+			expect(updates[0][0].key).not.toHaveProperty('device')
+			expect(msg.key.device).toBe(7)
+		}
+	)
+
 	it('processes inbound MESSAGE_EDIT from a non-self sender (emits messages.update)', async () => {
 		const { ctx, updates } = makeContext()
 		const editedMessage = { conversation: 'edited' } as proto.IMessage

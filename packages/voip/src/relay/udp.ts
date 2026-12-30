@@ -29,9 +29,7 @@ export function createUdpDialer(options: RelayDialerOptions = {}): RelayDialer {
 				socket = udp
 				udp.on('error', error => connection.fail(`Relay socket failed: ${error.message}`))
 				udp.on('close', () => connection.close())
-				udp.on('message', message =>
-					connection.packet(new Uint8Array(message.buffer, message.byteOffset, message.length))
-				)
+				udp.on('message', message => connection.packet(message))
 				await new Promise<void>((resolve, reject) => {
 					udp.once('error', reject)
 					udp.connect(endpoint.port, endpoint.ip, () => {

@@ -1,6 +1,9 @@
 import { jest } from '@jest/globals'
+import { NoiseSession } from 'baileys-core'
+import P from 'pino'
 import { AbstractSocketClient } from '../../Socket/Client/types'
 import type { ConnectionState, ReconnectContext } from '../../Types'
+import type { BinaryNode } from '../../WABinary'
 
 /**
  * A WebSocket stand-in with a real open/close life: `connect()` starts a connection
@@ -9,8 +12,9 @@ import type { ConnectionState, ReconnectContext } from '../../Types'
 class FakeSocketClient extends AbstractSocketClient {
 	state: 'none' | 'connecting' | 'closed' = 'none'
 	connects = 0
+	opened = false
 	get isOpen() {
-		return false
+		return this.opened
 	}
 	get isClosed() {
 		return this.state !== 'connecting'
@@ -50,13 +54,16 @@ jest.unstable_mockModule('../../Socket/Client/index', () => ({
 // a copy, as Bun puts the mock into the imported module itself
 const noiseHandler = { ...(await import('../../Utils/noise-handler')) }
 /** set by a test to decide how the next frames are decoded */
+let latestNoise: ReturnType<typeof noiseHandler.makeNoiseHandler>
 let decoding: Promise<void> | undefined
 jest.unstable_mockModule('../../Utils/noise-handler', () => ({
 	...noiseHandler,
 	makeNoiseHandler: (...args: Parameters<typeof noiseHandler.makeNoiseHandler>) => {
 		const handler = noiseHandler.makeNoiseHandler(...args)
-		const decodeFrame: typeof handler.decodeFrame = (...frame) => decoding ?? handler.decodeFrame(...frame)
-		return { ...handler, decodeFrame }
+		const decodeFrame = handler.decodeFrame
+		handler.decodeFrame = (...frame) => decoding ?? decodeFrame(...frame)
+		latestNoise = handler
+		return handler
 	}
 }))
 
@@ -98,6 +105,165 @@ const setup = async (config: Partial<Parameters<typeof makeWASocket>[0]> = {}, l
 		}
 	}
 }
+
+describe('socket Noise cleanup', () => {
+	it('releases each session across two reconnects and destruction during the next handshake', async () => {
+		const { sock, ws, loginSucceeds, teardown } = await setup({ autoConnect: false, reconnect: () => 0 })
+		const free = jest.spyOn(NoiseSession.prototype, 'free')
+		try {
+			const opened = sock.connect()
+			loginSucceeds()
+			await opened
+			for (let count = 1; count <= 2; count++) {
+				const previous = latestNoise
+				await previous.finishInit()
+				ws.drop()
+				await tick()
+				expect(ws.connects).toBe(count + 1)
+				expect(latestNoise).not.toBe(previous)
+				expect(() => previous.encodeFrame(Buffer.of(1))).toThrow('Noise session closed')
+				expect(() => latestNoise.authenticate(Buffer.of(1))).not.toThrow()
+				expect(free).toHaveBeenCalledTimes(count)
+				if (count === 1) loginSucceeds()
+			}
+
+			ws.opened = true
+			ws.emit('open')
+			expect(ws.listenerCount('frame')).toBeGreaterThan(0)
+			await sock.destroy()
+			await tick()
+			expect(free).toHaveBeenCalledTimes(3)
+		} finally {
+			free.mockRestore()
+			await teardown()
+		}
+	})
+
+	it.each(['end', 'destroy'] as const)(
+		'keeps the writer for a save and final stanzas when a frame calls %s',
+		async close => {
+			const { ack, makeServer } = await import('../fixtures/noise-server')
+			const { decodeBinaryNode, encodeBinaryNode } = await import('../../WABinary')
+			const { encodeWAMessage } = await import('../../Utils/generics')
+			const { inboundDecryptions } = await import('../../Utils/inbound-decryption')
+			const logger = P({ level: 'silent' })
+			logger.child = () => logger as never
+			const errors = jest.spyOn(logger, 'error')
+			const { sock, ws, teardown } = await setup({ logger, fireInitQueries: false })
+			const server = makeServer()
+			const inbound: BinaryNode = {
+				tag: 'message',
+				attrs: { id: 'SAVING', from: '9990002@lid', type: 'text', t: '1700000000' },
+				content: [{ tag: 'enc', attrs: { type: 'msg', v: '2' }, content: Buffer.of(1) }]
+			}
+			const wire: Buffer[] = []
+			const seen: string[] = []
+			let save!: () => void
+			const saved = new Promise<void>(resolve => (save = resolve))
+			let started!: () => void
+			const saving = new Promise<void>(resolve => (started = resolve))
+			try {
+				latestNoise.encodeFrame(Buffer.from('hello'))
+				await latestNoise.finishInit()
+				ws.opened = true
+				ws.send = (bytes, cb) => {
+					wire.push(Buffer.from(bytes))
+					cb?.()
+					return true
+				}
+
+				sock.ev.flush()
+				sock.ev.on('messages.upsert', ({ messages }) => seen.push(...messages.map(msg => msg.key.id!)))
+				sock.ev.on('connection.update', update => {
+					if (update.connection === 'close') {
+						seen.push('close')
+						void sock
+							.sendPresenceUpdate('paused', '9990002@s.whatsapp.net')
+							.catch(err => logger.error({ err }, 'final write failed'))
+					}
+				})
+				sock.signalRepository.decryptMessage = async options => {
+					const message = inboundDecryptions.get(options)
+					if (!message) throw new Error('missing inbound message')
+					message.hasUsedKey = true
+					started()
+					await saved
+					return encodeWAMessage({ conversation: 'saved' })
+				}
+
+				ws.emit('message', server.send(encodeBinaryNode(inbound)))
+				await saving
+				sock.registerConnectionEndHandler(() => sock.sendMessageAck(inbound))
+				sock.registerSocketEndHandler(() => sock.sendNode({ tag: 'presence', attrs: { type: 'unavailable' } }))
+				// A failed close can leave the transport writable while the end handlers run.
+				ws.close = async () => {
+					throw new Error('close failed')
+				}
+
+				jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick', 'queueMicrotask'] })
+				const turn = () => new Promise<void>(resolve => setImmediate(resolve))
+				let closing: Promise<void> | undefined
+				ws.once('frame', () => {
+					closing = sock[close](undefined)
+				})
+				ws.emit('message', server.send(encodeBinaryNode(ack(1))))
+				await turn()
+				expect(closing).toBeDefined()
+				// Past the ordinary two-second wait, only a message that consumed its key can hold the close.
+				jest.advanceTimersByTime(3_000)
+				await turn()
+				expect(seen).toEqual([])
+				save()
+				await closing
+				expect(seen).toEqual(['SAVING', 'close'])
+				expect(errors).not.toHaveBeenCalled()
+				const sent = await Promise.all(wire.map(bytes => decodeBinaryNode(server.read(bytes))))
+				expect(sent.map(node => node.tag)).toEqual(
+					close === 'end' ? ['receipt', 'ack', 'presence', 'chatstate'] : ['receipt', 'ack', 'chatstate', 'presence']
+				)
+				expect(() => latestNoise.encodeFrame(Buffer.of(1))).toThrow('Noise session closed')
+			} finally {
+				jest.useRealTimers()
+				save()
+				errors.mockRestore()
+				await teardown()
+			}
+		}
+	)
+
+	it('delivers queued frames when the socket closes in the first frame listener', async () => {
+		const { ack, compressed, makeServer } = await import('../fixtures/noise-server')
+		const { encodeBinaryNode } = await import('../../WABinary')
+		const { sock, ws, loginSucceeds, teardown } = await setup({ autoConnect: false, reconnect: false })
+		const free = jest.spyOn(NoiseSession.prototype, 'free')
+		try {
+			const opened = sock.connect()
+			loginSucceeds()
+			await opened
+			await latestNoise.finishInit()
+			const server = makeServer()
+			const frame = (id: number) => server.send(encodeBinaryNode(ack(id)))
+			const received: BinaryNode[] = []
+			ws.on('frame', (node: BinaryNode) => {
+				received.push(node)
+				if (received.length === 1) ws.drop()
+			})
+			const closed = new Promise<void>(resolve => {
+				sock.ev.on('connection.update', update => {
+					if (update.connection === 'close') resolve()
+				})
+			})
+			ws.emit('message', Buffer.concat([frame(1), server.send(compressed(ack(2)))]))
+			ws.emit('message', frame(3))
+			await closed
+			expect(received).toEqual([ack(1), ack(2), ack(3)])
+			expect(free).toHaveBeenCalledTimes(1)
+		} finally {
+			free.mockRestore()
+			await teardown()
+		}
+	})
+})
 
 describe('edge routing', () => {
 	const endpoint = 'wss://web.whatsapp.com/ws/chat'

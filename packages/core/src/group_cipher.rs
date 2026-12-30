@@ -5,7 +5,7 @@ use std::future::Future;
 use wasm_bindgen::prelude::*;
 
 use crate::group_types::SenderKeyDistributionMessage;
-use crate::node_crypto::payload_provider;
+use crate::node_crypto::{encryption_provider, payload_provider};
 use crate::protocol_address::ProtocolAddress;
 use crate::sender_key_name::SenderKeyName;
 use crate::snapshot_api;
@@ -54,7 +54,7 @@ impl GroupCipher {
 
     pub fn encrypt(&mut self, plaintext: &[u8]) -> Result<Uint8Array, JsValue> {
         let sender_key_message = complete(group_encrypt_serialized_with_provider(
-            payload_provider(plaintext.len()),
+            encryption_provider(plaintext.len()),
             &mut self.storage_adapter,
             &self.sender_key_name.0,
             plaintext,

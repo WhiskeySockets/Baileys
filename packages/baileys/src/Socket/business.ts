@@ -42,7 +42,7 @@ const CATALOG_NOT_FOUND_CODE = 2498052
 
 export const makeBusinessSocket = (config: SocketConfig) => {
 	const sock = makeMessagesRecvSocket(config)
-	const { authState, query, waUploadToServer, ws } = sock
+	const { authState, query, signalRepository, waUploadToServer, ws } = sock
 
 	const updateBussinesProfile = async (args: UpdateBussinesProfileProps) => {
 		const node: BinaryNode[] = []
@@ -537,7 +537,7 @@ export const makeBusinessSocket = (config: SocketConfig) => {
 		const pn = isOwnCatalogJid(seller)
 			? authState.creds.me?.id
 			: isLidUser(seller)
-				? await sock.signalRepository.lidMapping.getPNForLID(seller)
+				? await signalRepository.lidMapping.getPNForLID(seller)
 				: undefined
 		const jid = pn ? jidNormalizedUser(pn) : seller
 		const response = await businessGraphQL.executeCatalogQuery<{ xwa_checkout_refresh_cart?: { cart?: GraphQLCart } }>(
@@ -630,7 +630,7 @@ export const makeBusinessSocket = (config: SocketConfig) => {
 
 	/** Edits a product with WAWebBizCatalogManagementEditProductMutation over Facebook's GraphQL API */
 	const productUpdate = async (productId: string, update: ProductUpdate) => {
-		update = await uploadingNecessaryImagesOfProduct(update, waUploadToServer)
+		update = await uploadingNecessaryImagesOfProduct(update, waUploadToServer, undefined, config.logger)
 		const response = await businessGraphQL.executeCatalogMutation<GraphQLProductMutationResponse>(
 			QueryIds.CATALOG_EDIT_PRODUCT,
 			{
@@ -652,7 +652,7 @@ export const makeBusinessSocket = (config: SocketConfig) => {
 	const productCreate = async (create: ProductCreate) => {
 		// ensure isHidden is defined
 		create.isHidden = !!create.isHidden
-		create = await uploadingNecessaryImagesOfProduct(create, waUploadToServer)
+		create = await uploadingNecessaryImagesOfProduct(create, waUploadToServer, undefined, config.logger)
 		const response = await businessGraphQL.executeCatalogMutation<GraphQLProductMutationResponse>(
 			QueryIds.CATALOG_ADD_PRODUCT,
 			{
@@ -682,8 +682,7 @@ export const makeBusinessSocket = (config: SocketConfig) => {
 		return { deleted }
 	}
 
-	return {
-		...sock,
+	return Object.assign(sock, {
 		logger: config.logger,
 		getCatalogProduct,
 		getCollection,
@@ -704,5 +703,5 @@ export const makeBusinessSocket = (config: SocketConfig) => {
 		updateBussinesProfile,
 		updateCoverPhoto,
 		removeCoverPhoto
-	}
+	})
 }

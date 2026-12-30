@@ -78,6 +78,7 @@ serde = { version = "1.0.228", default-features = false, features = [
 serde_bytes = "0.11"
 serde_json = { version = "1.0", default-features = false, features = ["alloc"] }
 sha2 = "0.11"
+subtle = { version = "2.6.1", default-features = false }
 symphonia = { version = "0.5.4", default-features = false, features = [
     "mp3",
     "aac",
@@ -104,6 +105,7 @@ web-sys = { version = "0.3", features = [
     "ReadableStream",
     "ReadableStreamDefaultReader",
 ] }
+zeroize = { version = "1.9", default-features = false, features = ["alloc"] }
 
 # Run WASM unit tests in Node with `wasm-pack test --node`.
 [dev-dependencies]

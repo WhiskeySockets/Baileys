@@ -12,6 +12,13 @@ const encodeAttr = (value: string) => [...encodeBinaryNode({ tag: 'iq', attrs: {
 describe('encodeBinaryNode string round-trips', () => {
 	it.each([
 		'user@',
+		'a:b:1@lid',
+		'x:1_2@lid',
+		'x:1.5@lid',
+		'x:NaN@lid',
+		'x:-0@lid',
+		'x@server:1',
+		'x@server_name',
 		'a@b@c',
 		'john_doe@gmail.com',
 		'123_1@s.whatsapp.net',

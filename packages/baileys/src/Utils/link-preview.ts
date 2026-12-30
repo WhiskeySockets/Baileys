@@ -6,6 +6,7 @@ import { BlockList, isIP, type LookupFunction } from 'net'
 import { Readable, Transform } from 'stream'
 import zlib from 'zlib'
 import type { WAMediaUploadFunction, WAUrlInfo } from '../Types'
+import { describeError } from './describe-error'
 import { toHeaderRecord, withoutPrivateHeaders } from './headers'
 import { getCustomGlobalDispatcher, httpFetch, REDIRECT_STATUSES } from './http-request'
 import type { ILogger } from './logger'
@@ -476,10 +477,10 @@ export const getUrlInfo = async (
 					urlInfo.jpegThumbnail = (await getCompressedJpegThumbnail(image, opts, pageOrigin)).buffer
 				}
 			} catch (error: any) {
-				opts.logger?.debug(
-					{ err: error instanceof Error ? error.stack : error, url: previewLink },
-					'error in generating thumbnail'
-				)
+				const { name, code, message, stack } = describeError(error)
+				// errors with a text code, such as ENOTFOUND, name the host of the link in their message
+				const err = typeof code === 'string' ? { name, code } : { name, code, message, stack }
+				opts.logger?.debug({ err }, 'error in generating thumbnail')
 			}
 
 			return urlInfo

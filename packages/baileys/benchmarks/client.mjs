@@ -42,10 +42,18 @@ export const startServer = async () => {
 /** Waits until a connection is open and has everything that waited for the account. */
 const isReady = sock =>
 	new Promise((resolve, reject) => {
-		sock.ev.on('connection.update', ({ connection, receivedPendingNotifications, lastDisconnect }) => {
-			if (receivedPendingNotifications) resolve()
+		let open = false
+		let drained = false
+		const listen = ({ connection, receivedPendingNotifications, lastDisconnect }) => {
+			if (connection === 'open') open = true
+			if (receivedPendingNotifications) drained = true
+			if (connection !== 'close' && !(open && drained)) return
+			sock.ev.off('connection.update', listen)
 			if (connection === 'close') reject(lastDisconnect?.error ?? new Error('the connection closed'))
-		})
+			else resolve()
+		}
+
+		sock.ev.on('connection.update', listen)
 	})
 
 let lastAccount = 50_000

@@ -379,6 +379,20 @@ describe('onWhatsApp with LIDs and PN-LID resolution (#1522)', () => {
 		for (const { lid } of pairs) expect(await lidMapping.getPNForLID(lid)).toBeTruthy()
 	})
 
+	it.each([true, false])(
+		'moves only the pair kept when a reply repeats a number or LID (same number: %s)',
+		async sameNumber => {
+			const { sock } = makeTestSocket(phoneReply)
+			const dropped = sameNumber
+				? { ...PAIR, lid: '20641234567802@lid' }
+				: { ...PAIR, pn: '595981123464@s.whatsapp.net' }
+			jest.spyOn(sock.signalRepository, 'pnsWithSession').mockImplementation(async pns => pns)
+			const migrate = jest.spyOn(sock.signalRepository, 'migrateSession')
+			await sock.learnLIDMappings([dropped, PAIR])
+			expect(migrate.mock.calls).toEqual([[PAIR.pn, PAIR.lid]])
+		}
+	)
+
 	it('only tries to move sessions of contacts that may have one', async () => {
 		const { sock, data } = makeTestSocket(phoneReply)
 		const stranger = { lid: '20641234567801@lid', pn: '595981123465@s.whatsapp.net' }
