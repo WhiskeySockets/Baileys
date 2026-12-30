@@ -1,8 +1,10 @@
+import { jest } from '@jest/globals'
 import { createHash } from 'crypto'
 import { promises as fs } from 'fs'
 import { Readable } from 'stream'
 import type { WAMediaUploadFunction } from '../../Types'
 import { uploadingNecessaryImages } from '../../Utils/business'
+import type { ILogger } from '../../Utils/logger'
 
 describe('uploadingNecessaryImages', () => {
 	it('flushes the full image payload to disk before calling waUploadToServer and removes the temp file', async () => {
@@ -76,5 +78,42 @@ describe('uploadingNecessaryImages', () => {
 
 		expect(called).toBe(false)
 		expect(result).toEqual([{ url: existingUrl }])
+	})
+
+	it('logs temp file deletion errors through the provided logger instead of console.log', async () => {
+		const payload = Buffer.from('catalog-image-bytes')
+		const unlinkErr = Object.assign(new Error('permission denied'), { code: 'EACCES' })
+		const unlinkSpy = jest.spyOn(fs, 'unlink').mockRejectedValueOnce(unlinkErr)
+		const consoleSpy = jest.spyOn(console, 'log').mockImplementation(() => {})
+		const warn = jest.fn()
+		const logger = {
+			level: 'warn',
+			child: () => logger,
+			trace: jest.fn(),
+			debug: jest.fn(),
+			info: jest.fn(),
+			warn,
+			error: jest.fn()
+		} as unknown as ILogger
+
+		try {
+			const upload: WAMediaUploadFunction = async () => ({
+				mediaUrl: 'https://mmg.whatsapp.net/v/t62.7161-24/catalog.jpg',
+				directPath: '/v/t62.7161-24/catalog.jpg'
+			})
+
+			await uploadingNecessaryImages([payload], upload, 30_000, logger)
+
+			expect(consoleSpy).not.toHaveBeenCalled()
+			expect(warn).toHaveBeenCalledWith(
+				{ err: expect.objectContaining({ message: 'permission denied', code: 'EACCES' }) },
+				'failed to delete temp product image file'
+			)
+		} finally {
+			const leftover = unlinkSpy.mock.calls[0]?.[0]
+			unlinkSpy.mockRestore()
+			if (leftover) await fs.unlink(leftover)
+			consoleSpy.mockRestore()
+		}
 	})
 })
