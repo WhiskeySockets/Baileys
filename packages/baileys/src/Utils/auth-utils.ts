@@ -626,18 +626,13 @@ export const addTransactionCapability = (
 
 		logger.trace('committing transaction')
 		// Not awaited here, as this runs for every message and one async function around the save is enough.
-		return retryCommit(
-			types.length,
-			() => watchStoreCall(logger, 'set', types, state.set(mutations)),
-			allocation,
-			mutations
-		)
+		return retryCommit(types, () => watchStoreCall(logger, 'set', types, state.set(mutations)), allocation, mutations)
 	}
 
 	/** Whether saves keep failing, also from one to the next. */
 	let isFailing = false
 	async function retryCommit<T>(
-		mutationCount: number,
+		types: string[],
 		commit: () => Promise<T>,
 		allocation?: PreKeyAllocationHooks,
 		mutations?: SignalDataSet
@@ -657,12 +652,13 @@ export const addTransactionCapability = (
 				}
 
 				const saved = await commit()
-				if (isFailing) {
+				// an insert of members that gives nothing back has saved nothing
+				if (isFailing && (mutations || saved)) {
 					isFailing = false
 					logger.info('keys are saved again')
 				}
 
-				logger.trace({ mutationCount }, 'committed transaction')
+				logger.trace({ mutationCount: types.length }, 'committed transaction')
 				return saved
 			} catch (error) {
 				// neither gets better with another try
@@ -674,7 +670,7 @@ export const addTransactionCapability = (
 				// a short failure is over at the next try, and nobody has to act on it
 				const level = isFailing || attempt > 0 ? 'error' : 'warn'
 				logger[level](
-					{ err: describeError(error), types: mutations && Object.keys(mutations) },
+					{ err: describeError(error), types },
 					`could not save keys, ${retriesLeft ? 'messages wait until it works' : 'giving up'}, retries left=${retriesLeft}`
 				)
 				isFailing = level === 'error' || retriesLeft === 0
@@ -997,7 +993,7 @@ export const addTransactionCapability = (
 		if (isInTransaction()) return
 		return locks().withLock({ namespace: LEGACY_NAMESPACE, id: 'lid-mapping' }, async () => {
 			const insert = memberInsert(state)
-			if (insert) return retryCommit(1, () => insert(members))
+			if (insert) return retryCommit(['lid-mapping'], () => insert(members))
 		})
 	})
 }
