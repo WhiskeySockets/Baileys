@@ -761,7 +761,8 @@ const tcToken: KeyTable<'tctoken'> = {
 				const sent = row.sender_timestamp ?? undefined
 				const senderTimestamp = sent === undefined ? mine?.senderTimestamp : Number(sent)
 				found.set(id, {
-					token: bytesOf(row.token),
+					// a copy, as someone else can ask for the same row by its other JID
+					token: Buffer.from(bytesOf(row.token)),
 					timestamp: String(row.timestamp),
 					...(senderTimestamp === undefined ? {} : { senderTimestamp })
 				})
@@ -880,7 +881,8 @@ const messageSecret: KeyTable<'message-secret'> = {
 					const savedAs = withOthers([chat])
 						.flatMap(chat => withOthers([sender]).map(sender => secretId([chat, sender, message])))
 						.find(other => secrets.has(other))
-					if (savedAs) found.set(id, { ...extras.get(savedAs), secret: secrets.get(savedAs)! })
+					// a copy, as someone else can ask for the same row by its other JID
+					if (savedAs) found.set(id, { ...extras.get(savedAs), secret: Buffer.from(secrets.get(savedAs)!) })
 				}
 			}
 		}

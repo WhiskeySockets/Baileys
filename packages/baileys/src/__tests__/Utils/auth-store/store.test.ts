@@ -1260,12 +1260,19 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 	it('finishes sessions that are saved together before another process gets the account', async () => {
 		if (current.database.dialect === 'sqlite') return
 		const other = await open()
-		let taking: ReturnType<AuthStore['account']> | undefined
+		const ids = ['9222_1.7', '9333_1.8', '9444_1.9']
+		const take = async () => {
+			const { state } = await other.account('alice')
+			// right away, as the sessions must be there by then
+			return { taken: state, seen: Object.keys(await state.keys.get('session', ids)).sort() }
+		}
+
+		let taking: ReturnType<typeof take> | undefined
 		let isSaving = false
 		const store = await openWithHook((sql, when) => {
 			if (!isSaving || taking || when !== 'before' || !sql.includes('INSERT INTO whatsmeow_sessions')) return
 			// while the statement runs, as that takes 300 ms
-			setTimeout(() => (taking = other.account('alice')), 100)
+			setTimeout(() => (taking = take()), 100)
 		})
 		await current.database.query(
 			'CREATE FUNCTION wait() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(0.1); RETURN new; END $$'
@@ -1275,16 +1282,35 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 		)
 		const { state } = await openPaired(store)
 		const record = sessionFromGo(fixtureRows('whatsmeow_sessions')[0]!.session)
-		const ids = ['9222_1.7', '9333_1.8', '9444_1.9']
 		const save = () => Promise.allSettled(ids.map(id => state.keys.set({ session: { [id]: record } })))
 		isSaving = true
 		expect((await save()).map(({ status }) => status)).toEqual(['fulfilled', 'fulfilled', 'fulfilled'])
-		const { state: taken } = await taking!
-		expect(Object.keys(await taken.keys.get('session', ids)).sort()).toEqual(ids)
+		const { taken, seen } = await taking!
+		expect(seen).toEqual(ids)
 		// from now on, all of a group are refused
 		await taken.keys.set({ session: Object.fromEntries(ids.map(id => [id, null])) })
 		for (const result of await save()) expect(result).toMatchObject({ status: 'rejected', reason: REPLACED })
 		expect(await taken.keys.get('session', ids)).toEqual({})
+	})
+
+	it('gives each caller bytes of its own when they ask for one row by both JIDs', async () => {
+		const store = await open()
+		const { state } = await openPaired(store)
+		const [pn, lid] = ['777@s.whatsapp.net', '9777@lid']
+		const secretId = (jid: string) => `${jid}_${jid}_M1`
+		await state.keys.set({ 'lid-mapping': { '777': '9777', '9777_reverse': '777' } })
+		await state.keys.set({
+			tctoken: { [lid]: { token: Buffer.from([1, 2, 3]), timestamp: '5' } },
+			'message-secret': { [secretId(lid)]: { secret: Buffer.alloc(32, 7) } as never }
+		})
+		const [byPn, byLid] = await Promise.all([pn, lid].map(jid => state.keys.get('tctoken', [jid])))
+		byPn![pn]!.token[0] = 9
+		expect([...byLid![lid]!.token]).toEqual([1, 2, 3])
+		const [secretByPn, secretByLid] = await Promise.all(
+			[pn, lid].map(jid => state.keys.get('message-secret', [secretId(jid)]))
+		)
+		secretByPn![secretId(pn)]!.secret[0] = 9
+		expect(secretByLid![secretId(lid)]!.secret[0]).toBe(7)
 	})
 
 	it('isolates a failed session save from others queued with it', async () => {
