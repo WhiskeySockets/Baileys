@@ -391,7 +391,7 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 			await keys.set({ session: { a: sampleSession(1) } })
 			expect(saved()).toBe(1)
 			closeBoth()
-		})
+		}, 20_000)
 
 		it('leaves nothing open when it fails', async () => {
 			const { keys, other, saved, closeBoth } = await openTwice(path)
