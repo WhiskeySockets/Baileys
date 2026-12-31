@@ -47,6 +47,8 @@ const ALICE_LID = '222222222222222@lid'
 const ALICE_LID_COMPANION = '222222222222222:5@lid'
 const ALICE_PN = '5522222222222@s.whatsapp.net'
 const ALICE_PN_COMPANION = '5522222222222:5@s.whatsapp.net'
+const ALICE_LID_HOSTED = '222222222222222:99@hosted.lid'
+const ALICE_PN_HOSTED = '5522222222222:99@hosted'
 const BOB_LID = '333333333333333@lid'
 const EVE_LID = '999999999999999@lid'
 const SAME_DIGITS_AS_ALICE_PN_LID = '5522222222222@lid'
@@ -264,6 +266,47 @@ const setup = async ({
 }
 
 describe('retry recipient authorization', () => {
+	// hosted devices are left out when the sender key goes to a group or a status audience (WAWebBroadcastKeyDistribution)
+	describe.each([ALICE_LID_HOSTED, ALICE_PN_HOSTED])("a contact's hosted device %s", hosted => {
+		it.each([
+			['a group message', GROUP],
+			['a status', 'status@broadcast']
+		])('gets no copy of %s, and the other devices still do', async (_, chat) => {
+			const client = await setup({ cachedGroupMetadata: async () => groupRoster })
+			try {
+				const id = await client.sock.relayMessage(
+					chat,
+					{ conversation: 'hello' },
+					{ messageId: 'HOSTED_1', statusJidList: [ALICE_LID] }
+				)
+				await client.clearSent()
+
+				await client.receive(retryReceipt(chat, hosted, id, true))
+				expect(await client.resent()).toHaveLength(0)
+				expect(client.injectE2ESession).not.toHaveBeenCalled()
+
+				await client.receive(retryReceipt(chat, ALICE_LID_COMPANION, id))
+				expect((await client.resent()).map(m => m.attrs.participant)).toEqual([ALICE_LID_COMPANION])
+			} finally {
+				await client.end()
+			}
+		})
+
+		it('gets no copy of a group message that comes from getMessage', async () => {
+			const client = await setup({
+				storedMessages: new Map([['HOSTED_2', { conversation: 'hello' }]]),
+				cachedGroupMetadata: async () => groupRoster
+			})
+			try {
+				await client.receive(retryReceipt(GROUP, hosted, 'HOSTED_2', true))
+				expect(await client.resent()).toHaveLength(0)
+				expect(client.injectE2ESession).not.toHaveBeenCalled()
+			} finally {
+				await client.end()
+			}
+		})
+	})
+
 	describe('group messages and group reactions', () => {
 		it('refuses a group retry from a non-member without injecting keys or clearing sender-key-memory, and allows members and own devices', async () => {
 			const client = await setup({
