@@ -104,7 +104,7 @@ Stop the bot with `Ctrl+C` and start it again: it connects without a new QR code
 
 `normalizeMessageContent` removes wrappers, such as the one in chats with disappearing messages. [Receive messages](/messaging/receiving-messages) explains the rest.
 
-**It survives a failed send.** Without the `.catch()`, one failed send would end the process. See [Handle errors in listeners](/concepts/events#handle-errors-in-listeners).
+**It survives a failed send.** Without the `.catch()`, one failed send would skip the other messages of that event. See [Handle errors in listeners](/concepts/events#handle-errors-in-listeners).
 
 ## Change the answer
 

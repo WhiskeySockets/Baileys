@@ -104,7 +104,7 @@ Pare o bot com `Ctrl+C` e inicie de novo: ele conecta sem um novo QR code.
 
 `normalizeMessageContent` remove invólucros, como o das conversas com mensagens temporárias. [Receber mensagens](/pt-BR/messaging/receiving-messages) explica o resto.
 
-**Ele sobrevive a um envio que falha.** Sem o `.catch()`, um único envio com erro encerraria o processo. Veja [Tratar erros nos listeners](/pt-BR/concepts/events#tratar-erros-nos-listeners).
+**Ele sobrevive a um envio que falha.** Sem o `.catch()`, um único envio com erro faria o bot pular as outras mensagens daquele evento. Veja [Tratar erros nos listeners](/pt-BR/concepts/events#tratar-erros-nos-listeners).
 
 ## Mudar a resposta
 
