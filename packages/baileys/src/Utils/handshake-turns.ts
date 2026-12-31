@@ -10,6 +10,8 @@ const PER_PASS = 4
 const MAX_AHEAD = 1000
 /** A message that waits for the server or the key store for longer than this doesn't hold up others. */
 const MAX_WAIT_MS = 100
+/** At the latest, every so many turns one goes to the message that came first */
+const OLDEST_EVERY = 4
 
 /** The handshakes of one message, which take their turns one after the other */
 export type Handshakes = {
@@ -19,6 +21,8 @@ export type Handshakes = {
 	left?: number
 	/** when the last turn was. Unset while they wait for the next one. */
 	lastTurn?: number
+	/** the place of the message in the order they came */
+	place?: number
 }
 
 type Waiting = { left: number; asks: boolean; handshakes: Handshakes; start: () => void }
@@ -29,6 +33,9 @@ const begun = new Set<Handshakes>()
 /** When the first handshake in this pass started. Unset while there is none. */
 let passStart: number | undefined
 let started = 0
+let places = 0
+/** How many turns in a row went to others while the message that came first waited */
+let passedOver = 0
 let retry: ReturnType<typeof setTimeout> | undefined
 
 /** Is there enough to do until this message's turn comes? Those with fewer handshakes left go first. */
@@ -54,7 +61,9 @@ const begin = (left: number, handshakes: Handshakes) => {
 const startNext = () => {
 	let next: Waiting | undefined
 	let ask: Waiting | undefined
+	let oldest: Waiting | undefined
 	for (const one of waiting) {
+		if (!oldest || one.handshakes.place! < oldest.handshakes.place!) oldest = one
 		if (one.asks) {
 			if (!ask || one.left < ask.left) ask = one
 		} else if (!next || one.left < next.left) next = one
@@ -63,6 +72,8 @@ const startNext = () => {
 	// when it is too early for the smallest one, it is for the others too
 	if (ask && (!next || ask.left < next.left) && !isTooEarly(ask)) next = ask
 	if (!next) return false
+	if (next !== oldest && ++passedOver >= OLDEST_EVERY) next = oldest!
+	if (next === oldest) passedOver = 0
 	waiting.delete(next)
 	begin(next.left, next.handshakes)
 	next.start()
@@ -94,6 +105,7 @@ const waitForAnswers = () => {
 }
 
 const takeTurn = async (left: number, handshakes: Handshakes, asks: boolean) => {
+	handshakes.place ??= places++
 	if (passStart === undefined) startPass()
 	const hasTime = performance.now() - passStart! < PASS_MS
 	if (!waiting.size && started < PER_PASS && hasTime && !(asks && isTooEarly({ left, handshakes }))) {
@@ -124,6 +136,7 @@ const takeTurn = async (left: number, handshakes: Handshakes, asks: boolean) => 
  * Whoever has the least left to do goes first, and of those the first that came. So a small group doesn't wait for big
  * ones. And when hundreds of connections write to a new group at once, messages that have their keys are finished one
  * after the other, as everything they have read and prepared stays in memory until they are out.
+ * Every fourth turn at the latest goes to the message that came first, so a big group moves on while small ones follow.
  *
  * A turn is only the permission to start and nothing has to give it back, so a failure, a slow store or a server that
  * doesn't answer doesn't hold up the others.

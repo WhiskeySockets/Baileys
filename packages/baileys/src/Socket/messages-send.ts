@@ -1082,8 +1082,13 @@ export const makeMessagesSocket = (
 
 	/** The latest message of each direct chat that isn't ready to be encrypted yet */
 	const directSetups = new Map<string, Promise<void>>()
+	/** Ends the waiting of each message that waits for an earlier one */
+	const directWaits = new Set<() => void>()
 	// a message of the next connection doesn't wait for one that can't go out any more
-	registerConnectionEndHandler(() => directSetups.clear())
+	registerConnectionEndHandler(() => {
+		directSetups.clear()
+		for (const stop of directWaits) stop()
+	})
 
 	/**
 	 * Direct chats have no queue, so a message that finds the sessions ready could overtake those that still wait for
@@ -1104,10 +1109,14 @@ export const makeMessagesSocket = (
 			waitForEarlier:
 				earlier && !authState.keys.isInTransaction()
 					? async () => {
-							let timer: NodeJS.Timeout | undefined
-							const limit = new Promise<void>(done => (timer = setTimeout(done, MAX_WAIT_FOR_EARLIER_MS)))
-							await Promise.race([earlier, limit])
+							checkConnection()
+							let stop!: () => void
+							const stopped = new Promise<void>(done => (stop = done))
+							directWaits.add(stop)
+							const timer = setTimeout(stop, MAX_WAIT_FOR_EARLIER_MS)
+							await Promise.race([earlier, stopped])
 							clearTimeout(timer)
+							directWaits.delete(stop)
 							earlier = undefined
 							checkConnection()
 						}

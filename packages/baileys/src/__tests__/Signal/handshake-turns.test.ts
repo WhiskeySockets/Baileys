@@ -136,7 +136,30 @@ describe('setting up many sessions at once', () => {
 			...free,
 			...[40, 3, 41, 7, 1, 30, 3].map((left, i) => takeHandshakeTurn(left).then(() => order.push(left + i / 10)))
 		])
-		expect(order).toEqual([1.4, 3.1, 3.6, 7.3, 30.5, 40, 41.2])
+		// the fourth turn is for the one that came first
+		expect(order).toEqual([1.4, 3.1, 3.6, 40, 7.3, 30.5, 41.2])
+	})
+
+	it('goes on with a large group while smaller ones keep coming', async () => {
+		await pass()
+		let isBusy = true
+		const sendAll = async (count: number) => {
+			const handshakes: Handshakes = {}
+			await takeKeysTurn(count, handshakes)
+			for (let left = count; left; left--) await takeHandshakeTurn(left, handshakes)
+		}
+
+		const others = Array.from({ length: 8 }, async () => {
+			while (isBusy) await sendAll(10)
+		})
+		const done: number[] = []
+		const large = [100, 90].map(count => sendAll(count).then(() => done.push(count)))
+		for (let i = 0; i < 1_000 && done.length < 2; i++) await pass()
+		const doneMeanwhile = [...done]
+		isBusy = false
+		await Promise.all([...others, ...large])
+		// the first one that came, not the smaller one
+		expect(doneMeanwhile).toEqual([100, 90])
 	})
 
 	it('finishes the messages it has begun before others, and small groups before big ones', async () => {

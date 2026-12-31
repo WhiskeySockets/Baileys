@@ -418,6 +418,47 @@ describe('the first message to a large group', () => {
 		expect(await messages()).toEqual([])
 	})
 
+	/** holds the device lookup of the next message until the returned function is called */
+	const holdLookup = (sock: Awaited<ReturnType<typeof start>>['sock']) => {
+		const cache = sock.userDevicesCache as unknown as { mget: (ids: string[]) => unknown }
+		const mget = cache.mget.bind(cache)
+		let release!: () => void
+		const released = new Promise<void>(resolve => (release = resolve))
+		const looked = jest.spyOn(cache, 'mget').mockImplementationOnce(async ids => {
+			await released
+			return mget(ids)
+		})
+		return { looked, release }
+	}
+
+	it.each(ways.flatMap(way => [[way, 'waits'] as const, [way, 'is about to wait'] as const]))(
+		'after %s(), fails at once for a direct message that %s for an earlier one',
+		async (way, when) => {
+			const { sock, send, messages } = await start([])
+			await send('hello', FRIEND)
+			const outcome = (id: string) =>
+				send(id, FRIEND).then(
+					() => 'sent',
+					(error: Error) => error.message
+				)
+			const one = holdLookup(sock)
+			const calls = one.looked.mock.calls.length
+			const first = outcome('one')
+			while (one.looked.mock.calls.length === calls) await pass()
+			const two = when === 'waits' ? undefined : holdLookup(sock)
+			const second = outcome('two')
+			for (let i = 0; i < 20; i++) await pass()
+			await sock[way](undefined)
+			two?.release()
+			const limit = new Promise(resolve => setTimeout(resolve, 1_000, 'still waiting'))
+			const result = await Promise.race([second, limit])
+			one.release()
+			await Promise.all([first, second])
+			expect(result).toBe('Connection Closed')
+			expect((await messages()).map(({ attrs }) => attrs.id)).toEqual(['hello'])
+		}
+	)
+
 	it.each(['closes', 'clears'])('replaces no session for a retry in a store that the app %s', async how => {
 		const { sock, send, keysAskedFor, store, rows } = await start()
 		await send('hello', FRIEND)
@@ -590,7 +631,8 @@ describe('the first message to a large group', () => {
 			isBusy = true
 			for (let i = 0; i < 16; i++) {
 				void (async () => {
-					while (isBusy) await takeHandshakeTurn(left)
+					// they came first, or the group would get every fourth turn
+					while (isBusy) await takeHandshakeTurn(left, { place: -1 })
 				})()
 			}
 		}
