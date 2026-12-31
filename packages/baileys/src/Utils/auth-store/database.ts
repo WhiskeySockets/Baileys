@@ -319,22 +319,6 @@ const LIMIT_MS = 60_000
  */
 const LONG_FACTOR = 30
 
-/** Gives an error if there is no answer in time. The work itself goes on, and nobody hears of it any more. */
-const within = async <T>(limitMs: number, work: Promise<T>): Promise<T> => {
-	let timer: ReturnType<typeof setTimeout> | undefined
-	const late = new Promise<never>((_, reject) => {
-		timer = setTimeout(
-			() => reject(new Error(`The connection to Postgres gave no answer within ${limitMs / 1000} seconds`)),
-			limitMs
-		)
-	})
-	try {
-		return await Promise.race([work, late])
-	} finally {
-		clearTimeout(timer)
-	}
-}
-
 /** @param limitMs - only tests have another one */
 export const openPostgresDatabase = (pool: PostgresPool, logger: ILogger, limitMs = LIMIT_MS): SqlDatabase => {
 	// the pool has dropped it by then, and the next call gets a new one
@@ -393,80 +377,127 @@ export const openPostgresDatabase = (pool: PostgresPool, logger: ILogger, limitM
 		}
 	}
 
-	/** How many connections are in use here. Each has a limit of its own, so one of them gets free in the end. */
-	let inUse = 0
+	type Query = PostgresClient['query']
+	/** One use of a connection, from asking the pool for it until it is given back. */
+	type Use = {
+		/** When to give up, unless something is heard before. Never while nobody waits for an answer. */
+		deadline: number
+		onLate(now: number): void
+	}
 
-	const connect = async () => {
-		const connecting = pool.connect()
-		let isDone = false
-		const mark = () => {
-			isDone = true
-		}
+	const uses = new Set<Use>()
+	/** How many of them have their connection. Each has a limit of its own, so one of them gets free in the end. */
+	let connected = 0
+	let timer: ReturnType<typeof setTimeout> | undefined
 
-		connecting.then(mark, mark)
-		try {
-			for (let waits = 1; ; waits++) {
-				try {
-					return await within(limitMs, connecting)
-				} catch (error) {
+	// One timer for all, as starting and stopping one for each statement costs more than the rest of this. It never waits
+	// for longer than the shortest limit, so whatever starts meanwhile can't be late before it.
+	const watch = (ms: number) => {
+		timer = setTimeout(() => {
+			timer = undefined
+			const now = performance.now()
+			let next = now + limitMs
+			for (const use of uses) {
+				if (use.deadline <= now) use.onLate(now)
+				if (uses.has(use)) next = Math.min(next, use.deadline)
+			}
+
+			if (uses.size) watch(Math.ceil(next - now))
+		}, ms)
+		// what is under way keeps the process alive by itself
+		timer.unref?.()
+	}
+
+	const withClient = <T>(work: (query: Query) => Promise<T>, { isLong }: TransactionOptions = {}): Promise<T> =>
+		new Promise<T>((resolve, reject) => {
+			const start = performance.now()
+			let client: PostgresClient | undefined
+			let limit = limitMs
+			let broken: Error | undefined
+			let unanswered = 0
+			/** What the caller gets if undoing the work gives no answer either. */
+			let failure: unknown
+			const onLost = (error: Error) => {
+				broken = error
+			}
+
+			const use: Use = {
+				deadline: start + limitMs,
+				onLate: now => {
 					// The pool can just be busy: many accounts share a few connections
-					if (isDone || !inUse || waits === LONG_FACTOR) throw error
+					if (!client && connected && now - start < limitMs * LONG_FACTOR) {
+						use.deadline = now + limitMs
+						return
+					}
+
+					onLost(new Error(`The connection to Postgres gave no answer within ${limit / 1000} seconds`))
+					end()
+					reject(failure ?? broken)
 				}
 			}
-		} catch (error) {
-			// it can still come, and nobody else would give it back
-			void connecting.then(
-				client => {
-					const lost = lostOnAcquire.get(client)
-					lostOnAcquire.delete(client)
-					client.release(lost)
-				},
-				() => {}
-			)
-			throw error
-		}
-	}
-
-	type Query = PostgresClient['query']
-
-	const withClient = async <T>(work: (query: Query) => Promise<T>, { isLong }: TransactionOptions = {}): Promise<T> => {
-		const client = await connect()
-		inUse++
-		let limit = limitMs
-		let broken: Error | undefined = lostOnAcquire.get(client)
-		lostOnAcquire.delete(client)
-		const onLost = (error: Error) => {
-			broken = error
-		}
-
-		const query: Query = async (text, values) => {
-			try {
-				const answer = await within(limit, client.query(text, values))
-				// Only the first answer shows that the connection still works. `BEGIN` has nothing to wait for, so that is soon.
-				if (isLong) limit = limitMs * LONG_FACTOR
-				return answer
-			} catch (error) {
-				// Only the server gives a severity. Without its answer, the statement can still be under way; FATAL closes it.
-				const severity = (error as { severity?: unknown }).severity
-				if (!severity || severity === 'FATAL') onLost(error as Error)
-				throw error
+			/** Gives the connection back, once. */
+			const end = () => {
+				if (!uses.delete(use) || !client) return
+				connected--
+				client.removeListener?.('error', onLost)
+				client.release(broken)
 			}
-		}
 
-		client.on?.('error', onLost)
-		try {
-			return await work(query)
-		} catch (error) {
-			// Gives up what a failed statement left open. A connection that can't do that must not be used again. One that
-			// didn't answer would only take as long once more, and closing it gives up everything too.
-			if (!broken) await query('ROLLBACK').catch(onLost)
-			throw withoutValues(error)
-		} finally {
-			inUse--
-			client.removeListener?.('error', onLost)
-			client.release(broken)
-		}
-	}
+			const query: Query = async (text, values) => {
+				// an answer that came too late must not go on with a connection that others can have by now
+				if (!uses.has(use)) throw broken
+				unanswered++
+				use.deadline = performance.now() + limit
+				try {
+					const answer = await client!.query(text, values)
+					// Only the first answer shows that the connection still works. `BEGIN` has nothing to wait for, so that is soon.
+					if (isLong) limit = limitMs * LONG_FACTOR
+					return answer
+				} catch (error) {
+					// Only the server gives a severity. Without its answer, the statement can still be under way; FATAL closes it.
+					const severity = (error as { severity?: unknown }).severity
+					if (!severity || severity === 'FATAL') onLost(error as Error)
+					throw error
+				} finally {
+					use.deadline = --unanswered ? performance.now() + limit : Infinity
+				}
+			}
+
+			const run = async () => {
+				const taken = await pool.connect()
+				const lost = lostOnAcquire.get(taken)
+				lostOnAcquire.delete(taken)
+				if (!uses.has(use)) {
+					// too late, and nobody else would give it back
+					taken.release(lost)
+					return
+				}
+
+				client = taken
+				connected++
+				broken = lost
+				use.deadline = Infinity
+				client.on?.('error', onLost)
+				try {
+					resolve(await work(query))
+				} catch (error) {
+					failure = withoutValues(error)
+					// Gives up what a failed statement left open. A connection that can't do that must not be used again. One that
+					// didn't answer would only take as long once more, and closing it gives up everything too.
+					if (!broken) await query('ROLLBACK').catch(onLost)
+					throw failure
+				} finally {
+					end()
+				}
+			}
+
+			uses.add(use)
+			if (!timer) watch(limitMs)
+			run().catch(error => {
+				uses.delete(use)
+				reject(error)
+			})
+		})
 
 	const runBetween = <T>(begin: string, work: (sql: Sql) => Promise<T>, options: TransactionOptions = {}) =>
 		withClient(async query => {

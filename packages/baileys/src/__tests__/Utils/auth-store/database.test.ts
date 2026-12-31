@@ -1,12 +1,18 @@
-import { afterEach, beforeEach, describe, expect, it } from '@jest/globals'
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals'
 import { mkdtempSync, rmSync } from 'fs'
 import { type AddressInfo, createServer } from 'net'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { openPostgresDatabase, openSqliteDatabase, type SqlValue } from '../../../Utils/auth-store/database'
+import {
+	openPostgresDatabase,
+	openSqliteDatabase,
+	type PostgresClient,
+	type SqlValue
+} from '../../../Utils/auth-store/database'
 import { makeAuthStore } from '../../../Utils/auth-store/store'
 import { initAuthCreds } from '../../../Utils/auth-utils'
 import { Curve } from '../../../Utils/crypto'
+import { delay } from '../../../Utils/generics'
 import {
 	openSqlite,
 	type SqliteAuthStateDriver,
@@ -302,6 +308,165 @@ it('survives a Postgres connection that times out on connect and is lost on acqu
 	} finally {
 		await postgres.close()
 	}
+})
+
+describe('the limit for an answer from Postgres', () => {
+	const LIMIT_MS = 300
+	const NO_ANSWER = 'no answer within 0.3 seconds'
+
+	/** A pool whose only connection answers as `answer` says. It notes what it was sent and how it was given back. */
+	const openWith = (answer: (text: string) => Promise<unknown>) => {
+		const sent: string[] = []
+		const released: unknown[] = []
+		const client: PostgresClient = {
+			query: async text => {
+				sent.push(text)
+				await answer(text)
+				return { rows: [] }
+			},
+			release: error => void released.push(error)
+		}
+		const postgres = openPostgresDatabase({ connect: async () => client }, silent, LIMIT_MS)
+		return { postgres, sent, released }
+	}
+
+	/** An answer that comes, or fails, when the test says so. */
+	const later = () => {
+		let come!: () => void
+		let fail!: (error: Error) => void
+		const answer = new Promise<void>((resolve, reject) => {
+			come = resolve
+			fail = reject
+		})
+		return { answer, come, fail }
+	}
+
+	it('closes the connection and reports no transaction as saved, also if COMMIT is answered later', async () => {
+		const { answer, come } = later()
+		const { postgres, sent, released } = openWith(text => (text === 'COMMIT' ? answer : Promise.resolve()))
+		const saving = postgres.transaction(sql => sql.run('SELECT 1'))
+		await expect(saving).rejects.toThrow(NO_ANSWER)
+		expect(released).toEqual([expect.objectContaining({ message: expect.stringContaining(NO_ANSWER) })])
+		come()
+		await delay(10)
+		await expect(saving).rejects.toThrow(NO_ANSWER)
+		expect(released).toHaveLength(1)
+		expect(sent.at(-1)).toBe('COMMIT')
+	})
+
+	it('sends nothing more on a connection that was given up, when its answer comes late', async () => {
+		const { answer, come } = later()
+		const { postgres, sent, released } = openWith(text => (text === 'first' ? answer : Promise.resolve()))
+		const work = postgres.transaction(async sql => {
+			await sql.run('first')
+			await sql.run('second')
+		})
+		await expect(work).rejects.toThrow(NO_ANSWER)
+		come()
+		await delay(10)
+		expect(sent).toEqual([expect.stringContaining('BEGIN'), 'first'])
+		expect(released).toHaveLength(1)
+	})
+
+	it('leaves no unhandled rejection when a connection that was given up fails later', async () => {
+		const unhandled: unknown[] = []
+		const note = (error: unknown) => void unhandled.push(error)
+		process.on('unhandledRejection', note)
+		try {
+			const statement = later()
+			const connection = later()
+			const { postgres } = openWith(() => statement.answer)
+			const connecting = openPostgresDatabase(
+				{ connect: () => connection.answer.then(() => Promise.reject(new Error('never'))) },
+				silent,
+				LIMIT_MS
+			)
+			const calls = [postgres, connecting].map(database => database.autocommit(sql => sql.run('SELECT 1')))
+			for (const { status } of await Promise.allSettled(calls)) expect(status).toBe('rejected')
+			statement.fail(new Error('lost'))
+			connection.fail(new Error('lost'))
+			await delay(20)
+			expect(unhandled).toEqual([])
+		} finally {
+			process.removeListener('unhandledRejection', note)
+		}
+	})
+
+	it('starts anew with each answer, also when several statements wait on one connection', async () => {
+		// a connection answers one after the other
+		let last: Promise<unknown> = Promise.resolve()
+		const { postgres, released } = openWith(() => (last = last.then(() => delay(LIMIT_MS * 0.5))))
+		await postgres.autocommit(sql => Promise.all(['1', '2', '3', '4'].map(text => sql.run(text))))
+		expect(released).toEqual([undefined])
+	})
+
+	it('does not go on after the first of several answers', async () => {
+		const { answer } = later()
+		const { postgres, released } = openWith(text => (text === 'silent' ? answer : Promise.resolve()))
+		const work = postgres.autocommit(sql => Promise.all(['first', 'silent'].map(text => sql.run(text))))
+		await expect(work).rejects.toThrow(NO_ANSWER)
+		expect(released).toHaveLength(1)
+	})
+
+	it('does not count the time between two statements', async () => {
+		const { postgres, released } = openWith(() => Promise.resolve())
+		await postgres.transaction(async sql => {
+			await sql.run('SELECT 1')
+			await delay(LIMIT_MS * 2)
+			await sql.run('SELECT 2')
+		})
+		expect(released).toEqual([undefined])
+	})
+
+	it('keeps the error of a statement when its ROLLBACK gets no answer', async () => {
+		const { answer } = later()
+		const refused = Object.assign(new Error('refused'), { code: '23514', severity: 'ERROR' })
+		const { postgres, released } = openWith(text => {
+			if (text === 'ROLLBACK') return answer
+			return text === 'bad' ? Promise.reject(refused) : Promise.resolve()
+		})
+		await expect(postgres.transaction(sql => sql.run('bad'))).rejects.toMatchObject({ code: '23514' })
+		expect(released).toEqual([expect.objectContaining({ message: expect.stringContaining(NO_ANSWER) })])
+	})
+
+	it('takes one timer for many statements, which keeps no process alive', async () => {
+		const timers = jest.spyOn(globalThis, 'setTimeout')
+		try {
+			const { postgres } = openWith(() => Promise.resolve())
+			for (let i = 0; i < 20; i++) {
+				await postgres.transaction(async sql => {
+					for (let j = 0; j < 10; j++) await sql.run('SELECT 1')
+				})
+			}
+
+			const own = timers.mock.results.filter((_, i) => timers.mock.calls[i]![1] === LIMIT_MS)
+			expect(own).toHaveLength(1)
+			expect((own[0]!.value as NodeJS.Timeout).hasRef()).toBe(false)
+		} finally {
+			timers.mockRestore()
+		}
+	})
+
+	it('ends the wait for a connection after a while, even if others go on for long', async () => {
+		let connects = 0
+		const waiting = later()
+		const client = { query: async () => ({ rows: [] }), release: () => {} }
+		const shared = openPostgresDatabase(
+			{ connect: () => (connects++ ? waiting.answer.then(() => client) : Promise.resolve(client)) },
+			silent,
+			10
+		)
+		let isOver = false
+		const busy = shared.autocommit(async sql => {
+			while (!isOver) await sql.run('SELECT 1').then(() => delay(5))
+		})
+		const start = Date.now()
+		await expect(shared.autocommit(sql => sql.run('SELECT 1'))).rejects.toThrow('no answer within')
+		// 30 times the limit
+		expect(Date.now() - start).toBeGreaterThanOrEqual(290)
+		isOver = true
+		await busy
+	})
 })
 
 if (process.env.TEST_POSTGRES) {
