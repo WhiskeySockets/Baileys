@@ -35,8 +35,9 @@ import {
 	snapshotCreds
 } from './device'
 import { importLids, readAll } from './import'
-import { clearKeys, encodeKeys, type KeyOwner, listKeyIds, readKeys, type Save } from './keys'
+import { clearKeys, encodeKeys, type KeyOwner, listKeyIds, readKeys, type Save, saveWith } from './keys'
 import { addPhoneAddress, moveAllToLid } from './lid-rows'
+import { fitsOneStatement, mergeRows, mustStayInOrder, type RowChanges, saveOwnedRows, saveRows } from './rows'
 import { isOnlyOurs, prepareSchema } from './schema'
 
 type LockedRow = { id: string; jid: string | null; owner: string; next_pre_key_id: number }
@@ -58,6 +59,8 @@ type Handle = {
 	jid?: string
 	/** In the row while this handle has the account. Everyone who opens the account puts their own there. */
 	token: string
+	/** Takes the place of the token with the next save, see `expectLate`. */
+	nextToken?: string
 	order: number
 	/** Whether something could not be saved, such as that a group needs a new key because a member left. */
 	hasLostChanges?: boolean
@@ -81,8 +84,10 @@ type Handle = {
 	failure?: unknown
 	/** Runs after everything that was started before. */
 	inOrder<T>(work: () => Promise<T>): Promise<T>
-	/** The same for a key that one statement can save. Those that are started together share a transaction. */
-	upsert(write: Upsert['write'], onFailure: Upsert['onFailure']): Promise<boolean>
+	/** The same for rows. Those that are started together are saved together. */
+	saveInOrder(handle: Handle, rows: RowChanges): Promise<void>
+	/** The same for keys, which are read in a few statements then. */
+	readInOrder(handle: Handle, type: SignalDataType, ids: string[]): Promise<Map<string, unknown>>
 }
 
 /** In the row instead of a token when an account was closed with everything saved, or never opened. */
@@ -213,93 +218,241 @@ const readAccount = async (sql: Sql, id: string, lock: boolean): Promise<Opened>
 	return { row: accountRowOf(found), device: found.jid ? found : undefined }
 }
 
-/** One key that is saved by one statement. */
-type Upsert = {
-	/** Gives false if someone else has the account by now, and saves nothing then. */
-	write: (sql: Sql) => Promise<boolean>
-	/** Runs before anything that was started later. */
-	onFailure: () => void
-	saved?: boolean
-	failure?: { error: unknown }
+/** Locks the row of an account until commit. Throws if someone else has the account by now. */
+const lockAccount = async (sql: Sql, handle: Handle): Promise<LockedRow> => {
+	const [row] = (await sql.all(
+		`SELECT id, jid, owner, next_pre_key_id FROM baileys_sql_accounts WHERE id = ?${forUpdate(sql)}`,
+		[handle.id]
+	)) as LockedRow[]
+	const { token, nextToken } = handle
+	if (!row || (row.owner !== token && row.owner !== nextToken)) {
+		throw replacedError(
+			row ? 'Another process or socket has opened this account' : 'This account was deleted from the database'
+		)
+	}
+
+	if (nextToken) await sql.run('UPDATE baileys_sql_accounts SET owner = ? WHERE id = ?', [nextToken, row.id])
+	return row
 }
+
+/** Call this after the commit that follows `lockAccount`. */
+const useNextToken = (handle: Handle) => {
+	handle.token = handle.nextToken ?? handle.token
+	handle.nextToken = undefined
+}
+
+const isReplaced = (error: unknown) =>
+	(error as Partial<Boom>).output?.statusCode === (DisconnectReason.connectionReplaced as number)
 
 /**
- * Saves one key. In Postgres its statement locks the row of the account, and the transaction keeps that lock until its
- * COMMIT, as for every other change of the account. SQLite runs only one statement at a time anyway.
+ * Call this when a save failed. Without an answer it can still take effect later. A single statement must find another
+ * token then. And after a transaction, the next save must be one too: that takes the lock first, so it sees what the late
+ * COMMIT saved, while a single statement would miss rows that it has to delete.
  */
-const saveAlone = async (db: SqlDatabase, change: Upsert) => {
-	change.saved = await (db.dialect === 'postgres' ? db.transaction(change.write) : db.autocommit(change.write))
+const expectLate = (db: SqlDatabase, handle: Handle, error: unknown) => {
+	// the row can have the one that is set already
+	if (!isReplaced(error) && db.isUnclear?.(error)) handle.nextToken ??= randomUUID()
 }
 
-/** Saves some keys in one transaction. If the database refuses one of them, the others are saved without it. */
-const saveTogether = async (db: SqlDatabase, changes: Upsert[]) => {
-	if (changes.length === 1) return saveAlone(db, changes[0]!)
+type RowSave = { handle: Handle; rows: RowChanges; failure?: { error: unknown } }
 
-	let executing: Upsert | undefined
-	try {
-		await db.transaction(async sql => {
-			for (const change of changes) {
-				executing = change
-				change.saved = await change.write(sql)
-				executing = undefined
-			}
-		})
-	} catch (error) {
-		// After a statement failed nothing is saved, but after a COMMIT without an answer nobody knows. And if the database
-		// is locked or away, each one would wait for it again.
-		if (!executing || !db.isRefusal(error)) throw error
-		executing.failure = { error }
-		let failure: Upsert['failure']
-		for (const change of changes) {
-			if (change === executing) continue
-			try {
-				if (!failure) await saveAlone(db, change)
-			} catch (error) {
-				change.failure = { error }
-				if (!db.isRefusal(error)) failure = change.failure
-			}
-
-			change.failure ??= failure
+/** Saves each on its own, until the database is locked or away. The others would only wait for the same. */
+const saveEach = async (db: SqlDatabase, saves: RowSave[]) => {
+	let failure: RowSave['failure']
+	for (const save of saves) {
+		if (failure) {
+			save.failure = failure
+			continue
 		}
+
+		await saveTogether(db, [save])
+		const error = save.failure?.error
+		if (error && !isReplaced(error) && !db.isRefusal(error)) failure = save.failure
 	}
 }
 
-const makeQueue = (db: SqlDatabase) => {
+/** Saves some rows with one commit. If the database refuses the rows of one save, the others are saved without it. */
+const saveTogether = async (db: SqlDatabase, saves: RowSave[]): Promise<void> => {
+	if (saves.length === 1) {
+		const save = saves[0]!
+		const { handle, rows } = save
+		try {
+			if (!handle.nextToken && fitsOneStatement(db.dialect, rows)) {
+				if (await db.autocommit(sql => saveOwnedRows(sql, rows, handle.id, handle.token))) return
+				save.failure = { error: replacedError('Another process or socket has this account, or it was deleted') }
+				return
+			}
+
+			await db.transaction(async sql => {
+				await lockAccount(sql, handle)
+				await saveRows(sql, rows)
+			})
+			useNextToken(handle)
+		} catch (error) {
+			expectLate(db, handle, error)
+			save.failure = { error }
+		}
+
+		return
+	}
+
+	if (mustStayInOrder(saves.map(({ rows }) => rows))) {
+		await saveEach(db, saves)
+		return
+	}
+
+	const byHandle = new Map<Handle, RowChanges[]>()
+	for (const { handle, rows } of saves) {
+		const some = byHandle.get(handle)
+		if (some) some.push(rows)
+		else byHandle.set(handle, [rows])
+	}
+
+	const all = [...byHandle].map(([handle, some]) => ({ handle, rows: mergeRows(some) }))
+	const first = all[0]!
+	const isOneStatement = all.length === 1 && !first.handle.nextToken && fitsOneStatement(db.dialect, first.rows)
+	let replaced: Map<Handle, unknown> | undefined
+	try {
+		if (isOneStatement) {
+			if (await db.autocommit(sql => saveOwnedRows(sql, first.rows, first.handle.id, first.handle.token))) return
+			;(replaced ??= new Map()).set(
+				first.handle,
+				replacedError('Another process or socket has this account, or it was deleted')
+			)
+		} else {
+			await db.transaction(async sql => {
+				replaced?.clear()
+				for (const { handle, rows } of all) {
+					try {
+						await lockAccount(sql, handle)
+					} catch (error) {
+						if (!isReplaced(error)) throw error
+						;(replaced ??= new Map()).set(handle, error)
+						continue
+					}
+
+					await saveRows(sql, rows)
+				}
+			})
+			for (const { handle } of all) if (!replaced?.has(handle)) useNextToken(handle)
+		}
+
+		if (replaced?.size) {
+			for (const save of saves) if (replaced.has(save.handle)) save.failure = { error: replaced.get(save.handle) }
+		}
+	} catch (error) {
+		for (const { handle } of all) if (!replaced?.has(handle)) expectLate(db, handle, error)
+		if (!db.isRefusal(error)) {
+			for (const save of saves) save.failure = { error }
+			return
+		}
+
+		await saveEach(db, saves)
+	}
+}
+
+type KeyRead = {
+	handle: Handle
+	type: SignalDataType
+	ids: string[]
+	found: Map<string, unknown>
+	failure?: { error: unknown }
+}
+
+/** Reads some keys, those of one type with one statement. Several connections can do that at the same time. */
+const readTogether = async (db: SqlDatabase, reads: KeyRead[]): Promise<void> => {
+	const batches: { handle: Handle; type: SignalDataType; ids: Set<string>; some: KeyRead[] }[] = []
+	for (const read of reads) {
+		const { handle, type, ids } = read
+		// who asks for the same key gets a value of their own, as they may change it
+		const batch = batches.find(
+			batch => batch.handle === handle && batch.type === type && !ids.some(id => batch.ids.has(id))
+		)
+		if (batch) {
+			batch.some.push(read)
+			for (const id of ids) batch.ids.add(id)
+		} else {
+			batches.push({ handle, type, ids: new Set(ids), some: [read] })
+		}
+	}
+
+	const runBatch = async ({ handle: { owner }, type, ids, some }: (typeof batches)[number]) => {
+		if (!owner) return
+		try {
+			const found = await db.autocommit(sql => readKeys(sql, owner, type, [...ids]))
+			for (const read of some) {
+				for (const id of read.ids) if (found.has(id)) read.found.set(id, found.get(id))
+			}
+		} catch (error) {
+			let failure: KeyRead['failure'] = some.length === 1 || db.isTemporary?.(error) ? { error } : undefined
+			for (const read of some) {
+				if (!failure) await readTogether(db, [read])
+				// as in `saveEach`
+				else read.failure = failure
+				if (read.failure && db.isTemporary?.(read.failure.error)) failure = read.failure
+			}
+		}
+	}
+
+	const MAX_CONCURRENT_READS = 2
+	let next = 0
+	const worker = async () => {
+		while (next < batches.length) await runBatch(batches[next++]!)
+	}
+
+	const workers = Math.min(MAX_CONCURRENT_READS, batches.length)
+	if (workers === 1) await worker()
+	else await Promise.all(Array.from({ length: workers }, worker))
+}
+
+const makeQueue = (db: SqlDatabase): Pick<Handle, 'inOrder' | 'saveInOrder' | 'readInOrder'> => {
 	let last: Promise<unknown> = Promise.resolve()
-	let pending: { changes: Upsert[]; done: Promise<void> } | undefined
+	/** The group that what is started now still joins. */
+	let group: { run: unknown; items: unknown[]; done: Promise<void> } | undefined
 	const inOrder = <T>(work: () => Promise<T>): Promise<T> => {
-		pending = undefined
+		group = undefined
 		const result = last.then(work)
 		last = result.catch(() => {})
 		return result
 	}
 
+	// An app can write to many chats at once, and then their sessions are read and change at almost the same time, but
+	// each in its own call. So this waits until no promise callback is left to run. Whatever else is started ends the group.
+	const inGroup = <T>(run: (items: T[]) => Promise<void>, item: T): Promise<void> => {
+		if (group?.run !== run) {
+			const items: T[] = []
+			const done = inOrder(async () => {
+				await new Promise<void>(resolve => process.nextTick(resolve))
+				if (group?.items === items) group = undefined
+				await run(items)
+			})
+			group = { run, items, done }
+		}
+
+		group.items.push(item)
+		return group.done
+	}
+
+	const saveAll = async (saves: RowSave[]) => {
+		await saveTogether(db, saves)
+		// before anything that was started later
+		for (const { failure, handle } of saves) if (failure) handle.hasLostChanges = true
+	}
+
+	const readEach = (reads: KeyRead[]) => readTogether(db, reads)
+
 	return {
 		inOrder,
-		// The sessions of all devices that get a message change at almost the same time, but each in its own call. So
-		// this waits until no promise callback is left to run. Whatever else is started in between ends the group.
-		upsert: async (write: Upsert['write'], onFailure: Upsert['onFailure']) => {
-			if (!pending) {
-				const changes: Upsert[] = []
-				const done = inOrder(async () => {
-					await new Promise<void>(resolve => process.nextTick(resolve))
-					if (pending?.changes === changes) pending = undefined
-					try {
-						await saveTogether(db, changes)
-					} catch (error) {
-						for (const change of changes) change.failure = { error }
-					}
-
-					for (const { failure, onFailure } of changes) if (failure) onFailure()
-				})
-				pending = { changes, done }
-			}
-
-			const change: Upsert = { write, onFailure }
-			pending.changes.push(change)
-			await pending.done
-			if (change.failure) throw change.failure.error
-			return change.saved === true
+		saveInOrder: async (handle, rows) => {
+			const save: RowSave = { handle, rows }
+			await inGroup(saveAll, save)
+			if (save.failure) throw save.failure.error
+		},
+		readInOrder: async (handle, type, ids) => {
+			const read: KeyRead = { handle, type, ids, found: new Map() }
+			await inGroup(readEach, read)
+			if (read.failure) throw read.failure.error
+			return read.found
 		}
 	}
 }
@@ -388,7 +541,6 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 	}
 
 	const ownerOf = (jid: string, creds: AuthenticationCreds, layout: LidLayout): KeyOwner => ({
-		dialect: db.dialect,
 		jid,
 		address: addressOf(jid),
 		creds,
@@ -397,6 +549,11 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 		logger
 	})
 
+	/** Tells the socket if this error says that someone else has the account. */
+	const noteReplaced = (handle: Handle, error: unknown) => {
+		if (isReplaced(error)) refuse(handle, error as Boom)
+	}
+
 	/** Runs a change of an account, unless someone else has it by now. */
 	const change = async (
 		handle: Handle,
@@ -404,24 +561,24 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 		options?: TransactionOptions
 	) => {
 		try {
-			await db.transaction(async sql => {
-				const [row] = (await sql.all(
-					`SELECT id, jid, owner, next_pre_key_id FROM baileys_sql_accounts WHERE id = ?${forUpdate(sql)}`,
-					[handle.id]
-				)) as LockedRow[]
-				if (row?.owner !== handle.token) {
-					throw replacedError(
-						row ? 'Another process or socket has opened this account' : 'This account was deleted from the database'
-					)
-				}
-
-				await work(sql, row)
-			}, options)
+			await db.transaction(async sql => work(sql, await lockAccount(sql, handle)), options)
+			useNextToken(handle)
 		} catch (error) {
-			if ((error as Boom).output?.statusCode !== DisconnectReason.connectionReplaced) throw error
-			refuse(handle, error as Boom)
+			noteReplaced(handle, error)
+			expectLate(db, handle, error)
 			// whoever took the account here may have said so first, and callers look for that error
-			throw handle.claim.error
+			throw isReplaced(error) ? handle.claim.error : error
+		}
+	}
+
+	/** Gives false if a transaction has to find out why nothing, or not everything, was saved. */
+	const saveAtOnce = async (handle: Handle, atOnce: (sql: Sql, id: string, token: string) => Promise<boolean>) => {
+		if (db.dialect === 'sqlite' || handle.nextToken) return false
+		try {
+			return await db.autocommit(sql => atOnce(sql, handle.id, handle.token))
+		} catch (error) {
+			expectLate(db, handle, error)
+			throw error
 		}
 	}
 
@@ -499,7 +656,8 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 		}
 
 		const before = token ? open.get(row.id) : undefined
-		const hasAccount = !!before && before.token !== RELEASED && before.token === row.owner && !before.claim.error
+		const isOwner = !!before && [before.token, before.nextToken].includes(row.owner)
+		const hasAccount = isOwner && before.token !== RELEASED && !before.claim.error
 		const live = hasAccount && !before.closed ? before : undefined
 		const isLive = !!live
 		// Closing it is not done, or has failed. What it had to save is saved here, together with the new owner, so that
@@ -584,6 +742,11 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 			if (claim?.mustReset && handle.owner) await forgetOwnSenderKeys(sql, handle.owner)
 		}
 
+		// Some records are in several tables, and someone else can change them meanwhile: the owner if this only reads, or
+		// whoever takes the account over. Then only a version with the hashes of another one would be wrong. It is seldom
+		// read, while a snapshot for each message would cost two more round trips.
+		const needsSnapshot = (type?: SignalDataType) => handle.isReadOnly || type === 'app-state-sync-version'
+
 		const read = <T>(work: (sql: Sql, owner: KeyOwner) => Promise<T>, none: T, type?: SignalDataType): Promise<T> => {
 			assertUsable()
 			return handle.inOrder(async () => {
@@ -594,11 +757,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 					claim.mustReset = false
 				}
 
-				// Some records are in several tables, and someone else can change them meanwhile: the owner if this only reads,
-				// or whoever takes the account over. Then only a version with the hashes of another one would be wrong. It is
-				// seldom read, while a snapshot for each message would cost two more round trips.
-				const needsSnapshot = handle.isReadOnly || type === 'app-state-sync-version'
-				if (!needsSnapshot) return db.autocommit(sql => work(sql, owner))
+				if (!needsSnapshot(type)) return db.autocommit(sql => work(sql, owner))
 				return db.snapshot(async sql => {
 					// nobody tells a reader that the account was taken over, so it has to look
 					if (handle.isReadOnly && !(await hasDevice(sql, owner.jid, handle.identity))) {
@@ -638,22 +797,21 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 			}
 
 			if (!save) return
-			const { owned } = save
-			if (owned && !account && !claim?.mustReset) {
-				const isSaved = await handle.upsert(
-					sql => owned(sql, handle.id, handle.token),
-					() => (handle.hasLostChanges = true)
-				)
-				if (!isSaved) {
-					const error =
-						handle.claim.error ?? replacedError('Another process or socket has this account, or it was deleted')
-					refuse(handle, error)
-					throw error
+			if (typeof save !== 'function' && !account && !claim?.mustReset) {
+				try {
+					await handle.saveInOrder(handle, save)
+				} catch (error) {
+					noteReplaced(handle, error)
+					throw handle.claim.error && isReplaced(error) ? handle.claim.error : error
 				}
 			} else {
 				await handle.inOrder(async () => {
 					let savesCreds = false
 					try {
+						if (typeof save === 'function' && save.atOnce && !account && !claim?.mustReset) {
+							if (await saveAtOnce(handle, save.atOnce)) return
+						}
+
 						const isNewDevice = !!account
 						await change(
 							handle,
@@ -661,7 +819,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 								savesCreds = !!account && row.jid !== jid
 								if (account && savesCreds) await saveAccount(sql, row.id, row.next_pre_key_id, account)
 								await reset(sql)
-								await save(sql)
+								await saveWith(sql, save)
 							},
 							{ isDurable: isNewDevice }
 						)
@@ -690,11 +848,23 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 			} while (after)
 		}
 
-		const get = async <T extends SignalDataType>(type: T, ids: string[]) =>
+		const get = async <T extends SignalDataType>(type: T, ids: string[]) => {
+			let found: Map<string, unknown>
+			// nothing has to be waited for in SQLite, so it would only cost time there to find out what goes together
+			if (db.dialect === 'sqlite' || claim?.mustReset || needsSnapshot(type)) {
+				found = await read(
+					(sql, owner) => readKeys(sql, owner, type, ids),
+					new Map<string, SignalDataTypeMap[T]>(),
+					type
+				)
+			} else {
+				assertUsable()
+				found = await handle.readInOrder(handle, type, ids)
+			}
+
 			// unlike an assignment, this also works for the ID `__proto__`
-			Object.fromEntries(
-				await read((sql, owner) => readKeys(sql, owner, type, ids), new Map<string, SignalDataTypeMap[T]>(), type)
-			)
+			return Object.fromEntries(found) as Record<string, SignalDataTypeMap[T]>
+		}
 
 		return {
 			lidLayout: handle.layout,
@@ -765,12 +935,13 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 		}
 	}
 
-	const saveCredsOnce = async (handle: Handle, account: SavedCreds) => {
+	const saveCredsOnce = async (handle: Handle, account: SavedCreds, isLong?: boolean) => {
 		const jid = account.device?.jid
 		// the phone links it only once, so a power cut must not lose it
 		const isNewDevice = !!jid && jid !== handle.jid
 		await change(handle, (sql, row) => saveAccount(sql, row.id, row.next_pre_key_id, account), {
-			isDurable: isNewDevice
+			isDurable: isNewDevice,
+			isLong
 		})
 		if (jid !== handle.jid) handle.owner = jid ? ownerOf(jid, handle.creds, handle.layout) : undefined
 		handle.jid = jid
@@ -808,7 +979,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 			if (unsaved) {
 				try {
 					// The app has heard of the error, but whoever opens the account next would go on with older credentials.
-					await saveCredsOnce(handle, unsaved)
+					await saveCredsOnce(handle, unsaved, true)
 				} catch (error) {
 					if (error === claim.error) return
 					throw error
@@ -823,11 +994,15 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 			if (!mustMove && !mustForget && handle.token === RELEASED) return
 			try {
 				let remaining: LidLayout | undefined
-				await change(handle, async (sql, row) => {
-					if (mustMove) remaining = await moveAllToLid(sql, owner, logger)
-					if (mustForget) await forgetOwnSenderKeys(sql, owner)
-					await sql.run('UPDATE baileys_sql_accounts SET owner = ? WHERE id = ?', [RELEASED, row.id])
-				})
+				await change(
+					handle,
+					async (sql, row) => {
+						if (mustMove) remaining = await moveAllToLid(sql, owner, logger)
+						if (mustForget) await forgetOwnSenderKeys(sql, owner)
+						await sql.run('UPDATE baileys_sql_accounts SET owner = ? WHERE id = ?', [RELEASED, row.id])
+					},
+					{ isLong: true }
+				)
 				handle.token = RELEASED
 				handle.hasLostChanges = claim.mustReset = false
 				if (!remaining) return
@@ -928,7 +1103,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 					}
 
 					try {
-						await (readOnly ? db.snapshot(work) : db.transaction(work, { isDurable }))
+						await (readOnly ? db.snapshot(work, { isLong: true }) : db.transaction(work, { isDurable, isLong: true }))
 					} catch (error) {
 						// If it was saved, the socket that had the account has lost it, and only this knows that nobody else took it.
 						// Loading it once more would not do, as the row has our token by now.
@@ -1016,7 +1191,8 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 				await saveAccount(sql, id, row?.next_pre_key_id ?? 1, account)
 				const { data, lids, conflicts } = await importLids(sql, all)
 				const owner = ownerOf(device.jid, creds, { sessions: new Map(), senderKeys: new Set() })
-				await encodeKeys(owner, data)?.(sql)
+				const save = encodeKeys(owner, data)
+				if (save) await saveWith(sql, save)
 				// nobody knows whether a member left since the last message
 				await forgetOwnSenderKeys(sql, owner)
 				await moveAllToLid(sql, owner, logger)
@@ -1026,7 +1202,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 			}
 
 			// the old files may be deleted next
-			const importing = db.transaction(copy, { isDurable: true })
+			const importing = db.transaction(copy, { isDurable: true, isLong: true })
 			const imported = await track(importing).catch(error => {
 				// Postgres noticed that another process was faster
 				throw (error as { code?: string }).code === '23505' ? takenError() : error
@@ -1064,13 +1240,16 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 			}
 
 			const deleted = await track(
-				db.transaction(async sql => {
-					const row = await findRow(sql, id)
-					const jid = row?.jid ?? ((await readDevice(sql, id)) ? id : undefined)
-					if (jid) await deleteDevice(sql, jid)
-					if (row) await sql.run('DELETE FROM baileys_sql_accounts WHERE id = ?', [row.id])
-					return row || jid ? { id: row?.id ?? id, order: ++order } : undefined
-				})
+				db.transaction(
+					async sql => {
+						const row = await findRow(sql, id)
+						const jid = row?.jid ?? ((await readDevice(sql, id)) ? id : undefined)
+						if (jid) await deleteDevice(sql, jid)
+						if (row) await sql.run('DELETE FROM baileys_sql_accounts WHERE id = ?', [row.id])
+						return row || jid ? { id: row?.id ?? id, order: ++order } : undefined
+					},
+					{ isLong: true }
+				)
 			)
 			if (deleted) replaceWith(deleted, 'This account was deleted from the database')
 			return deleted !== undefined

@@ -13,7 +13,8 @@ const transportNodes = new Set([
 	'plaintext',
 	'reaction',
 	'reporting',
-	'tctoken'
+	'tctoken',
+	'cstoken'
 ])
 
 /** These pick who gets the message, or tell the server and the devices how it was encrypted. */
@@ -67,12 +68,17 @@ export const forRecipient = (item: PatchedMessageWithRecipientJID) => {
 	return { recipientJid, message: legacy && typeof legacy === 'object' ? legacy : rest }
 }
 
+/** Hooks may patch in place, so they get a copy when the message is used again: for other devices, reporting or retries. */
+export const copyForPatch = (message: proto.IMessage): proto.IMessage => {
+	const copy = proto.Message.fromObject(structuredClone(message))
+	keepInteractiveChoices(message, copy)
+	return copy
+}
+
 export const composePatches =
 	(socketPatch: Patch, sendPatch: Patch): Patch =>
 	async (message, jids) => {
-		// Hooks may patch in place. Reporting, other devices and retries all start from the original.
-		const copy = proto.Message.fromObject(structuredClone(message))
-		keepInteractiveChoices(message, copy)
+		const copy = copyForPatch(message)
 		const first = await (jids ? socketPatch(copy, jids) : socketPatch(copy))
 		if (!Array.isArray(first)) {
 			const result = await (jids ? sendPatch(first, jids) : sendPatch(first))

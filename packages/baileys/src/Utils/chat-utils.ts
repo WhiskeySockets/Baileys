@@ -1131,6 +1131,17 @@ export const processSyncAction = (
 		index: [type, id, msgId, fromMe]
 	} = syncAction
 
+	if (type === 'nct_salt_sync') {
+		const salt = action?.nctSaltSyncAction?.salt
+		if (syncAction.operation === proto.SyncdMutation.SyncdOperation.REMOVE) {
+			ev.emit('creds.update', { nctSalt: undefined })
+		} else if (salt?.length) {
+			ev.emit('creds.update', { nctSalt: Buffer.from(salt) })
+		}
+
+		return
+	}
+
 	// WAWebLabelSublistSync removes membership by index, without a value.
 	if (type === 'label_sublist') {
 		const predefinedId = Number(id)

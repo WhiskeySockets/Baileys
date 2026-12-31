@@ -14,6 +14,8 @@ export class USyncUser {
 	type?: string
 	/** Which persona of a bot to ask about. */
 	personaId?: string
+	/** The privacy token they gave you. */
+	tcToken?: Uint8Array
 
 	/**
 	 * Sets their JID.
