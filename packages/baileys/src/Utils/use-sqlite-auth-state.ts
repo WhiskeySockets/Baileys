@@ -11,6 +11,7 @@ import type {
 } from '../Types'
 import { initAuthCreds } from './auth-utils'
 import { BufferJSON, delay } from './generics'
+import { canJoinSaves } from './joined-saves'
 import { type Member, withMemberInsert } from './member-pairs'
 
 /** A live `better-sqlite3` database handle (the instance type, not the constructor). */
@@ -763,7 +764,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 		}
 
 		const register = (keys: SignalKeyStore) =>
-			withMemberInsert(keys, async members => change(() => insertMembers(handle, members)))
+			canJoinSaves(withMemberInsert(keys, async members => change(() => insertMembers(handle, members))))
 
 		return {
 			state: {
