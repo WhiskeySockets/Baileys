@@ -35,11 +35,11 @@ With `autoConnect: false`, the `reconnect` option decides what happens after a d
 
 `defaultReconnectPolicy` does this:
 
-- `restartRequired` (515), which WhatsApp sends after pairing: reconnect at once
+- `restartRequired` (515), which WhatsApp sends after pairing: reconnect at once. If Baileys was already retrying, for any reason, wait as for any other error, or stop if the account is not paired yet
 - `loggedOut` (401), `forbidden` (403), `multideviceMismatch` (411) and `connectionReplaced` (440): stop
 - a close from `disconnect()` or `logout()`: stop
 - the account is not paired yet, for example the QR codes ran out: stop
-- anything else: wait 1 s, 2 s, 4 s and so on, up to 30 s, plus up to 250 ms of jitter. If the connection is lost (408 or 428) after it was open for 10 s or longer, the first attempt does not wait that 1 s
+- anything else: wait 1 s, 2 s, 4 s and so on, up to 30 s. Each wait is up to 25% shorter or longer at random, but never over 30 s, so that many accounts do not all reconnect at the same moment. If the connection is lost (408 or 428) after it was open for 10 s or longer, the first attempt comes within 250 ms
 
 A custom policy gets a `ReconnectContext`:
 
@@ -177,7 +177,7 @@ sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
 
 | `DisconnectReason` | Code | What happened | What to do |
 |---|---|---|---|
-| `restartRequired` | 515 | Normal after pairing | Reconnect at once |
+| `restartRequired` | 515 | Normal after pairing | Reconnect at once, and with backoff if it repeats |
 | `connectionClosed` | 428 | The connection was closed, for example by `disconnect()` | Reconnect with backoff, unless you closed it |
 | `connectionLost`, `timedOut` | 408 | The connection dropped, or a keep-alive went unanswered | Reconnect with backoff |
 | `badSession` | 500 | An error at WhatsApp. The session is not broken. | Reconnect with backoff |
@@ -198,7 +198,7 @@ When WhatsApp ends the connection with a `<stream:error>`, Baileys reports a sta
 | `<conflict type="replaced">`, with or without a `code` | `440` (`connectionReplaced`) | Another client took over the session. Do not reconnect automatically. |
 | `<conflict>` of any other type, such as `device_removed`, with or without a `code` | `401` (`loggedOut`) | The device was removed. Delete the auth state and pair again. |
 | `code="516"` | `401` (`loggedOut`) | WhatsApp Web logs out on this code. Pair again. |
-| `code="515"` | `515` (`restartRequired`) | Reconnect right away. This is normal after pairing. |
+| `code="515"` | `515` (`restartRequired`) | Reconnect right away. This is normal after pairing. If it repeats, reconnect with backoff. |
 | `code` of `401`, `403`, `411` or `440` without a `<conflict>` child | The same code | Do not reconnect. `defaultReconnectPolicy` stops on these codes. After `401` (`loggedOut`), delete the auth state and pair again. |
 | Any other `code` without a `<conflict>` child, such as `500` or `503` | The same code | `500` (`badSession`) is a server-side error, not a broken session. Reconnect with backoff. |
 | No `code` and no `<conflict>` child, with another child such as `<ack>` or `<xml-not-well-formed>`, or with no child at all | `408` (`connectionLost`) | The credentials are fine. Reconnect. |
