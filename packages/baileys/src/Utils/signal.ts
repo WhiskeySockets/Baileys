@@ -27,6 +27,7 @@ import {
 import type { DeviceListData, ParsedDeviceInfo, USyncQueryResultList } from '../WAUSync'
 import { Curve, generateSignalPubKey } from './crypto'
 import { encodeBigEndian } from './generics'
+import { endKeyRequest, keyRequests } from './key-requests'
 import { hasNativeX25519KeyPair } from './x25519-native'
 
 function chunk<T>(array: T[], size: number): T[][] {
@@ -284,6 +285,20 @@ export const parseAndInjectE2ESessions = async (
 	onlyIfMissing?: boolean,
 	withoutKeys?: Set<string>
 ) => {
+	try {
+		await injectBundles(node, repository, onlyIfMissing, withoutKeys)
+	} finally {
+		endKeyRequest(node)
+	}
+}
+
+const injectBundles = async (
+	answer: BinaryNode,
+	repository: SignalRepositoryWithLIDStore,
+	onlyIfMissing?: boolean,
+	withoutKeys?: Set<string>
+) => {
+	const request = keyRequests.get(answer)
 	const extractKey = (key: BinaryNode) =>
 		key
 			? {
@@ -297,7 +312,7 @@ export const parseAndInjectE2ESessions = async (
 	// The same goes for a bundle that can't be used (WAWebProcessKeyBundle)
 	const nodes: BinaryNode[] = []
 	let firstError: unknown
-	for (const user of getBinaryNodeChildren(getBinaryNodeChild(node, 'list'), 'user')) {
+	for (const user of getBinaryNodeChildren(getBinaryNodeChild(answer, 'list'), 'user')) {
 		try {
 			assertNodeErrorFree(user)
 			nodes.push(user)
@@ -333,6 +348,7 @@ export const parseAndInjectE2ESessions = async (
 				continue
 			}
 
+			if (request) keyRequests.set(bundle, request)
 			try {
 				await repository.injectE2ESession(bundle)
 				withoutKeys?.delete(bundle.jid)

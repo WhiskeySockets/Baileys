@@ -115,6 +115,7 @@ import {
 import { withoutPrivateHeaders } from '../Utils/headers'
 import { getBizNodeForMessage, patchInteractiveMessageForDevice } from '../Utils/interactive-messages'
 import { joinSaves } from '../Utils/joined-saves'
+import { askForKeys } from '../Utils/key-requests'
 import { getUrlInfo } from '../Utils/link-preview'
 import type { ILogger } from '../Utils/logger'
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
@@ -1042,7 +1043,7 @@ export const makeMessagesSocket = (
 		return result
 	}
 
-	const fetchSessions = async (wireJids: string[], force?: boolean) =>
+	const queryKeys = async (wireJids: string[], force?: boolean) =>
 		query({
 			tag: 'iq',
 			attrs: {
@@ -1062,6 +1063,9 @@ export const makeMessagesSocket = (
 				}
 			]
 		})
+
+	const fetchSessions = (wireJids: string[], force?: boolean): Promise<BinaryNode> =>
+		askForKeys(authState.creds, () => queryKeys(wireJids, force))
 
 	/** Lets the next send refresh the rosters of refused companions in its normal batched USync query. */
 	const forgetRefusedRosters = async (wireJids: string[], mapped: LIDMapping[], response?: BinaryNode) => {
