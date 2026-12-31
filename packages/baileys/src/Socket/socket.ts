@@ -60,7 +60,13 @@ import {
 	unixTimestampSeconds,
 	xmppSignedPreKey
 } from '../Utils'
-import { afterTransaction, captureContext, outsideTransactions, sealedTransaction } from '../Utils/async-context'
+import {
+	afterTransaction,
+	captureContext,
+	outsideTransactions,
+	sealedTransaction,
+	sharedTxStorage
+} from '../Utils/async-context'
 import { describeError } from '../Utils/describe-error'
 import { makeEventBufferWith } from '../Utils/event-buffer'
 import { flushEvents } from '../Utils/flush-events'
@@ -938,6 +944,10 @@ export const makeSocket = (config: SocketConfig) => {
 	let pendingConnect: { promise: Promise<void>; resolve: () => void; reject: (err: Error) => void } | undefined
 	/** resolves when the connection that is closing has finished closing */
 	let closingPromise: Promise<void> | undefined
+	/** set while `closeConnection` runs the connection-end handlers; a new object each time */
+	let handlerRun: object | undefined
+	/** settles when every close that a connection-end handler asked for is done */
+	let handlerClose: Promise<void> | undefined
 	/** set once `end()` or `destroy()` starts */
 	let destroying = false
 	let cancelDeliveryWait: (() => void) | undefined
@@ -1541,7 +1551,10 @@ export const makeSocket = (config: SocketConfig) => {
 			} catch {}
 
 			await drainNoiseFrames(closingNoise)
-			await runHandlers(connectionEndHandlers, error, logger)
+			handlerRun = {}
+			const context = new Map(sharedTxStorage.getStore()).set(handlerRun, true)
+			await sharedTxStorage.run(context, () => runHandlers(connectionEndHandlers, error, logger))
+			handlerRun = undefined
 			const pending = destroying && receiverFor(creds, ev)?.finish()
 			if (pending) await pending
 
@@ -1691,11 +1704,10 @@ export const makeSocket = (config: SocketConfig) => {
 		const reason = error ?? new Boom('Disconnected', { statusCode: DisconnectReason.connectionClosed })
 		// also those that wait for a connection to come, which `closeConnection` doesn't end
 		abortPendingWaiters(pendingWaiterAborts, reason)
-		if (!(await closeConnection(reason, 'local'))) {
-			if (closingPromise) await closingPromise
-		}
-
+		const didClose = await closeConnection(reason, 'local')
+		if (!didClose && closingPromise) await closingPromise
 		settleConnect(reason)
+		if (didClose) await handlerClose
 	}
 
 	/**
@@ -1799,6 +1811,19 @@ export const makeSocket = (config: SocketConfig) => {
 		ev.removeAllListeners('connection.update')
 		ev.destroy()
 	}
+
+	/** The close waits for its connection-end handlers, so a call from one of them waits only for the key saves. */
+	const callableFromHandler =
+		(close: (error: Error | undefined) => Promise<void>) =>
+		(error?: Error): Promise<void> => {
+			const closing = close(error)
+			if (!handlerRun || !sharedTxStorage.getStore()?.has(handlerRun)) return closing
+			const earlier = handlerClose
+			handlerClose = closing
+				.catch(err => onUnexpectedError(err, 'closing from a connection end handler'))
+				.then(() => earlier)
+			return Promise.resolve(receiverFor(creds, ev)?.saving)
+		}
 
 	const waitForSocketOpen = async () => {
 		if (ws.isOpen) {
@@ -2643,10 +2668,10 @@ export const makeSocket = (config: SocketConfig) => {
 		sendRawMessage,
 		sendNode,
 		logout,
-		end,
+		end: callableFromHandler(end),
 		connect,
-		disconnect,
-		destroy,
+		disconnect: callableFromHandler(disconnect),
+		destroy: callableFromHandler(destroy),
 		/** Where the socket is in its life. `sock.status` reads the same value. */
 		getStatus: (): SocketStatus => status,
 		registerSocketEndHandler,
