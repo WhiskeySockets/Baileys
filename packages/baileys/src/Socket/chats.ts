@@ -1,12 +1,7 @@
 import { Boom } from '@hapi/boom'
 import { randomUUID } from 'crypto'
 import { proto } from 'protococktail'
-import {
-	DEFAULT_CACHE_TTLS,
-	HISTORY_SYNC_PAUSED_TIMEOUT_MS,
-	PLACEHOLDER_MAX_AGE_SECONDS,
-	PROCESSABLE_HISTORY_TYPES
-} from '../Defaults'
+import { DEFAULT_CACHE_TTLS, HISTORY_SYNC_PAUSED_TIMEOUT_MS, PROCESSABLE_HISTORY_TYPES } from '../Defaults'
 import type {
 	AuthenticationCreds,
 	BotListInfo,
@@ -19,9 +14,7 @@ import type {
 	MessageUpsertType,
 	PresenceData,
 	PrivacyExceptions,
-	ServerProps,
 	SocketConfig,
-	TcTokenLifetime,
 	WABusinessHoursConfig,
 	WABusinessProfile,
 	WAMediaUpload,
@@ -95,8 +88,9 @@ import {
 	refusalCode
 } from '../Utils/privacy-exceptions'
 import processMessage from '../Utils/process-message'
+import { applyServerProps, type SavedServerProps, savedServerProps, SERVER_PROP_CODES } from '../Utils/server-props'
 import { makeSmallNodeCache } from '../Utils/small-node-cache'
-import { buildTcTokenFromJid, DEFAULT_TC_TOKEN_LIFETIME, readTcToken } from '../Utils/tc-token-utils'
+import { buildTcTokenFromJid, readTcToken } from '../Utils/tc-token-utils'
 import { normalizeUserJid } from '../Utils/user-jid'
 import { USERNAME_MAX_LENGTH } from '../Utils/username'
 import {
@@ -141,28 +135,6 @@ export const buildProfilePictureQueryContent = (
 
 	return [picture]
 }
-
-/** The numbers of the server settings Baileys uses. Some servers send their names instead. */
-const SERVER_PROP_CODES = new Map([
-	['privacy_token_sending_on_all_1_on_1_messages', '10518'],
-	['profile_scraping_privacy_token_in_photo_iq', '9666'],
-	['lid_trusted_token_issue_to_lid', '14303'],
-	['placeholder_message_resend_maximum_days_limit', '3639'],
-	['username_contact_display', '4746'],
-	['tctoken_duration', '865'],
-	['tctoken_num_buckets', '909'],
-	['tctoken_duration_sender', '996'],
-	['tctoken_num_buckets_sender', '997']
-])
-for (const code of [...SERVER_PROP_CODES.values()]) SERVER_PROP_CODES.set(code, code)
-
-type SavedServerProps = NonNullable<AuthenticationCreds['serverProps']>
-
-/** The saved settings, unless another version of Baileys saved fewer of them or got newer ones without saving them. */
-const savedServerProps = ({ serverProps: saved, lastPropHash }: AuthenticationCreds): SavedServerProps | undefined =>
-	saved?.values && saved.hash === lastPropHash && [...SERVER_PROP_CODES.values()].every(code => code in saved.values)
-		? saved
-		: undefined
 
 /** `history` is set if the app was asked about a history notification: its chunk, or `false` if the app doesn't want it */
 type InboundUpsert = [msg: WAMessage, type: MessageUpsertType, history?: HistoryChunk | false]
@@ -221,6 +193,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		sendNode,
 		query,
 		signalRepository,
+		serverProps,
 		onUnexpectedError,
 		sendUnifiedSession,
 		registerSocketEndHandler,
@@ -239,57 +212,6 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	const forgetPrivacySettings = () => {
 		privacySettings = undefined
 		privacyGeneration++
-	}
-
-	/** Server-assigned AB props for protocol behavior. */
-	const serverProps: ServerProps = {
-		/** AB prop 10518: gate tctoken on 1:1 messages. Default true (safe: avoids 463). */
-		privacyTokenOn1to1: true,
-		/** AB prop 9666: gate tctoken on profile picture IQs. WA Web default: true. */
-		profilePicPrivacyToken: true,
-		/** AB prop 14303: issue tctokens to LID instead of PN. WA Web default: false. */
-		lidTrustedTokenIssueToLid: false,
-		/** AB prop 3639: placeholder_message_resend_maximum_days_limit. WA Web default: 14 days. */
-		placeholderMessageResendMaxDays: PLACEHOLDER_MAX_AGE_SECONDS / (24 * 60 * 60),
-		/** AB prop 4746: gate username display and peer_recipient_username (WAWebUsernameGatingUtils). WA Web default: true. */
-		usernameContactDisplay: true
-	}
-
-	const applyServerProps = (values: SavedServerProps['values']) => {
-		const flag = (code: string, current: boolean) => {
-			const value = values[code]
-			return typeof value === 'string' ? value === 'true' || value === '1' : current
-		}
-
-		const lifetime = (duration: string, buckets: string): TcTokenLifetime => {
-			const positive = (code: string, fallback: number) => {
-				const value = Number(values[code])
-				return Number.isInteger(value) && value > 0 ? value : fallback
-			}
-
-			return {
-				duration: positive(duration, DEFAULT_TC_TOKEN_LIFETIME.duration),
-				buckets: positive(buckets, DEFAULT_TC_TOKEN_LIFETIME.buckets)
-			}
-		}
-
-		serverProps.privacyTokenOn1to1 = flag('10518', serverProps.privacyTokenOn1to1)
-		serverProps.profilePicPrivacyToken = flag('9666', serverProps.profilePicPrivacyToken)
-		serverProps.lidTrustedTokenIssueToLid = flag('14303', serverProps.lidTrustedTokenIssueToLid)
-		serverProps.usernameContactDisplay = flag('4746', serverProps.usernameContactDisplay)
-		serverProps.tcTokenLifetime = lifetime('865', '909')
-		serverProps.tcTokenSentLifetime = lifetime('996', '997')
-
-		const days = values['3639'] ? Number(values['3639']) : NaN
-		if (Number.isFinite(days) && days >= 0) {
-			serverProps.placeholderMessageResendMaxDays = days
-		}
-	}
-
-	// the server doesn't send them again while they are unchanged
-	const serverPropsAtStart = savedServerProps(authState.creds)
-	if (serverPropsAtStart) {
-		applyServerProps(serverPropsAtStart.values)
 	}
 
 	let syncState: SyncState = SyncState.Connecting
@@ -1999,6 +1921,62 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		return picked
 	}
 
+	/**
+	 * Accounts that synced with an older version have dropped the salt, and the server doesn't send a change twice.
+	 * This looks it up in a fresh snapshot once, and saves and reports nothing else from it. An empty salt means that
+	 * the account has none, one that comes later arrives like any other change.
+	 */
+	const ensureNctSalt = async () => {
+		// the first sync of an account brings the salt itself
+		if (!authState.creds.accountSyncCounter || authState.creds.nctSalt) return
+		const name = 'regular_high'
+		const connection = appStateConnection
+		await appStatePatchMutex.mutex(name, async () => {
+			if (authState.creds.nctSalt) return
+			const { version: savedVersion } = await readAppState(name)
+			let state = newLTHashState()
+			let salt: Uint8Array | null | undefined
+			let more = true
+			while (more) {
+				if (!isAppStateConnectionActive(connection)) return
+				const first = !state.version
+				const reply = await appStateQuery({
+					tag: 'collection',
+					attrs: { name, version: String(state.version), return_snapshot: String(first) }
+				})
+				const { [name]: page } = await extractSyncdPatches(reply, downloadOptions, getMediaHost())
+				if (!page) throw new Boom('missing app-state collection in query response', { statusCode: 502 })
+				const next = await applyAppStatePage(
+					name,
+					page,
+					state,
+					ids => Promise.resolve(authState.keys.get('app-state-sync-key', ids)),
+					downloadOptions,
+					getMediaHost(),
+					appStateMacVerification,
+					state.version,
+					true,
+					() => isAppStateConnectionActive(connection)
+				)
+				more = page.hasMorePatches
+				if (more && next.state.version <= state.version) {
+					throw new Boom('app-state pagination did not advance', { statusCode: 502 })
+				}
+
+				state = next.state
+				const change = Object.values(next.mutations).find(({ index }) => index[0] === 'nct_salt_sync')
+				if (change) {
+					const removed = change.operation === proto.SyncdMutation.SyncdOperation.REMOVE
+					salt = removed ? undefined : change.syncAction.value?.nctSaltSyncAction?.salt
+				}
+			}
+
+			if (state.version < savedVersion) throw new Boom(`Incomplete ${name} snapshot`, { statusCode: 409 })
+			if (!isAppStateConnectionActive(connection) || authState.creds.nctSalt) return
+			ev.emit('creds.update', { nctSalt: Buffer.from(salt ?? []) })
+		})
+	}
+
 	/** fetch AB props */
 	const fetchProps = async () => {
 		const { creds } = authState
@@ -2033,7 +2011,14 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}
 
 		Object.assign(values, pickServerProps(propsNode))
-		applyServerProps(values)
+		applyServerProps(serverProps, values)
+		if (serverProps.nctTokenSendEnabled) {
+			void ensureNctSalt().catch(error => {
+				// with the keys from the phone, the next connection can read it
+				if (isMissingKeyError(error)) requestMissingKeys(error)
+				else onUnexpectedError(error, 'NCT salt sync')
+			})
+		}
 
 		// on some clients, the hash is returning as undefined
 		const { hash } = propsNode.attrs

@@ -60,7 +60,13 @@ import {
 	unixTimestampSeconds,
 	xmppSignedPreKey
 } from '../Utils'
-import { afterTransaction, captureContext, outsideTransactions, sealedTransaction } from '../Utils/async-context'
+import {
+	afterTransaction,
+	captureContext,
+	outsideTransactions,
+	sealedTransaction,
+	sharedTxStorage
+} from '../Utils/async-context'
 import { describeError } from '../Utils/describe-error'
 import { makeEventBufferWith } from '../Utils/event-buffer'
 import { flushEvents } from '../Utils/flush-events'
@@ -78,6 +84,8 @@ import {
 	MIN_PREKEY_UPLOAD_PAUSE_SECONDS,
 	reserveRepairPreKeyIds
 } from '../Utils/prekey-digest'
+import { makeServerProps } from '../Utils/server-props'
+import { readTcTokens } from '../Utils/tc-token-utils'
 import {
 	areJidsSameUser,
 	assertNodeErrorFree,
@@ -558,7 +566,11 @@ export const makeSocket = (config: SocketConfig) => {
 				attrs: {
 					jid: !user.phone ? user.id : undefined
 				},
-				content: usyncQuery.protocols.map(a => a.getUserElement(user)).filter(a => a !== null)
+				content: [
+					// WAWebUsync puts it before the protocols
+					...(user.tcToken ? [{ tag: 'tctoken', attrs: {}, content: user.tcToken }] : []),
+					...usyncQuery.protocols.map(a => a.getUserElement(user)).filter(a => a !== null)
+				]
 			} as BinaryNode
 		})
 
@@ -714,15 +726,20 @@ export const makeSocket = (config: SocketConfig) => {
 		const lidQuery = new USyncQuery()
 		let contactEnabled = false
 		let lidQueryEnabled = false
+		const userJid = (jid: string) => (jid.includes('@') ? jid : `${jid.replace(/\D/g, '')}@s.whatsapp.net`)
+		const tokens = serverProps.privacyTokenOnLookup
+			? await readTcTokens({ authState: { keys }, signalRepository, serverProps }, phoneNumber.map(userJid), logger)
+			: undefined
 
 		for (const jid of phoneNumber) {
+			const tcToken = tokens?.get(userJid(jid))
 			if (isLidUser(jid) || isHostedLidUser(jid)) {
 				if (!lidQueryEnabled) {
 					lidQueryEnabled = true
 					lidQuery.withLIDProtocol()
 				}
 
-				lidQuery.withUser(new USyncUser().withId(jidNormalizedUser(jid)))
+				lidQuery.withUser(Object.assign(new USyncUser().withId(jidNormalizedUser(jid)), { tcToken }))
 			} else {
 				if (!contactEnabled) {
 					contactEnabled = true
@@ -730,7 +747,7 @@ export const makeSocket = (config: SocketConfig) => {
 				}
 
 				const phone = `+${jid.replace('+', '').split('@')[0]?.split(':')[0]}`
-				phoneQuery.withUser(new USyncUser().withPhone(phone))
+				phoneQuery.withUser(Object.assign(new USyncUser().withPhone(phone), { tcToken }))
 			}
 		}
 
@@ -879,6 +896,7 @@ export const makeSocket = (config: SocketConfig) => {
 		: makeEventBuffer(logger)
 
 	const { creds } = authState
+	const serverProps = makeServerProps(creds)
 	// Some stores can tell when another socket or process has opened the account. One may say so at once, while this socket
 	// is still being made.
 	const ownKeys = authState.keys.claim?.(error => queueMicrotask(() => void end(error))) ?? authState.keys
@@ -938,6 +956,10 @@ export const makeSocket = (config: SocketConfig) => {
 	let pendingConnect: { promise: Promise<void>; resolve: () => void; reject: (err: Error) => void } | undefined
 	/** resolves when the connection that is closing has finished closing */
 	let closingPromise: Promise<void> | undefined
+	/** set while `closeConnection` runs the connection-end handlers; a new object each time */
+	let handlerRun: object | undefined
+	/** settles when every close that a connection-end handler asked for is done */
+	let handlerClose: Promise<void> | undefined
 	/** set once `end()` or `destroy()` starts */
 	let destroying = false
 	let cancelDeliveryWait: (() => void) | undefined
@@ -1541,7 +1563,10 @@ export const makeSocket = (config: SocketConfig) => {
 			} catch {}
 
 			await drainNoiseFrames(closingNoise)
-			await runHandlers(connectionEndHandlers, error, logger)
+			handlerRun = {}
+			const context = new Map(sharedTxStorage.getStore()).set(handlerRun, true)
+			await sharedTxStorage.run(context, () => runHandlers(connectionEndHandlers, error, logger))
+			handlerRun = undefined
 			const pending = destroying && receiverFor(creds, ev)?.finish()
 			if (pending) await pending
 
@@ -1691,11 +1716,10 @@ export const makeSocket = (config: SocketConfig) => {
 		const reason = error ?? new Boom('Disconnected', { statusCode: DisconnectReason.connectionClosed })
 		// also those that wait for a connection to come, which `closeConnection` doesn't end
 		abortPendingWaiters(pendingWaiterAborts, reason)
-		if (!(await closeConnection(reason, 'local'))) {
-			if (closingPromise) await closingPromise
-		}
-
+		const didClose = await closeConnection(reason, 'local')
+		if (!didClose && closingPromise) await closingPromise
 		settleConnect(reason)
+		if (didClose) await handlerClose
 	}
 
 	/**
@@ -1799,6 +1823,23 @@ export const makeSocket = (config: SocketConfig) => {
 		ev.removeAllListeners('connection.update')
 		ev.destroy()
 	}
+
+	/**
+	 * The close waits for its connection-end handlers, so a call from one of them can't wait for the close.
+	 * There, `end()` and `destroy()` wait only for messages that are still being processed, and `disconnect()` returns
+	 * right away.
+	 */
+	const callableFromHandler =
+		(close: (error: Error | undefined) => Promise<void>) =>
+		(error?: Error): Promise<void> => {
+			const closing = close(error)
+			if (!handlerRun || !sharedTxStorage.getStore()?.has(handlerRun)) return closing
+			const earlier = handlerClose
+			handlerClose = closing
+				.catch(err => onUnexpectedError(err, 'closing from a connection end handler'))
+				.then(() => earlier)
+			return Promise.resolve(receiverFor(creds, ev)?.saving)
+		}
 
 	const waitForSocketOpen = async () => {
 		if (ws.isOpen) {
@@ -2633,6 +2674,7 @@ export const makeSocket = (config: SocketConfig) => {
 		ev,
 		authState: { creds, keys },
 		signalRepository,
+		serverProps,
 		get user() {
 			return authState.creds.me
 		},
@@ -2643,10 +2685,10 @@ export const makeSocket = (config: SocketConfig) => {
 		sendRawMessage,
 		sendNode,
 		logout,
-		end,
+		end: callableFromHandler(end),
 		connect,
-		disconnect,
-		destroy,
+		disconnect: callableFromHandler(disconnect),
+		destroy: callableFromHandler(destroy),
 		/** Where the socket is in its life. `sock.status` reads the same value. */
 		getStatus: (): SocketStatus => status,
 		registerSocketEndHandler,

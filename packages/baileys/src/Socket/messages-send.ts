@@ -66,6 +66,7 @@ import {
 	getUrlFromDirectPath,
 	getWAUploadToServer,
 	hasGroupStatusWrapper,
+	hmacSign,
 	isGroupStatusAddon,
 	MAX_STATUS_MENTIONS,
 	type MediaDownloadOptions,
@@ -2838,6 +2839,23 @@ export const makeMessagesSocket = (
 					tag: 'tctoken',
 					attrs: {},
 					content: tcTokenBuffer
+				})
+			} else if (
+				serverProps.nctTokenSendEnabled &&
+				meLid &&
+				is1on1Send &&
+				authState.creds.nctSalt?.length &&
+				isRegularUser(destinationJid) &&
+				isLidUser(tcTokenJid) &&
+				isRegularUser(tcTokenJid) &&
+				!isOwnDevice(destinationJid) &&
+				!isOwnDevice(tcTokenJid) &&
+				!additionalNodes?.some(node => node.tag === 'tctoken' || node.tag === 'cstoken')
+			) {
+				;(stanza.content as BinaryNode[]).push({
+					tag: 'cstoken',
+					attrs: {},
+					content: hmacSign(Buffer.from(jidNormalizedUser(tcTokenJid)), authState.creds.nctSalt)
 				})
 			}
 

@@ -95,12 +95,19 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 		try {
 			const a = await useSqliteAuthState({ dbPath: path })
 			a.state.creds.advSecretKey = 'persistent-sentinel'
+			a.state.creds.nctSalt = Buffer.from('test salt')
 			await a.saveCreds()
 			a.close()
 
 			const b = await useSqliteAuthState({ dbPath: path })
 			expect(b.state.creds.advSecretKey).toBe('persistent-sentinel')
+			expect(b.state.creds.nctSalt).toEqual(Buffer.from('test salt'))
+			b.state.creds.nctSalt = undefined
+			await b.saveCreds()
 			b.close()
+			const c = await useSqliteAuthState({ dbPath: path })
+			expect(c.state.creds.nctSalt).toBeUndefined()
+			c.close()
 		} finally {
 			await removeDb(path)
 		}
