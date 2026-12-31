@@ -95,7 +95,9 @@ function _applyPatch(out, dst, src, pos, kind, extra, val) {
 	}
 	if (val === null) return _putV32(kind, out, dst);
 	if (kind === -1) {
-		out.set(val, dst);
+		const vl = _taLength.call(val);
+		if (vl < extra) out.fill(0, dst, dst + extra);
+		out.set(vl > extra ? new Uint8Array(_taBuffer.call(val), _taByteOffset.call(val), extra) : val, dst);
 		return dst + extra;
 	}
 	if ($Buffer) out.utf8Write(val, dst);
@@ -175,7 +177,7 @@ Encoded.prototype.finish = function finish() {
 	const bytes = this._bytes;
 	if (bytes === null) return $Writer.prototype.finish.call(this);
 	if (this._taken) {
-		const again = _alloc(bytes.length);
+		const again = _alloc(_taLength.call(bytes));
 		again.set(bytes);
 		return again;
 	}
@@ -197,8 +199,19 @@ for (const key of ["len", "head", "tail", "states"]) {
 }
 
 function _toWriter(encoded) {
-	const bytes = encoded._bytes, w = $Writer.create();
-	if (bytes !== null && bytes.length) w._push(_writeBytes, bytes.length, bytes);
+	let bytes = encoded._bytes;
+	const w = $Writer.create();
+	if (bytes !== null) {
+		const n = _taLength.call(bytes);
+		if (n) {
+			if (encoded._taken) {
+				const copy = _alloc(n);
+				copy.set(bytes);
+				bytes = copy;
+			}
+			w._push(_writeBytes, n, bytes);
+		}
+	}
 	encoded._bytes = null;
 	for (const key of ["len", "head", "tail", "states"]) {
 		Object.defineProperty(encoded, key, { value: w[key], enumerable: true, configurable: true, writable: true });
@@ -243,8 +256,9 @@ let _hi = 0;
 function _split(v) {
 	if (typeof v === "string") v = $Long.fromString(v);
 	if (typeof v !== "number") {
-		_lo = v.low >>> 0;
+		const lo = v.low >>> 0;
 		_hi = v.high >>> 0;
+		_lo = lo;
 		return;
 	}
 	const negative = v < 0;
@@ -269,6 +283,7 @@ function _wS64(v) {
 }
 
 function _wF32(v) {
+	v >>>= 0;
 	if (_ep + 4 > _eb.length) _grow(_ep + 4);
 	const b = _eb;
 	b[_ep++] = v & 255;
@@ -285,12 +300,14 @@ function _wF64(v) {
 }
 
 function _wFloat(v) {
+	v = +v;
 	if (_ep + 4 > _eb.length) _grow(_ep + 4);
 	$util.float.writeFloatLE(v, _eb, _ep);
 	_ep += 4;
 }
 
 function _wDouble(v) {
+	v = +v;
 	if (_ep + 8 > _eb.length) _grow(_ep + 8);
 	$util.float.writeDoubleLE(v, _eb, _ep);
 	_ep += 8;
@@ -398,7 +415,18 @@ function _eStr(tag, s) {
 	_close(lp, _patchExtra);
 }
 
+function _textOf(s) {
+	if ($Buffer) {
+		if ($Buffer.byteLength(s) === 0) return "";
+		throw TypeError("argument must be a string");
+	}
+	let text = "";
+	for (let i = 0, n = s.length; i < n; i++) text += String.fromCharCode(s.charCodeAt(i));
+	return text;
+}
+
 function _eLongStr(tag, s) {
+	if (typeof s !== "string") s = _textOf(s);
 	const len = $Buffer ? $Buffer.byteLength(s) : $util.utf8.length(s);
 	_eV32(tag, len);
 	if (len >= _DEFER_THRESHOLD) {
@@ -413,10 +441,79 @@ function _eLongStr(tag, s) {
 	_ep += len;
 }
 
+const _taProto = Object.getPrototypeOf(Uint8Array.prototype);
+const _taLength = Object.getOwnPropertyDescriptor(_taProto, "length").get;
+const _taBuffer = Object.getOwnPropertyDescriptor(_taProto, "buffer").get;
+const _taByteOffset = Object.getOwnPropertyDescriptor(_taProto, "byteOffset").get;
+const _emptyBytes = new Uint8Array(0);
+function _copyLarge(v, m) {
+	let cap = 8192;
+	let out = new Uint8Array(cap);
+	let holes = 0;
+	for (let i = 0; i < m;) {
+		const end = cap < m ? cap : m;
+		for (; i < end; i++) {
+			const x = v[i];
+			if (x !== undefined) out[i] = x;
+			else if (!(i in v)) holes++;
+		}
+		if (holes * 2 > end) throw RangeError("invalid bytes length");
+		if (end === m) return out;
+		cap = cap * 2 < m ? cap * 2 : m;
+		const next = new Uint8Array(cap);
+		next.set(out);
+		out = next;
+	}
+	return out;
+}
+
+function _bytesOf(v, text) {
+	const n = Number(v.length);
+	if (v instanceof Uint8Array) {
+		const bl = _taLength.call(v);
+		if (n >= 0 && bl >= n) {
+			if (n === bl) return v;
+			return n === 0 ? _emptyBytes : new Uint8Array(_taBuffer.call(v), _taByteOffset.call(v), n);
+		}
+		if (n < 0) return _emptyBytes;
+		throw RangeError("invalid bytes length");
+	}
+	if (text && v instanceof String) return _fromBase64(String(v));
+	if (!(n > 0)) return _emptyBytes;
+	if (ArrayBuffer.isView(v)) {
+		if (v instanceof DataView || typeof v.BYTES_PER_ELEMENT !== "number" || _taLength.call(v) < n) throw RangeError("invalid bytes length");
+		const out = new Uint8Array(n);
+		for (let i = 0; i < n; i++) out[i] = v[i];
+		return out;
+	}
+	if (n > 0x7fffffff) throw RangeError("invalid bytes length");
+	const m = n >>> 0;
+	if (m > 0x10000) {
+		if (Array.isArray(v) && !Array.prototype.includes.call(v, undefined)) {
+			const out = new Uint8Array(m);
+			out.set(v);
+			return out;
+		}
+		return _copyLarge(v, m);
+	}
+	const out = new Uint8Array(m);
+	for (let i = 0; i < m; i++) out[i] = v[i];
+	return out;
+}
+
+function _copyBytes(v) {
+	const isBuffer = $Buffer && $Buffer.isBuffer(v);
+	const b = _bytesOf(v);
+	const n = _taLength.call(b);
+	const c = isBuffer ? $Buffer.allocUnsafe(n) : new Uint8Array(n);
+	c.set(b);
+	return c;
+}
+
 function _eByt(tag, v) {
-	if (typeof v === "string") v = _fromBase64(v);
-	const n = v.length >>> 0;
-	if (n >= _DEFER_THRESHOLD && (v instanceof Uint8Array || ($Buffer && $Buffer.isBuffer(v)))) {
+	v = typeof v === "string" ? _fromBase64(v) : _bytesOf(v, true);
+	const n = _taLength.call(v);
+	if (n >= _DEFER_THRESHOLD) {
 		_eV32(tag, n);
 		if (_patches === null) _patches = [_ep, -1, n, v];
 		else _patches.push(_ep, -1, n, v);
@@ -621,16 +718,21 @@ function _rF64(b, p, end, unsigned) {
 	return new $Long(lo, hi, unsigned);
 }
 
+const _f64 = new Float64Array(1), _f32 = new Float32Array(_f64.buffer), _u32 = new Uint32Array(_f64.buffer);
+_f64[0] = 1;
+const _high = _u32[1] ? 1 : 0;
+
 function _rFloat(b, p, end) {
-	if (p + 4 > end) throw _oob(p, 4, end);
-	_rPos = p + 4;
-	return $util.float.readFloatLE(b, p);
+	_u32[0] = _rF32(b, p, end);
+	return _f32[0];
 }
 
 function _rDouble(b, p, end) {
 	if (p + 8 > end) throw _oob(p, 8, end);
-	_rPos = p + 8;
-	return $util.float.readDoubleLE(b, p);
+	const lo = _rF32(b, p, end), hi = _rF32(b, p + 4, end);
+	_u32[1 - _high] = lo;
+	_u32[_high] = hi;
+	return _f64[0];
 }
 
 function _rEnd(b, p, end) {
@@ -658,10 +760,11 @@ function _rStr(b, p, end) {
 
 const _utf8Dec = typeof TextDecoder === "function" ? new TextDecoder("utf-8", { ignoreBOM: true }) : null;
 
-const _utf8Chunk = [];
+let _utf8Chunk = [];
 function _utf8Compat(b, start, end) {
 	let parts = null;
-	const chunk = _utf8Chunk;
+	const chunk = _utf8Chunk || [];
+	_utf8Chunk = null;
 	let n = 0;
 	for (let i = start; i < end;) {
 		const t = b[i++];
@@ -699,9 +802,11 @@ function _utf8Compat(b, start, end) {
 		chunk.length = n;
 		const tail = String.fromCharCode.apply(null, chunk);
 		chunk.length = 0;
+		_utf8Chunk = chunk;
 		return parts === null ? tail : (parts.push(tail), parts.join(""));
 	}
 	chunk.length = 0;
+	_utf8Chunk = chunk;
 	return parts === null ? "" : parts.join("");
 }
 
@@ -910,7 +1015,25 @@ function _encodeWith(codec, m, w, depth) {
 }
 
 function _encodeValueWith(f, tc, tag, v, w, depth) {
-	return tc === 16 ? _codec(f).Message.encode(v, w.uint32(tag).fork(), depth + 1).ldelim() : w.uint32(tag)[_METHOD[tc]](v);
+	return tc === 16 ? _codec(f).Message.encode(v, w.uint32(tag).fork(), depth + 1).ldelim() : w.uint32(tag)[_METHOD[tc]](_valueFor(tc, v));
+}
+
+function _valueFor(tc, v) {
+	if (tc === 14) {
+		if (v instanceof String) v = String(v);
+		return typeof v !== "string" ? _copyBytes(v) : v.length & 3 ? v.padEnd((v.length + 3) & ~3, "=") : v;
+	}
+	return tc === 13 && typeof v === "object" && _isBinary(v) ? _textOf(v) : v;
+}
+
+function _isBinary(v) {
+	if (!$Buffer) return false;
+	try {
+		$Buffer.byteLength(v);
+		return true;
+	} catch {
+		return false;
+	}
 }
 
 function _decodeWith(codec, r, l, e, depth) {
@@ -975,12 +1098,14 @@ function _readBase64(s) {
 		if (s.charCodeAt(end) !== 61) throw Error("invalid encoding");
 	}
 	const out = _alloc($util.base64.length(s));
-	$util.base64.decode(s, out, 0);
-	return out;
+	const length = $util.base64.decode(s, out, 0);
+	return length < out.length ? out.subarray(0, length) : out;
 }
 
 function _toBase64(v) {
-	return $Buffer && v instanceof Uint8Array ? $Buffer.from(v.buffer, v.byteOffset, v.length).toString("base64") : $util.base64.encode(v, 0, v.length);
+	v = _bytesOf(v);
+	const n = _taLength.call(v);
+	return $Buffer ? $Buffer.from(_taBuffer.call(v), _taByteOffset.call(v), n).toString("base64") : $util.base64.encode(v, 0, n);
 }
 
 function longToString(value, unsigned) {
@@ -1244,7 +1369,16 @@ function $M(fullName, list, oneofs, specialized) {
 
 	Message.decode = function decode(r, l, e, n) {
 		if (n === undefined) n = 0;
-		return l === undefined && r instanceof Uint8Array ? use().decode(r, 0, r.length, n) : _decodeFrom(use(), r, l, e, n, generic);
+		const pos = _rPos;
+		let m;
+		try {
+			m = l === undefined && r instanceof Uint8Array ? use().decode(r, 0, r.length, n) : _decodeFrom(use(), r, l, e, n, generic);
+		} catch (err) {
+			_rPos = pos;
+			throw err;
+		}
+		_rPos = pos;
+		return m;
 	};
 
 	Message.fromObject = specialized?.fromObject || (fields.length ? function fromObject(d, n) {
