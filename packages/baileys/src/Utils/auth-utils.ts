@@ -553,6 +553,9 @@ const watchStoreCall = async <T>(
 	}
 }
 
+const hasRecords = (data: SignalDataSet) =>
+	Object.values(data).some(bucket => !!bucket && Object.keys(bucket).length > 0)
+
 /**
  * Adds transactions to a key store. Changes made inside one are saved with a single `set()` at the end, and another
  * transaction of the same kind on the same records waits. Whether a failed save can leave some of the changes behind
@@ -635,16 +638,19 @@ export const addTransactionCapability = (
 
 		logger.trace('committing transaction')
 		// Not awaited here, as this runs for every message and one async function around the save is enough.
-		return retryCommit(
-			types.length,
-			attempt => watchStoreCall(logger, 'set', types, commit(attempt)),
-			allocation,
-			mutations
-		)
+		return retryCommit(types, attempt => watchStoreCall(logger, 'set', types, commit(attempt)), allocation, mutations)
+	}
+
+	/** Whether saves keep failing, also from one to the next. */
+	let isFailing = false
+	const noteSaved = () => {
+		if (!isFailing) return
+		isFailing = false
+		logger.info('keys are saved again')
 	}
 
 	async function retryCommit<T>(
-		mutationCount: number,
+		types: string[],
 		commit: (attempt: number) => Promise<T>,
 		allocation?: PreKeyAllocationHooks,
 		mutations?: SignalDataSet
@@ -664,7 +670,10 @@ export const addTransactionCapability = (
 				}
 
 				const saved = await commit(attempt)
-				logger.trace({ mutationCount }, 'committed transaction')
+				// an insert of members that gives nothing back has saved nothing, and neither has a save without records
+				if (isFailing && (mutations ? hasRecords(mutations) : saved)) noteSaved()
+
+				logger.trace({ mutationCount: types.length }, 'committed transaction')
 				return saved
 			} catch (error) {
 				// neither gets better with another try
@@ -673,7 +682,13 @@ export const addTransactionCapability = (
 				// The store belongs to another socket or process now, so trying again can only fail.
 				if (hasClaim && (error as Boom)?.output?.statusCode === DisconnectReason.connectionReplaced) throw error
 				const retriesLeft = commitAttempts - attempt - 1
-				logger.warn(`failed to commit mutations, retries left=${retriesLeft}`)
+				// a short failure is over at the next try, and nobody has to act on it
+				const level = isFailing || attempt > 0 ? 'error' : 'warn'
+				logger[level](
+					{ err: describeError(error), types },
+					`could not save keys, ${retriesLeft ? 'messages wait until it works' : 'giving up'}, retries left=${retriesLeft}`
+				)
+				isFailing = level === 'error' || retriesLeft === 0
 
 				if (retriesLeft === 0) {
 					throw error
@@ -769,17 +784,9 @@ export const addTransactionCapability = (
 					// every bucket is empty — no work to do, and writing
 					// `{ 'pre-key': {} }` is a wasteful no-op against the
 					// storage adapter.
-					let hasAny = false
-					for (const t of types) {
-						const bucket = data[t]
-						if (bucket && Object.keys(bucket).length > 0) {
-							hasAny = true
-							break
-						}
-					}
-
-					if (hasAny) {
+					if (hasRecords(data)) {
 						await watchStoreCall(logger, 'set', Object.keys(data), state.set(data))
+						noteSaved()
 					}
 				})
 				try {
@@ -998,7 +1005,7 @@ export const addTransactionCapability = (
 		if (isInTransaction()) return
 		return locks().withLock({ namespace: LEGACY_NAMESPACE, id: 'lid-mapping' }, async () => {
 			const insert = memberInsert(state)
-			if (insert) return retryCommit(1, () => insert(members))
+			if (insert) return retryCommit(['lid-mapping'], () => insert(members))
 		})
 	})
 }
