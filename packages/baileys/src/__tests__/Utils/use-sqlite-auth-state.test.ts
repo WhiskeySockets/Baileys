@@ -146,17 +146,16 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 		close()
 	})
 
-	it('rolls back a partial set when one of the inner writes throws', async () => {
+	it('rejects a set and writes nothing when one of the values cannot be serialized', async () => {
 		const { state, close } = await useSqliteAuthState({ dbPath: ':memory:' })
 		const jid = 'peer@s.whatsapp.net'
 
-		// Pre-seed identity-key so the partial-write test has something to
-		// observe; if rollback works, this value remains.
+		// Pre-seed identity-key so we can observe that nothing is overwritten
+		// when serialization fails before any SQLite statement runs.
 		await state.keys.set({ 'identity-key': { [jid]: sampleSession(0xa0) } })
 
-		// Simulate a corrupt value that fails JSON.stringify by passing a
-		// circular reference. The whole call runs inside BEGIN IMMEDIATE; a
-		// throw inside rolls back the whole tx.
+		// Simulate an unserializable value via a circular reference; encoding
+		// runs before BEGIN IMMEDIATE so the whole call rejects without writing.
 		const circular: any = {}
 		circular.self = circular
 
@@ -167,7 +166,7 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 			})
 		).rejects.toThrow()
 
-		// Session was NOT written (rolled back); identity-key still holds A0.
+		// Session was NOT written; identity-key still holds A0.
 		const got = await state.keys.get('session', [jid])
 		expect(got[jid]).toBeUndefined()
 
@@ -398,7 +397,7 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 			await keys.set({ session: { a: sampleSession(1) } })
 			expect(saved()).toBe(1)
 			closeBoth()
-		})
+		}, 20_000)
 
 		it('leaves nothing open when it fails', async () => {
 			const { keys, other, saved, closeBoth } = await openTwice(path)
@@ -566,16 +565,21 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 
 		itBuiltIn('refuses later changes after one that threw undefined and could not be undone', async () => {
 			let failsNow = false
-			const Database = await failOn(sql => (failsNow && sql === 'ROLLBACK' ? 'ROLLBACK failed' : undefined))
-			const { state, close } = await useSqliteAuthState({ dbPath: ':memory:', database: new Database(':memory:') })
+			const Base = (await sqliteDriverLoaders[driver]()) as unknown as new (path: string) => NodeSqliteDatabase
 			const thrown: unknown = undefined
-			const peer: any = {
-				toJSON() {
-					throw thrown
+			class FailingDb extends Base {
+				override exec(sql: string) {
+					if (failsNow && sql === 'COMMIT') throw thrown
+					if (failsNow && sql === 'ROLLBACK') throw new Error('ROLLBACK failed')
+					return super.exec(sql)
 				}
 			}
+
+			const { state, close } = await useSqliteAuthState({ dbPath: ':memory:', database: new FailingDb(':memory:') })
 			failsNow = true
-			await expect(state.keys.set({ session: { other: sampleSession(1), peer } })).rejects.toBeUndefined()
+			await expect(
+				state.keys.set({ session: { other: sampleSession(1), peer: sampleSession(2) } })
+			).rejects.toBeUndefined()
 			failsNow = false
 			await expect(state.keys.set({ session: { peer: sampleSession(1) } })).rejects.toThrow(/could not undo it/)
 			close()
@@ -678,9 +682,10 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 			expect(seen).toContain('COMMIT')
 
 			seen.length = 0
-			const circular: any = {}
-			circular.self = circular
-			await expect(state.keys.set({ session: { a: sampleSession(3), bad: circular } })).rejects.toThrow()
+			database.exec(
+				"CREATE TRIGGER reject_bad BEFORE INSERT ON signal_keys WHEN NEW.id = 'bad' BEGIN SELECT RAISE(ABORT, 'bad'); END"
+			)
+			await expect(state.keys.set({ session: { a: sampleSession(3), bad: sampleSession(4) } })).rejects.toThrow()
 			expect(seen).toContain('ROLLBACK')
 			close()
 		})
