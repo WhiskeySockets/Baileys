@@ -1,4 +1,5 @@
 import type { ILogger } from '../logger'
+import { hasSqliteCode } from '../sqlite-errors'
 import { isInTransaction, type SqliteConnection, type SqliteStatement } from '../use-sqlite-auth-state'
 
 export type SqlValue = string | number | boolean | Uint8Array | null
@@ -99,12 +100,8 @@ const SQLITE_REFUSALS = { SQLITE_TOOBIG: 18, SQLITE_CONSTRAINT: 19, SQLITE_MISMA
 const isSqliteRefusal = (error: unknown) => {
 	// `better-sqlite3` and `bun:sqlite` throw a TypeError for unbindable values; `node:sqlite` sets ERR_INVALID_ARG_TYPE
 	if (error instanceof TypeError || (error as { name?: unknown } | null)?.name === 'TypeError') return true
-	// only `node:sqlite` has the number here, and the others have the name in `code`
-	const { errcode, code } = error as { errcode?: unknown; code?: unknown }
-	if (code === 'ERR_INVALID_ARG_TYPE') return true
-	return Object.entries(SQLITE_REFUSALS).some(([name, number]) =>
-		typeof errcode === 'number' ? (errcode & 0xff) === number : String(code).startsWith(name)
-	)
+	if ((error as { code?: unknown } | null)?.code === 'ERR_INVALID_ARG_TYPE') return true
+	return hasSqliteCode(error, SQLITE_REFUSALS)
 }
 
 export const openSqliteDatabase = (db: SqliteConnection): SqlDatabase => {
