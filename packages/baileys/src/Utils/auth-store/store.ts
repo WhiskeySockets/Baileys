@@ -935,12 +935,13 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 		}
 	}
 
-	const saveCredsOnce = async (handle: Handle, account: SavedCreds) => {
+	const saveCredsOnce = async (handle: Handle, account: SavedCreds, isLong?: boolean) => {
 		const jid = account.device?.jid
 		// the phone links it only once, so a power cut must not lose it
 		const isNewDevice = !!jid && jid !== handle.jid
 		await change(handle, (sql, row) => saveAccount(sql, row.id, row.next_pre_key_id, account), {
-			isDurable: isNewDevice
+			isDurable: isNewDevice,
+			isLong
 		})
 		if (jid !== handle.jid) handle.owner = jid ? ownerOf(jid, handle.creds, handle.layout) : undefined
 		handle.jid = jid
@@ -978,7 +979,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 			if (unsaved) {
 				try {
 					// The app has heard of the error, but whoever opens the account next would go on with older credentials.
-					await saveCredsOnce(handle, unsaved)
+					await saveCredsOnce(handle, unsaved, true)
 				} catch (error) {
 					if (error === claim.error) return
 					throw error
@@ -993,11 +994,15 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 			if (!mustMove && !mustForget && handle.token === RELEASED) return
 			try {
 				let remaining: LidLayout | undefined
-				await change(handle, async (sql, row) => {
-					if (mustMove) remaining = await moveAllToLid(sql, owner, logger)
-					if (mustForget) await forgetOwnSenderKeys(sql, owner)
-					await sql.run('UPDATE baileys_sql_accounts SET owner = ? WHERE id = ?', [RELEASED, row.id])
-				})
+				await change(
+					handle,
+					async (sql, row) => {
+						if (mustMove) remaining = await moveAllToLid(sql, owner, logger)
+						if (mustForget) await forgetOwnSenderKeys(sql, owner)
+						await sql.run('UPDATE baileys_sql_accounts SET owner = ? WHERE id = ?', [RELEASED, row.id])
+					},
+					{ isLong: true }
+				)
 				handle.token = RELEASED
 				handle.hasLostChanges = claim.mustReset = false
 				if (!remaining) return
@@ -1098,7 +1103,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 					}
 
 					try {
-						await (readOnly ? db.snapshot(work) : db.transaction(work, { isDurable }))
+						await (readOnly ? db.snapshot(work, { isLong: true }) : db.transaction(work, { isDurable, isLong: true }))
 					} catch (error) {
 						// If it was saved, the socket that had the account has lost it, and only this knows that nobody else took it.
 						// Loading it once more would not do, as the row has our token by now.
@@ -1197,7 +1202,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 			}
 
 			// the old files may be deleted next
-			const importing = db.transaction(copy, { isDurable: true })
+			const importing = db.transaction(copy, { isDurable: true, isLong: true })
 			const imported = await track(importing).catch(error => {
 				// Postgres noticed that another process was faster
 				throw (error as { code?: string }).code === '23505' ? takenError() : error
@@ -1235,13 +1240,16 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 			}
 
 			const deleted = await track(
-				db.transaction(async sql => {
-					const row = await findRow(sql, id)
-					const jid = row?.jid ?? ((await readDevice(sql, id)) ? id : undefined)
-					if (jid) await deleteDevice(sql, jid)
-					if (row) await sql.run('DELETE FROM baileys_sql_accounts WHERE id = ?', [row.id])
-					return row || jid ? { id: row?.id ?? id, order: ++order } : undefined
-				})
+				db.transaction(
+					async sql => {
+						const row = await findRow(sql, id)
+						const jid = row?.jid ?? ((await readDevice(sql, id)) ? id : undefined)
+						if (jid) await deleteDevice(sql, jid)
+						if (row) await sql.run('DELETE FROM baileys_sql_accounts WHERE id = ?', [row.id])
+						return row || jid ? { id: row?.id ?? id, order: ++order } : undefined
+					},
+					{ isLong: true }
+				)
 			)
 			if (deleted) replaceWith(deleted, 'This account was deleted from the database')
 			return deleted !== undefined

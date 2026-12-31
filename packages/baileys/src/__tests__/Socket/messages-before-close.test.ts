@@ -432,7 +432,17 @@ describe('a message that is being processed when the connection ends', () => {
 			})
 			const updates: object[] = []
 			sock.ev.on('creds.update', update => updates.push(update))
-			return { ...test, sizes, latest, updates }
+			let isRead = false
+			const { emit } = sock.ev
+			sock.ev.emit = (event, data) => {
+				const isSent = emit(event, data)
+				if (event === 'messaging-history.set') isRead = true
+				return isSent
+			}
+
+			/** waits until the socket has read the history, also if its event is still held back */
+			const historyRead = () => until(() => isRead)
+			return { ...test, sizes, latest, updates, historyRead }
 		}
 
 		type Started = Awaited<ReturnType<typeof start>>
@@ -562,8 +572,7 @@ describe('a message that is being processed when the connection ends', () => {
 				login(test)
 				sock.ev.buffer()
 				receive(test)
-				await until(() => pending(test).length > 0)
-				await sleep(30)
+				await test.historyRead()
 				sock.ev.emit('messaging-history.set', { chats: [], contacts: [], messages: [] })
 				await sleep(20)
 				expect(sizes).toEqual([])
@@ -589,8 +598,7 @@ describe('a message that is being processed when the connection ends', () => {
 				login(test)
 				sock.ev.buffer()
 				receive(test)
-				await until(() => pending(test).length > 0)
-				await sleep(30)
+				await test.historyRead()
 				expect(sizes).toEqual([])
 				sock.ev.emit('messaging-history.set', {
 					chats: [],
@@ -650,8 +658,7 @@ describe('a message that is being processed when the connection ends', () => {
 				login(test)
 				test.sock.ev.buffer()
 				receive(test)
-				await until(() => pending(test).length > 0)
-				await sleep(30)
+				await test.historyRead()
 				test.sock.ev.destroy()
 				await sleep(20)
 				expect(pending(test)).toHaveLength(1)
