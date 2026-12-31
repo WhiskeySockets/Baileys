@@ -5,12 +5,12 @@ import { once } from 'node:events'
 import { createServer } from 'node:https'
 import { deflateSync } from 'node:zlib'
 import { WebSocketServer } from 'ws'
-import { loadLibrary } from './library.mjs'
+import { loadLibrary, OWN_PACKAGE, SEEDS } from './library.mjs'
 import { acceptClient, makeCertificates } from './noise-server.mjs'
 import { FIRST_PERSON, groupNode, indexOf, lidOf, makePerson, membersOf, messageNode, pnOf, times } from './people.mjs'
 
 // always this checkout, so that both sides talk to the same server
-const baileys = await loadLibrary()
+const baileys = await loadLibrary(OWN_PACKAGE, SEEDS.server)
 const { Curve, decodeBinaryNode, encodeBinaryNode, encodeWAMessage, proto, unpadRandomMax16 } = baileys
 
 const serverKey = Curve.generateKeyPair()
