@@ -35,7 +35,7 @@ Com `autoConnect: false`, a opção `reconnect` decide o que acontece depois de 
 
 `defaultReconnectPolicy` faz o seguinte:
 
-- `restartRequired` (515), que o WhatsApp envia depois do pareamento: reconecta na hora. Se ele vier de novo antes de uma conexão abrir, espera como em qualquer outro erro, ou para se a conta ainda não estiver pareada
+- `restartRequired` (515), que o WhatsApp envia depois do pareamento: reconecta na hora. Se alguma tentativa já falhou desde a última conexão aberta, por qualquer motivo, espera como em qualquer outro erro, ou para se a conta ainda não estiver pareada
 - `loggedOut` (401), `forbidden` (403), `multideviceMismatch` (411) e `connectionReplaced` (440): para
 - um fechamento por `disconnect()` ou `logout()`: para
 - a conta ainda não está pareada, por exemplo porque os QR codes acabaram: para

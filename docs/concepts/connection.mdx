@@ -35,7 +35,7 @@ With `autoConnect: false`, the `reconnect` option decides what happens after a d
 
 `defaultReconnectPolicy` does this:
 
-- `restartRequired` (515), which WhatsApp sends after pairing: reconnect at once. If it comes again before a connection opens, wait as for any other error, or stop if the account is not paired yet
+- `restartRequired` (515), which WhatsApp sends after pairing: reconnect at once. If an attempt already failed since the last open connection, for any reason, wait as for any other error, or stop if the account is not paired yet
 - `loggedOut` (401), `forbidden` (403), `multideviceMismatch` (411) and `connectionReplaced` (440): stop
 - a close from `disconnect()` or `logout()`: stop
 - the account is not paired yet, for example the QR codes ran out: stop
