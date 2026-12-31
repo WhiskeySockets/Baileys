@@ -861,7 +861,7 @@ it('orders a retry marker reset after an in-flight group relay finishes its mark
 		}
 
 		// the relay marked the requester, then the retry forgot it and left the other device alone
-		expect(rows.get(`sender-key-memory/${group}`)).toEqual({ '400000000004:2@lid': true })
+		expect(rows.get(`sender-key-memory/${group}`)).toEqual({ '400000000004:2@lid': true, '200000000002:2@lid': false })
 		await sock.relayMessage(
 			group,
 			{ conversation: 'authored after reset' },

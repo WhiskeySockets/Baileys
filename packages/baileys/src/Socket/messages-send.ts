@@ -3158,13 +3158,17 @@ export const makeMessagesSocket = (
 			const changed = await authState.keys.transaction(async () => {
 				const { [groupJid]: memory } = await authState.keys.get('sender-key-memory', [groupJid])
 				if (!memory) return
-				const kept = Object.fromEntries(Object.entries(memory).filter(([jid]) => !isDevice(jid)))
-				const found = Object.keys(kept).length < Object.keys(memory).length
+				const found = Object.keys(memory).some(isDevice)
 				// without a mapping the device may be listed under an address we can't match, so everyone gets the key again
 				if (found || !alternate) {
-					const next = found ? kept : null
+					// a device can ask many times before the next message
+					if (!Object.entries(memory).some(([jid, hasKey]) => hasKey && (!found || isDevice(jid)))) return
+					// They stay listed: the key is still replaced when one of them leaves
+					const next = Object.fromEntries(
+						Object.entries(memory).map(([jid, hasKey]) => [jid, hasKey && found && !isDevice(jid)])
+					)
 					await authState.keys.set({ 'sender-key-memory': { [groupJid]: next } })
-					return { next, forgotten: Object.keys(memory).filter(jid => !next?.[jid]) }
+					return { next, forgotten: Object.keys(memory).filter(jid => !next[jid]) }
 				}
 			}, `sender-key-memory:${groupJid}`)
 			if (!changed) return
