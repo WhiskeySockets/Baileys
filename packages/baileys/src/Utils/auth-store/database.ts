@@ -393,10 +393,26 @@ export const openPostgresDatabase = (pool: PostgresPool, logger: ILogger, limitM
 		}
 	}
 
+	/** How many connections are in use here. Each has a limit of its own, so one of them gets free in the end. */
+	let inUse = 0
+
 	const connect = async () => {
 		const connecting = pool.connect()
+		let isDone = false
+		const mark = () => {
+			isDone = true
+		}
+
+		connecting.then(mark, mark)
 		try {
-			return await within(limitMs, connecting)
+			for (let waits = 1; ; waits++) {
+				try {
+					return await within(limitMs, connecting)
+				} catch (error) {
+					// The pool can just be busy: many accounts share a few connections
+					if (isDone || !inUse || waits === LONG_FACTOR) throw error
+				}
+			}
 		} catch (error) {
 			// it can still come, and nobody else would give it back
 			void connecting.then(
@@ -415,6 +431,7 @@ export const openPostgresDatabase = (pool: PostgresPool, logger: ILogger, limitM
 
 	const withClient = async <T>(work: (query: Query) => Promise<T>, { isLong }: TransactionOptions = {}): Promise<T> => {
 		const client = await connect()
+		inUse++
 		let limit = limitMs
 		let broken: Error | undefined = lostOnAcquire.get(client)
 		lostOnAcquire.delete(client)
@@ -445,6 +462,7 @@ export const openPostgresDatabase = (pool: PostgresPool, logger: ILogger, limitM
 			if (!broken) await query('ROLLBACK').catch(onLost)
 			throw withoutValues(error)
 		} finally {
+			inUse--
 			client.removeListener?.('error', onLost)
 			client.release(broken)
 		}

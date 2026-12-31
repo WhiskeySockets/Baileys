@@ -627,6 +627,16 @@ if (postgres) {
 			expect([pool.totalCount, pool.idleCount, pool.waitingCount]).toEqual([1, 1, 0])
 		})
 
+		it('wait for their turn while others use all connections and get their answers', async () => {
+			const postgres = openPostgresDatabase(await makePool({ max: 1 }), silent, 200)
+			const busy = postgres.transaction(async sql => {
+				for (let i = 0; i < 6; i++) await sql.all('SELECT pg_sleep(0.1)')
+			})
+			await expect(postgres.autocommit(sql => sql.all('SELECT 1 AS found'))).resolves.toEqual([{ found: 1 }])
+			await busy
+			await postgres.close()
+		})
+
 		it('fail in time while another process works on the tables, but opening and closing wait for it', async () => {
 			const limitMs = 100
 			const blocker = await connect()
