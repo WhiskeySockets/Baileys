@@ -1814,7 +1814,8 @@ export const makeSocket = (config: SocketConfig) => {
 
 	/**
 	 * The close waits for its connection-end handlers, so a call from one of them can't wait for the close.
-	 * There, `end()` and `destroy()` wait only for key saves, and `disconnect()` returns right away.
+	 * There, `end()` and `destroy()` wait only for messages that are still being processed, and `disconnect()` returns
+	 * right away.
 	 */
 	const callableFromHandler =
 		(close: (error: Error | undefined) => Promise<void>) =>

@@ -255,11 +255,11 @@ sock.ev.on('connection.update', ({ loginFailure }) => {
 
 Depois de `logout`, as credenciais não funcionam mais. Apague o estado de autenticação antes de parear de novo.
 
-`registerConnectionEndHandler(handler)` executa `handler` toda vez que uma conexão termina, antes de `connection: 'close'` ser emitido. `registerSocketEndHandler(handler)` executa uma vez, quando o socket é destruído. Dentro de um handler de fim de conexão, `end()` e `destroy()` esperam apenas o salvamento das chaves, e `disconnect()` retorna imediatamente. Use `registerSocketEndHandler` para a limpeza final.
+`registerConnectionEndHandler(handler)` executa `handler` toda vez que uma conexão termina, antes de `connection: 'close'` ser emitido. `registerSocketEndHandler(handler)` executa uma vez, quando o socket é destruído. Dentro de um handler de fim de conexão, `end()` e `destroy()` esperam apenas as mensagens que ainda estão sendo processadas, e `disconnect()` retorna imediatamente. Use `registerSocketEndHandler` para a limpeza final.
 
 Se uma mensagem ainda estiver sendo processada quando a conexão terminar, ela chega aos seus listeners antes de `connection: 'close'`. O fechamento espera por ela no máximo 2 segundos, mas não pelo histórico de conversas nem por mensagens que não puderam ser decifradas. Com `autoConnect: false`, essas mensagens, e uma mensagem que precisa de mais do que os 2 segundos, podem chegar depois do fechamento. Uma mensagem que ainda aguarda a sua vez, ou uma resposta de bot que não pôde ser confirmada, é enviada de novo pelo servidor na próxima conexão. Depois de um logout, o servidor não envia nada de novo; por isso, com `autoConnect: false`, essa mensagem ainda pode chegar depois do fechamento.
 
-Antes de criar o próximo socket para a mesma conta, espere por `connection: 'close'`. Se você mesmo encerrar o socket, `await sock.end(undefined)` é suficiente.
+Antes de criar o próximo socket para a mesma conta, espere por `connection: 'close'`. Se você mesmo encerrar o socket, `await sock.end(undefined)` é suficiente, exceto dentro de um handler de fim de conexão.
 
 ## Relacionado
 

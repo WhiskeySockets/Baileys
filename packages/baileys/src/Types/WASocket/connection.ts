@@ -175,7 +175,8 @@ export type WASocketConnection = {
 
 	/**
 	 * Runs a handler every time a connection ends, before `connection: 'close'` is emitted.
-	 * From the handler, `end()` and `destroy()` wait only for key saves, and `disconnect()` returns right away. Use
+	 * From the handler, `end()` and `destroy()` wait only for messages that are still being processed, and
+	 * `disconnect()` returns right away. Use
 	 * {@link WASocketConnection.registerSocketEndHandler | registerSocketEndHandler()} for final cleanup.
 	 *
 	 * @param handler - the clean-up to run
