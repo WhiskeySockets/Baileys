@@ -2159,6 +2159,9 @@ export const makeSocket = (config: SocketConfig) => {
 	})
 	// QR gen
 	ws.on('CB:iq,type:set,pair-device', async (stanza: BinaryNode) => {
+		const generation = currentConnection()
+		const isSameConnection = () =>
+			generation === undefined ? !destroying && currentConnection() === undefined : currentConnection() === generation
 		const iq: BinaryNode = {
 			tag: 'iq',
 			attrs: {
@@ -2168,6 +2171,7 @@ export const makeSocket = (config: SocketConfig) => {
 			}
 		}
 		await sendNode(iq)
+		if (!isSameConnection()) return
 
 		const pairDeviceNode = getBinaryNodeChild(stanza, 'pair-device')
 		const refNodes = getBinaryNodeChildren(pairDeviceNode, 'ref')
@@ -2185,14 +2189,14 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 
 		refreshPairingQR = () => {
-			if (currentRef && ws.isOpen) {
+			if (currentRef && ws.isOpen && isSameConnection()) {
 				renderQR(currentRef)
 			}
 		}
 
 		let qrMs = qrTimeout || 60_000 // time to let a QR live
 		const genPairQR = () => {
-			if (!ws.isOpen) {
+			if (!ws.isOpen || !isSameConnection()) {
 				return
 			}
 

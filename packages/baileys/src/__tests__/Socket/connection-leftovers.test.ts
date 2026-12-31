@@ -186,4 +186,62 @@ describe('connection leftovers across close and reconnect', () => {
 			await clear()
 		}
 	})
+
+	it('does not emit QR codes or arm QR timers from a previous connection after reconnect', async () => {
+		const { state, clear } = await makeSession()
+		const sock = makeSocket({
+			...DEFAULT_CONNECTION_CONFIG,
+			auth: state,
+			autoConnect: false,
+			reconnect: false,
+			qrTimeout: 30
+		})
+		const ws = sock.ws as unknown as FakeSocketClient
+		const qrs: string[] = []
+		sock.ev.on('connection.update', ({ qr }) => {
+			if (qr) qrs.push(qr)
+		})
+
+		let finishOldIq!: () => void
+		ws.onSentNode = (node, cb) => {
+			if (node.tag === 'iq' && node.attrs.id === 'pair-iq-1') {
+				finishOldIq = () => cb?.()
+				return true
+			}
+
+			cb?.()
+			return true
+		}
+
+		try {
+			sock.connect().catch(() => {})
+			ws.state = 'open'
+
+			ws.emit('CB:iq,type:set,pair-device', {
+				tag: 'iq',
+				attrs: { id: 'pair-iq-1', type: 'set', from: S_WHATSAPP_NET },
+				content: [
+					{
+						tag: 'pair-device',
+						attrs: {},
+						content: [{ tag: 'ref', attrs: {}, content: Buffer.from('stale-ref-from-conn-1') }]
+					}
+				]
+			})
+			await new Promise(resolve => setTimeout(resolve, 15))
+			expect(finishOldIq).toBeDefined()
+
+			await raceTimeout(sock.disconnect())
+			sock.connect().catch(() => {})
+			ws.state = 'open'
+
+			finishOldIq()
+			await new Promise(resolve => setTimeout(resolve, 25))
+
+			expect(qrs).toEqual([])
+		} finally {
+			await sock.destroy()
+			await clear()
+		}
+	})
 })
