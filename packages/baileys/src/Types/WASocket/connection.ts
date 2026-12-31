@@ -177,9 +177,9 @@ export type WASocketConnection = {
 	 * Runs a handler every time a connection ends, before `connection: 'close'` is emitted.
 	 * Inside the handler, `end()`, `destroy()` and `disconnect()` can return before the connection has finished closing.
 	 *
-	 * With `autoConnect: false`, calls from work that a finished handler left running, such as a timer, wait until the
-	 * close is done, but for at most 10 seconds, and not if the socket is already being destroyed. An end handler can wait
-	 * for that work, so the close may finish only afterwards.
+	 * With `autoConnect: false`, work that a finished handler left running, such as a timer, can call them while other
+	 * connection-end handlers still run. These calls wait until the close is done, but for at most 10 seconds, and not if
+	 * the socket is already being destroyed. An end handler can wait for that work, so the close may finish afterwards.
 	 *
 	 * @param handler - the clean-up to run
 	 */
