@@ -583,11 +583,8 @@ const matchesChange = (change: KeyChange | undefined, type: string, wanted?: Set
 	(change === 'lid-mapping' && type === 'lid-mapping') ||
 	(Array.isArray(change) && change.some(w => w.type === type && (wanted?.has(w.id) ?? true)))
 
-const waitForWrites = (
-	file: WriteRuntime['file'],
-	concerns: (item: WaitingItem) => boolean = () => true
-): Promise<unknown> | undefined => {
-	const writes = WAITING_WRITES.size ? WAITING_WRITES.get(file)?.filter(concerns) : undefined
+const waitForWrites = (file: WriteRuntime['file']): Promise<unknown> | undefined => {
+	const writes = WAITING_WRITES.size ? WAITING_WRITES.get(file) : undefined
 	return writes?.length ? Promise.allSettled(writes.map(({ saved }) => saved)) : undefined
 }
 
@@ -755,43 +752,36 @@ const listNext = (table: string, where: string) =>
 		WHERE ${where} AND id >= CAST(? AS TEXT) ORDER BY id LIMIT 1 OFFSET ${LIST_PAGE_SIZE - 1}`
 
 /** Reads page by page, because better-sqlite3 refuses every change on a connection that has a query open. */
-async function* readPages<Row extends { id: string }>(
+async function* readPages<Row extends { id: string }, Out>(
 	page: SqliteStatement,
 	next: SqliteStatement,
 	params: string[],
-	busyWaitMs: number,
 	assertUsable: () => void,
-	waitEarlier: () => Promise<unknown> | undefined
-): AsyncGenerator<Row> {
-	assertUsable()
-	const earlier = waitEarlier()
-	if (earlier) await earlier
+	runRead: <T>(read: () => T) => T | Promise<T>,
+	mapRow: (row: Row) => Out
+): AsyncGenerator<Out> {
 	let start: string | Uint8Array | undefined = ''
 	while (start !== undefined) {
 		assertUsable()
 		const currentStart = start
-		const { rows, nextStart } = await runWithBusyRetry(
-			() => {
-				const batch: Row[] = []
-				let after: Uint8Array | undefined
-				for (const row of page.iterate(...params, currentStart)) {
-					// asked before the page is read to its end, so another process can't change the records in between
-					if (batch.push(row as Row) === LIST_PAGE_SIZE) {
-						after = (next.get(...params, currentStart) as { start: Uint8Array }).start
-					}
+		const { rows, nextStart } = await runRead(() => {
+			const batch: Row[] = []
+			let after: Uint8Array | undefined
+			for (const row of page.iterate(...params, currentStart)) {
+				// asked before the page is read to its end, so another process can't change the records in between
+				if (batch.push(row as Row) === LIST_PAGE_SIZE) {
+					after = (next.get(...params, currentStart) as { start: Uint8Array }).start
 				}
+			}
 
-				return { rows: batch, nextStart: after }
-			},
-			busyWaitMs,
-			assertUsable
-		)
+			return { rows: batch, nextStart: after }
+		})
 
 		start = nextStart
 		for (const row of rows) {
 			// a change made since the last row may have failed
 			assertUsable()
-			yield row
+			yield mapRow(row)
 		}
 	}
 }
@@ -977,10 +967,16 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 		const applyEncoded = (writes: KeyWrite[]) => {
 			let rows: string[] | undefined
 			for (const entry of writes) {
-				const value = entry.value !== undefined ? entry.value : encodeKeyValue(entry.type, entry.raw)
+				let value = entry.value
+				if (value === undefined) {
+					value = encodeKeyValue(entry.type, entry.raw)
+					entry.value = value
+					entry.raw = undefined
+				}
+
 				if (value === null) {
 					stmts.keyDelete.run(entry.type, entry.id)
-				} else if (entry.type === 'lid-mapping' && typeof value === 'string') {
+				} else if (entry.type === 'lid-mapping' && typeof value === 'string' && writes.length > 1) {
 					rows ??= []
 					rows.push(entry.id, value)
 				} else {
@@ -991,20 +987,8 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 			if (rows?.length) putMappings(handle, stmts.keyUpsert, rows)
 		}
 
-		// Zero-allocation single-record executor (used both directly and inside a transaction on macOS bun:sqlite).
-		let oneType: keyof SignalDataTypeMap = 'session'
-		let oneId = ''
-		let oneValue: string | null | undefined
-		const applyOne = () => {
-			if (oneValue === null) stmts.keyDelete.run(oneType, oneId)
-			else stmts.keyUpsert.run(oneType, oneId, oneValue)
-		}
-
-		const applyOneTx = db.immediateTransaction(applyOne)
-		const runOne: () => void = needsTransaction ? (applyOneTx as () => void) : applyOne
 		const applyEncodedTx = db.immediateTransaction(applyEncoded)
-		let credsValue = ''
-		const applyCreds = () => void stmts.credsUpsert.run(CREDS_ROW_KEY, credsValue)
+		const applyCreds = (serialized: string) => void stmts.credsUpsert.run(CREDS_ROW_KEY, serialized)
 
 		const handle = db
 		const given = opts.database as { inTransaction?: boolean; isTransaction?: boolean } | undefined
@@ -1035,15 +1019,40 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 			canSetTimeout: () => !hasFailed && !isHandleClosed
 		}
 
-		const hasEarlierWrite = (type: string, ids?: string[]) => {
-			const waiting = busyWaitMs && WAITING_WRITES.size ? WAITING_WRITES.get(file) : undefined
-			if (!waiting) return false
-			const wanted = ids && new Set(ids)
-			return waiting.some(({ change }) => matchesChange(change, type, wanted))
-		}
+		const readOrdered = <T, A, B>(
+			type: string,
+			ids: string[] | undefined,
+			read: (a: A, b: B) => T,
+			a: A,
+			b: B
+		): T | Promise<T> => {
+			assertUsable()
+			if (busyWaitMs && WAITING_WRITES.size) {
+				const waiting = WAITING_WRITES.get(file)
+				if (waiting) {
+					const wanted = ids && new Set(ids)
+					if (waiting.some(({ change }) => matchesChange(change, type, wanted))) {
+						let out!: T
+						return enqueueWrite(
+							writeRuntime,
+							() => {
+								assertOpen()
+								out = read(a, b)
+							},
+							undefined,
+							true
+						).then(() => out)
+					}
+				}
+			}
 
-		const earlierWrites = (type: string) =>
-			busyWaitMs && WAITING_WRITES.size ? waitForWrites(file, ({ change }) => matchesChange(change, type)) : undefined
+			try {
+				return read(a, b)
+			} catch (err) {
+				if (!busyWaitMs || !isSqliteBusyError(err)) throw err
+				return retryBusyAsync(() => read(a, b), err, busyWaitMs, assertUsable)
+			}
+		}
 
 		const readRecords = <T extends keyof SignalDataTypeMap>(type: T, ids: string[]) => {
 			const out: Record<string, SignalDataTypeMap[T]> = {}
@@ -1061,12 +1070,9 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 			return out
 		}
 
-		const pages = <Row extends { id: string }>(statement: SqliteStatement, type: string) =>
-			readPages<Row>(statement, stmts.keyListNext, [type], busyWaitMs, assertOpen, () => earlierWrites(type))
-
 		// After a change that can't be undone, its transaction is still open. The next one would become a part of it and
 		// look saved, and all of them would be lost when the file is closed.
-		const change = <T>(run: () => T) => {
+		const change = <T, A = undefined>(run: (arg: A) => T, arg?: A) => {
 			assertUsable()
 			const isCallers = given && (given.inTransaction ?? given.isTransaction ?? isInTransaction(handle))
 			if (isCallers === 'ours') {
@@ -1075,7 +1081,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 			}
 
 			try {
-				return run()
+				return run(arg as A)
 			} catch (err) {
 				if (!isCallers && isInTransaction(handle)) {
 					hasFailed = true
@@ -1123,83 +1129,23 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 			state: {
 				creds,
 				keys: register({
-					get: async (type, ids) => {
-						assertUsable()
-						if (busyWaitMs && WAITING_WRITES.size && hasEarlierWrite(type, ids)) {
-							let out!: Record<string, SignalDataTypeMap[typeof type]>
-							await enqueueWrite(
-								writeRuntime,
-								() => {
-									assertOpen()
-									out = readRecords(type, ids)
-								},
-								undefined,
-								true
-							)
-							return out
-						}
-
-						try {
-							return readRecords(type, ids)
-						} catch (err) {
-							if (!busyWaitMs || !isSqliteBusyError(err)) throw err
-							return retryBusyAsync(() => readRecords(type, ids), err, busyWaitMs, assertUsable)
-						}
-					},
+					get: async (type, ids) => readOrdered(type, ids, readRecords, type, ids),
 					set: async data => {
 						assertUsable()
 						// Read every property once so a getter is never read twice when a lock triggers retry.
-						let firstType: keyof SignalDataTypeMap | undefined
-						let firstId = ''
-						let firstRaw: unknown
-						let writes: KeyWrite[] | undefined
+						const writes: KeyWrite[] = []
 						for (const category in data) {
 							const type = category as keyof SignalDataTypeMap
 							const bucket = data[type]
 							if (!bucket) continue
-							for (const id in bucket) {
-								const raw = bucket[id]
-								if (firstType === undefined) {
-									firstType = type
-									firstId = id
-									firstRaw = raw
-								} else {
-									writes ??= [{ type: firstType, id: firstId, raw: firstRaw }]
-									writes.push({ type, id, raw })
-								}
-							}
+							for (const id in bucket) writes.push({ type, id, raw: bucket[id] })
 						}
 
-						if (firstType === undefined) return
-						if (!writes) {
-							const encoded = encodeKeyValue(firstType, firstRaw)
-							if (canRunNow()) {
-								oneType = firstType
-								oneId = firstId
-								oneValue = encoded
-								try {
-									change(runOne)
-									return
-								} catch (err) {
-									if (!busyWaitMs || hasFailed || !isSqliteBusyError(err)) throw err
-								}
-							}
-
-							const batch: KeyWrite[] = [{ type: firstType, id: firstId, value: encoded }]
-							const run = needsTransaction
-								? () => applyEncodedTx(batch)
-								: () => {
-										if (encoded === null) stmts.keyDelete.run(firstType, firstId)
-										else stmts.keyUpsert.run(firstType, firstId, encoded)
-									}
-
-							await enqueueWrite(writeRuntime, () => change(run), batch)
-							return
-						}
-
+						if (!writes.length) return
+						const apply = writes.length === 1 && !needsTransaction ? applyEncoded : applyEncodedTx
 						if (canRunNow()) {
 							try {
-								change(() => applyEncodedTx(writes))
+								change(apply, writes)
 								return
 							} catch (err) {
 								if (!busyWaitMs || hasFailed || !isSqliteBusyError(err)) throw err
@@ -1208,28 +1154,40 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 
 						// Snapshot mutable objects before returning the pending promise.
 						for (const entry of writes) {
-							entry.value = encodeKeyValue(entry.type, entry.raw)
-							entry.raw = undefined
+							if (entry.value === undefined) {
+								entry.value = encodeKeyValue(entry.type, entry.raw)
+								entry.raw = undefined
+							}
 						}
 
-						await enqueueWrite(writeRuntime, () => change(() => applyEncodedTx(writes)), writes)
+						await enqueueWrite(writeRuntime, () => change(apply, writes), writes)
 					},
 					clear: () => writeOrQueue(() => void stmts.clearKeys.run(), 'clear'),
-					list: async function* <T extends keyof SignalDataTypeMap>(
-						type: T
-					): AsyncIterable<readonly [string, SignalDataTypeMap[T]]> {
-						for await (const row of pages<{ id: string; value: string }>(stmts.keyList, type)) {
-							let value: any = JSON.parse(row.value, BufferJSON.reviver)
-							if (type === 'app-state-sync-key' && value) {
-								value = proto.Message.AppStateSyncKeyData.fromObject(value)
-							}
+					list: <T extends keyof SignalDataTypeMap>(type: T): AsyncIterable<readonly [string, SignalDataTypeMap[T]]> =>
+						readPages<{ id: string; value: string }, readonly [string, SignalDataTypeMap[T]]>(
+							stmts.keyList,
+							stmts.keyListNext,
+							[type],
+							assertOpen,
+							read => readOrdered(type, undefined, read, undefined, undefined),
+							row => {
+								let value: any = JSON.parse(row.value, BufferJSON.reviver)
+								if (type === 'app-state-sync-key' && value) {
+									value = proto.Message.AppStateSyncKeyData.fromObject(value)
+								}
 
-							yield [row.id, value as SignalDataTypeMap[T]] as const
-						}
-					},
-					listIds: async function* <T extends keyof SignalDataTypeMap>(type: T): AsyncIterable<string> {
-						for await (const { id } of pages(stmts.keyListIds, type)) yield id
-					}
+								return [row.id, value as SignalDataTypeMap[T]] as const
+							}
+						),
+					listIds: <T extends keyof SignalDataTypeMap>(type: T): AsyncIterable<string> =>
+						readPages<{ id: string }, string>(
+							stmts.keyListIds,
+							stmts.keyListNext,
+							[type],
+							assertOpen,
+							read => readOrdered(type, undefined, read, undefined, undefined),
+							row => row.id
+						)
 				})
 			},
 			saveCreds: async () => {
@@ -1237,9 +1195,8 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 				const hasLogin = !!creds.account
 				const serialized = JSON.stringify(creds, BufferJSON.replacer)
 				if (canRunNow()) {
-					credsValue = serialized
 					try {
-						change(applyCreds)
+						change(applyCreds, serialized)
 						isLoginSaved = hasLogin
 						return
 					} catch (err) {
@@ -1248,9 +1205,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 				}
 
 				// A newly linked login must be on disk before saveCreds returns, even if another process holds the lock.
-				const saved = enqueueWrite(writeRuntime, () =>
-					change(() => void stmts.credsUpsert.run(CREDS_ROW_KEY, serialized))
-				)
+				const saved = enqueueWrite(writeRuntime, () => change(applyCreds, serialized))
 				if (hasLogin && !isLoginSaved) saveWaitingOf(writeRuntime)
 				await saved
 				isLoginSaved = hasLogin

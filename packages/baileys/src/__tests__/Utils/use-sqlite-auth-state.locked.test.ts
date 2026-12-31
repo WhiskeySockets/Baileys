@@ -741,4 +741,66 @@ describe.each(DRIVERS)('useSqliteAuthState on a locked database (%s)', driver =>
 		expect(await store.state.keys.get('session', ['k'])).toEqual({ k: bytes(2) })
 		store.close()
 	})
+
+	it('keeps list() and listIds() in order between queued writes while the file is locked', async () => {
+		const a = await useSqliteAuthState({ dbPath, driver })
+		const b = await useSqliteAuthState({ dbPath, driver })
+		const c = await useSqliteAuthState({ dbPath, driver })
+		const unlock = await lock()
+		const first = a.state.keys.set({ session: { k: bytes(1) } })
+		const listed = b.state.keys.list!('session')[Symbol.asyncIterator]().next()
+		const listedId = c.state.keys.listIds!('session')[Symbol.asyncIterator]().next()
+		const read = c.state.keys.get('session', ['k'])
+		const del = b.state.keys.set({ session: { k: null } })
+		unlock()
+
+		await Promise.all([first, del])
+		expect(await read).toEqual({ k: bytes(1) })
+		expect(await listed).toEqual({ done: false, value: ['k', bytes(1)] })
+		expect(await listedId).toEqual({ done: false, value: 'k' })
+		expect(await a.state.keys.get('session', ['k'])).toEqual({})
+		a.close()
+		b.close()
+		c.close()
+	})
+
+	it('does not lose an outer single-record write when a re-entrant write runs inside a hook', async () => {
+		const Database = (await sqliteDriverLoaders[driver]()) as new (...args: unknown[]) => {
+			exec(sql: string): unknown
+			close(throwOnError?: boolean): void
+		}
+		let armed = false
+		let inner: Promise<void> | undefined
+		const ref: { keys?: Awaited<ReturnType<typeof useSqliteAuthState>>['state']['keys'] } = {}
+		const trigger = (sql: unknown) => {
+			if (!armed || typeof sql !== 'string' || !sql.startsWith('BEGIN IMMEDIATE')) return
+			armed = false
+			inner = Promise.resolve(ref.keys!.set({ session: { inner: bytes(2) } }))
+		}
+
+		let database: unknown
+		if (driver === 'better-sqlite3') {
+			database = new Database(dbPath, { verbose: trigger })
+		} else {
+			const raw = new Database(dbPath)
+			const origExec = raw.exec.bind(raw)
+			raw.exec = (sql: string) => {
+				trigger(sql)
+				return origExec(sql)
+			}
+
+			database = raw
+		}
+
+		const store = await useSqliteAuthState({ dbPath, database: database as never })
+		ref.keys = store.state.keys
+		;(database as { exec(sql: string): void }).exec(
+			"CREATE TRIGGER reject_inner BEFORE INSERT ON signal_keys WHEN NEW.id = 'inner' BEGIN SELECT RAISE(ABORT, 'rejected'); END"
+		)
+		armed = true
+		await expect(store.state.keys.set({ session: { outer: bytes(1) } })).resolves.toBeUndefined()
+		await expect(inner).rejects.toThrow(/rejected|busy executing a query/)
+		expect(await store.state.keys.get('session', ['outer', 'inner'])).toEqual({ outer: bytes(1) })
+		store.close()
+	})
 })
