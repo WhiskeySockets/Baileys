@@ -36,7 +36,7 @@ import {
 	jidEncode,
 	jidNormalizedUser
 } from '../WABinary'
-import { newestAppStateSyncKeyId, storeAppStateSyncKey } from './app-state'
+import { newestAppStateSyncKeyId, storeAppStateSyncKeys } from './app-state'
 import { getChatThemeChange } from './chat-theme'
 import { describeError } from './describe-error'
 import { getFirstSync } from './first-sync-settings'
@@ -977,37 +977,36 @@ const processMessage = async (
 					break
 				case proto.Message.ProtocolMessage.Type.APP_STATE_SYNC_KEY_SHARE:
 					const keys = protocolMsg.appStateSyncKeyShare!.keys
-					if (keys?.length) {
-						const newKeys: string[] = []
+					if (!keys?.length) {
+						logger?.info('recv app state sync with 0 keys')
+						break
+					}
+
+					const entries: { keyId: string; keyData: proto.Message.IAppStateSyncKeyData }[] = []
+					for (const { keyData, keyId } of keys) {
+						const strKeyId = Buffer.from(keyId!.keyId!).toString('base64')
+						// sent without data for a key we asked for that the phone doesn't have
+						if (!keyData?.keyData?.length) {
+							logger?.info({ keyId: strKeyId }, 'phone does not have the app state sync key')
+							continue
+						}
+
+						entries.push({ keyId: strKeyId, keyData })
+					}
+
+					if (entries.length) {
+						const newKeys = entries.map(({ keyId }) => keyId)
 						await keyStore.transaction(async () => {
-							for (const { keyData, keyId } of keys) {
-								const strKeyId = Buffer.from(keyId!.keyId!).toString('base64')
-								// sent without data for a key we asked for that the phone doesn't have
-								if (!keyData?.keyData?.length) {
-									logger?.info({ keyId: strKeyId }, 'phone does not have the app state sync key')
-									continue
-								}
-
-								newKeys.push(strKeyId)
-
-								// a key id can be shared again with a different key; keep both
-								if (await storeAppStateSyncKey(keyStore, strKeyId, keyData)) {
-									logger?.warn(
-										{ keyId: strKeyId },
-										'app state sync key id shared again with different key data, keeping both'
-									)
-								}
+							// a key id can be shared again with a different key; keep both
+							for (const keyId of await storeAppStateSyncKeys(keyStore, entries)) {
+								logger?.warn({ keyId }, 'app state sync key id shared again with different key data, keeping both')
 							}
 
 							logger?.info({ newKeys }, 'injecting new app state sync keys')
 						}, meId)
 
-						if (newKeys.length) {
-							// also sent when the key in use stays, it makes collections that waited for a key sync again
-							ev.emit('creds.update', { myAppStateKeyId: newestAppStateSyncKeyId(creds.myAppStateKeyId, newKeys) })
-						}
-					} else {
-						logger?.info('recv app state sync with 0 keys')
+						// also sent when the key in use stays, it makes collections that waited for a key sync again
+						ev.emit('creds.update', { myAppStateKeyId: newestAppStateSyncKeyId(creds.myAppStateKeyId, newKeys) })
 					}
 
 					break
