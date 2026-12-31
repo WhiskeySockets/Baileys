@@ -738,6 +738,206 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 		expect(state.creds.advSecretKey).toBe('still-here')
 		close()
 	})
+
+	it('batches multi-ID keys.get() and falls back on non-storable IDs, non-string entries, non-arrays, and missing json_each', async () => {
+		const { state, close } = await useSqliteAuthState({ dbPath: ':memory:' })
+		try {
+			const sessions: Record<string, Uint8Array> = {}
+			const queryIds: string[] = []
+			for (let i = 0; i < 16; i++) {
+				const id = `10000${i}_1.0`
+				if (i % 2 === 0) sessions[id] = sampleSession(i + 1)
+				queryIds.push(id)
+			}
+
+			const nulId = 'nul\0id'
+			const loneHighId = 'lone\ud800'
+			const loneLowId = '\udc00low'
+			sessions[nulId] = sampleSession(0xee)
+			sessions[loneHighId] = sampleSession(0xef)
+			sessions[loneLowId] = sampleSession(0xf0)
+			sessions['10'] = sampleSession(0x10)
+			await state.keys.set({ session: sessions })
+
+			expect(await state.keys.get('session', [])).toEqual({})
+			const single = await state.keys.get('session', ['100000_1.0'])
+			expect(Buffer.from(single['100000_1.0'] as Uint8Array)).toEqual(Buffer.from([1]))
+
+			const batched = await state.keys.get('session', [...queryIds, '100000_1.0', 'missing'])
+			expect(Object.keys(batched).sort()).toEqual(
+				Object.keys(sessions)
+					.filter(id => id !== nulId && id !== loneHighId && id !== loneLowId && id !== '10')
+					.sort()
+			)
+			expect(Buffer.from(batched['100004_1.0'] as Uint8Array)).toEqual(Buffer.from([5]))
+
+			// Non-storable IDs (NUL byte, lone high/low surrogate) fall back to per-ID lookups
+			const withNul = await state.keys.get('session', ['100000_1.0', '100002_1.0', '100004_1.0', nulId])
+			expect(Buffer.from(withNul[nulId] as Uint8Array)).toEqual(Buffer.from([0xee]))
+			expect(Buffer.from(withNul['100002_1.0'] as Uint8Array)).toEqual(Buffer.from([3]))
+
+			const withHigh = await state.keys.get('session', ['100000_1.0', '100002_1.0', '100004_1.0', loneHighId])
+			expect(Buffer.from(withHigh[loneHighId] as Uint8Array)).toEqual(Buffer.from([0xef]))
+			expect(Buffer.from(withHigh['100000_1.0'] as Uint8Array)).toEqual(Buffer.from([1]))
+
+			const withLow = await state.keys.get('session', ['100000_1.0', '100002_1.0', '100004_1.0', loneLowId])
+			expect(Buffer.from(withLow[loneLowId] as Uint8Array)).toEqual(Buffer.from([0xf0]))
+			expect(Buffer.from(withLow['100004_1.0'] as Uint8Array)).toEqual(Buffer.from([5]))
+
+			// Non-array iterables (e.g. Set) and non-string entries follow the legacy for...of path
+			const fromSet = await state.keys.get(
+				'session',
+				new Set(['100000_1.0', '100002_1.0', '100004_1.0', '100006_1.0']) as unknown as string[]
+			)
+			expect(Object.keys(fromSet).sort()).toEqual(['100000_1.0', '100002_1.0', '100004_1.0', '100006_1.0'])
+
+			const singleNum = await state.keys.get('session', [10] as unknown as string[])
+			const withNonStrings = await state.keys.get('session', [
+				'100000_1.0',
+				'100002_1.0',
+				10,
+				null
+			] as unknown as string[])
+			expect(Object.keys(withNonStrings).sort()).toEqual(['100000_1.0', '100002_1.0', ...Object.keys(singleNum)].sort())
+
+			// `undefined` behaves identically to a single-ID lookup (returns {} on better-sqlite3/bun:sqlite, throws TypeError on node:sqlite)
+			const settle = async (fn: () => unknown) => {
+				try {
+					return { ok: Object.keys((await fn()) as Record<string, unknown>).sort() }
+				} catch (err) {
+					return { err: (err as Error).name }
+				}
+			}
+
+			const singleUndef = await settle(() => state.keys.get('session', [undefined] as unknown as string[]))
+			const batchUndef = await settle(() =>
+				state.keys.get('session', ['100000_1.0', '100002_1.0', '100004_1.0', undefined] as unknown as string[])
+			)
+			if ('err' in singleUndef) {
+				expect(batchUndef).toEqual(singleUndef)
+			} else {
+				expect(batchUndef).toEqual({ ok: ['100000_1.0', '100002_1.0', '100004_1.0'] })
+			}
+
+			await state.keys.set({
+				'app-state-sync-key': {
+					k1: { keyData: Buffer.from([1, 2]) },
+					k2: { keyData: Buffer.from([3, 4]) },
+					k3: { keyData: Buffer.from([5, 6]) },
+					k4: { keyData: Buffer.from([7, 8]) }
+				}
+			})
+			const syncKeys = await state.keys.get('app-state-sync-key', ['k1', 'k2', 'k3', 'k4'])
+			expect(Object.keys(syncKeys).sort()).toEqual(['k1', 'k2', 'k3', 'k4'])
+			expect(Buffer.from(syncKeys.k4!.keyData!)).toEqual(Buffer.from([7, 8]))
+		} finally {
+			close()
+		}
+
+		// SQLite build without json_each falls back cleanly to per-ID lookups
+		const Database = (await sqliteDriverLoaders[driver]()) as unknown as new (path: string) => NodeSqliteDatabase
+		const inner = new Database(':memory:')
+		const wrapped: NodeSqliteDatabase = {
+			exec: sql => inner.exec(sql),
+			prepare: sql => {
+				if (sql.includes('json_each')) throw new Error('no such table: json_each')
+				return inner.prepare(sql)
+			},
+			close: () => (driver === 'bun:sqlite' ? (inner as unknown as BunSqliteDatabase).close(true) : inner.close())
+		}
+		const fallback = await useSqliteAuthState({ dbPath: ':memory:', database: wrapped })
+		try {
+			await fallback.state.keys.set({
+				session: { a: sampleSession(1), b: sampleSession(2), c: sampleSession(3), d: sampleSession(4) }
+			})
+			const got = await fallback.state.keys.get('session', ['a', 'b', 'c', 'd', 'e'])
+			expect(Object.keys(got).sort()).toEqual(['a', 'b', 'c', 'd'])
+			expect(Buffer.from(got.d as Uint8Array)).toEqual(Buffer.from([4]))
+		} finally {
+			fallback.close()
+		}
+	})
+
+	it('handles empty list, duplicate IDs, >32766 IDs, and one damaged row identically to per-ID reads', async () => {
+		const Database = (await sqliteDriverLoaders[driver]()) as unknown as new (path: string) => NodeSqliteDatabase
+		const inner = new Database(':memory:')
+		let keySelectCalls = 0
+		const wrapped: NodeSqliteDatabase = {
+			exec: sql => inner.exec(sql),
+			prepare: sql => {
+				const stmt = inner.prepare(sql)
+				if (sql.includes('FROM signal_keys')) {
+					return {
+						get: (...params: unknown[]) => {
+							keySelectCalls++
+							return stmt.get(...params)
+						},
+						run: (...params: unknown[]) => stmt.run(...params),
+						all: stmt.all
+							? (...params: unknown[]) => {
+									keySelectCalls++
+									return stmt.all!(...params)
+								}
+							: undefined,
+						iterate: (...params: unknown[]) => {
+							keySelectCalls++
+							return stmt.iterate(...params)
+						}
+					}
+				}
+
+				return stmt
+			},
+			close: () => (driver === 'bun:sqlite' ? (inner as unknown as BunSqliteDatabase).close(true) : inner.close())
+		}
+
+		const { state, close } = await useSqliteAuthState({ dbPath: ':memory:', database: wrapped })
+		try {
+			// 1. Empty list returns {} with zero SQL reads
+			keySelectCalls = 0
+			expect(await state.keys.get('session', [])).toEqual({})
+			expect(keySelectCalls).toBe(0)
+
+			// 2. Duplicate IDs return deduplicated map in one statement
+			await state.keys.set({
+				session: {
+					a: sampleSession(0x11),
+					b: sampleSession(0x22),
+					c: sampleSession(0x33),
+					d: sampleSession(0x44)
+				}
+			})
+			keySelectCalls = 0
+			const dup = await state.keys.get('session', ['a', 'a', 'b', 'a', 'c', 'd', 'b', 'missing', 'missing'])
+			expect(Object.keys(dup).sort()).toEqual(['a', 'b', 'c', 'd'])
+			expect(Buffer.from(dup.a as Uint8Array)).toEqual(Buffer.from([0x11]))
+			expect(Buffer.from(dup.d as Uint8Array)).toEqual(Buffer.from([0x44]))
+			expect(keySelectCalls).toBe(1)
+
+			// 3. More IDs than SQLite's SQLITE_MAX_VARIABLE_NUMBER (32,766)
+			const manyIds = Array.from({ length: 35_000 }, (_, i) => `id_${i}`)
+			await state.keys.set({
+				session: {
+					id_0: sampleSession(0x01),
+					id_17500: sampleSession(0x02),
+					id_34999: sampleSession(0x03)
+				}
+			})
+			keySelectCalls = 0
+			const many = await state.keys.get('session', manyIds)
+			expect(Object.keys(many).sort()).toEqual(['id_0', 'id_17500', 'id_34999'])
+			expect(Buffer.from(many.id_34999 as Uint8Array)).toEqual(Buffer.from([0x03]))
+			expect(keySelectCalls).toBe(1)
+
+			// 4. One damaged row rejects with SyntaxError, matching per-ID reads; valid IDs still read
+			inner.prepare("INSERT INTO signal_keys (type, id, value) VALUES ('session', 'broken', '{\"corrupt')").run()
+			await expect(state.keys.get('session', ['a', 'b', 'c', 'broken', 'd'])).rejects.toThrow(SyntaxError)
+			const healthy = await state.keys.get('session', ['a', 'b', 'c', 'd'])
+			expect(Object.keys(healthy).sort()).toEqual(['a', 'b', 'c', 'd'])
+		} finally {
+			close()
+		}
+	})
 })
 
 describeNodeSqlite('useSqliteAuthState across drivers', () => {
