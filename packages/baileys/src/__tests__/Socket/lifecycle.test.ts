@@ -622,6 +622,34 @@ describe('autoConnect: false', () => {
 		}
 	})
 
+	it.each([
+		['connect', 'connecting', 2],
+		['disconnect', 'closed', 1]
+	] as const)('does what the reconnect policy asks for with %s()', async (method, status, connects) => {
+		let called: Promise<unknown> | undefined
+		const { sock, ws, loginSucceeds, teardown } = await setup({
+			autoConnect: false,
+			reconnect: () => {
+				called ??= sock[method]().catch((error: Error) => error)
+				return 20
+			}
+		})
+		try {
+			const opened = sock.connect()
+			loginSucceeds()
+			await opened
+			ws.drop()
+			while (!called) await tick(1)
+			await tick(50)
+			expect(sock.status).toBe(status)
+			expect(ws.connects).toBe(connects)
+			if (method === 'connect') loginSucceeds()
+			expect(await called).toBeUndefined()
+		} finally {
+			await teardown()
+		}
+	})
+
 	it('destroy() releases the socket for good', async () => {
 		const { sock, ws, updates, loginSucceeds, teardown } = await setup({ autoConnect: false })
 		try {

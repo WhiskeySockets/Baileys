@@ -1626,7 +1626,9 @@ export const makeSocket = (config: SocketConfig) => {
 			}
 		}
 
-		if (delay === false || status === 'destroyed') {
+		// the policy can call connect(), disconnect() or destroy() itself
+		if (!closed) return
+		if (delay === false || stopReconnecting || status === 'destroyed') {
 			reconnectAttempt = 0
 			settleConnect(error ?? new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed }))
 			return
