@@ -44,7 +44,7 @@ const hasNativeX25519 =
 	typeof crypto.createPublicKey === 'function' &&
 	typeof crypto.diffieHellman === 'function'
 
-const hasNativeX25519KeyPair =
+export const hasNativeX25519KeyPair =
 	typeof process !== 'undefined' &&
 	process.versions?.bun !== undefined &&
 	typeof crypto.generateKeyPairSync === 'function'

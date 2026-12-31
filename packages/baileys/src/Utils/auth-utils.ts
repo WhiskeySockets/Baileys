@@ -1,4 +1,5 @@
 import { Boom } from '@hapi/boom'
+import * as baileysCore from 'baileys-core'
 import { randomBytes, randomUUID } from 'crypto'
 import { DEFAULT_CACHE_TTLS } from '../Defaults'
 import {
@@ -14,7 +15,7 @@ import {
 	type TransactionScope
 } from '../Types'
 import { runOutsideContext, sharedTxStorage, transactionContexts, transactionOwners } from './async-context'
-import { Curve, signedKeyPair } from './crypto'
+import { Curve, generateSignalPubKey, signedKeyPair } from './crypto'
 import { describeError } from './describe-error'
 import { delay, generateRegistrationId } from './generics'
 import { canJoinSaves, save } from './joined-saves'
@@ -31,6 +32,7 @@ import {
 } from './member-pairs'
 import { getAllocationHooks, type PreKeyAllocationHooks, PreKeyManager } from './pre-key-manager'
 import { SignalKeyCache } from './signal-key-cache'
+import { hasNativeX25519KeyPair } from './x25519-native'
 
 /**
  * Transaction context stored in AsyncLocalStorage.
@@ -1026,18 +1028,58 @@ export const assertMeId = (creds: AuthenticationCreds): string => {
 	return id
 }
 
+const generateKeyPairBatch = (
+	baileysCore as typeof baileysCore & { _generatePreKeyBatch?: (count: number) => Uint8Array }
+)._generatePreKeyBatch
+
 /**
  * Makes credentials for a bot that isn't linked to a phone yet.
  *
  * @returns the credentials
  */
 export const initAuthCreds = (): AuthenticationCreds => {
-	const identityKey = Curve.generateKeyPair()
+	let identityKey: { private: Uint8Array; public: Uint8Array }
+	let noiseKey: { private: Uint8Array; public: Uint8Array }
+	let pairingEphemeralKeyPair: { private: Uint8Array; public: Uint8Array }
+	let signedPreKey: ReturnType<typeof signedKeyPair>
+
+	// Use native X25519 keygen when available for the four credential keys,
+	// otherwise generate them in one WASM batch call.
+	if (typeof generateKeyPairBatch === 'function' && !hasNativeX25519KeyPair) {
+		const bytes = generateKeyPairBatch(4)
+		try {
+			const take = (index: number) => {
+				const start = index * 64
+				return {
+					private: Buffer.alloc(32).fill(bytes.subarray(start, start + 32)),
+					public: Buffer.alloc(32).fill(bytes.subarray(start + 32, start + 64))
+				}
+			}
+
+			identityKey = take(0)
+			noiseKey = take(1)
+			pairingEphemeralKeyPair = take(2)
+			const preKey = take(3)
+			signedPreKey = {
+				keyPair: preKey,
+				signature: Curve.sign(identityKey.private, generateSignalPubKey(preKey.public)),
+				keyId: 1
+			}
+		} finally {
+			bytes.fill(0)
+		}
+	} else {
+		identityKey = Curve.generateKeyPair()
+		noiseKey = Curve.generateKeyPair()
+		pairingEphemeralKeyPair = Curve.generateKeyPair()
+		signedPreKey = signedKeyPair(identityKey, 1)
+	}
+
 	return {
-		noiseKey: Curve.generateKeyPair(),
-		pairingEphemeralKeyPair: Curve.generateKeyPair(),
+		noiseKey,
+		pairingEphemeralKeyPair,
 		signedIdentityKey: identityKey,
-		signedPreKey: signedKeyPair(identityKey, 1),
+		signedPreKey,
 		registrationId: generateRegistrationId(),
 		advSecretKey: randomBytes(32).toString('base64'),
 		processedHistoryMessages: [],
