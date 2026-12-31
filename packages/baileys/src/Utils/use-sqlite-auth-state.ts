@@ -412,7 +412,7 @@ const fileIdOf = (db: SqliteConnection): string | undefined => {
 }
 
 /** Encoded writes for one key category as flat `[id, value, ...]` pairs. */
-type KeyBatch = { type: keyof SignalDataTypeMap; entries: (string | null | undefined)[] }
+type KeyBatch = { type: keyof SignalDataTypeMap; entries: (string | null | undefined)[]; allStrings?: boolean }
 /** The keys a write sets, or all keys when it deletes them. */
 type KeyChange = KeyBatch[] | 'clear' | 'lid-mapping'
 
@@ -425,21 +425,24 @@ const encodeWrites = (data: SignalDataSet): KeyBatch[] => {
 		if (!bucket) continue
 		const entries: (string | null | undefined)[] = []
 		if (type === 'lid-mapping') {
+			let allStrings = true
 			for (const id in bucket) {
 				const raw = bucket[id]
-				entries.push(
-					id,
+				const encoded =
 					raw === null ? null : typeof raw === 'string' ? JSON.stringify(raw) : JSON.stringify(raw, BufferJSON.replacer)
-				)
+				if (typeof encoded !== 'string') allStrings = false
+				entries.push(id, encoded)
 			}
+
+			if (entries.length) batches.push({ type, entries, allStrings })
 		} else {
 			for (const id in bucket) {
 				const raw = bucket[id]
 				entries.push(id, raw === null ? null : JSON.stringify(raw, BufferJSON.replacer))
 			}
-		}
 
-		if (entries.length) batches.push({ type, entries })
+			if (entries.length) batches.push({ type, entries })
+		}
 	}
 
 	return batches
@@ -854,7 +857,7 @@ const PAIRS_PER_INSERT = 128
 /** Below this, writing the rows one by one is as fast. */
 const MIN_PAIRS_FOR_INSERT_MANY = 16
 
-const putMappings = (db: SqliteConnection, single: SqliteStatement, rows: string[]) => {
+const putMappings = (db: SqliteConnection, single: SqliteStatement, rows: readonly string[]) => {
 	if (rows.length < MIN_PAIRS_FOR_INSERT_MANY * 2) {
 		for (let i = 0; i < rows.length; i += 2) single.run('lid-mapping', rows[i], rows[i + 1])
 		return
@@ -865,9 +868,19 @@ const putMappings = (db: SqliteConnection, single: SqliteStatement, rows: string
 		INSERT INTO signal_keys (type, id, value)
 		SELECT 'lid-mapping', id, value FROM pairs WHERE id IS NOT NULL
 		ON CONFLICT(type, id) DO UPDATE SET value = excluded.value`)
-	for (let i = 0; i < rows.length; i += size * 2) {
-		const args: (string | null)[] = rows.slice(i, i + size * 2)
-		while (args.length < size * 2) args.push(null)
+	const width = size * 2
+	if (rows.length === width) {
+		upsert.run(...rows)
+		return
+	}
+
+	const args: (string | null)[] = rows.slice(0, width)
+	while (args.length < width) args.push(null)
+	upsert.run(...args)
+	for (let i = width; i < rows.length; i += width) {
+		const take = Math.min(width, rows.length - i)
+		for (let j = 0; j < take; j++) args[j] = rows[i + j]!
+		for (let j = take; j < width; j++) args[j] = null
 		upsert.run(...args)
 	}
 }
@@ -1024,15 +1037,22 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 		const creds = await runWithBusyRetry(() => loadCreds(), busyWaitMs)
 
 		const applyEncoded = (batches: KeyBatch[]) => {
-			let rows: string[] | undefined
+			let rows: readonly string[] | undefined
+			let copiedRows: string[] | undefined
 			const isSingle = batches.length === 1 && batches[0]!.entries.length === 2
-			for (const { type, entries } of batches) {
+			for (const { type, entries, allStrings } of batches) {
 				if (type === 'lid-mapping' && !isSingle) {
+					if (allStrings && !rows && !copiedRows) {
+						rows = entries as string[]
+						continue
+					}
+
+					if (rows && !copiedRows) copiedRows = [...rows]
 					for (let i = 0; i < entries.length; i += 2) {
 						const id = entries[i]!
 						const value = entries[i + 1]
 						if (value === null) stmts.keyDelete.run(type, id)
-						else if (typeof value === 'string') (rows ??= []).push(id, value)
+						else if (typeof value === 'string') (copiedRows ??= []).push(id, value)
 						else stmts.keyUpsert.run(type, id, value)
 					}
 				} else {
@@ -1044,7 +1064,8 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 				}
 			}
 
-			if (rows?.length) putMappings(handle, stmts.keyUpsert, rows)
+			const finalRows = copiedRows ?? rows
+			if (finalRows?.length) putMappings(handle, stmts.keyUpsert, finalRows)
 		}
 
 		const applyEncodedTx = db.immediateTransaction(applyEncoded)
@@ -1209,6 +1230,23 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 			await enqueueWrite(writeRuntime, () => change(run), changeKind)
 		}
 
+		const retryReadRecords = <T extends keyof SignalDataTypeMap>(type: T, ids: string[], err: unknown) =>
+			retryBusyAsync(() => readRecords(type, ids), err, busyWaitMs, assertUsable)
+		const readUncontended = <T extends keyof SignalDataTypeMap>(type: T, ids: string[]) => {
+			assertUsable()
+			try {
+				return readRecords(type, ids)
+			} catch (err) {
+				if (!busyWaitMs || !isSqliteBusyError(err)) throw err
+				return retryReadRecords(type, ids, err)
+			}
+		}
+
+		const readRecordsOrdered = <T extends keyof SignalDataTypeMap>(type: T, ids: string[]) =>
+			readOrdered(type, () => readRecords(type, ids), ids)
+		const enqueueBatches = (apply: (batches: KeyBatch[]) => void, batches: KeyBatch[]) =>
+			enqueueWrite(writeRuntime, () => change(apply, batches), batches)
+
 		const register = (keys: SignalKeyStore) =>
 			canJoinSaves(
 				withMemberInsert(keys, async members => {
@@ -1224,7 +1262,8 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 			state: {
 				creds,
 				keys: register({
-					get: async (type, ids) => readOrdered(type, () => readRecords(type, ids), ids),
+					get: async (type, ids) =>
+						busyWaitMs && WAITING_WRITES.size ? readRecordsOrdered(type, ids) : readUncontended(type, ids),
 					set: async data => {
 						assertUsable()
 						const batches = encodeWrites(data)
@@ -1242,7 +1281,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 							}
 						}
 
-						await enqueueWrite(writeRuntime, () => change(apply, batches), batches)
+						await enqueueBatches(apply, batches)
 					},
 					clear: () => writeOrQueue(() => void stmts.clearKeys.run(), 'clear'),
 					list: <T extends keyof SignalDataTypeMap>(type: T): AsyncIterable<readonly [string, SignalDataTypeMap[T]]> =>
