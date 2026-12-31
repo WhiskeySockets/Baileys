@@ -708,15 +708,14 @@ describe('processSyncAction', () => {
 			expect(logger.debug).not.toHaveBeenCalled()
 		})
 
-		it('never logs or emits hatchCvmSecretAction, wasaRootSecretAction, or nctSaltSyncAction secrets', () => {
+		it('never logs or emits hatchCvmSecretAction or wasaRootSecretAction secrets', () => {
 			const cases: Array<[string, proto.ISyncActionValue, string[]]> = [
 				['hatchCvmSecretAction', { hatchCvmSecretAction: { secret: secretBytes, generation: 1700000000 } }, ['hatch']],
 				[
 					'wasaRootSecretAction',
 					{ wasaRootSecretAction: { secrets: [{ epoch: 1, rootSecret: secretBytes }] } },
 					['wasa_root_secret']
-				],
-				['nctSaltSyncAction', { nctSaltSyncAction: { salt: secretBytes } }, ['nct_salt_sync']]
+				]
 			]
 			for (const [, value, index] of cases) {
 				jest.clearAllMocks()
@@ -725,6 +724,30 @@ describe('processSyncAction', () => {
 				expect(collectLoggedStrings()).not.toContain(secretNeedle)
 				expect(logger.debug).not.toHaveBeenCalled()
 			}
+		})
+
+		it('stores NCT salt only in credentials and clears it on a value-less REMOVE', () => {
+			const index = ['nct_salt_sync']
+			processSyncAction(
+				createSyncAction({ nctSaltSyncAction: { salt: secretBytes } }, index),
+				ev,
+				mockMe,
+				undefined,
+				logger
+			)
+			processSyncAction(createSyncAction({ nctSaltSyncAction: {} }, index), ev, mockMe, undefined, logger)
+			processSyncAction(
+				{ index, syncAction: {}, operation: proto.SyncdMutation.SyncdOperation.REMOVE },
+				ev,
+				mockMe,
+				undefined,
+				logger
+			)
+			expect(ev.emittedEvents).toStrictEqual([
+				{ event: 'creds.update', data: { nctSalt: Buffer.from(secretBytes) } },
+				{ event: 'creds.update', data: { nctSalt: undefined } }
+			])
+			expect(collectLoggedStrings()).not.toContain(secretNeedle)
 		})
 
 		it('redacts chatLockSettings secretCode from logs', () => {

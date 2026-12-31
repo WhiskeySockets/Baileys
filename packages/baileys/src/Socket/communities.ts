@@ -21,6 +21,7 @@ import {
 } from '../Types'
 import { generateMessageID, generateMessageIDV2, getGroupMetadataUsernames, unixTimestampSeconds } from '../Utils'
 import { isCommunityGroupJid } from '../Utils/community'
+import { participantNodesWithTcTokens } from '../Utils/tc-token-utils'
 import { normalizeUserJid } from '../Utils/user-jid'
 import {
 	type BinaryNode,
@@ -95,6 +96,7 @@ export const makeCommunitiesSocket = (config: SocketConfig) => {
 	const sock = makeBusinessSocket(config)
 	const {
 		authState,
+		serverProps,
 		ev,
 		ws,
 		user,
@@ -267,10 +269,7 @@ export const makeCommunitiesSocket = (config: SocketConfig) => {
 						key
 					},
 					content: [
-						...participants.map(jid => ({
-							tag: 'participant',
-							attrs: { jid }
-						})),
+						...(await participantNodesWithTcTokens(sock, participants, serverProps.privacyTokenOnGroupCreate, logger)),
 						{ tag: 'linked_parent', attrs: { jid: parentCommunityJid } }
 					]
 				}
@@ -456,10 +455,12 @@ export const makeCommunitiesSocket = (config: SocketConfig) => {
 			})
 		},
 		communityParticipantsUpdate: async (jid: string, participants: string[], action: ParticipantAction) => {
-			const participantNodes: BinaryNode[] = participants.map(participantJid => ({
-				tag: 'participant',
-				attrs: { jid: participantJid }
-			}))
+			const participantNodes = await participantNodesWithTcTokens(
+				sock,
+				participants,
+				action === 'add' && serverProps.privacyTokenOnGroupAdd,
+				logger
+			)
 			const isAdminAction = action === 'promote' || action === 'demote'
 			// WASmaxGroupsPromoteDemoteAdminRPC wraps community admin promote/demote inside <admin>
 			const actionNode: BinaryNode = isAdminAction

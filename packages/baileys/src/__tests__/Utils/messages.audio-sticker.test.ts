@@ -107,7 +107,7 @@ describe('sending a sticker with sound', () => {
 	})
 
 	it.each([
-		['another format', Buffer.from('ID3 not a supported format'), 'must be Ogg Opus'],
+		['another format that cannot be converted', Buffer.from('ID3 not a supported format'), /ffmpeg/],
 		['a sound over 30 seconds', opus(31), 'at most 30 seconds'],
 		['a file over 1 MB', Buffer.concat([opus(1), Buffer.alloc(1_000_000)]), 'larger than 1 MB'],
 		['an unreadable file', Buffer.from('\0\0\0\x08ftyp', 'latin1'), 'must be readable']

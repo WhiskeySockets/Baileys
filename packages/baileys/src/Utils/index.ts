@@ -12,7 +12,13 @@ export * from './validate-connection'
 export * from './crypto'
 export * from './signal'
 export * from './noise-handler'
-export * from './history'
+export {
+	downloadAndProcessHistorySyncNotification,
+	downloadHistory,
+	getHistoryMsg,
+	HISTORY_MAX_INFLATED_BYTES,
+	processHistoryMessage
+} from './history'
 export * from './group-history'
 export * from './chat-utils'
 export * from './lt-hash'

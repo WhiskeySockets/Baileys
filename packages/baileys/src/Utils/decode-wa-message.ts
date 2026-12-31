@@ -440,6 +440,7 @@ export const decryptMessageNode = (
 		/** After `decrypt()`: the reason to put in a retry receipt, when it failed with one WA Web reports. */
 		getRetryReason: () => firstFailure?.reason,
 		async decrypt() {
+			firstFailure = undefined
 			let decryptables = 0
 			let isGroupPartRead = false
 			if (Array.isArray(stanza.content)) {
