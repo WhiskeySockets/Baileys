@@ -71,7 +71,14 @@ const openSqliteWithHook = async (
 			}
 		}
 	}
-	return makeAuthStore(openSqliteDatabase(hooked), logger)
+
+	const database = openSqliteDatabase(hooked)
+	try {
+		return await makeAuthStore(database, logger)
+	} catch (error) {
+		await database.close()
+		throw error
+	}
 }
 
 const openPostgresWithHook = (pool: PostgresPool, onStatement: StatementHook, logger: ILogger = silent) =>
