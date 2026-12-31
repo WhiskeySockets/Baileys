@@ -1,4 +1,5 @@
 import { parseAddress, senderKeyId } from 'libsignal'
+import { hasConflictingRows } from '../Signal/lid-mapping'
 import type { SignalKeyStoreWithTransaction } from '../Types'
 import type { SignalRepositoryWithLIDStore } from '../Types/Signal'
 import { OnDemandLRU } from '../Utils/bounded-lru'
@@ -345,7 +346,15 @@ export const makeGroupSenderKeys = ({
 		for (const user of users) recordChange(user, [device])
 		if (!isMapped(users)) {
 			tracking?.markUnchecked()
-			for (const user of users) unmappedUsers.set(user, (unmappedUsers.get(user) ?? new Set()).add(device))
+			for (const user of users) {
+				unmappedUsers.set(user, (unmappedUsers.get(user) ?? new Set()).add(device))
+				// The next message handles the change if the answer is there. Nothing waits for it.
+				if (isPn(user) && hasConflictingRows(signalRepository.lidMapping, user)) {
+					signalRepository.lidMapping.getLIDForPN(user).catch(err => {
+						logger.warn({ err: describeError(err), jid: user }, 'failed to look up the LID of a changed group member')
+					})
+				}
+			}
 		}
 
 		try {
@@ -376,8 +385,11 @@ export const makeGroupSenderKeys = ({
 		const users = new Set(members.flatMap(member => [...member]))
 		// our own devices may not be listed. If we left, start with a new key when we are back
 		const isMe = getOwnJids().some(jid => users.has(jidNormalizedUser(jid)))
+		// they can have the key under an address that we don't know
+		let isUnsure = false
 		for (const member of isMe ? [] : members) {
 			if (isMapped(member)) continue
+			isUnsure ||= [...member].some(user => hasConflictingRows(signalRepository.lidMapping, user))
 			const departures = unmappedDepartures.get(groupJid) ?? new Set<string>()
 			for (const user of member) departures.add(user)
 			unmappedDepartures.set(groupJid, departures)
@@ -388,7 +400,11 @@ export const makeGroupSenderKeys = ({
 			return
 		}
 
-		await rotateIf(groupJid, memory => isMe || holdsKey(memory, users), { jids })
+		await rotateIf(
+			groupJid,
+			memory => isMe || holdsKey(memory, users) || (isUnsure && Object.values(memory ?? {}).some(Boolean)),
+			{ jids }
+		)
 	}
 
 	/**

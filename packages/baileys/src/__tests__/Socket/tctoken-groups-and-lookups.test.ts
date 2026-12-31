@@ -36,7 +36,7 @@ const GROUP = '120363000000000001@g.us'
 const TOKEN = Buffer.from([1, 2, 3])
 const now = Math.floor(Date.now() / 1000)
 const stored: Record<string, Record<string, unknown>> = {
-	'lid-mapping': { '100000000002': '200000000002' },
+	'lid-mapping': { '100000000002': '200000000002', '200000000002_reverse': '100000000002' },
 	tctoken: {
 		[LID]: { token: TOKEN, timestamp: String(now) },
 		[EXPIRED]: { token: TOKEN, timestamp: String(now - 60 * 86400) }
