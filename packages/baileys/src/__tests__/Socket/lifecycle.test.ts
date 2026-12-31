@@ -762,8 +762,15 @@ describe('sock.user', () => {
 describe('defaultReconnectPolicy', () => {
 	const base = { error: undefined, initiatedBy: 'server' as const, attempt: 1, isLoggedIn: true }
 
-	it('restarts at once after the post-pairing restart, even before login', () => {
+	it('restarts at once only on the first 515 in a row, and backs off on repeated 515s', () => {
 		expect(defaultReconnectPolicy({ ...base, statusCode: DisconnectReason.restartRequired, isLoggedIn: false })).toBe(0)
+		expect(defaultReconnectPolicy({ ...base, statusCode: DisconnectReason.restartRequired, attempt: 1 })).toBe(0)
+		const second = defaultReconnectPolicy({ ...base, statusCode: DisconnectReason.restartRequired, attempt: 2 })
+		expect(second).toBeGreaterThanOrEqual(1500)
+		expect(second).toBeLessThan(2500)
+		expect(
+			defaultReconnectPolicy({ ...base, statusCode: DisconnectReason.restartRequired, attempt: 2, isLoggedIn: false })
+		).toBe(false)
 	})
 
 	it.each([
@@ -784,25 +791,114 @@ describe('defaultReconnectPolicy', () => {
 		const delay = (attempt: number, openForMs?: number) =>
 			defaultReconnectPolicy({ ...base, statusCode, attempt, openForMs }) as number
 		expect(delay(1, 10_000)).toBeLessThan(250)
-		expect(delay(1, 9_999)).toBeGreaterThanOrEqual(1000)
-		expect(delay(1)).toBeGreaterThanOrEqual(1000)
-		expect(delay(2, 10_000)).toBeGreaterThanOrEqual(2000)
+		expect(delay(1, 9_999)).toBeGreaterThanOrEqual(750)
+		expect(delay(1)).toBeGreaterThanOrEqual(750)
+		expect(delay(2, 10_000)).toBeGreaterThanOrEqual(1500)
 	})
 
 	it('waits after any other error, however long the connection was open', () => {
 		for (const statusCode of [undefined, 500, 503]) {
-			expect(defaultReconnectPolicy({ ...base, statusCode, openForMs: 60_000 })).toBeGreaterThanOrEqual(1000)
+			expect(defaultReconnectPolicy({ ...base, statusCode, openForMs: 60_000 })).toBeGreaterThanOrEqual(750)
 		}
 
 		expect(defaultReconnectPolicy({ ...base, statusCode: DisconnectReason.loggedOut, openForMs: 60_000 })).toBe(false)
 	})
 
-	it('backs off exponentially up to 30 s', () => {
+	it('backs off exponentially with proportional jitter up to 30 s', () => {
 		const delay = (attempt: number) => defaultReconnectPolicy({ ...base, statusCode: 428, attempt }) as number
-		expect(delay(1)).toBeGreaterThanOrEqual(1000)
+		expect(delay(1)).toBeGreaterThanOrEqual(750)
 		expect(delay(1)).toBeLessThan(1250)
-		expect(delay(3)).toBeGreaterThanOrEqual(4000)
-		expect(delay(20)).toBeGreaterThanOrEqual(30_000)
-		expect(delay(20)).toBeLessThan(30_250)
+		expect(delay(3)).toBeGreaterThanOrEqual(3000)
+		expect(delay(3)).toBeLessThan(5000)
+		expect(delay(20)).toBeGreaterThanOrEqual(22_500)
+		expect(delay(20)).toBeLessThan(30_000)
+	})
+
+	it('answers the 515 right after first pairing immediately even after several QR codes expired', async () => {
+		const { sock, ws, loginSucceeds, teardown } = await setup({ autoConnect: false, qrTimeout: 15 }, false)
+		try {
+			const qrs: string[] = []
+			const threeQrs = new Promise<void>(resolve => {
+				sock.ev.on('connection.update', update => {
+					if (update.qr) {
+						qrs.push(update.qr)
+						if (qrs.length === 3) resolve()
+					}
+				})
+			})
+
+			const opened = sock.connect()
+			await tick()
+			expect(ws.connects).toBe(1)
+			ws.opened = true
+			await latestNoise.finishInit()
+
+			// Server sends a batch of QR refs; let several expire before the phone scans
+			ws.emit('CB:iq,type:set,pair-device', {
+				tag: 'iq',
+				attrs: { id: 'pair-1', type: 'set', from: 's.whatsapp.net' },
+				content: [
+					{
+						tag: 'pair-device',
+						attrs: {},
+						content: Array.from({ length: 10 }, (_, idx) => ({
+							tag: 'ref',
+							attrs: {},
+							content: Buffer.from(`qr-ref-${idx + 1}`)
+						}))
+					}
+				]
+			} as BinaryNode)
+
+			await threeQrs
+			expect(new Set(qrs).size).toBeGreaterThanOrEqual(3)
+			expect(ws.connects).toBe(1)
+
+			// Phone scans and WhatsApp closes the pairing connection with 515 to restart
+			ws.emit('CB:stream:error', { tag: 'stream:error', attrs: { code: '515' } } as BinaryNode)
+			await tick(40)
+			expect(ws.connects).toBe(2)
+
+			loginSucceeds()
+			await expect(opened).resolves.toBeUndefined()
+			expect(sock.status).toBe('open')
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('backs off in a real socket on repeated 515s and resets after an open', async () => {
+		const { sock, ws, loginSucceeds, teardown } = await setup({ autoConnect: false })
+		try {
+			const sendStream515 = () =>
+				ws.emit('CB:stream:error', { tag: 'stream:error', attrs: { code: '515' } } as BinaryNode)
+
+			void sock.connect()
+			expect(ws.connects).toBe(1)
+
+			// First 515 reconnects immediately (attempt 1 -> 0 ms)
+			sendStream515()
+			await tick(40)
+			expect(ws.connects).toBe(2)
+
+			// Second 515 without opening in between backs off (attempt 2 -> [1500, 2500) ms)
+			sendStream515()
+			await tick(100)
+			expect(ws.connects).toBe(2)
+			expect(sock.status).toBe('reconnecting')
+
+			// Opening and settling resets the attempt counter, so a later 515 is immediate again
+			const opened = sock.connect()
+			loginSucceeds()
+			await opened
+			// Let activeSettled resolve (defaultQueryTimeoutMs is 200 ms, or emit result to active iq)
+			await tick(250)
+			const before = ws.connects
+			sendStream515()
+			await tick(40)
+			expect(ws.connects).toBe(before + 1)
+		} finally {
+			await teardown()
+		}
 	})
 })
