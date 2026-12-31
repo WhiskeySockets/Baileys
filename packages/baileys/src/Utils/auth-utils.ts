@@ -622,7 +622,11 @@ export const addTransactionCapability = (
 	 * Commit transaction with retries. By the time of a retry, the socket of an `allocation` may have been replaced by
 	 * one that saved other pre-keys at the same IDs. Those are on the server, so they must not be replaced.
 	 */
-	function commitWithRetry(mutations: SignalDataSet, allocation?: PreKeyAllocationHooks): Promise<void> | undefined {
+	function commitWithRetry(
+		mutations: SignalDataSet,
+		commit: (attempt: number) => ReturnType<SignalKeyStore['set']>,
+		allocation?: PreKeyAllocationHooks
+	): Promise<void> | undefined {
 		const types = Object.keys(mutations)
 		if (types.length === 0) {
 			logger.trace('no mutations in transaction')
@@ -633,7 +637,7 @@ export const addTransactionCapability = (
 		// Not awaited here, as this runs for every message and one async function around the save is enough.
 		return retryCommit(
 			types.length,
-			attempt => watchStoreCall(logger, 'set', types, save(state, mutations, attempt > 0)),
+			attempt => watchStoreCall(logger, 'set', types, commit(attempt)),
 			allocation,
 			mutations
 		)
@@ -860,7 +864,12 @@ export const addTransactionCapability = (
 				try {
 					const result = await txStorage.run(ctx, work)
 					ctx.sealed = true
-					ctx.saving = commitWithRetry(ctx.mutations, getAllocationHooks(work, ctx.mutations))
+					// Saved at once, not joined: without locks on its records, a later plain `set()` of one could get ahead.
+					ctx.saving = commitWithRetry(
+						ctx.mutations,
+						() => state.set(ctx.mutations),
+						getAllocationHooks(work, ctx.mutations)
+					)
 					await ctx.saving
 					if (ctx.onEnd) finishTransaction(ctx, true)
 					logger.trace({ dbQueries: ctx.dbQueries }, 'transaction completed')
@@ -921,7 +930,7 @@ export const addTransactionCapability = (
 				try {
 					const result = await txStorage.run(ctx, work)
 					ctx.sealed = true
-					ctx.saving = commitWithRetry(ctx.mutations)
+					ctx.saving = commitWithRetry(ctx.mutations, attempt => save(state, ctx.mutations, attempt > 0))
 					await ctx.saving
 					if (ctx.onEnd) finishTransaction(ctx, true)
 					logger.trace({ dbQueries: ctx.dbQueries }, 'transactWith completed')

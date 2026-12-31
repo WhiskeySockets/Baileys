@@ -23,8 +23,9 @@ export const canJoinSaves = <T extends SignalKeyStore>(store: T, inner?: SignalK
 }
 
 /**
- * Runs `work`, and saves the changes that its transactions make at the same moment together, such as the sessions of
- * all devices a message is encrypted for. See {@link save}.
+ * Runs `work`, and saves the changes that its `transactWith` calls make at the same moment together, such as the
+ * sessions of all devices a message is encrypted for. Their record locks keep every other save of those records waiting.
+ * `transaction()` and a plain `set()` save at once. See {@link save}.
  */
 export const joinSaves = <T>(work: () => Promise<T>): Promise<T> => current.run(new Map(), work)
 
@@ -66,7 +67,7 @@ const saveTogether = async (store: SignalKeyStore, group: Waiting[]) => {
 }
 
 /**
- * Saves the changes of a transaction, inside {@link joinSaves} together with others of the same moment if the key store
+ * Saves the changes of a `transactWith`, inside {@link joinSaves} together with others of the same moment if the key store
  * is marked. The moment ends when no promise is left that can go on at once, so nothing waits for a timer or the network.
  *
  * @param isRetry - after a pause that the others had as well. Each comes back in a timer of its own, so the moment lasts

@@ -119,6 +119,25 @@ describe('saves of one moment in joinSaves', () => {
 		expect(rows.get('session/a')).toEqual(bytes(3))
 	})
 
+	it('leave out `transaction()`, so a plain `set()` that comes later is also saved later', async () => {
+		const { store, sets, rows } = makeStore()
+		const keys = withTransactions(canJoinSaves(store))
+		await joinSaves(async () => {
+			let isDone = false
+			const first = keys.transaction(async () => {
+				await keys.set({ session: { a: bytes(1) } })
+				isDone = true
+			}, 'any')
+			while (!isDone) await null
+			// let its save start, but no other event
+			for (let i = 0; i < 20; i++) await null
+			await keys.set({ session: { a: bytes(2) } })
+			await first
+		})
+		expect(sets).toEqual([['a'], ['a']])
+		expect(rows.get('session/a')).toEqual(bytes(2))
+	})
+
 	it('are made one by one if the joined one fails, so a bad change fails alone', async () => {
 		const { store, sets, control, rows } = makeStore()
 		control.save = async data => {
