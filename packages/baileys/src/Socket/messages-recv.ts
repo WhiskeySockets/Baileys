@@ -123,6 +123,7 @@ import {
 } from '../Utils/scheduled-messages'
 import { buildAckStanza } from '../Utils/stanza-ack'
 import {
+	canDeleteTcToken,
 	commitTcTokenWithIndex,
 	isTcTokenExpired,
 	readTcTokenIndex,
@@ -2093,7 +2094,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			const tcTokenData = await authState.keys.get('tctoken', [tcJid])
 			const senderTs = tcTokenData?.[tcJid]?.senderTimestamp
 
-			if (senderTs === null || senderTs === undefined || isTcTokenExpired(senderTs)) {
+			if (senderTs === null || senderTs === undefined || isTcTokenExpired(senderTs, serverProps.tcTokenSentLifetime)) {
 				return
 			}
 
@@ -4855,6 +4856,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		const index = finishTcTokenIndex(error)
 		return index ? Promise.all([messages, index]).then(() => {}) : messages
 	})
+	// last, so that everything above knows of the end before anything waits
+	registerConnectionEndHandler(() => messageSecretStore.finish())
 
 	async function pruneExpiredTcTokens() {
 		if (isConnectionOver || openMessages.isDestroyed) return
@@ -4886,9 +4889,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				}
 
 				const hasPeerToken = !!entry.token?.length
-				const peerTokenExpired = hasPeerToken && isTcTokenExpired(entry.timestamp)
+				const peerTokenExpired = hasPeerToken && canDeleteTcToken(entry.timestamp, serverProps.tcTokenLifetime)
 				const hasSenderTs = entry.senderTimestamp !== undefined
-				const senderTsExpired = hasSenderTs && isTcTokenExpired(entry.senderTimestamp)
+				const senderTsExpired = hasSenderTs && canDeleteTcToken(entry.senderTimestamp, serverProps.tcTokenSentLifetime)
 				const keepPeerToken = hasPeerToken && !peerTokenExpired
 				const keepSenderTs = hasSenderTs && !senderTsExpired
 
