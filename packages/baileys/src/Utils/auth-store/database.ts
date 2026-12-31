@@ -28,7 +28,10 @@ export interface TransactionOptions {
 
 export interface SqlDatabase {
 	readonly dialect: Sql['dialect']
-	/** Each statement is a transaction of its own. They may see changes that others commit in between. */
+	/**
+	 * Each statement is a transaction of its own. They may see changes that others commit in between. As `work` runs again
+	 * after a deadlock, only one statement may change something.
+	 */
 	autocommit<T>(work: (sql: Sql) => Promise<T>): Promise<T>
 	/** Reads everything as it was at one moment. This also works in a database that can only be read. */
 	snapshot<T>(work: (sql: Sql) => Promise<T>): Promise<T>
@@ -92,8 +95,11 @@ const inOrder = <T>(work: () => Promise<T>): Promise<T> => {
 const SQLITE_REFUSALS = { SQLITE_TOOBIG: 18, SQLITE_CONSTRAINT: 19, SQLITE_MISMATCH: 20, SQLITE_RANGE: 25 }
 
 const isSqliteRefusal = (error: unknown) => {
+	// `better-sqlite3` and `bun:sqlite` throw a TypeError for unbindable values; `node:sqlite` sets ERR_INVALID_ARG_TYPE
+	if (error instanceof TypeError || (error as { name?: unknown } | null)?.name === 'TypeError') return true
 	// only `node:sqlite` has the number here, and the others have the name in `code`
 	const { errcode, code } = error as { errcode?: unknown; code?: unknown }
+	if (code === 'ERR_INVALID_ARG_TYPE') return true
 	return Object.entries(SQLITE_REFUSALS).some(([name, number]) =>
 		typeof errcode === 'number' ? (errcode & 0xff) === number : String(code).startsWith(name)
 	)
@@ -131,13 +137,30 @@ export const openSqliteDatabase = (db: SqliteConnection): SqlDatabase => {
 			const bound = bind(params)
 			// node:sqlite's cached StatementSync.all() can keep an earlier column list for SELECT * after ALTER TABLE.
 			const useAll = stmt.all && (db.driver !== 'node:sqlite' || !text.includes('*'))
-			return (useAll ? stmt.all!(...bound) : [...stmt.iterate(...bound)]) as SqlRow[]
+			try {
+				return (useAll ? stmt.all!(...bound) : [...stmt.iterate(...bound)]) as SqlRow[]
+			} catch (error) {
+				// `node:sqlite` gives the error of a statement again when the statement is used the next time
+				statements.delete(text)
+				throw error
+			}
 		},
 		run: async (text, params = []) => {
-			prepare(text).run(...bind(params))
+			try {
+				prepare(text).run(...bind(params))
+			} catch (error) {
+				statements.delete(text)
+				throw error
+			}
 		},
-		runChanges: async (text, params = []) =>
-			Number((prepare(text).run(...bind(params)) as { changes: number | bigint }).changes),
+		runChanges: async (text, params = []) => {
+			try {
+				return Number((prepare(text).run(...bind(params)) as { changes: number | bigint }).changes)
+			} catch (error) {
+				statements.delete(text)
+				throw error
+			}
+		},
 		insert: async (table, columns, rows, onConflict) => {
 			if (!rows.length) return
 			const prefix = insertInto(table, columns)
@@ -147,7 +170,14 @@ export const openSqliteDatabase = (db: SqliteConnection): SqlDatabase => {
 				const size = 2 ** Math.floor(Math.log2(Math.min(rows.length - start, 999 / columns.length)))
 				const values = size === 1 ? row : Array(size).fill(row).join(', ')
 				const params = size === 1 ? rows[start]! : rows.slice(start, start + size).flat()
-				prepare(`${prefix}${values} ${onConflict}`).run(...bind(params))
+				const text = `${prefix}${values} ${onConflict}`
+				try {
+					prepare(text).run(...bind(params))
+				} catch (error) {
+					statements.delete(text)
+					throw error
+				}
+
 				start += size
 			}
 		},
@@ -302,7 +332,12 @@ export const openPostgresDatabase = (pool: PostgresPool, logger: ILogger): SqlDa
 	const sqlOn = (client: PostgresClient): Sql => {
 		const query = async (text: string, params: SqlValue[] = []) => {
 			let converted = texts.get(text)
-			if (!converted) texts.set(text, (converted = numbered(text)))
+			if (!converted) {
+				converted = numbered(text)
+				// what saves several rows has another text for each number of them
+				if (!text.startsWith('WITH')) texts.set(text, converted)
+			}
+
 			return (await client.query(converted, params)).rows
 		}
 
@@ -361,21 +396,23 @@ export const openPostgresDatabase = (pool: PostgresPool, logger: ILogger): SqlDa
 			return result
 		})
 
+	const retried = async <T>(attemptIt: () => Promise<T>): Promise<T> => {
+		for (let attempt = 1; ; attempt++) {
+			try {
+				return await attemptIt()
+			} catch (error) {
+				// Whatsmeow saves LIDs in any order, so it and Baileys can each have a row that the other one waits for.
+				// Postgres undid everything, and nothing is in the way of a new attempt.
+				if ((error as { code?: unknown }).code !== DEADLOCK || attempt === MAX_ATTEMPTS) throw error
+			}
+		}
+	}
+
 	return {
 		dialect: 'postgres',
-		autocommit: work => withClient(client => work(sqlOn(client))),
+		autocommit: work => retried(() => withClient(client => work(sqlOn(client)))),
 		snapshot: work => runBetween('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY', work),
-		transaction: async (work, options) => {
-			for (let attempt = 1; ; attempt++) {
-				try {
-					return await runBetween('BEGIN ISOLATION LEVEL READ COMMITTED', work, options)
-				} catch (error) {
-					// Whatsmeow saves LIDs in any order, so it and Baileys can each have a row that the other one waits for.
-					// Postgres undid everything, and nothing is in the way of a new attempt.
-					if ((error as { code?: unknown }).code !== DEADLOCK || attempt === MAX_ATTEMPTS) throw error
-				}
-			}
-		},
+		transaction: (work, options) => retried(() => runBetween('BEGIN ISOLATION LEVEL READ COMMITTED', work, options)),
 		isTemporary,
 		isUnclear,
 		isRefusal: isPostgresRefusal,
