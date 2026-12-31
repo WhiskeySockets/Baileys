@@ -543,6 +543,45 @@ describe.each(DRIVERS)('useSqliteAuthState on a locked database (%s)', driver =>
 	 * Others lock the file now and then. In the end the file has what the writes say in the order they were made,
 	 * without those that failed or that the app has undone.
 	 */
+	it('still reads what is saved when a write fails while saveCreds() saves a new login', async () => {
+		const store = await useSqliteAuthState({ dbPath, driver })
+		await store.saveCreds()
+		await store.state.keys.set({ session: { a: bytes(1) } })
+		const unlock = await lock()
+		const write = failureOf(store.state.keys.set({ session: { a: bytes(2) } }))
+		const read = Promise.resolve(store.state.keys.get('session', ['a']))
+		store.state.creds.account = { details: bytes(3) }
+		const login = failureOf(store.saveCreds())
+		expect(await write).toMatch(/locked/)
+		expect(await login).toMatch(/locked/)
+		expect((await read).a).toEqual(bytes(1))
+		unlock()
+		store.close()
+	}, 20_000)
+
+	it('keeps a read behind a waiting write of another state while saveCreds() saves a new login', async () => {
+		const other = await useSqliteAuthState({ dbPath, driver })
+		const store = await useSqliteAuthState({ dbPath, driver })
+		await store.saveCreds()
+		await store.state.keys.set({ session: { a: bytes(1) } })
+		const unlock = await lock()
+		const first = failureOf(store.state.keys.set({ session: { b: bytes(1) } }))
+		// a little later, so that this write still has time when the first one fails
+		await new Promise(resolve => setTimeout(resolve, 500))
+		const write = other.state.keys.set({ session: { a: bytes(2) } })
+		const read = Promise.resolve(store.state.keys.get('session', ['a']))
+		store.state.creds.account = { details: bytes(3) }
+		// the login is saved synchronously, so nothing else runs before unlock()
+		const login = failureOf(store.saveCreds())
+		unlock()
+		expect(await first).toMatch(/locked/)
+		expect(await login).toMatch(/locked/)
+		await write
+		expect((await read).a).toEqual(bytes(2))
+		other.close()
+		store.close()
+	}, 20_000)
+
 	it('has every record as it was written last, whatever the app and others do meanwhile', async () => {
 		const database = await openHandle()
 		const stores = {

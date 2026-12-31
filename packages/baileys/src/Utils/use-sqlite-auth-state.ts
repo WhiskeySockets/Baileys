@@ -481,7 +481,7 @@ const saveWaitingNow = (waiting: WaitingItem[], count: number, deadline: number,
 	let blocked: unknown
 	let hasBlocked = false
 	for (const item of waiting.slice(0, count)) {
-		const { runtime } = item
+		const { runtime, isRead } = item
 		const setTimeoutTo = (ms: number) => {
 			if (!runtime.canSetTimeout()) return
 			try {
@@ -491,7 +491,8 @@ const saveWaitingNow = (waiting: WaitingItem[], count: number, deadline: number,
 			}
 		}
 
-		if (!locked.has(runtime) && !hasBlocked) {
+		// Another connection's lock stops writes, but usually not reads.
+		if (!hasBlocked && (isRead || !locked.has(runtime))) {
 			try {
 				setTimeoutTo(Math.max(0, Math.ceil(deadline - performance.now())))
 				item.run()
@@ -507,6 +508,18 @@ const saveWaitingNow = (waiting: WaitingItem[], count: number, deadline: number,
 			} finally {
 				setTimeoutTo(SYNC_BUSY_TIMEOUT_MS)
 			}
+		}
+
+		if (isRead && hasBlocked) {
+			// a write of another connection comes first and stays queued, so this read does too, unless its state is closed
+			try {
+				runtime.assertOpen()
+				kept.push(item)
+			} catch (error) {
+				item.reject(error)
+			}
+
+			continue
 		}
 
 		const cause = locked.get(runtime) ?? blocked
