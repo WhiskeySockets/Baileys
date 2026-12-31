@@ -15,7 +15,7 @@ The popular opinion circulating in WhatsApp and Telegram groups and among the co
 
 That is a very long horizon that we were committed to. I would like to retract that statement, and replace it with another statement in the next section.
 
-For the last 6 months, under [Polymorfa](https://polymorfa.com/), I've been building an Avengers-level team of WhatsApp nerds. I have hired people that are seasoned veterans in Meta Cloud API solutions, and I have hired legends like João Lucas ([@jlucaso1](https://github.com/jlucaso1)) to work with me directly on the future of WhatsApp automation.
+For the last 6 months, under [Polymorfa](https://polymorfa.com/baileys?utm_source=baileys-wiki&utm_medium=docs&utm_campaign=release-v7-1-0), I've been building an Avengers-level team of WhatsApp nerds. I have hired people that are seasoned veterans in Meta Cloud API solutions, and I have hired legends like João Lucas ([@jlucaso1](https://github.com/jlucaso1)) to work with me directly on the future of WhatsApp automation.
 
 We shipped daily in these 6 months. Polymorfa (currently in a whitelist due to high demand), is now a proven platform with a breadth-and-depth that drives existing solutions out of the water. We also made a lot of OSS tools. These include Barback (previously Bartender, open-source soon): a server that simulates the entire protocol with 1:1 parity; Cellar: a local MCP that turns your AI agent into a WhatsApp RE expert; Jigger (retired): A rich protocol browser that kept itself updated, and tried to define whatsapp behaviors in its own compilable IR language.
 
@@ -32,7 +32,7 @@ Back in August 10th, I made a comment about "immortal libraries". I believe with
     This allows us to treat WhatsApp Web as our source-of-truth, rather than scramble for a JSON IR, like my failed attempt with jigger and zapo & oxidezap's attempts.
 
     Automatically, we can now tell whether the things that matter to us are going to break or not. These tests are language-agnostic and since we have a custom testing harness, we adapted the tests to run on hypermeow, Baileys, whatsapp-rust in that order, with more libraries joining soon.
-3. This information is packaged neatly into a packet and sent via MCP to an AI coding agent. It assesses the changes and dives deep into the source to understand what happened. It recommends the right patches and automatically opens changes into [Polymorfa](https://polymorfa.com/)'s core. It also suggests PRs into other [libraries](https://sentinel.polymorfa.com/libraries), and you will see this deployed over the next week with the coordination of maintainers in: hypermeow, whatsmeow, whatsapp-rust, Baileys Cobalt, and zapo, in that order.
+3. This information is packaged neatly into a packet and sent via MCP to an AI coding agent. It assesses the changes and dives deep into the source to understand what happened. It recommends the right patches and automatically opens changes into [Polymorfa](https://polymorfa.com/baileys?utm_source=baileys-wiki&utm_medium=docs&utm_campaign=release-v7-1-0)'s core. It also suggests PRs into other [libraries](https://sentinel.polymorfa.com/libraries), and you will see this deployed over the next week with the coordination of maintainers in: hypermeow, whatsmeow, whatsapp-rust, Baileys Cobalt, and zapo, in that order.
 4. The AI coding agent then uses Sentinel's internal MCP tooling to brief maintainers on coming changes in Discord/Slack, assess conformance issues (parity gaps), performance benchmarking, and % completion and % covered under tests. 
 5. The end result: A pull request or issue regarding a real verified problem, posted after human verification from maintainers & publication from Polymorfa.
 
@@ -40,7 +40,7 @@ Sentinel makes it 100x easier for us to maintain our libraries despite the vast 
 
 ### The Baileys Advent
 
-For the month of December 2026, I will be challenging myself in a personal capacity and the capacity of the members of my team at [Polymorfa](https://polymorfa.com/), to ship a Baileys minor or patch version every single day till the new year. 
+For the month of December 2026, I will be challenging myself in a personal capacity and the capacity of the members of my team at [Polymorfa](https://polymorfa.com/baileys?utm_source=baileys-wiki&utm_medium=docs&utm_campaign=release-v7-1-0), to ship a Baileys minor or patch version every single day till the new year. 
 
 **No breaking changes.** Just nice additions, documented changes, and real feedback, interacting hands-on with users. We will begin with clearing up the backlog of issues and PRs that exist today. We have already planned the next 2 minor releases: 7.2.0 on Monday 7th of December and 7.3.0 on Wednesday 9th of December, and patch releases for bugs & non-breaking features will be sprinkled in between. 
 
@@ -109,7 +109,7 @@ It adapts a lot of learnings from baileysrs, a side project that João started, 
 
 ### protococktail 1.1029496320.1 (`<major>.<client_revision>.<patch>`)
 
-The `protococktail` npm package ships the TypeScript types generated from `WAProto.proto`. You can browse the protobuf definitions without signing in using [Sentinel's protocol browser](https://sentinel.polymorfa.com/protocol/explorer?kind=proto-message), a tool from [Polymorfa](https://polymorfa.com).
+The `protococktail` npm package ships the TypeScript types generated from `WAProto.proto`. You can browse the protobuf definitions without signing in using [Sentinel's protocol browser](https://sentinel.polymorfa.com/protocol/explorer?kind=proto-message), a tool from [Polymorfa](https://polymorfa.com/baileys?utm_source=baileys-wiki&utm_medium=docs&utm_campaign=release-v7-1-0).
 
 I have parked the protococktail NPM package for over 2 years now. I debated with hundreds of people over these years, how version delivery should be handled.
 
@@ -186,4 +186,4 @@ This took me 2h30min to type lol my hands are dying and I've been awake for too 
 
 Call you on Monday 😉 📞 (need a long sleep after this one).
 
-PS: If you made it this far, do check out Polymorfa, we have a free tier, we have a paid tier, we have whatever you desire, it's a candy store. We re-opened the email waitlist so users can queue up when we finish internal revamp. https://polymorfa.com/
+PS: If you made it this far, do check out Polymorfa, we have a free tier, we have a paid tier, we have whatever you desire, it's a candy store. We re-opened the email waitlist so users can queue up when we finish internal revamp. https://polymorfa.com/baileys?utm_source=baileys-wiki&utm_medium=docs&utm_campaign=release-v7-1-0

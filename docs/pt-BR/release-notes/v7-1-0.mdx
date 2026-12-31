@@ -17,7 +17,7 @@ A opinião popular circulando nos grupos de WhatsApp e Telegram e na comunidade 
 
 Era um horizonte bem longo com o qual nos comprometemos. Quero retirar essa declaração e substituí-la por outra na próxima seção.
 
-Nos últimos 6 meses, na [Polymorfa](https://polymorfa.com/), venho montando um time nível Vingadores de nerds de WhatsApp. Contratei veteranos experientes em soluções com a Meta Cloud API e contratei lendas como o João Lucas ([@jlucaso1](https://github.com/jlucaso1)) para trabalhar diretamente comigo no futuro da automação de WhatsApp.
+Nos últimos 6 meses, na [Polymorfa](https://polymorfa.com/pt-br/baileys?utm_source=baileys-wiki&utm_medium=docs&utm_campaign=release-v7-1-0), venho montando um time nível Vingadores de nerds de WhatsApp. Contratei veteranos experientes em soluções com a Meta Cloud API e contratei lendas como o João Lucas ([@jlucaso1](https://github.com/jlucaso1)) para trabalhar diretamente comigo no futuro da automação de WhatsApp.
 
 Lançamos coisas todos os dias nesses 6 meses. A Polymorfa (atualmente com acesso por whitelist por causa da alta demanda) agora é uma plataforma comprovada, com uma amplitude e profundidade que deixam as soluções existentes comendo poeira. Também fizemos várias ferramentas open source. Entre elas: o Barback (antes Bartender, em breve open source), um servidor que simula o protocolo inteiro com paridade 1:1; o Cellar, um MCP local que transforma seu agente de IA em um especialista em engenharia reversa de WhatsApp; e o Jigger (aposentado), um navegador de protocolo completo que se mantinha atualizado sozinho e tentava definir comportamentos do WhatsApp na sua própria linguagem IR compilável.
 
@@ -34,7 +34,7 @@ O [Sentinel](https://sentinel.polymorfa.com/), da Polymorfa, é um sistema autom
     Isso nos permite tratar o WhatsApp Web como nossa fonte da verdade, em vez de correr atrás de uma IR em JSON, como na minha tentativa fracassada com o jigger e nas tentativas do zapo e do oxidezap.
 
     Automaticamente, agora conseguimos saber se as coisas que importam para nós vão quebrar ou não. Esses testes são agnósticos de linguagem e, como temos um harness de testes próprio, adaptamos os testes para rodar no hypermeow, na Baileys e no whatsapp-rust, nessa ordem, com mais bibliotecas entrando em breve.
-3. Essas informações são empacotadas direitinho em um pacote e enviadas via MCP para um agente de programação com IA. Ele avalia as mudanças e mergulha fundo no código-fonte para entender o que aconteceu. Ele recomenda os patches certos e abre mudanças automaticamente no core da [Polymorfa](https://polymorfa.com/). Também sugere PRs para outras [bibliotecas](https://sentinel.polymorfa.com/libraries), e você vai ver isso em produção na próxima semana, em coordenação com os mantenedores de: hypermeow, whatsmeow, whatsapp-rust, Baileys Cobalt e zapo, nessa ordem.
+3. Essas informações são empacotadas direitinho em um pacote e enviadas via MCP para um agente de programação com IA. Ele avalia as mudanças e mergulha fundo no código-fonte para entender o que aconteceu. Ele recomenda os patches certos e abre mudanças automaticamente no core da [Polymorfa](https://polymorfa.com/pt-br/baileys?utm_source=baileys-wiki&utm_medium=docs&utm_campaign=release-v7-1-0). Também sugere PRs para outras [bibliotecas](https://sentinel.polymorfa.com/libraries), e você vai ver isso em produção na próxima semana, em coordenação com os mantenedores de: hypermeow, whatsmeow, whatsapp-rust, Baileys Cobalt e zapo, nessa ordem.
 4. O agente de programação com IA então usa as ferramentas MCP internas do Sentinel para avisar os mantenedores sobre as próximas mudanças no Discord/Slack, avaliar problemas de conformidade (lacunas de paridade), fazer benchmarks de desempenho e medir a % de conclusão e a % coberta por testes.
 5. O resultado final: um pull request ou issue sobre um problema real e verificado, publicado depois da verificação humana dos mantenedores e da publicação pela Polymorfa.
 
@@ -42,7 +42,7 @@ O Sentinel torna 100x mais fácil mantermos nossas bibliotecas, apesar das enorm
 
 ### O advento da Baileys
 
-Durante o mês de dezembro de 2026, vou me desafiar, como pessoa e junto com os membros do meu time na [Polymorfa](https://polymorfa.com/), a lançar uma versão minor ou patch da Baileys todo santo dia até o Ano-Novo.
+Durante o mês de dezembro de 2026, vou me desafiar, como pessoa e junto com os membros do meu time na [Polymorfa](https://polymorfa.com/pt-br/baileys?utm_source=baileys-wiki&utm_medium=docs&utm_campaign=release-v7-1-0), a lançar uma versão minor ou patch da Baileys todo santo dia até o Ano-Novo.
 
 **Sem breaking changes.** Só adições legais, mudanças documentadas e feedback real, interagindo diretamente com os usuários. Vamos começar limpando o backlog de issues e PRs que existe hoje. Já planejamos as próximas 2 versões minor: a 7.2.0 na segunda-feira, 7 de dezembro, e a 7.3.0 na quarta-feira, 9 de dezembro, e versões patch com correções de bugs e funcionalidades sem breaking changes vão pingar entre elas.
 
@@ -111,7 +111,7 @@ Ele aproveita muitos aprendizados do baileysrs, um projeto paralelo que o João 
 
 ### protococktail 1.1029496320.1 (`<major>.<client_revision>.<patch>`)
 
-O pacote npm `protococktail` distribui os tipos TypeScript gerados a partir de `WAProto.proto`. Você pode consultar as definições Protobuf sem login no [navegador de protocolos do Sentinel](https://sentinel.polymorfa.com/protocol/explorer?kind=proto-message), uma ferramenta da [Polymorfa](https://polymorfa.com).
+O pacote npm `protococktail` distribui os tipos TypeScript gerados a partir de `WAProto.proto`. Você pode consultar as definições Protobuf sem login no [navegador de protocolos do Sentinel](https://sentinel.polymorfa.com/protocol/explorer?kind=proto-message), uma ferramenta da [Polymorfa](https://polymorfa.com/pt-br/baileys?utm_source=baileys-wiki&utm_medium=docs&utm_campaign=release-v7-1-0).
 
 Estou sentado em cima do pacote protococktail no NPM há mais de 2 anos. Debati com centenas de pessoas ao longo desses anos sobre como a entrega de versões deveria funcionar.
 
@@ -188,4 +188,4 @@ Levei 2h30min para digitar isso kkkk minhas mãos estão morrendo e eu estou aco
 
 Te ligo na segunda 😉 📞 (preciso de um sono longo depois dessa).
 
-PS: Se você chegou até aqui, dá uma olhada na Polymorfa: temos um plano gratuito, temos um plano pago, temos tudo o que você quiser, é uma loja de doces. Reabrimos a lista de espera por e-mail para os usuários entrarem na fila quando terminarmos a reformulação interna. https://polymorfa.com/
+PS: Se você chegou até aqui, dá uma olhada na Polymorfa: temos um plano gratuito, temos um plano pago, temos tudo o que você quiser, é uma loja de doces. Reabrimos a lista de espera por e-mail para os usuários entrarem na fila quando terminarmos a reformulação interna. https://polymorfa.com/pt-br/baileys?utm_source=baileys-wiki&utm_medium=docs&utm_campaign=release-v7-1-0
