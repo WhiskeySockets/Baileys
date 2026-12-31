@@ -1,6 +1,6 @@
 import { jest } from '@jest/globals'
 import { AbstractSocketClient } from '../../Socket/Client/types'
-import { type BinaryNode, decodeBinaryNode } from '../../WABinary'
+import { type BinaryNode, decodeBinaryNode, S_WHATSAPP_NET } from '../../WABinary'
 
 class FakeSocketClient extends AbstractSocketClient {
 	state: 'none' | 'connecting' | 'open' | 'closed' = 'none'
@@ -69,6 +69,41 @@ const { makeSession } = await import('../TestUtils/session')
 const raceTimeout = <T>(p: Promise<T>, ms = 400) =>
 	Promise.race([p, new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`stalled past ${ms}ms`)), ms))])
 
+const answerLoginQueries = (ws: FakeSocketClient) => {
+	ws.onSentNode = (node, cb) => {
+		cb?.()
+		if (node.tag === 'iq' && node.attrs.id) {
+			const firstTag = Array.isArray(node.content) ? node.content[0]?.tag : undefined
+			if (firstTag === 'count') {
+				setImmediate(() =>
+					ws.emit(`TAG:${node.attrs.id}`, {
+						tag: 'iq',
+						attrs: { id: node.attrs.id, type: 'result', from: S_WHATSAPP_NET },
+						content: [{ tag: 'count', attrs: { value: '812' } }]
+					})
+				)
+			} else if (node.attrs.xmlns === 'passive') {
+				setImmediate(() =>
+					ws.emit(`TAG:${node.attrs.id}`, {
+						tag: 'iq',
+						attrs: { id: node.attrs.id, type: 'result', from: S_WHATSAPP_NET }
+					})
+				)
+			} else if (firstTag === 'digest') {
+				setImmediate(() =>
+					ws.emit(`TAG:${node.attrs.id}`, {
+						tag: 'iq',
+						attrs: { id: node.attrs.id, type: 'result', from: S_WHATSAPP_NET },
+						content: [{ tag: 'digest', attrs: {} }]
+					})
+				)
+			}
+		}
+
+		return true
+	}
+}
+
 describe('connection leftovers across close and reconnect', () => {
 	it('does not open a transport connection when disconnect() cancels a connect() waiting on close', async () => {
 		const { state, clear } = await makeSession()
@@ -108,6 +143,44 @@ describe('connection leftovers across close and reconnect', () => {
 			expect(ws.connectCalls).toBe(connectsBefore)
 			expect(sock.getStatus()).toBe('closed')
 			expect(await raceTimeout(c2Result)).toBe('rejected')
+		} finally {
+			await sock.destroy()
+			await clear()
+		}
+	})
+
+	it('skips post-login own-LID mapping and migration when the socket is destroyed as connect() resolves', async () => {
+		const { state, clear } = await makeSession()
+		state.creds.me = { id: '15550000202:1@s.whatsapp.net', name: 'Test' }
+		const storeLIDPNMappings = jest.fn(async () => {})
+		const migrateSession = jest.fn(async () => ({ migrated: 0, skipped: 0, total: 0 }))
+
+		const sock = makeSocket({
+			...DEFAULT_CONNECTION_CONFIG,
+			auth: state,
+			autoConnect: false,
+			reconnect: false,
+			makeSignalRepository: (...args) => {
+				const repo = DEFAULT_CONNECTION_CONFIG.makeSignalRepository(...args)
+				jest.spyOn(repo.lidMapping, 'storeLIDPNMappings').mockImplementation(storeLIDPNMappings)
+				jest.spyOn(repo, 'migrateSession').mockImplementation(migrateSession)
+				return repo
+			}
+		})
+		const ws = sock.ws as unknown as FakeSocketClient
+		answerLoginQueries(ws)
+
+		try {
+			const c = sock.connect().then(() => sock.destroy())
+			await new Promise(resolve => setImmediate(resolve))
+			ws.state = 'open'
+			ws.emit('CB:success', { tag: 'success', attrs: { lid: '999000202:1@lid' } })
+
+			await raceTimeout(c)
+			await new Promise(resolve => setTimeout(resolve, 35))
+			expect(sock.getStatus()).toBe('destroyed')
+			expect(storeLIDPNMappings).not.toHaveBeenCalled()
+			expect(migrateSession).not.toHaveBeenCalled()
 		} finally {
 			await sock.destroy()
 			await clear()

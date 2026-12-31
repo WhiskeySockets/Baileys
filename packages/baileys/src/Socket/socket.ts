@@ -2329,11 +2329,13 @@ export const makeSocket = (config: SocketConfig) => {
 		if (node.attrs.lid && authState.creds.me?.id) {
 			const myLID = node.attrs.lid
 			process.nextTick(async () => {
+				if (currentConnection() !== generation) return
 				try {
 					const myPN = authState.creds.me!.id
 
 					// Store our own LID-PN mapping
 					await signalRepository.lidMapping.storeLIDPNMappings([{ lid: myLID, pn: myPN }])
+					if (currentConnection() !== generation) return
 
 					// Migrate our own sessions; migrateSession uses any stored device-list,
 					// or falls back to stored session ids / primary device 0 plus our own device.
