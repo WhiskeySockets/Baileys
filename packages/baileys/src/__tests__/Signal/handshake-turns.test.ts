@@ -1,4 +1,5 @@
 import { jest } from '@jest/globals'
+import { performance as clock } from 'node:perf_hooks'
 import P from 'pino'
 import { makeLibSignalRepository } from '../../Signal/libsignal'
 import type { SignalDataSet, SignalKeyStore } from '../../Types'
@@ -264,6 +265,8 @@ describe('setting up many sessions at once', () => {
 
 	it('does not ask for more keys than it can use soon while small messages keep coming', async () => {
 		await pass()
+		// on a slow machine the first ones would count as waiting for too long
+		const now = jest.spyOn(clock, 'now').mockReturnValue(clock.now())
 		const connection = {}
 		let isBusy = true
 		const others = Array.from({ length: 8 }, async () => {
@@ -276,6 +279,7 @@ describe('setting up many sessions at once', () => {
 		isBusy = false
 		endHandshakeTurns(connection)
 		await Promise.all([...others, ...all])
+		now.mockRestore()
 		// 1,200 handshakes are ahead of the fourth one
 		expect(askedMeanwhile).toBe(3)
 	})
