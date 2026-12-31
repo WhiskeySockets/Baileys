@@ -45,6 +45,9 @@ jobs:
       - name: Run the Bun specs
         run: pnpm --filter baileys exec bun test --isolate .spec.ts
 
+      - name: Run libsignal session tests on Bun
+        run: pnpm --filter libsignal exec bun test test/session-step.test.ts test/session-bundle.test.ts
+
       # Bun 1.4.4 lacks the async fake timers that parts of the Jest suite use.
       - name: Run the unit suite
         if: matrix.bun == 'latest'

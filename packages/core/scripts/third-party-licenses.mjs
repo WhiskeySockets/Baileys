@@ -76,6 +76,13 @@ for (const [text, owners] of texts) {
 	out += `\n## ${[...new Set(owners)].join(', ')}\n\n\`\`\`\n${text}\n\`\`\`\n`
 }
 
+// Code taken into our own sources, or into those of the wacore crates, isn't a crate of its own.
+const copied = join(root, 'licenses')
+for (const file of readdirSync(copied).sort()) {
+	const text = readFileSync(join(copied, file), 'utf8').trim()
+	out += `\n## Code derived from ${file.replace(/\.txt$/, '')}\n\n\`\`\`\n${text}\n\`\`\`\n`
+}
+
 writeFileSync(join(root, 'THIRD_PARTY_LICENSES.md'), out)
 console.log(`[baileys-core] THIRD_PARTY_LICENSES.md: ${crates.length} crates, ${texts.size} distinct license texts`)
 if (missing.length) {

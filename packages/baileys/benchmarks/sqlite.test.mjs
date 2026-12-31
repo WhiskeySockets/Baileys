@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
-import { countStatements, sql, written } from './sqlite.mjs'
+import { checkpoint, countStatements, holdCheckpoints, sql, written } from './sqlite.mjs'
 
 test('a statement outside of a transaction is a commit too', () => {
 	const folder = mkdtempSync(join(tmpdir(), 'baileys-commits-'))
@@ -44,5 +44,37 @@ test('counts the operation after a common table expression', async () => {
 		assert.equal(sql.reads - reads, 5)
 	} finally {
 		db.close()
+	}
+})
+
+test('does a checkpoint only when it is asked to, and only if something was written', async () => {
+	const folder = mkdtempSync(join(tmpdir(), 'baileys-checkpoint-'))
+	const path = join(folder, 'session.db')
+	const sqliteDriverLoaders = { 'node:sqlite': async () => DatabaseSync }
+	holdCheckpoints({ sqliteDriverLoaders })
+	const Database = await sqliteDriverLoaders['node:sqlite']()
+	const db = new Database(path)
+	try {
+		db.exec('PRAGMA journal_mode = WAL; CREATE TABLE t (a)')
+		// far more than the 1000 pages after which SQLite would do one
+		const add = count => {
+			for (let i = 0; i < count; i++) db.exec('INSERT INTO t VALUES (zeroblob(4000))')
+		}
+
+		add(1100)
+		const { pages } = written(path)
+		assert(pages > 2000)
+		assert.equal(checkpoint(path), true)
+		assert.equal(checkpoint(path), false)
+		// the log starts anew, so the file doesn't grow
+		add(1)
+		assert.equal(written(path).pages, pages)
+		assert.equal(checkpoint(path), true)
+		db.exec('BEGIN; INSERT INTO t VALUES (1)')
+		db.exec('ROLLBACK')
+		assert.equal(checkpoint(path), false)
+	} finally {
+		db.close()
+		rmSync(folder, { recursive: true })
 	}
 })

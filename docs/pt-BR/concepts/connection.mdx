@@ -35,11 +35,11 @@ Com `autoConnect: false`, a opção `reconnect` decide o que acontece depois de 
 
 `defaultReconnectPolicy` faz o seguinte:
 
-- `restartRequired` (515), que o WhatsApp envia depois do pareamento: reconecta na hora
+- `restartRequired` (515), que o WhatsApp envia depois do pareamento: reconecta na hora. Se o Baileys já estava em novas tentativas, por qualquer motivo, espera como em qualquer outro erro, ou para se a conta ainda não estiver pareada
 - `loggedOut` (401), `forbidden` (403), `multideviceMismatch` (411) e `connectionReplaced` (440): para
 - um fechamento por `disconnect()` ou `logout()`: para
 - a conta ainda não está pareada, por exemplo porque os QR codes acabaram: para
-- qualquer outra coisa: espera 1 s, 2 s, 4 s e assim por diante, até 30 s, mais até 250 ms de variação aleatória. Se a conexão cair (408 ou 428) depois de ficar aberta por 10 s ou mais, a primeira tentativa não espera esse 1 s
+- qualquer outra coisa: espera 1 s, 2 s, 4 s e assim por diante, até 30 s. Cada espera é até 25% mais curta ou mais longa, ao acaso, mas nunca passa de 30 s, para que muitas contas não reconectem todas no mesmo instante. Se a conexão cair (408 ou 428) depois de ficar aberta por 10 s ou mais, a primeira tentativa acontece em até 250 ms
 
 Uma política personalizada recebe um `ReconnectContext`:
 
@@ -177,7 +177,7 @@ sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
 
 | `DisconnectReason` | Código | O que aconteceu | O que fazer |
 |---|---|---|---|
-| `restartRequired` | 515 | Normal depois do pareamento | Reconecte na hora |
+| `restartRequired` | 515 | Normal depois do pareamento | Reconecte na hora, e com backoff se ele se repetir |
 | `connectionClosed` | 428 | A conexão foi fechada, por exemplo por `disconnect()` | Reconecte com backoff, a não ser que você a tenha fechado |
 | `connectionLost`, `timedOut` | 408 | A conexão caiu, ou um keep-alive ficou sem resposta | Reconecte com backoff |
 | `badSession` | 500 | Um erro no WhatsApp. A sessão não está corrompida. | Reconecte com backoff |
@@ -198,7 +198,7 @@ Quando o WhatsApp encerra a conexão com um `<stream:error>`, o Baileys informa 
 | `<conflict type="replaced">`, com ou sem `code` | `440` (`connectionReplaced`) | Outro cliente assumiu a sessão. Não reconecte automaticamente. |
 | `<conflict>` de qualquer outro tipo, como `device_removed`, com ou sem `code` | `401` (`loggedOut`) | O dispositivo foi removido. Apague o estado de autenticação e pareie de novo. |
 | `code="516"` | `401` (`loggedOut`) | O WhatsApp Web faz logout com este código. Pareie de novo. |
-| `code="515"` | `515` (`restartRequired`) | Reconecte imediatamente. Isso é normal após o pareamento. |
+| `code="515"` | `515` (`restartRequired`) | Reconecte imediatamente. Isso é normal após o pareamento. Se ele se repetir, reconecte com backoff. |
 | `code` igual a `401`, `403`, `411` ou `440` sem filho `<conflict>` | O mesmo código | Não reconecte. A `defaultReconnectPolicy` para nesses códigos. Depois de `401` (`loggedOut`), apague o estado de autenticação e pareie de novo. |
 | Qualquer outro `code` sem filho `<conflict>`, como `500` ou `503` | O mesmo código | `500` (`badSession`) é um erro do servidor, não uma sessão corrompida. Reconecte com backoff. |
 | Sem `code` e sem filho `<conflict>`, com outro filho como `<ack>` ou `<xml-not-well-formed>`, ou sem nenhum filho | `408` (`connectionLost`) | As credenciais continuam válidas. Reconecte. |
@@ -255,11 +255,13 @@ sock.ev.on('connection.update', ({ loginFailure }) => {
 
 Depois de `logout`, as credenciais não funcionam mais. Apague o estado de autenticação antes de parear de novo.
 
-`registerConnectionEndHandler(handler)` executa `handler` toda vez que uma conexão termina, antes de `connection: 'close'` ser emitido. `registerSocketEndHandler(handler)` executa uma vez, quando o socket é destruído.
+`registerConnectionEndHandler(handler)` executa `handler` toda vez que uma conexão termina, antes de `connection: 'close'` ser emitido. `registerSocketEndHandler(handler)` executa uma vez, quando o socket é destruído. Dentro de um handler de fim de conexão, `end()`, `destroy()` e `disconnect()` podem retornar antes de a conexão terminar de fechar. Com `autoConnect: false`, um trabalho que um handler já terminado deixou em andamento, como um timer, pode chamá-los enquanto os seus outros handlers de fim de conexão ainda estão em execução. Essas chamadas esperam até o fechamento terminar, mas no máximo 10 segundos, e não esperam se o socket já estiver sendo destruído. Os 10 segundos também valem para chamadas posteriores feitas por qualquer coisa que um handler iniciou, como uma nova conexão. Se o fechamento precisar de mais tempo, ele termina depois que as chamadas retornam.
 
 Se uma mensagem ainda estiver sendo processada quando a conexão terminar, ela chega aos seus listeners antes de `connection: 'close'`. O fechamento espera por ela no máximo 2 segundos, mas não pelo histórico de conversas nem por mensagens que não puderam ser decifradas. Com `autoConnect: false`, essas mensagens, e uma mensagem que precisa de mais do que os 2 segundos, podem chegar depois do fechamento. Uma mensagem que ainda aguarda a sua vez, ou uma resposta de bot que não pôde ser confirmada, é enviada de novo pelo servidor na próxima conexão. Depois de um logout, o servidor não envia nada de novo; por isso, com `autoConnect: false`, essa mensagem ainda pode chegar depois do fechamento.
 
-Antes de criar o próximo socket para a mesma conta, espere por `connection: 'close'`. Se você mesmo encerrar o socket, `await sock.end(undefined)` é suficiente.
+Antes de criar o próximo socket para a mesma conta, espere por `connection: 'close'`. Se você mesmo encerrar o socket, `await sock.end(undefined)` é suficiente. Dentro de um handler de fim de conexão, nenhum dos dois funciona: `end()` pode retornar antes do fechamento, e esperar ali por `connection: 'close'` nunca termina, porque o fechamento espera o handler. Crie o próximo socket no seu listener de `connection.update`.
+
+O fechamento não espera os seus próprios listeners, como o que salva as credenciais. Antes de o processo terminar ou de fechar o banco de dados, feche o socket e chame `saveCreds()` mais uma vez. [Sessões](/pt-BR/authentication/session-management) mostra a ordem. Se você escreveu o seu próprio armazenamento, espere antes os salvamentos anteriores, para que um mais antigo não termine por último.
 
 ## Relacionado
 
