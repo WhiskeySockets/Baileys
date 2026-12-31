@@ -124,13 +124,18 @@ const countCalls = async (runtime, side) => {
 	)
 }
 
+/** Whatever else the machine does only ever makes a time longer. A round has only some of them, and 0 for the others. */
+const fastest = values => {
+	const measured = values.filter(Boolean)
+	return measured.length ? Math.min(...measured) : 0
+}
+
 const measureTime = async (runtime, side) => {
 	const rounds = WARM_UP + 8
-	const fields = ['block', 'duration', 'cpu']
+	const fields = ['block', 'duration', 'cpu', 'checkpoint']
 	const measured = await measure(runtime, 'time', side, { rounds })
 	addCases(side, measured, names, { rounds, warmUp: WARM_UP, fields }, (found, first) => ({
-		// whatever else the machine does only ever makes a time longer. A round has only some of them, and 0 for the others
-		...Object.fromEntries(fields.map(field => [field, Math.min(...found.map(round => round[field]).filter(Boolean))])),
+		...Object.fromEntries(fields.map(field => [field, fastest(found.map(round => round[field]))])),
 		warmUp: first.reduce((sum, { cpu }) => sum + cpu, 0)
 	}))
 }
@@ -165,7 +170,7 @@ const PARTS = {
 		atOnce: 4
 	},
 	calls: { metrics: CALLS, samples: 4, run: countCalls, atOnce: 4 },
-	time: { metrics: ['cpu', 'warmUp', 'duration', 'block'], samples: 6, run: measureTime, atOnce: 1 },
+	time: { metrics: ['cpu', 'warmUp', 'duration', 'block', 'checkpoint'], samples: 6, run: measureTime, atOnce: 1 },
 	memory: { metrics: ['memory'], samples: 6, run: measureMemory, atOnce: 3 },
 	size: { metrics: ['size'], samples: 1, run: measurePackages, atOnce: 1 }
 }
