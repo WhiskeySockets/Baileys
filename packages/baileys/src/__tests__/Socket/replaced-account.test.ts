@@ -167,16 +167,16 @@ describe.each(['resetGroupSenderKeyMemory', 'forgetGroupSenderKey'] as const)('%
 
 const postgres = DATABASES.find(([name]) => name === 'Postgres')
 if (postgres) {
-	it('keeps the socket after losing a Postgres commit reply and retrying the same keys', async () => {
+	it('keeps the socket after losing the answer of Postgres to a save and retrying the same keys', async () => {
 		const database = await postgres[1]()
 		let loseReply = false
 		const store = await database.openWithHook(async (sql, when) => {
-			if (loseReply && sql === 'COMMIT' && when === 'after') {
+			if (loseReply && sql.startsWith('INSERT INTO baileys_sql_keys') && when === 'after') {
 				loseReply = false
 				await database.query(
 					'SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()'
 				)
-				throw new Error('Lost the commit reply')
+				throw new Error('Lost the answer')
 			}
 		})
 		try {

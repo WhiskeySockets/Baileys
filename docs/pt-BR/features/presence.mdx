@@ -29,10 +29,16 @@ sock.ev.on('presence.update', ({ id, presences }) => {
 | Campo | Significado |
 |---|---|
 | `lastKnownPresence` | Um dos valores abaixo |
-| `lastSeen` | Quando a pessoa esteve online pela última vez, como timestamp Unix, se você puder ver |
-| `groupOnlineCount` | Quantos membros do grupo estão online, se o WhatsApp informar |
+| `lastSeen` | Quando a pessoa esteve online pela última vez, como timestamp Unix. Não vem se o WhatsApp não informar |
+| `groupOnlineCount` | Quantos membros do grupo estão online. Só em grupos |
 
 Quando alguém para de digitar, você recebe `available`, não `paused`.
+
+Se nenhuma atualização chegar, confira:
+
+- Sua conta precisa estar `available`. Enquanto ela está offline, o WhatsApp segura as atualizações.
+- A inscrição termina junto com a conexão. Chame `presenceSubscribe` de novo sempre que `connection.update` disser `open`.
+- As atualizações de uma pessoa chegam com o LID dela, mesmo que você tenha usado o número de telefone. `await sock.signalRepository.lidMapping.getPNForLID(id)` devolve o JID do número de telefone, ou `null`. Passe-o por `jidNormalizedUser` antes de comparar, porque ele pode trazer um dispositivo.
 
 ## Mostrar que você está digitando
 

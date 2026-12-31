@@ -83,7 +83,7 @@ const makePropsChildren = (
 ): BinaryNode[] =>
 	entries.map(e => ({
 		tag: 'prop',
-		attrs: Object.fromEntries(Object.entries(e).filter(([, v]) => v !== undefined)) as Record<string, string>
+		attrs: Object.fromEntries(Object.entries(e).filter(([, v]) => v !== undefined))
 	}))
 
 describe('fetchProps on login init', () => {
@@ -257,5 +257,117 @@ describe('fetchProps on login init', () => {
 		await waitFor(() => abtQueries >= 1)
 		await pause()
 		expect(credsUpdates.some(u => u.lastPropHash !== undefined)).toBe(false)
+	})
+
+	describe('after a reconnect', () => {
+		const VALUES = {
+			'10518': '1',
+			'9666': '1',
+			'14303': '1',
+			'3639': '7',
+			'4746': '0',
+			'865': '604800',
+			'909': '26',
+			'996': '86400',
+			'997': null
+		}
+
+		const login = async (saved: object | undefined, answer: BinaryNode) => {
+			const creds = initAuthCreds()
+			creds.me = { id: '15551234567:1@s.whatsapp.net', lid: '100000000000001:1@lid', name: 'Test' }
+			creds.registered = true
+			creds.lastPropHash = 'old'
+			creds.serverProps = saved as typeof creds.serverProps
+			const updates: Array<Partial<typeof creds>> = []
+			let asked: BinaryNode | undefined
+			const sock = makeWASocket({
+				...DEFAULT_CONNECTION_CONFIG,
+				auth: { creds, keys: makeKeys() },
+				fireInitQueries: true,
+				syncFullHistory: false,
+				shouldSyncHistoryMessage: () => false,
+				markOnlineOnConnect: false
+			})
+			teardown = () => sock.end(undefined)
+			const atStart = { ...sock.serverProps }
+			sock.ev.on('creds.update', update => updates.push(update))
+			const ws = sock.ws as unknown as FakeSocketClient
+			ws.onSend = data => {
+				void decodeSentFrame(data).then(node => {
+					const { id, xmlns } = node.attrs
+					if (node.tag !== 'iq' || !id) return
+					let content: BinaryNode[] = []
+					if (xmlns === 'abt') {
+						asked = getBinaryNodeChild(node, 'props')
+						content = [answer]
+					} else if (xmlns === 'encrypt' && getBinaryNodeChild(node, 'count')) {
+						content = [{ tag: 'count', attrs: { value: '800' } }]
+					}
+
+					ws.emit(`TAG:${id}`, { tag: 'iq', attrs: { from: S_WHATSAPP_NET, type: 'result', id }, content })
+				})
+			}
+
+			ws.emit('CB:success', { tag: 'success', attrs: { lid: '100000000000001:1@lid', t: '1700000000' } })
+			await waitFor(() => !!asked)
+			await pause()
+			return { sock, creds, updates, asked: asked!, atStart }
+		}
+
+		const FROM_SERVER = {
+			lidTrustedTokenIssueToLid: true,
+			placeholderMessageResendMaxDays: 7,
+			usernameContactDisplay: false,
+			tcTokenLifetime: { duration: 604800, buckets: 26 },
+			tcTokenSentLifetime: { duration: 86400, buckets: 4 }
+		}
+
+		it('keeps the values when the server says nothing changed', async () => {
+			const { sock, asked, atStart, updates } = await login(
+				{ hash: 'old', values: VALUES },
+				{ tag: 'props', attrs: { protocol: '1' }, content: [] }
+			)
+			expect(atStart).toMatchObject(FROM_SERVER)
+			expect(asked.attrs.hash).toBe('old')
+			expect(sock.serverProps).toMatchObject(FROM_SERVER)
+			expect(updates.some(update => update.serverProps)).toBe(false)
+		})
+
+		it('adds what changed to the saved values', async () => {
+			const { sock, creds } = await login(
+				{ hash: 'old', values: VALUES },
+				{
+					tag: 'props',
+					attrs: { hash: 'new' },
+					content: makePropsChildren([{ config_code: '909', config_value: '8' }])
+				}
+			)
+			expect(sock.serverProps).toMatchObject({ ...FROM_SERVER, tcTokenLifetime: { duration: 604800, buckets: 8 } })
+			expect(creds.lastPropHash).toBe('new')
+			expect(creds.serverProps).toEqual({ hash: 'new', values: { ...VALUES, '909': '8' } })
+		})
+
+		it.each([
+			['none were saved', undefined],
+			['some are missing', { hash: 'old', values: { '14303': '1' } }],
+			['they belong to another hash', { hash: 'older', values: VALUES }]
+		])('asks for all values if %s', async (_, saved) => {
+			const { sock, asked, creds, updates, atStart } = await login(saved, {
+				tag: 'props',
+				attrs: { hash: 'old' },
+				content: makePropsChildren([
+					{ config_code: '14303', config_value: '1' },
+					{ config_code: '909', config_value: 'abc' }
+				])
+			})
+			// a lifetime made up from missing values would delete tokens that still count
+			expect(atStart.tcTokenLifetime).toBeUndefined()
+			expect(atStart.lidTrustedTokenIssueToLid).toBe(false)
+			expect(asked.attrs.hash).toBeUndefined()
+			expect(sock.serverProps.lidTrustedTokenIssueToLid).toBe(true)
+			expect(sock.serverProps.tcTokenLifetime).toEqual({ duration: 604800, buckets: 4 })
+			expect(creds.serverProps).toMatchObject({ hash: 'old', values: { '14303': '1', '865': null } })
+			expect(updates.some(update => update.serverProps)).toBe(true)
+		})
 	})
 })

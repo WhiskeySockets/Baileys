@@ -49,7 +49,7 @@ describe('lazy tctoken index loading', () => {
 
 		const store = new Map<string, unknown>([
 			[TC_TOKEN_INDEX_KEY, { token: Buffer.from(JSON.stringify([expiredJid, validJid])) }],
-			[expiredJid, { token: Buffer.from([1, 2, 3]), timestamp: String(nowSec - 60 * 60 * 24 * 60) }],
+			[expiredJid, { token: Buffer.from([1, 2, 3]), timestamp: String(nowSec - 60 * 60 * 24 * 200) }],
 			[validJid, { token: Buffer.from([4, 5, 6]), timestamp: String(nowSec - 60) }]
 		])
 
