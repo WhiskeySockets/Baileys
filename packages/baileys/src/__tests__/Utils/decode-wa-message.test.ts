@@ -759,6 +759,47 @@ describe('a group message with one part that opens and others that fail', () => 
 	})
 })
 
+describe('a message that is decrypted a second time', () => {
+	/** Each call takes the next result of its part. */
+	const decryptTwice = async (pairwise: Error[], group: (Error | proto.IMessage)[]) => {
+		const next = (results: (Error | proto.IMessage)[]) => async () => {
+			const result = results.shift()!
+			if (result instanceof Error) throw result
+			return Buffer.concat([proto.Message.encode(result).finish(), Buffer.of(1)])
+		}
+
+		const repository = {
+			decryptMessage: next(pairwise),
+			decryptGroupMessage: next(group)
+		} as unknown as SignalRepositoryWithLIDStore
+		const stanza = message({ id: 'AGAIN', from: GROUP_ID, participant: '22:5@lid' })
+		stanza.content = ['msg', 'skmsg'].map(type => ({ tag: 'enc', attrs: { type }, content: Buffer.of(1) }))
+		const pending = decryptMessageNode(stanza, ME_ID, ME_LID, repository, P({ level: 'silent' }))
+		await pending.decrypt()
+		expect(pending.getRetryReason()).toBe(RetryReason.SignalErrorNoSession)
+		await pending.decrypt()
+		return pending
+	}
+
+	const noSession = () => new SignalError('NO_SESSION', 'no session')
+
+	it('reports the reason of the second failure', async () => {
+		const badMac = new SignalError('INVALID_MESSAGE', 'BadMac')
+		const { getRetryReason } = await decryptTwice([noSession(), badMac], [noSession(), noSession()])
+		expect(getRetryReason()).toBe(RetryReason.SignalErrorBadMac)
+	})
+
+	it('is complete when the second attempt reads the group part and the pairwise part was used before', async () => {
+		const { fullMessage, getRetryReason } = await decryptTwice(
+			[noSession(), new Error(MISSING_KEYS_ERROR_TEXT)],
+			[noSession(), { conversation: 'hello' }]
+		)
+		expect(fullMessage.message?.conversation).toBe('hello')
+		expect(fullMessage.messageStubType).toBeUndefined()
+		expect(getRetryReason()).toBeUndefined()
+	})
+})
+
 describe('decryptMessageNode ordering', () => {
 	it.each(['22:0@lid', '22:5@hosted.lid'])('defers repository calls for %s until after queued work', async from => {
 		const calls: string[] = []
