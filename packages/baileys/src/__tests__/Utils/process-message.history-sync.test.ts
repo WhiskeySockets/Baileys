@@ -458,7 +458,9 @@ describe('processMessage history sync isLatest (#2005)', () => {
 		/** a part of the history with three chats by number, and what the server answers to a lookup */
 		const receive = async (lookup: () => Promise<LIDMapping[] | undefined>) => {
 			const { ctx, historyEvents } = makeCtx()
-			const data: Record<string, Record<string, unknown>> = { 'lid-mapping': { '15555550100': '900000000000100' } }
+			const data: Record<string, Record<string, unknown>> = {
+				'lid-mapping': { '15555550100': '900000000000100', '900000000000100_reverse': '15555550100' }
+			}
 			ctx.keyStore.get = async (type: string, ids: string[]) =>
 				Object.fromEntries(ids.filter(id => data[type]?.[id]).map(id => [id, data[type]![id]]))
 			ctx.keyStore.set = async (update: Record<string, Record<string, unknown>>) => {

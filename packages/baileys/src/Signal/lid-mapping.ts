@@ -389,6 +389,8 @@ export class LIDMappingStore {
 	 * TTL as pairs so failed-save markers are never evicted by LRU while needed, yet still expire after 3 days.
 	 */
 	private failedSaves?: TtlCache<Set<string>>
+	/** The rows that the other direction does not confirm, and whether WhatsApp had no LID for the number either */
+	private conflicts?: TtlCache<boolean>
 
 	constructor(
 		keys: SignalKeyStoreWithTransaction,
@@ -417,6 +419,39 @@ export class LIDMappingStore {
 		return reports
 	}
 
+	/**
+	 * Reads rows, each with the row of the other direction. A row counts only if the other one agrees.
+	 */
+	private async readRows(ids: string[], reverse: boolean) {
+		const rows: Record<string, string | null | undefined> = await this.keys.get('lid-mapping', ids)
+		// a store with `lidLayout` has both directions in one row
+		if (this.reported) return rows
+		const others = new Map<string, string>()
+		for (const id of ids) {
+			const value = rows[id]
+			if (value && typeof value === 'string') others.set(id, reverse ? value : `${value}_reverse`)
+			else this.conflicts?.del(id)
+		}
+
+		if (!others.size) return rows
+		const back = await this.keys.get('lid-mapping', [...new Set(others.values())])
+		let known = rows
+		for (const [id, other] of others) {
+			if (back[other] === (reverse ? id.slice(0, -'_reverse'.length) : id)) {
+				this.conflicts?.del(id)
+				continue
+			}
+
+			// a key store can keep what it returned
+			if (known === rows) known = { ...rows }
+			known[id] = undefined
+			this.conflicts ??= new TtlCache<boolean>({ stdTTL: MAPPING_TTL_SECONDS })
+			if (this.conflicts.get(id) === undefined) this.conflicts.set(id, false)
+		}
+
+		return known
+	}
+
 	/** Reads rows, and remembers the pairs in them that no save has changed in the meantime. */
 	private async readPairs(ids: string[], reverse: boolean): Promise<Record<string, string | null | undefined>> {
 		const savesSince = this.startRead()
@@ -425,7 +460,7 @@ export class LIDMappingStore {
 		let stored: Record<string, string | null | undefined>
 		let out: Record<string, string | null | undefined>
 		try {
-			stored = await this.keys.get('lid-mapping', ids)
+			stored = await this.readRows(ids, reverse)
 			out = stored
 			const hasOverlap = savesSince.length > 0
 			const hasReports = !!reports && reports.length > 0
@@ -470,7 +505,7 @@ export class LIDMappingStore {
 		}
 
 		if (reread?.length) {
-			const fresh = await this.keys.get('lid-mapping', reread)
+			const fresh = await this.readRows(reread, reverse)
 			for (const id of reread) {
 				const value = fresh[id]
 				if (value && typeof value === 'string') {
@@ -916,6 +951,8 @@ export class LIDMappingStore {
 		const hasReports = !!reports && reports.length > 0
 		for (const { pnUser, lidUser } of writes) {
 			this.failedSaves?.del(pnUser)
+			this.conflicts?.del(pnUser)
+			this.conflicts?.del(`${lidUser}_reverse`)
 			// The pair of another account may have been saved after this one, so the next lookup asks the store.
 			if (hasReports && isReplaced(reports, pnUser, lidUser)) this.uncachePair(pnUser, lidUser)
 			else this.cachePair(pnUser, lidUser)
@@ -1048,7 +1085,7 @@ export class LIDMappingStore {
 		if (pending?.length) {
 			const pnUsers = pending.length === 1 ? [pending[0]!.pnUser] : [...new Set(pending.map(item => item.pnUser))]
 			// The transaction has its own cache. Its rows can be uncommitted or older than a later save.
-			const stored = inTransaction ? await this.keys.get('lid-mapping', pnUsers) : await this.readPairs(pnUsers, false)
+			const stored = inTransaction ? await this.readRows(pnUsers, false) : await this.readPairs(pnUsers, false)
 			for (const { pn, pnUser, decoded } of pending) {
 				const cached = (!inTransaction && this.mappingCache.getLid(pnUser)) || stored[pnUser]
 				if (cached && typeof cached === 'string') {
@@ -1060,7 +1097,7 @@ export class LIDMappingStore {
 
 					if (pns.length === 1) return [pair]
 					;(successfulPairs ??= {})[pn] = pair
-				} else if (useUSync) {
+				} else if (useUSync && !this.conflicts?.get(pnUser)) {
 					this.logger.trace(`No LID mapping found for PN user ${pnUser}; batch getting from USync`)
 					const device = decoded.device || 0
 					let normalizedPn = jidNormalizedUser(pn)
@@ -1082,6 +1119,15 @@ export class LIDMappingStore {
 			const usyncPns = Object.keys(usyncFetch)
 			if (usyncPns.length > 0) {
 				const result = await this.pnToLIDFunc?.(usyncPns)
+				// Only an answer without a LID is not asked for again. A LID counts once it is saved.
+				if (result && this.conflicts?.size) {
+					const answered = new Set(result.map(({ pn }) => jidDecode(pn)?.user))
+					for (const pn of usyncPns) {
+						const { user } = jidDecode(pn)!
+						if (!answered.has(user) && this.conflicts.get(user) === false) this.conflicts.set(user, true)
+					}
+				}
+
 				if (result && result.length > 0) {
 					// The server response can arrive after the transaction that started the lookup.
 					// A store with `lidLayout` takes no LIDs inside one that is still open. The answer is right without that.
@@ -1184,9 +1230,7 @@ export class LIDMappingStore {
 				pending.length === 1
 					? [`${pending[0]!.lidUser}_reverse`]
 					: [...new Set(pending.map(item => `${item.lidUser}_reverse`))]
-			const stored = inTransaction
-				? await this.keys.get('lid-mapping', reverseKeys)
-				: await this.readPairs(reverseKeys, true)
+			const stored = inTransaction ? await this.readRows(reverseKeys, true) : await this.readPairs(reverseKeys, true)
 
 			for (const { lid, lidUser, decoded } of pending) {
 				const pnUser = (!inTransaction && this.mappingCache.getPn(lidUser)) || stored[`${lidUser}_reverse`]
@@ -1212,6 +1256,8 @@ export class LIDMappingStore {
 		this.mappingCache.close()
 		this.failedSaves?.close()
 		this.failedSaves = undefined
+		this.conflicts?.close()
+		this.conflicts = undefined
 	}
 }
 
@@ -1220,6 +1266,15 @@ const storeMappings = LIDMappingStore.prototype.storeLIDPNMappings
 const readMappings = LIDMappingStore.prototype.getLIDsForPNs
 export const storesMemberPairs = (store: LIDMappingStore) =>
 	store.storeLIDPNMappings === storeMappings && store.getLIDsForPNs === readMappings
+
+/**
+ * Whether the last lookup of a user found a row that the other direction does not confirm.
+ *
+ * Not a method: apps can make a signal repository of their own, and its mapping store would lack it.
+ * @internal
+ */
+export const hasConflictingRows = (store: LIDMappingStore, jid: string) =>
+	store['conflicts']?.get(`${jidDecode(jid)?.user}${isLid(jid) ? '_reverse' : ''}`) !== undefined
 
 /**
  * Drops a pair from the cache of a mapping store, so that the key store is asked for it again.

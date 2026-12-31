@@ -491,6 +491,44 @@ await sock.sendMessage(jid, {
 
 WhatsApp Web doesn't show offers. In individual chats, Baileys sends it a normal button instead: a copy button for a code, or a link button for a link. If the message has quick replies or already has three buttons, Baileys puts the code or the link in the text.
 
+### Catalog buttons
+
+`cta_catalog` opens the catalog of a business account. Add `productId` to open one product.
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'See what is new in our shop',
+		nativeFlow: {
+			buttons: [{ type: 'cta_catalog', text: 'Open the catalog', businessPhoneNumber: '15550100' }]
+		}
+	}
+})
+```
+
+`catalog_message` does the same without a label of your own: WhatsApp picks the text. With `thumbnailProductRetailerId` you choose the product whose picture it shows.
+
+`businessPhoneNumber` takes a phone number with its country code. A LID gives a broken link, so Baileys refuses it. To set up a catalog, see [Business accounts](/features/business).
+
+### WhatsApp Flows buttons
+
+A Flow is a form that Meta hosts for a business. If you have one, `galaxy_message` opens it:
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'Book your visit',
+		nativeFlow: {
+			buttons: [{ type: 'galaxy_message', text: 'Pick a time', flowId: '1234567890', flowToken: 'visit-42' }]
+		}
+	}
+})
+```
+
+`flowToken` comes back with the answer, so you know which message it belongs to. Baileys makes one if you leave it out. A Flow of another business shows the button, but fails when someone taps it.
+
+Without a Meta business account, use a [form](/messaging/forms) instead.
+
 ### Header media
 
 The header can carry one image, video or document. Baileys uploads it like any other media.
@@ -827,6 +865,15 @@ sock.ev.on('messages.upsert', ({ messages }) => {
 | Flow, form or `single_select` on the phone | `interactiveResponseMessage` | `native_flow` |
 
 For `native_flow` replies, `params` holds the parsed `paramsJson` and `id` holds `params.id` when it is a string. Replies to a [form](/messaging/forms) also have `answers`.
+
+The reply to a [WhatsApp Flow](#whatsapp-flows-buttons) has `flowResponse`. Its `answers` holds the values by field name, and `fields` lists every field with its screen and label:
+
+```typescript
+const response = getInteractiveResponse(msg)
+if (response?.type === 'native_flow' && response.flowResponse) {
+	console.log(response.flowResponse.answers) // { day: 'tomorrow', ... }
+}
+```
 
 ## Send a reply
 

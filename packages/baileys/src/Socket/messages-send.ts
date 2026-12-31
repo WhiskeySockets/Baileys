@@ -169,7 +169,13 @@ import {
 	WADeviceId
 } from '../WABinary'
 import { USyncQuery, USyncUser } from '../WAUSync'
-import { deviceCacheKey, type DeviceWithJid, refusedCompanionRosters, resolveCachedDevices } from './device-cache'
+import {
+	deviceCacheKey,
+	type DeviceWithJid,
+	makeDeviceLookups,
+	refusedCompanionRosters,
+	resolveCachedDevices
+} from './device-cache'
 import { groupDistributionHash } from './group-distribution'
 import { makeGroupSenderKeys } from './group-sender-keys'
 import { makeNewsletterSocket } from './newsletter'
@@ -523,6 +529,7 @@ export const makeMessagesSocket = (
 	const userDevicesCache = config.userDevicesCache || makeSmallNodeCache<FullJid[]>(DEFAULT_CACHE_TTLS.USER_DEVICES) // 5 minutes
 	/** Serializes writes to userDevicesCache across USync refresh and device-notification handling. */
 	const devicesMutex = makeMutex()
+	const deviceLookups = makeDeviceLookups()
 	// Created only after a mismatch. A group stays stale until a refresh succeeds, with one attempt a minute.
 	let groupRefresh: LRUCache<string, { stale: boolean; notBefore: number }> | undefined
 	/** The last device lookup of each direct chat after such an answer, and the hash that caused it */
@@ -808,6 +815,22 @@ export const makeMessagesSocket = (
 			return deviceResults
 		}
 
+		const { changed, end } = deviceLookups.start(toFetch)
+		try {
+			return await fetchDevices(toFetch, deviceResults, changed, ignoreZeroDevices, joinedLids)
+		} finally {
+			end()
+		}
+	}
+
+	/** @param changed - the lists that changed since this query was sent, their part of the answer isn't cached */
+	const fetchDevices = async (
+		toFetch: string[],
+		deviceResults: DeviceWithJid[],
+		changed: Set<string>,
+		ignoreZeroDevices: boolean,
+		joinedLids?: JoinedLids
+	): Promise<DeviceWithJid[]> => {
 		const query = new USyncQuery().withContext('message').withDeviceProtocol().withLIDProtocol()
 
 		for (const jid of toFetch) {
@@ -817,6 +840,7 @@ export const makeMessagesSocket = (
 		const result = await executeUSyncQuery(query)
 
 		if (result) {
+			const lidPnPairs: { lid: string; pn: string }[] = []
 			const lidResults = result.list.filter(a => !!a.lid || !!a.pn)
 			if (lidResults.length > 0) {
 				const isLid = (jid: string) => Boolean(isLidUser(jid) || isHostedLidUser(jid))
@@ -825,7 +849,6 @@ export const makeMessagesSocket = (
 				// Only pairs with both a LID side and a PN side can establish or update a LID-PN mapping.
 				// Device queries addressed by LID echo the same LID back in <lid val="..."> without a PN;
 				// treat those as already-addressed LIDs instead of newly mapped ones.
-				const lidPnPairs: { lid: string; pn: string }[] = []
 				const newLids: typeof lidPnPairs = []
 				const knownLids: string[] = []
 				for (const item of lidResults) {
@@ -929,13 +952,26 @@ export const makeMessagesSocket = (
 			}
 
 			await devicesMutex.mutex(async () => {
+				if (changed.size) {
+					// the change can have named only one address of a pair that we learn from this answer
+					for (const { lid, pn } of lidPnPairs) {
+						const keys = [lid, pn].map(jid => deviceCacheKey(jidDecode(jid)!))
+						if (keys.some(key => changed.has(key))) keys.forEach(key => changed.add(key))
+					}
+				}
+
+				const entries = Object.entries(deviceMap)
+				const current = changed.size ? entries.filter(([key]) => !changed.has(key)) : entries
 				if (userDevicesCache.mset) {
 					// if the cache supports mset, we can set all devices in one go
-					await userDevicesCache.mset(Object.entries(deviceMap).map(([key, value]) => ({ key, value })))
+					if (current.length) await userDevicesCache.mset(current.map(([key, value]) => ({ key, value })))
 				} else {
-					for (const key in deviceMap) {
-						if (deviceMap[key]) await userDevicesCache.set(key, deviceMap[key])
-					}
+					for (const [key, value] of current) await userDevicesCache.set(key, value)
+				}
+
+				// the next message asks again
+				if (current.length < entries.length) {
+					for (const key of changed) if (deviceMap[key]) await userDevicesCache.del(key)
 				}
 			})
 
@@ -3242,13 +3278,17 @@ export const makeMessagesSocket = (
 			const changed = await authState.keys.transaction(async () => {
 				const { [groupJid]: memory } = await authState.keys.get('sender-key-memory', [groupJid])
 				if (!memory) return
-				const kept = Object.fromEntries(Object.entries(memory).filter(([jid]) => !isDevice(jid)))
-				const found = Object.keys(kept).length < Object.keys(memory).length
+				const found = Object.keys(memory).some(isDevice)
 				// without a mapping the device may be listed under an address we can't match, so everyone gets the key again
 				if (found || !alternate) {
-					const next = found ? kept : null
+					// a device can ask many times before the next message
+					if (!Object.entries(memory).some(([jid, hasKey]) => hasKey && (!found || isDevice(jid)))) return
+					// They stay listed: the key is still replaced when one of them leaves
+					const next = Object.fromEntries(
+						Object.entries(memory).map(([jid, hasKey]) => [jid, hasKey && found && !isDevice(jid)])
+					)
 					await authState.keys.set({ 'sender-key-memory': { [groupJid]: next } })
-					return { next, forgotten: Object.keys(memory).filter(jid => !next?.[jid]) }
+					return { next, forgotten: Object.keys(memory).filter(jid => !next[jid]) }
 				}
 			}, `sender-key-memory:${groupJid}`)
 			if (!changed) return
@@ -4025,6 +4065,7 @@ export const makeMessagesSocket = (
 	return Object.assign(sock, {
 		userDevicesCache,
 		devicesMutex,
+		deviceLookups,
 		scheduledMessageCache,
 		unscheduleMessage,
 		issuePrivacyTokens,

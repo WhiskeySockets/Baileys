@@ -627,6 +627,40 @@ describe('group sender key rotation (#2297)', () => {
 		}
 	})
 
+	it.each([
+		['LID', GROUP_A, ALICE_LID, ALICE_LID_COMPANION, BOB_LID],
+		['phone number', GROUP_PN, ALICE_PN, ALICE_PN_COMPANION, BOB_PN]
+	])('gives the new key of a %s group to the devices that are left', async (_, group, alice, companion, bob) => {
+		const senders: BinaryNode['attrs'][] = [{ from: ALICE_PN }, { from: ALICE_LID }, { from: ALICE_PN, lid: ALICE_LID }]
+		for (const attrs of senders) {
+			const devicesOf = (user: string, server: FullJid['server']) => [0, 2].map(device => ({ user, server, device }))
+			const client = await setup({
+				devicesByUser: {
+					[ALICE_LID]: devicesOf('100000000000001', 'lid'),
+					[ALICE_PN]: devicesOf('5511999990001', 's.whatsapp.net')
+				}
+			})
+			try {
+				const receivers = async (messageId: string) => {
+					client.skdmsSent.length = 0
+					await client.sock.relayMessage(group, { conversation: messageId }, { messageId })
+					return client.skdmsSent.map(({ jid }) => jid).sort()
+				}
+
+				expect(await receivers('LEFT1')).toEqual([alice, companion, bob].sort())
+				const jid = attrs.from === ALICE_PN ? ALICE_PN_COMPANION : ALICE_LID_COMPANION
+				await client.receiveNotification({
+					tag: 'notification',
+					attrs: { id: 'left-1', type: 'devices', t: '1700000000', ...attrs },
+					content: [{ tag: 'remove', attrs: {}, content: [{ tag: 'device', attrs: { jid } }] }]
+				})
+				expect(await receivers('LEFT2')).toEqual([alice, bob].sort())
+			} finally {
+				await client.end()
+			}
+		}
+	})
+
 	it('rotates group sender key on participant remove, leave, and modify, and skips when removed member held no key', async () => {
 		const client = await setup()
 		try {
@@ -897,6 +931,30 @@ describe('group sender key rotation (#2297)', () => {
 		}
 	})
 
+	it.each([
+		['number', '5511999990099', '100000000000003', ['5511999990099:2@s.whatsapp.net']],
+		['LID', '100000000000003_reverse', '5511999990099', ['100000000000003:2@lid']]
+	])('replaces the key when only the row of the %s of a changed user is stored', async (_, id, value, changed) => {
+		const holder = _ === 'number' ? '100000000000003:2@lid' : '5511999990099:2@s.whatsapp.net'
+		const client = await setup({
+			groups: { [GROUP_A]: makeGroup(GROUP_A, [{ id: BOB_LID }]) },
+			initialRows: [
+				[`lid-mapping/${id}`, value],
+				[`sender-key-memory/${GROUP_A}`, { [holder]: true, [BOB_LID]: true }]
+			]
+		})
+		try {
+			await client.sock.signalRepository.getSenderKeyDistributionMessage({ group: GROUP_A, meId: ME_LID })
+			await client.sock.groupSenderKeys.rotateForUser(changed, 2)
+			await client.sock.relayMessage(GROUP_A, { conversation: 'after' }, { messageId: 'OR1' })
+			await client.sock.relayMessage(GROUP_A, { conversation: 'later' }, { messageId: 'OR2' })
+			expect(client.skdmsSent.map(s => s.jid)).toEqual([BOB_LID])
+			expect(client.rows.get(`sender-key-memory/${GROUP_A}`)).toEqual({ [BOB_LID]: true })
+		} finally {
+			await client.end()
+		}
+	})
+
 	it('keeps a key that a message sent after the change already replaced', async () => {
 		const client = await setup({
 			initialRows: [
@@ -976,6 +1034,219 @@ describe('group sender key rotation (#2297)', () => {
 		} finally {
 			await client.end()
 		}
+	})
+
+	describe('for a device that gets the key again with the next message', () => {
+		const devicesByUser: Record<string, FullJid[]> = {
+			[ALICE_LID]: [
+				{ user: '100000000000001', server: 'lid', device: 0 },
+				{ user: '100000000000001', server: 'lid', device: 2 }
+			]
+		}
+		const notify = (type: string, content: BinaryNode[], attrs: Record<string, string> = {}): BinaryNode => ({
+			tag: 'notification',
+			attrs: { id: 'again-1', from: GROUP_A, type, t: '1700000000', ...attrs },
+			content
+		})
+		const participants = (jid: string): BinaryNode[] => [{ tag: 'participant', attrs: { jid } }]
+
+		type Client = Awaited<ReturnType<typeof setup>>
+		/** sends a message, and returns the devices that got the key with it and the id of that key */
+		const sendAndRead = async (client: Client, messageId: string) => {
+			client.skdmsSent.length = 0
+			await client.sock.relayMessage(GROUP_A, { conversation: messageId }, { messageId })
+			const ids = new Set(client.skdmsSent.map(({ bytes }) => distributedKey(bytes).id))
+			expect(ids.size).toBeLessThanOrEqual(1)
+			return { to: client.skdmsSent.map(({ jid }) => jid).sort(), keyId: [...ids][0] }
+		}
+
+		it.each<[string, string, string, BinaryNode, string[]]>([
+			[
+				'the member leaves',
+				ALICE_LID,
+				ALICE_LID,
+				notify('w:gp2', [{ tag: 'leave', attrs: {}, content: participants(ALICE_LID) }], { participant: ALICE_LID }),
+				[BOB_LID]
+			],
+			[
+				'the member is removed, by phone number',
+				ALICE_LID,
+				ALICE_PN,
+				notify('w:gp2', [{ tag: 'remove', attrs: {}, content: participants(ALICE_PN) }], { participant: BOB_LID }),
+				[BOB_LID]
+			],
+			[
+				'the device is removed',
+				ALICE_LID_COMPANION,
+				ALICE_LID_COMPANION,
+				notify(
+					'devices',
+					[
+						{
+							tag: 'remove',
+							attrs: { device_hash: '2:hash' },
+							content: [{ tag: 'device', attrs: { jid: ALICE_LID_COMPANION } }]
+						}
+					],
+					{ from: ALICE_LID }
+				),
+				[ALICE_LID, BOB_LID]
+			],
+			[
+				'the account gets a new identity',
+				ALICE_LID,
+				ALICE_LID,
+				notify('encrypt', [{ tag: 'identity', attrs: {} }], { from: ALICE_LID, offline: '1' }),
+				[ALICE_LID, ALICE_LID_COMPANION, BOB_LID]
+			]
+		])('makes a new key when %s', async (_, listed, requester, change, remaining) => {
+			const client = await setup({ devicesByUser })
+			try {
+				const first = await sendAndRead(client, 'AG1')
+				await client.sock.forgetGroupSenderKey(GROUP_A, requester)
+				expect(client.rows.get(`sender-key-memory/${GROUP_A}`)).toMatchObject({ [listed]: false, [BOB_LID]: true })
+
+				await client.receiveNotification(change)
+				if (!remaining.includes(ALICE_LID)) client.groups[GROUP_A] = makeGroup(GROUP_A, [{ id: BOB_LID }])
+				const second = await sendAndRead(client, 'AG2')
+				expect(second.to).toEqual([...remaining].sort())
+				expect(second.keyId).not.toBe(first.keyId)
+
+				// and only once
+				expect((await sendAndRead(client, 'AG3')).to).toEqual([])
+			} finally {
+				await client.end()
+			}
+		})
+
+		it('keeps the key while nobody leaves', async () => {
+			const client = await setup({ devicesByUser })
+			try {
+				const first = await sendAndRead(client, 'KP1')
+				await client.sock.forgetGroupSenderKey(GROUP_A, ALICE_LID)
+				expect(await sendAndRead(client, 'KP2')).toEqual({ to: [ALICE_LID], keyId: first.keyId })
+				expect(client.rows.get(`sender-key-memory/${GROUP_A}`)).toEqual({
+					[ALICE_LID]: true,
+					[ALICE_LID_COMPANION]: true,
+					[BOB_LID]: true
+				})
+
+				// someone who never had the key
+				await client.sock.forgetGroupSenderKey(GROUP_A, BOB_LID)
+				await client.sock.groupSenderKeys.rotateForParticipants(GROUP_A, [CAROL_LID])
+				expect(await sendAndRead(client, 'KP3')).toEqual({ to: [BOB_LID], keyId: first.keyId })
+			} finally {
+				await client.end()
+			}
+		})
+
+		it('saves only what changes', async () => {
+			let isDown = false
+			const client = await setup({ devicesByUser, failWrites: () => isDown })
+			const row = `sender-key-memory/${GROUP_A}`
+			/** how often the store saved something while the device asked this many times */
+			const savesFor = async (jid: string, times = 1) => {
+				client.setCalls.length = 0
+				for (let i = 0; i < times; i++) await client.sock.forgetGroupSenderKey(GROUP_A, jid)
+				return client.setCalls.length
+			}
+
+			try {
+				await sendAndRead(client, 'SV1')
+				expect(await savesFor(ALICE_LID)).toBe(1)
+				expect(await savesFor(ALICE_LID, 10)).toBe(0)
+				expect(await savesFor(ALICE_PN, 10)).toBe(0)
+				expect(await savesFor(ALICE_LID_COMPANION)).toBe(1)
+
+				isDown = true
+				await expect(savesFor(BOB_LID)).rejects.toThrow('store is down')
+				expect(client.rows.get(row)).toMatchObject({ [BOB_LID]: true })
+				isDown = false
+				expect(await savesFor(BOB_LID)).toBe(1)
+				expect(await savesFor(BOB_LID, 10)).toBe(0)
+				expect(client.rows.get(row)).toEqual({ [ALICE_LID]: false, [ALICE_LID_COMPANION]: false, [BOB_LID]: false })
+
+				// everyone gets the key again for a device that can't be matched
+				await sendAndRead(client, 'SV2')
+				expect(await savesFor(EVE_LID)).toBe(1)
+				expect(await savesFor(EVE_LID, 10)).toBe(0)
+
+				// the next message gives it to them, so a later request counts again
+				expect((await sendAndRead(client, 'SV3')).to).toHaveLength(3)
+				expect(await savesFor(ALICE_LID)).toBe(1)
+				client.setCalls.length = 0
+				await Promise.all(Array.from({ length: 10 }, () => client.sock.forgetGroupSenderKey(GROUP_A, BOB_LID)))
+				expect(client.setCalls).toHaveLength(1)
+			} finally {
+				isDown = false
+				await client.end()
+			}
+		})
+
+		it('makes a new key when a member leaves after everyone had to get it again', async () => {
+			const client = await setup({ devicesByUser })
+			try {
+				const first = await sendAndRead(client, 'EV1')
+				// nobody is listed for this device, and its other address is not known
+				await client.sock.forgetGroupSenderKey(GROUP_A, EVE_LID)
+				await client.sock.groupSenderKeys.rotateForParticipants(GROUP_A, [BOB_LID])
+				client.groups[GROUP_A] = makeGroup(GROUP_A, [{ id: ALICE_LID }])
+				const second = await sendAndRead(client, 'EV2')
+				expect(second.to).toEqual([ALICE_LID, ALICE_LID_COMPANION].sort())
+				expect(second.keyId).not.toBe(first.keyId)
+			} finally {
+				await client.end()
+			}
+		})
+
+		it.each([
+			['lists its groups', {}],
+			['has no list', { withoutList: true }]
+		])('makes a new key after a restart when the store %s', async (_, store) => {
+			const client = await setup({
+				...store,
+				initialRows: [[`sender-key-memory/${GROUP_A}`, { [ALICE_LID]: false, [BOB_LID]: true }]]
+			})
+			try {
+				await client.sock.signalRepository.getSenderKeyDistributionMessage({ group: GROUP_A, meId: ME_LID })
+				await client.sock.groupSenderKeys.rotateForUser([ALICE_LID], 0)
+				expect((await sendAndRead(client, 'RS1')).to).toEqual([ALICE_LID, BOB_LID])
+			} finally {
+				await client.end()
+			}
+		})
+
+		it('keeps the key of a community announcement group when the member leaves', async () => {
+			const group = { ...makeGroup(GROUP_A, [{ id: ALICE_LID }, { id: BOB_LID }]), isCommunityAnnounce: true }
+			const client = await setup({ groups: { [GROUP_A]: group } })
+			try {
+				await sendAndRead(client, 'CA1')
+				await client.sock.forgetGroupSenderKey(GROUP_A, BOB_LID)
+				await client.sock.groupSenderKeys.rotateForParticipants(GROUP_A, [BOB_LID])
+				expect(client.rows.get(`sender-key-memory/${GROUP_A}`)).toEqual({ [ALICE_LID]: true })
+				expect(client.senderKeyIdsForGroup(GROUP_A).length).toBeGreaterThan(0)
+			} finally {
+				await client.end()
+			}
+		})
+
+		it('does not add the key to a message sent again', async () => {
+			const client = await setup()
+			try {
+				await sendAndRead(client, 'SA1')
+				await client.sock.forgetGroupSenderKey(GROUP_A, ALICE_LID)
+				client.skdmsSent.length = 0
+				await client.sock.relayMessage(
+					GROUP_A,
+					{ conversation: 'SA1' },
+					{ messageId: 'SA1', participant: { jid: ALICE_LID, count: 1 } }
+				)
+				const [sent] = client.skdmsSent
+				expect(proto.Message.decode(unpadRandomMax16(sent!.bytes)).senderKeyDistributionMessage).toBeFalsy()
+			} finally {
+				await client.end()
+			}
+		})
 	})
 
 	it('gives a new key again when a message was sent before the session was refreshed', async () => {

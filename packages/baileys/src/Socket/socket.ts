@@ -873,7 +873,7 @@ export const makeSocket = (config: SocketConfig) => {
 		if (Date.now() < lidLookupsPausedUntil) {
 			// WAWebUsyncBackoff waits here, but received and sent messages wait for this lookup
 			logger.debug({ until: lidLookupsPausedUntil }, 'server asked to back off, skipping the LID lookup')
-			return []
+			return
 		}
 
 		const usyncQuery = new USyncQuery().withLIDProtocol().withContext('background')
@@ -898,10 +898,10 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 
 		if (results) {
-			return results.list.filter(a => !!a.lid).map(({ lid, id }) => ({ pn: id, lid: lid as string }))
+			const pairs = results.list.filter(a => !!a.lid).map(({ lid, id }) => ({ pn: id, lid: lid as string }))
+			// no answer is not the same as an answer without LIDs
+			return pairs.length || !results.errors?.lid ? pairs : undefined
 		}
-
-		return []
 	}
 
 	// This store refuses messages inside its transactions. An event can come from one, and the listener of an app goes on

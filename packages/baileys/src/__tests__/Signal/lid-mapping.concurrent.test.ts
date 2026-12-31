@@ -420,8 +420,8 @@ describe('LIDMappingStore with several calls at once', () => {
 	})
 
 	it.each([
-		['LID', [2, 11], { lidOf1: '11', pnOf11: '2' }],
-		['number', [1, 12], { lidOf1: '12', pnOf11: '1' }]
+		['LID', [2, 11], { lidOf1: undefined, pnOf11: '2' }],
+		['number', [1, 12], { lidOf1: '12', pnOf11: undefined }]
 	] as const)('does not remember what a lookup read before its %s got another pair', async (_, change, answers) => {
 		const { save, saved, wait, lidOf, pnOf } = make()
 		Object.assign(saved, { '1': '11', '11_reverse': '1' })
@@ -433,7 +433,7 @@ describe('LIDMappingStore with several calls at once', () => {
 		await save([...change])
 		finish()
 		finishOther()
-		// the new pair if it answers the question, else what they read
+		// the new pair if it answers the question. What they read is no pair any more
 		expect({ lidOf1: await looking, pnOf11: await lookingBack }).toEqual(answers)
 		expect(await lidOf(1)).toBe(saved['1'])
 		expect(await pnOf(11)).toBe(saved['11_reverse'])
@@ -450,7 +450,7 @@ describe('LIDMappingStore with several calls at once', () => {
 		calls.length = 0
 		expect(await lidOf(3)).toBe('13')
 		expect(await lidOf(3)).toBe('13')
-		expect(calls).toEqual(['get 3'])
+		expect(calls).toEqual(['get 3', 'get 13_reverse'])
 		finish()
 		await saving
 	})

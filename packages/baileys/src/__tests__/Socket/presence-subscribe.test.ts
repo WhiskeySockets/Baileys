@@ -58,7 +58,7 @@ const decodeFrame = async (frame: Buffer) => {
 }
 
 describe('presenceSubscribe', () => {
-	const known = { '100000000002': '200000000002' }
+	const known = { '100000000002': '200000000002', '200000000002_reverse': '100000000002' }
 
 	it.each([
 		['a phone number to its LID', PN, known, LID],

@@ -236,11 +236,12 @@ describe('half pairs in the cache', () => {
 		expect(k.halfPairs()).toEqual([])
 	})
 
-	it('leaves none when a lookup finds a row of one direction', async () => {
+	it('leaves none when a lookup finds a row that the other direction contradicts', async () => {
 		const k = setup()
 		k.rows.set('1', '11').set('11_reverse', '1').set('2', '11')
 		expect(await k.lid(1)).toBe('11')
-		expect(await k.lid(2)).toBe('11')
+		expect(await k.lid(2)).toBeUndefined()
+		expect(await k.lid(1)).toBe('11')
 		expect(k.halfPairs()).toEqual([])
 	})
 
@@ -253,7 +254,7 @@ describe('half pairs in the cache', () => {
 		await pause(5)
 		const second = k.save(1, 11)
 		await pause(5)
-		expect(await k.lid(2)).toBe('11')
+		expect(await k.lid(2)).toBeUndefined()
 		open()
 		await Promise.all([first, second])
 		expect(await k.pn(11)).toBe('1')
@@ -282,7 +283,7 @@ describe('a save that fails after some of its rows were stored', () => {
 		['nothing', () => undefined],
 		['a lookup of the other contact', k => k.lid(1)],
 		['a successful repetition', k => k.save(1, 11)]
-	])('lets a contact that lost its LID in it take another one after %s', async (_, between) => {
+	])('lets a contact that lost its LID in it take another one after %s', async (what, between) => {
 		const k = setup()
 		await k.save(2, 11)
 		k.plan.push({ fail: 'after', rows: 2 })
@@ -295,8 +296,11 @@ describe('a save that fails after some of its rows were stored', () => {
 		expect(k.rows.get('1')).toBe('11')
 		expect(k.rows.get('2')).toBe('12')
 		k.clearCache()
-		expect(await k.lid(1)).toBe('11')
-		expect(await k.pn(11)).not.toBe('2')
+		// without the repetition, only one row of this pair was saved
+		const isComplete = k.rows.get('11_reverse') === '1'
+		expect(isComplete).toBe(what === 'a successful repetition')
+		expect(await k.lid(1)).toBe(isComplete ? '11' : undefined)
+		expect(await k.pn(11)).toBe(isComplete ? '1' : undefined)
 		expect(await k.lid(2)).toBe('12')
 		expect(await k.pn(12)).toBe('2')
 	})
