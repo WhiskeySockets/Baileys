@@ -1,6 +1,6 @@
 ---
 title: "v7.4.0"
-description: "Payment buttons, forms, chat themes and sticker reactions, one SQLite or Postgres store for all your accounts, less memory for each connection, and more than 100 fixes."
+description: "A security fix, payment buttons, forms, chat themes and sticker reactions, one SQLite or Postgres store for all your accounts, less memory for each connection, and more than 100 fixes."
 ---
 
 7.4.0 is the last big release of the year, and the largest one of Baileys Advent. Your bot can send payment buttons, forms and chat themes. All your accounts fit in one SQLite file or a Postgres database. Messages take less work and connections less memory, and more than 100 fixes went in.
@@ -30,6 +30,7 @@ pnpm add baileys@^7.4.0
 
 **In this release**
 
+- [Security fix](#security-fix)
 - [Before you upgrade](#before-you-upgrade)
 - [Faster and lighter](#faster-and-lighter)
 - [One store for all your accounts](#one-store-for-all-your-accounts)
@@ -46,6 +47,12 @@ pnpm add baileys@^7.4.0
 - [Docs and types](#docs-and-types)
 - [Community contributions](#community-contributions)
 - [Who worked on this release](#who-worked-on-this-release)
+
+## Security fix
+
+If your app puts thumbnails or message JSON from other people into the messages it sends, upgrade now. Invalid base64 text in such data could add leftover memory of your process to a message, and whoever received it could read that memory. Baileys now sends only the data that was really decoded.
+
+This affects 7.3.1 and every older version we tested. 7.4.0 needs no code changes for the fix. Apps that build their messages themselves with a `Buffer` or valid base64 aren't affected. ([GHSA-fx4p-8mp6-vxg4](https://github.com/WhiskeySockets/Baileys/security/advisories/GHSA-fx4p-8mp6-vxg4))
 
 ## Before you upgrade
 

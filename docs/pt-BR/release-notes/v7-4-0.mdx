@@ -1,6 +1,6 @@
 ---
 title: "v7.4.0"
-description: "Botões de pagamento, formulários, temas de conversa e reações com figurinhas, um só banco SQLite ou Postgres para todas as suas contas, menos memória por conexão e mais de 100 correções."
+description: "Uma correção de segurança, botões de pagamento, formulários, temas de conversa e reações com figurinhas, um só banco SQLite ou Postgres para todas as suas contas, menos memória por conexão e mais de 100 correções."
 ---
 
 A 7.4.0 é a última grande versão do ano e a maior do Advent da Baileys. O seu bot pode enviar botões de pagamento, formulários e temas de conversa. Todas as suas contas cabem em um arquivo SQLite ou em um banco Postgres. As mensagens dão menos trabalho, as conexões usam menos memória, e entraram mais de 100 correções.
@@ -30,6 +30,7 @@ pnpm add baileys@^7.4.0
 
 **Nesta versão**
 
+- [Correção de segurança](#correção-de-segurança)
 - [Antes de atualizar](#antes-de-atualizar)
 - [Mais rápido e mais leve](#mais-rápido-e-mais-leve)
 - [Um só lugar para todas as suas contas](#um-só-lugar-para-todas-as-suas-contas)
@@ -46,6 +47,12 @@ pnpm add baileys@^7.4.0
 - [Docs e tipos](#docs-e-tipos)
 - [Contribuições da comunidade](#contribuições-da-comunidade)
 - [Quem trabalhou nesta versão](#quem-trabalhou-nesta-versão)
+
+## Correção de segurança
+
+Se o seu app coloca miniaturas ou JSON de mensagens de outras pessoas nas mensagens que envia, atualize agora. Um texto base64 inválido nesses dados podia incluir restos da memória do seu processo em uma mensagem, e quem a recebia podia ler essa memória. Agora o Baileys envia só os dados que foram realmente decodificados.
+
+Isso afeta a 7.3.1 e todas as versões anteriores que testamos. A correção na 7.4.0 não exige mudanças no código. Apps que montam as próprias mensagens com um `Buffer` ou base64 válido não são afetados. ([GHSA-fx4p-8mp6-vxg4](https://github.com/WhiskeySockets/Baileys/security/advisories/GHSA-fx4p-8mp6-vxg4))
 
 ## Antes de atualizar
 
