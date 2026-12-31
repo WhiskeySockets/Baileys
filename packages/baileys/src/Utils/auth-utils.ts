@@ -17,6 +17,7 @@ import { runOutsideContext, sharedTxStorage, transactionContexts, transactionOwn
 import { Curve, signedKeyPair } from './crypto'
 import { describeError } from './describe-error'
 import { delay, generateRegistrationId } from './generics'
+import { canJoinSaves, save } from './joined-saves'
 import { LiveMap } from './live-map'
 import { type LockRef, makeLockManager } from './lock-manager'
 import type { ILogger } from './logger'
@@ -461,32 +462,36 @@ function cacheKeys(store: SignalKeyStore, logger?: ILogger, _cache?: CacheStore,
 				}
 			: {})
 	}
-
-	if (_cache || !memberInsert(store)) return cached
-	return withMemberInsert(cached, members =>
-		locks().withLock(MAPPING_LOCK, async () => {
-			const insert = memberInsert(store)
-			if (!insert) return
-			// A confirmed fresh pair goes straight into the caller's mapping cache.
-			// Older reads that still run may not cache what they find, rather than keeping a second copy here.
-			let hasChanged = true
-			try {
-				const known = await insert(members)
-				hasChanged = !!known
-				return known
-			} finally {
-				// also after an error: the store can have saved some of it
-				if (hasChanged) {
-					for (const { pnUser, lidUser } of members) {
-						for (const id of [pnUser, `${lidUser}_reverse`]) {
-							const key = getUniqueId('lid-mapping', id)
-							pendingReads.delete(key)
-							builtIn.del(key)
+	// a cache that was passed in can be slow or fail for one record, which must not hold up or repeat the save of others
+	if (_cache) return cached
+	if (!memberInsert(store)) return canJoinSaves(cached, store)
+	return canJoinSaves(
+		withMemberInsert(cached, members =>
+			locks().withLock(MAPPING_LOCK, async () => {
+				const insert = memberInsert(store)
+				if (!insert) return
+				// A confirmed fresh pair goes straight into the caller's mapping cache.
+				// Older reads that still run may not cache what they find, rather than keeping a second copy here.
+				let hasChanged = true
+				try {
+					const known = await insert(members)
+					hasChanged = !!known
+					return known
+				} finally {
+					// also after an error: the store can have saved some of it
+					if (hasChanged) {
+						for (const { pnUser, lidUser } of members) {
+							for (const id of [pnUser, `${lidUser}_reverse`]) {
+								const key = getUniqueId('lid-mapping', id)
+								pendingReads.delete(key)
+								builtIn.del(key)
+							}
 						}
 					}
 				}
-			}
-		})
+			})
+		),
+		store
 	)
 }
 
@@ -617,7 +622,11 @@ export const addTransactionCapability = (
 	 * Commit transaction with retries. By the time of a retry, the socket of an `allocation` may have been replaced by
 	 * one that saved other pre-keys at the same IDs. Those are on the server, so they must not be replaced.
 	 */
-	function commitWithRetry(mutations: SignalDataSet, allocation?: PreKeyAllocationHooks): Promise<void> | undefined {
+	function commitWithRetry(
+		mutations: SignalDataSet,
+		commit: (attempt: number) => ReturnType<SignalKeyStore['set']>,
+		allocation?: PreKeyAllocationHooks
+	): Promise<void> | undefined {
 		const types = Object.keys(mutations)
 		if (types.length === 0) {
 			logger.trace('no mutations in transaction')
@@ -626,14 +635,14 @@ export const addTransactionCapability = (
 
 		logger.trace('committing transaction')
 		// Not awaited here, as this runs for every message and one async function around the save is enough.
-		return retryCommit(types, () => watchStoreCall(logger, 'set', types, state.set(mutations)), allocation, mutations)
+		return retryCommit(types, attempt => watchStoreCall(logger, 'set', types, commit(attempt)), allocation, mutations)
 	}
 
 	/** Whether saves keep failing, also from one to the next. */
 	let isFailing = false
 	async function retryCommit<T>(
 		types: string[],
-		commit: () => Promise<T>,
+		commit: (attempt: number) => Promise<T>,
 		allocation?: PreKeyAllocationHooks,
 		mutations?: SignalDataSet
 	): Promise<T | undefined> {
@@ -651,7 +660,7 @@ export const addTransactionCapability = (
 					}
 				}
 
-				const saved = await commit()
+				const saved = await commit(attempt)
 				// an insert of members that gives nothing back has saved nothing
 				if (isFailing && (mutations || saved)) {
 					isFailing = false
@@ -864,7 +873,12 @@ export const addTransactionCapability = (
 				try {
 					const result = await txStorage.run(ctx, work)
 					ctx.sealed = true
-					ctx.saving = commitWithRetry(ctx.mutations, getAllocationHooks(work, ctx.mutations))
+					// Saved at once, not joined: without locks on its records, a later plain `set()` of one could get ahead.
+					ctx.saving = commitWithRetry(
+						ctx.mutations,
+						() => state.set(ctx.mutations),
+						getAllocationHooks(work, ctx.mutations)
+					)
 					await ctx.saving
 					if (ctx.onEnd) finishTransaction(ctx, true)
 					logger.trace({ dbQueries: ctx.dbQueries }, 'transaction completed')
@@ -925,7 +939,7 @@ export const addTransactionCapability = (
 				try {
 					const result = await txStorage.run(ctx, work)
 					ctx.sealed = true
-					ctx.saving = commitWithRetry(ctx.mutations)
+					ctx.saving = commitWithRetry(ctx.mutations, attempt => save(state, ctx.mutations, attempt > 0))
 					await ctx.saving
 					if (ctx.onEnd) finishTransaction(ctx, true)
 					logger.trace({ dbQueries: ctx.dbQueries }, 'transactWith completed')

@@ -736,6 +736,8 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 		if (current.database.dialect !== 'postgres') return
 		const { Pool } = (await import('pg')).default
 		const pool = new Pool({ connectionString: current.database.address })
+		// the database is dropped before the server has closed every connection
+		pool.on('error', () => {})
 		const valueOf = (name: string, value: unknown) => {
 			if (value === null) return undefined
 			return name === 'bytes' ? new Uint8Array(value as Uint8Array).buffer : value
