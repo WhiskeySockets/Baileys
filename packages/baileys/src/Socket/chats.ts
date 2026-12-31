@@ -2013,7 +2013,11 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		Object.assign(values, pickServerProps(propsNode))
 		applyServerProps(serverProps, values)
 		if (serverProps.nctTokenSendEnabled) {
-			void ensureNctSalt().catch(error => onUnexpectedError(error, 'NCT salt sync'))
+			void ensureNctSalt().catch(error => {
+				// with the keys from the phone, the next connection can read it
+				if (isMissingKeyError(error)) requestMissingKeys(error)
+				else onUnexpectedError(error, 'NCT salt sync')
+			})
 		}
 
 		// on some clients, the hash is returning as undefined

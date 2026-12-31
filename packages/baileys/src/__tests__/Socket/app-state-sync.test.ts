@@ -799,6 +799,24 @@ describe('the salt of accounts that synced with an older version', () => {
 		expect(requests).toHaveLength(3)
 	})
 
+	it('asks the phone for a missing key, and is read on the connection after it arrives', async () => {
+		const { state, ev, sendSnapshot, reconnect } = await start(0)
+		const asked: string[][] = []
+		registerAppStateKeyRequester(ev, async keyIds => {
+			asked.push(keyIds)
+		})
+		await state.keys.set({ 'app-state-sync-key': { [keyId]: null } })
+		sendSnapshot(false)
+		await reconnect()
+		expect(asked).toEqual([[keyId]])
+		expect(state.creds.nctSalt).toBeUndefined()
+
+		await state.keys.set({ 'app-state-sync-key': { [keyId]: key } })
+		sendSnapshot(false)
+		await reconnect()
+		expect(state.creds.nctSalt).toEqual(salt)
+	})
+
 	it('waits for the first sync, also if the same socket connects again', async () => {
 		const { state, requests, sendSnapshot, reconnect } = await start(2)
 		state.creds.accountSyncCounter = 0
