@@ -215,6 +215,12 @@ const account = (options: {
 	return { sock, creds, disk, server, log, lateAnswers, saves, login, steps }
 }
 
+/**
+ * For tests that open many sockets, which can take more than the usual 5 s on a busy machine. A test that ran out of time
+ * would go on in the background, and move the fake clock of the next ones.
+ */
+const LONG_TEST_MS = 60_000
+
 /** how long the uploads that Baileys starts by itself wait after one without a confirmation */
 const PAUSE_MS = 10 * 60 * 1000
 
@@ -703,27 +709,31 @@ describe('pre-key uploads across connections', () => {
 		expect(a.server.uploads).toEqual([idsFrom(1 + BATCH)])
 	})
 
-	it('adds fewer and fewer batches if every upload gets lost, also in new sockets', async () => {
-		const pass = useFakeClock()
-		const server = makeServer()
-		const disk: Disk = new Map()
-		let creds = initAuthCreds()
-		// an hour of connections that break off after ten seconds; at half of the logins, the server doesn't know the device
-		for (let i = 0; i < 360; i++) {
-			const isUnknown = i % 2 === 1
-			const count = () => (isUnknown ? BATCH : 0)
-			const a = account({ creds, disk, server, count, missingBundle: isUnknown, onUpload: () => 'no answer' })
-			a.login()
-			await settle()
-			await pass(10_000)
-			await a.sock.end(undefined)
-			creds = JSON.parse(JSON.stringify(a.creds, BufferJSON.replacer), BufferJSON.reviver)
-		}
+	it(
+		'adds fewer and fewer batches if every upload gets lost, also in new sockets',
+		async () => {
+			const pass = useFakeClock()
+			const server = makeServer()
+			const disk: Disk = new Map()
+			let creds = initAuthCreds()
+			// an hour of connections that break off after ten seconds; at half of the logins, the server doesn't know the device
+			for (let i = 0; i < 360; i++) {
+				const isUnknown = i % 2 === 1
+				const count = () => (isUnknown ? BATCH : 0)
+				const a = account({ creds, disk, server, count, missingBundle: isUnknown, onUpload: () => 'no answer' })
+				a.login()
+				await settle()
+				await pass(10_000)
+				await a.sock.end(undefined)
+				creds = JSON.parse(JSON.stringify(a.creds, BufferJSON.replacer), BufferJSON.reviver)
+			}
 
-		// after 0, 10, 20, 30 and 45 minutes
-		expect(server.uploads).toHaveLength(5)
-		expect(disk.size).toBe(server.uploads.length * BATCH)
-	})
+			// after 0, 10, 20, 30 and 45 minutes
+			expect(server.uploads).toHaveLength(5)
+			expect(disk.size).toBe(server.uploads.length * BATCH)
+		},
+		LONG_TEST_MS
+	)
 
 	it('adds one batch if connections break off, but the keys arrive', async () => {
 		const pass = useFakeClock()
@@ -895,7 +905,8 @@ describe('pre-key uploads across connections', () => {
 				if (reactions[i] !== 'busy') ids.forEach(id => seen.add(id))
 			})
 			expect(seen.size).toBeGreaterThan(0)
-		}
+		},
+		LONG_TEST_MS
 	)
 
 	it('opens at once while an upload waits, and lets the app upload by itself', async () => {

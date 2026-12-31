@@ -128,10 +128,21 @@ const abortPendingWaiters = (waiters: LiveMap<(err?: Error) => void, true>, erro
 	for (const abort of [...waiters.keys()]) abort(error)
 }
 
-const runHandlers = async (handlers: SocketEndHandler[], error: Error | undefined, logger: ILogger) => {
+/**
+ * How long `end()`, `destroy()` and `disconnect()` wait for the close when work calls them that a finished
+ * connection-end handler left running. Another end handler can wait for that work, and then neither would ever finish.
+ */
+const LATE_CALL_WAIT_MS = 10_000
+
+const runHandlers = async (
+	handlers: SocketEndHandler[],
+	error: Error | undefined,
+	logger: ILogger,
+	run = (call: () => void | Promise<void>) => call()
+) => {
 	for (const handler of handlers) {
 		try {
-			await handler(error)
+			await run(() => handler(error))
 		} catch (err) {
 			logger.error({ err }, 'error in socket end handler')
 		}
@@ -959,8 +970,10 @@ export const makeSocket = (config: SocketConfig) => {
 	let pendingConnect: { promise: Promise<void>; resolve: () => void; reject: (err: Error) => void } | undefined
 	/** resolves when the connection that is closing has finished closing */
 	let closingPromise: Promise<void> | undefined
-	/** set while `closeConnection` runs the connection-end handlers; a new object each time */
-	let handlerRun: object | undefined
+	/** set while `closeConnection` runs the connection-end handlers; a new object each time, with the current handler */
+	let handlerRun: { current?: object } | undefined
+	/** the async context of an end handler, and of all work it leaves running, has the handler's own object under this */
+	const endHandlerKey = {}
 	/** settles when every close that a connection-end handler asked for is done */
 	let handlerClose: Promise<void> | undefined
 	/** set once `end()` or `destroy()` starts */
@@ -1569,9 +1582,11 @@ export const makeSocket = (config: SocketConfig) => {
 			} catch {}
 
 			await drainNoiseFrames(closingNoise)
-			handlerRun = {}
-			const context = new Map(sharedTxStorage.getStore()).set(handlerRun, true)
-			await sharedTxStorage.run(context, () => runHandlers(connectionEndHandlers, error, logger))
+			const run: { current?: object } = (handlerRun = {})
+			await runHandlers(connectionEndHandlers, error, logger, call => {
+				run.current = {}
+				return sharedTxStorage.run(new Map(sharedTxStorage.getStore()).set(endHandlerKey, run.current), call)
+			})
 			handlerRun = undefined
 			const pending = destroying && receiverFor(creds, ev)?.finish()
 			if (pending) await pending
@@ -1619,7 +1634,9 @@ export const makeSocket = (config: SocketConfig) => {
 			}
 		}
 
-		if (delay === false || status === 'destroyed') {
+		// the policy can call connect(), disconnect() or destroy() itself
+		if (!closed) return
+		if (delay === false || stopReconnecting || status === 'destroyed') {
 			reconnectAttempt = 0
 			settleConnect(error ?? new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed }))
 			return
@@ -1696,7 +1713,7 @@ export const makeSocket = (config: SocketConfig) => {
 
 		if (closingPromise) {
 			await closingPromise
-			if (destroying) return promise
+			if (destroying || stopReconnecting) return promise
 		}
 
 		if (reconnectTimer) {
@@ -1833,18 +1850,29 @@ export const makeSocket = (config: SocketConfig) => {
 	/**
 	 * The close waits for its connection-end handlers, so a call from one of them can't wait for the close.
 	 * There, `end()` and `destroy()` wait only for messages that are still being processed, and `disconnect()` returns
-	 * right away.
+	 * right away. Work that a finished handler left running, like a timer, waits for the close: see `LATE_CALL_WAIT_MS`.
 	 */
 	const callableFromHandler =
 		(close: (error: Error | undefined) => Promise<void>) =>
 		(error?: Error): Promise<void> => {
 			const closing = close(error)
-			if (!handlerRun || !sharedTxStorage.getStore()?.has(handlerRun)) return closing
-			const earlier = handlerClose
-			handlerClose = closing
-				.catch(err => onUnexpectedError(err, 'closing from a connection end handler'))
-				.then(() => earlier)
-			return Promise.resolve(receiverFor(creds, ev)?.saving)
+			const handler = sharedTxStorage.getStore()?.get(endHandlerKey)
+			if (!handler) return closing
+			const closed = closing.catch(err => onUnexpectedError(err, 'closing from a connection end handler'))
+			if (handlerRun) {
+				const earlier = handlerClose
+				handlerClose = closed.then(() => earlier)
+			}
+
+			if (handler === handlerRun?.current) return Promise.resolve(receiverFor(creds, ev)?.saving)
+
+			return new Promise(resolve => {
+				const timer = setTimeout(resolve, LATE_CALL_WAIT_MS)
+				void closed.then(() => {
+					clearTimeout(timer)
+					resolve()
+				})
+			})
 		}
 
 	const waitForSocketOpen = async () => {
@@ -2194,6 +2222,9 @@ export const makeSocket = (config: SocketConfig) => {
 	})
 	// QR gen
 	ws.on('CB:iq,type:set,pair-device', async (stanza: BinaryNode) => {
+		const generation = currentConnection()
+		const isSameConnection = () =>
+			generation === undefined ? !destroying && currentConnection() === undefined : currentConnection() === generation
 		const iq: BinaryNode = {
 			tag: 'iq',
 			attrs: {
@@ -2203,6 +2234,7 @@ export const makeSocket = (config: SocketConfig) => {
 			}
 		}
 		await sendNode(iq)
+		if (!isSameConnection()) return
 
 		const pairDeviceNode = getBinaryNodeChild(stanza, 'pair-device')
 		const refNodes = getBinaryNodeChildren(pairDeviceNode, 'ref')
@@ -2220,14 +2252,14 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 
 		refreshPairingQR = () => {
-			if (currentRef && ws.isOpen) {
+			if (currentRef && ws.isOpen && isSameConnection()) {
 				renderQR(currentRef)
 			}
 		}
 
 		let qrMs = qrTimeout || 60_000 // time to let a QR live
 		const genPairQR = () => {
-			if (!ws.isOpen) {
+			if (!ws.isOpen || !isSameConnection()) {
 				return
 			}
 
@@ -2364,11 +2396,13 @@ export const makeSocket = (config: SocketConfig) => {
 		if (node.attrs.lid && authState.creds.me?.id) {
 			const myLID = node.attrs.lid
 			process.nextTick(async () => {
+				if (currentConnection() !== generation) return
 				try {
 					const myPN = authState.creds.me!.id
 
 					// Store our own LID-PN mapping
 					await signalRepository.lidMapping.storeLIDPNMappings([{ lid: myLID, pn: myPN }])
+					if (currentConnection() !== generation) return
 
 					// Migrate our own sessions; migrateSession uses any stored device-list,
 					// or falls back to stored session ids / primary device 0 plus our own device.

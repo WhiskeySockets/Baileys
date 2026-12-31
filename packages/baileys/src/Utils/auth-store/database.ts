@@ -1,4 +1,5 @@
 import type { ILogger } from '../logger'
+import { hasSqliteCode } from '../sqlite-errors'
 import { isInTransaction, type SqliteConnection, type SqliteStatement } from '../use-sqlite-auth-state'
 
 export type SqlValue = string | number | boolean | Uint8Array | null
@@ -24,6 +25,8 @@ export interface TransactionOptions {
 	 * its `synchronous_commit` is off.
 	 */
 	isDurable?: boolean
+	/** Whether a statement may take minutes, or wait for one of another process that does. */
+	isLong?: boolean
 }
 
 export interface SqlDatabase {
@@ -34,7 +37,7 @@ export interface SqlDatabase {
 	 */
 	autocommit<T>(work: (sql: Sql) => Promise<T>): Promise<T>
 	/** Reads everything as it was at one moment. This also works in a database that can only be read. */
-	snapshot<T>(work: (sql: Sql) => Promise<T>): Promise<T>
+	snapshot<T>(work: (sql: Sql) => Promise<T>, options?: Pick<TransactionOptions, 'isLong'>): Promise<T>
 	/** Saves everything `work` does, or nothing if it throws. After a deadlock, `work` runs again. */
 	transaction<T>(work: (sql: Sql) => Promise<T>, options?: TransactionOptions): Promise<T>
 	/** Whether the same work can succeed a moment after this error. Never, if it's missing. */
@@ -97,12 +100,8 @@ const SQLITE_REFUSALS = { SQLITE_TOOBIG: 18, SQLITE_CONSTRAINT: 19, SQLITE_MISMA
 const isSqliteRefusal = (error: unknown) => {
 	// `better-sqlite3` and `bun:sqlite` throw a TypeError for unbindable values; `node:sqlite` sets ERR_INVALID_ARG_TYPE
 	if (error instanceof TypeError || (error as { name?: unknown } | null)?.name === 'TypeError') return true
-	// only `node:sqlite` has the number here, and the others have the name in `code`
-	const { errcode, code } = error as { errcode?: unknown; code?: unknown }
-	if (code === 'ERR_INVALID_ARG_TYPE') return true
-	return Object.entries(SQLITE_REFUSALS).some(([name, number]) =>
-		typeof errcode === 'number' ? (errcode & 0xff) === number : String(code).startsWith(name)
-	)
+	if ((error as { code?: unknown } | null)?.code === 'ERR_INVALID_ARG_TYPE') return true
+	return hasSqliteCode(error, SQLITE_REFUSALS)
 }
 
 export const openSqliteDatabase = (db: SqliteConnection): SqlDatabase => {
@@ -307,18 +306,32 @@ const MAX_ATTEMPTS = 5
 /** Postgres takes at most 65535 parameters in a statement. */
 const MAX_ROWS_PER_INSERT = 1000
 
-export const openPostgresDatabase = (pool: PostgresPool, logger: ILogger): SqlDatabase => {
+/** How long to wait for a connection, and then for each answer. The network can drop a connection without a word. */
+const LIMIT_MS = 60_000
+
+/**
+ * How many times longer it may take to open, copy, close or delete an account, and to prepare the tables. In a large
+ * database one statement can do a lot there, or wait for another process that does. If that ended early, each new try
+ * would end in the same place.
+ */
+const LONG_FACTOR = 30
+
+/** @param limitMs - only tests have another one */
+export const openPostgresDatabase = (pool: PostgresPool, logger: ILogger, limitMs = LIMIT_MS): SqlDatabase => {
 	// the pool has dropped it by then, and the next call gets a new one
 	const onIdleLost = ({ message, code }: Error & { code?: unknown }) =>
 		// not the error itself: `pg` adds the connection to it, with the password
 		logger.warn({ message, code }, 'lost an idle connection to Postgres')
 	// The pool stops listening before `connect` resolves. If the same data from the server also says that the connection
 	// is lost, `pg` reports it in between, and the next query fails.
+	const lostOnAcquire = new WeakMap<PostgresClient, Error>()
 	const onAcquire = (client: PostgresClient) => {
-		const ignore = () => {}
+		const record = (error: Error) => {
+			lostOnAcquire.set(client, error)
+		}
 
-		client.on?.('error', ignore)
-		process.nextTick(() => client.removeListener?.('error', ignore))
+		client.on?.('error', record)
+		process.nextTick(() => client.removeListener?.('error', record))
 	}
 
 	pool.on?.('error', onIdleLost)
@@ -329,7 +342,7 @@ export const openPostgresDatabase = (pool: PostgresPool, logger: ILogger): SqlDa
 		return text.replace(/\?/g, () => `$${++count}`)
 	}
 
-	const sqlOn = (client: PostgresClient): Sql => {
+	const sqlOn = (send: PostgresClient['query']): Sql => {
 		const query = async (text: string, params: SqlValue[] = []) => {
 			let converted = texts.get(text)
 			if (!converted) {
@@ -338,7 +351,7 @@ export const openPostgresDatabase = (pool: PostgresPool, logger: ILogger): SqlDa
 				if (!text.startsWith('WITH')) texts.set(text, converted)
 			}
 
-			return (await client.query(converted, params)).rows
+			return (await send(converted, params)).rows
 		}
 
 		return {
@@ -353,7 +366,7 @@ export const openPostgresDatabase = (pool: PostgresPool, logger: ILogger): SqlDa
 					const some = rows.slice(start, start + MAX_ROWS_PER_INSERT)
 					const text = `${insertInto(table, columns)}${some.map(() => row).join(', ')} ${onConflict}`
 					// not kept, as there is one for each number of rows
-					await client.query(numbered(text), some.flat())
+					await send(numbered(text), some.flat())
 				}
 			},
 			// `pg` sends an array as one parameter
@@ -361,40 +374,142 @@ export const openPostgresDatabase = (pool: PostgresPool, logger: ILogger): SqlDa
 		}
 	}
 
-	const withClient = async <T>(work: (client: PostgresClient) => Promise<T>): Promise<T> => {
-		const client = await pool.connect()
-		let broken: Error | undefined
-		const onLost = (error: Error) => {
-			broken = error
-		}
-
-		client.on?.('error', onLost)
-		try {
-			return await work(client)
-		} catch (error) {
-			// Gives up what a failed statement left open. A connection that can't do that must not be used again.
-			await client.query('ROLLBACK').catch(onLost)
-			throw withoutValues(error)
-		} finally {
-			client.removeListener?.('error', onLost)
-			client.release(broken)
-		}
+	type Query = PostgresClient['query']
+	/** One use of a connection, from asking the pool for it until it is given back. */
+	type Use = {
+		/** When to give up, unless something is heard before. Never while nobody waits for an answer. */
+		deadline: number
+		onLate(now: number): void
 	}
 
-	const runBetween = <T>(begin: string, work: (sql: Sql) => Promise<T>, { isDurable }: TransactionOptions = {}) =>
-		withClient(async client => {
-			await client.query(begin)
+	const uses = new Set<Use>()
+	/** How many of them have their connection. Each has a limit of its own, so one of them gets free in the end. */
+	let connected = 0
+	let timer: ReturnType<typeof setTimeout> | undefined
+
+	// One timer for all, as starting and stopping one for each statement costs more than the rest of this. It never waits
+	// for longer than the shortest limit, so whatever starts meanwhile can't be late before it.
+	const watch = (ms: number) => {
+		timer = setTimeout(() => {
+			timer = undefined
+			const now = performance.now()
+			let next = now + limitMs
+			for (const use of uses) {
+				if (use.deadline <= now) use.onLate(now)
+				if (uses.has(use)) next = Math.min(next, use.deadline)
+			}
+
+			if (uses.size) watch(Math.ceil(next - now))
+		}, ms)
+		// what is under way keeps the process alive by itself
+		timer.unref?.()
+	}
+
+	const withClient = <T>(work: (query: Query) => Promise<T>, { isLong }: TransactionOptions = {}): Promise<T> =>
+		new Promise<T>((resolve, reject) => {
+			const start = performance.now()
+			let client: PostgresClient | undefined
+			let limit = limitMs
+			let broken: Error | undefined
+			let unanswered = 0
+			/** What the caller gets if undoing the work gives no answer either. */
+			let failure: unknown
+			const onLost = (error: Error) => {
+				broken = error
+			}
+
+			const use: Use = {
+				deadline: start + limitMs,
+				onLate: now => {
+					// The pool can just be busy: many accounts share a few connections
+					if (!client && connected && now - start < limitMs * LONG_FACTOR) {
+						use.deadline = now + limitMs
+						return
+					}
+
+					onLost(new Error(`The connection to Postgres gave no answer within ${limit / 1000} seconds`))
+					end()
+					reject(failure ?? broken)
+				}
+			}
+			/** Gives the connection back, once. */
+			const end = () => {
+				if (!uses.delete(use) || !client) return
+				connected--
+				client.removeListener?.('error', onLost)
+				client.release(broken)
+			}
+
+			const query: Query = async (text, values) => {
+				// an answer that came too late must not go on with a connection that others can have by now
+				if (!uses.has(use)) throw broken
+				unanswered++
+				use.deadline = performance.now() + limit
+				try {
+					const answer = await client!.query(text, values)
+					// Only the first answer shows that the connection still works. `BEGIN` has nothing to wait for, so that is soon.
+					if (isLong) limit = limitMs * LONG_FACTOR
+					return answer
+				} catch (error) {
+					// Only the server gives a severity. Without its answer, the statement can still be under way; FATAL closes it.
+					const severity = (error as { severity?: unknown }).severity
+					if (!severity || severity === 'FATAL') onLost(error as Error)
+					throw error
+				} finally {
+					use.deadline = --unanswered ? performance.now() + limit : Infinity
+				}
+			}
+
+			const run = async () => {
+				const taken = await pool.connect()
+				const lost = lostOnAcquire.get(taken)
+				lostOnAcquire.delete(taken)
+				if (!uses.has(use)) {
+					// too late, and nobody else would give it back
+					taken.release(lost)
+					return
+				}
+
+				client = taken
+				connected++
+				broken = lost
+				use.deadline = Infinity
+				client.on?.('error', onLost)
+				try {
+					resolve(await work(query))
+				} catch (error) {
+					failure = withoutValues(error)
+					// Gives up what a failed statement left open. A connection that can't do that must not be used again. One that
+					// didn't answer would only take as long once more, and closing it gives up everything too.
+					if (!broken) await query('ROLLBACK').catch(onLost)
+					throw failure
+				} finally {
+					end()
+				}
+			}
+
+			uses.add(use)
+			if (!timer) watch(limitMs)
+			run().catch(error => {
+				uses.delete(use)
+				reject(error)
+			})
+		})
+
+	const runBetween = <T>(begin: string, work: (sql: Sql) => Promise<T>, options: TransactionOptions = {}) =>
+		withClient(async query => {
+			await query(begin)
 			// the other values all wait for the disk, and some for other servers too
-			if (isDurable) {
-				await client.query(
+			if (options.isDurable) {
+				await query(
 					"SELECT set_config('synchronous_commit', 'on', true) WHERE current_setting('synchronous_commit') = 'off'"
 				)
 			}
 
-			const result = await work(sqlOn(client))
-			await client.query('COMMIT')
+			const result = await work(sqlOn(query))
+			await query('COMMIT')
 			return result
-		})
+		}, options)
 
 	const retried = async <T>(attemptIt: () => Promise<T>): Promise<T> => {
 		for (let attempt = 1; ; attempt++) {
@@ -410,8 +525,8 @@ export const openPostgresDatabase = (pool: PostgresPool, logger: ILogger): SqlDa
 
 	return {
 		dialect: 'postgres',
-		autocommit: work => retried(() => withClient(client => work(sqlOn(client)))),
-		snapshot: work => runBetween('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY', work),
+		autocommit: work => retried(() => withClient(query => work(sqlOn(query)))),
+		snapshot: (work, options) => runBetween('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY', work, options),
 		transaction: (work, options) => retried(() => runBetween('BEGIN ISOLATION LEVEL READ COMMITTED', work, options)),
 		isTemporary,
 		isUnclear,
