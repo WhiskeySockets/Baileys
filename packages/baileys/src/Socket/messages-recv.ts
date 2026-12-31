@@ -3075,9 +3075,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 	/** Normalized requester user JID plus its local LID/PN alternate (without network USync). */
 	const getRetryRequesterCandidates = async (requester: string): Promise<string[]> => {
-		const user = normalizeRetryChatJid(requester)
-		const rawUser = jidNormalizedUser(requester)
-		const candidates = user === rawUser ? [user] : [user, rawUser]
+		const user = jidNormalizedUser(requester)
+		const candidates = [user]
 		try {
 			const alternate = isLidJid(user)
 				? await signalRepository.lidMapping.getPNForLID(user)
@@ -3098,7 +3097,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			return true
 		}
 
-		const user = normalizeRetryChatJid(requester)
+		const user = jidNormalizedUser(requester)
 		if (isGroupHistoryReceiver(bundle.messageHistoryMetadata, [user])) {
 			return true
 		}
