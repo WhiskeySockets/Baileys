@@ -11,8 +11,10 @@ let pausedAt = 0
 const runDetached = AsyncLocalStorage.snapshot()
 
 const look = () => {
-	if (Date.now() - lookedAt > 2 * LOOK_MS) pausedAt = Date.now()
-	lookedAt = Date.now()
+	const now = Date.now()
+	if (now - lookedAt > 2 * LOOK_MS) pausedAt = now
+	else if (pausedAt > now) pausedAt = 0
+	lookedAt = now
 }
 
 /** Notices when the process is blocked or asleep, with one timer for all sockets, until the returned function is called */
@@ -32,4 +34,9 @@ export const watchPauses = () => {
 }
 
 /** Whether a pause ended after this time. Counts one that ends right now, before its timer has run */
-export const hasPausedSince = (date: number) => pausedAt > date || Date.now() - lookedAt > 2 * LOOK_MS
+export const hasPausedSince = (date: number) => {
+	const now = Date.now()
+	if (pausedAt > now) pausedAt = 0
+	if (now < lookedAt) lookedAt = now
+	return pausedAt > date || now - lookedAt > 2 * LOOK_MS
+}
