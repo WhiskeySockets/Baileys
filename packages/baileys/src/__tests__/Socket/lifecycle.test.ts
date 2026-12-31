@@ -679,22 +679,26 @@ describe('autoConnect: false', () => {
 		}
 	})
 
-	describe('destroy() from work that a finished connection-end handler left behind', () => {
-		/** ends a connection whose first handler leaves work behind, and says how far the close is when `destroy()` returns */
-		const closeWith = async (next: (work: () => Promise<void>) => Promise<void>, releaseMs = 0) => {
+	describe('a call from work that a finished connection-end handler left behind', () => {
+		/** ends a connection whose first handler leaves work behind, and says how far the close is when its call returns */
+		const closeWith = async (
+			next: (work: () => Promise<void>) => Promise<void>,
+			release: (work: () => Promise<void>) => Promise<void> = async () => {},
+			method: 'destroy' | 'end' = 'destroy'
+		) => {
 			const { sock, ws, connections, loginSucceeds, teardown } = await setup({ autoConnect: false, reconnect: false })
 			let work!: Promise<void>
 			let isReleased = false
 			let whenReturned: { status: string; isReleased: boolean } | undefined
 			let returned!: () => void
-			const destroyReturned = new Promise<void>(resolve => (returned = resolve))
+			const callReturned = new Promise<void>(resolve => (returned = resolve))
 			sock.registerSocketEndHandler(async () => {
-				await tick(releaseMs)
+				await release(() => work)
 				isReleased = true
 			})
 			sock.registerConnectionEndHandler(() => {
 				work = tick(5).then(async () => {
-					await sock.destroy()
+					await (method === 'end' ? sock.end(undefined) : sock.destroy())
 					whenReturned = { status: sock.status, isReleased }
 					returned()
 				})
@@ -704,7 +708,7 @@ describe('autoConnect: false', () => {
 			loginSucceeds()
 			await opened
 			ws.drop()
-			await destroyReturned
+			await callReturned
 			while (!isReleased) await tick(1)
 			return { sock, connections, whenReturned, teardown }
 		}
@@ -739,14 +743,23 @@ describe('autoConnect: false', () => {
 				}
 			})
 
-			it('waits longer once the other handlers are done', async () => {
-				const { whenReturned, teardown } = await closeWith(() => tick(10).then(() => {}), 150)
-				try {
-					expect(whenReturned).toEqual({ status: 'destroyed', isReleased: true })
-				} finally {
-					await teardown()
+			it.each(['destroy', 'end'] as const)(
+				'returns earlier if a socket-end handler waits for that work, with %s()',
+				async method => {
+					const { sock, whenReturned, teardown } = await closeWith(
+						() => tick(10).then(() => {}),
+						work => work(),
+						method
+					)
+					try {
+						expect(whenReturned).toMatchObject({ isReleased: false })
+						await tick(5)
+						expect(sock.status).toBe('destroyed')
+					} finally {
+						await teardown()
+					}
 				}
-			})
+			)
 		})
 	})
 

@@ -129,10 +129,10 @@ const abortPendingWaiters = (waiters: LiveMap<(err?: Error) => void, true>, erro
 }
 
 /**
- * How long `end()`, `destroy()` and `disconnect()` wait for other connection-end handlers when work calls them that a
- * finished handler left running. One of the others can wait for that work, and then neither would ever finish.
+ * How long `end()`, `destroy()` and `disconnect()` wait for the close when work calls them that a finished
+ * connection-end handler left running. Another end handler can wait for that work, and then neither would ever finish.
  */
-const OTHER_HANDLERS_WAIT_MS = 10_000
+const LATE_CALL_WAIT_MS = 10_000
 
 const runHandlers = async (
 	handlers: SocketEndHandler[],
@@ -1842,7 +1842,7 @@ export const makeSocket = (config: SocketConfig) => {
 	/**
 	 * The close waits for its connection-end handlers, so a call from one of them can't wait for the close.
 	 * There, `end()` and `destroy()` wait only for messages that are still being processed, and `disconnect()` returns
-	 * right away. Work that a finished handler left running, like a timer, waits for the close: see `OTHER_HANDLERS_WAIT_MS`.
+	 * right away. Work that a finished handler left running, like a timer, waits for the close: see `LATE_CALL_WAIT_MS`.
 	 */
 	const callableFromHandler =
 		(close: (error: Error | undefined) => Promise<void>) =>
@@ -1857,9 +1857,7 @@ export const makeSocket = (config: SocketConfig) => {
 			if (handler === run.current) return Promise.resolve(receiverFor(creds, ev)?.saving)
 
 			return new Promise(resolve => {
-				const timer = setTimeout(() => {
-					if (handlerRun === run) resolve()
-				}, OTHER_HANDLERS_WAIT_MS)
+				const timer = setTimeout(resolve, LATE_CALL_WAIT_MS)
 				void closed.then(() => {
 					clearTimeout(timer)
 					resolve()
