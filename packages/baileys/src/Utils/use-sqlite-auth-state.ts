@@ -407,7 +407,7 @@ const fileIdOf = (db: SqliteConnection): string | undefined => {
 	}
 }
 
-type KeyWrite = { type: keyof SignalDataTypeMap; id: string; value?: string | null; raw?: unknown }
+type KeyWrite = { type: keyof SignalDataTypeMap; id: string; value: string | null }
 /** The keys a write sets, or all keys when it deletes them. */
 type KeyChange = KeyWrite[] | 'clear' | 'lid-mapping'
 
@@ -420,8 +420,6 @@ interface WriteRuntime {
 	/** Which file it is, the same for every connection to it. A database in memory is only equal to itself. */
 	readonly file: string | object
 	readonly db: SqliteConnection
-	/** 0 for caller-supplied handles: their writes run at once with their own timeout. */
-	readonly busyWaitMs: number
 	readonly assertOpen: () => void
 	/** True while the underlying SQLite handle is open and not stuck in a failed rollback. */
 	readonly canSetTimeout: () => boolean
@@ -967,13 +965,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 		const applyEncoded = (writes: KeyWrite[]) => {
 			let rows: string[] | undefined
 			for (const entry of writes) {
-				let value = entry.value
-				if (value === undefined) {
-					value = encodeKeyValue(entry.type, entry.raw)
-					entry.value = value
-					entry.raw = undefined
-				}
-
+				const { value } = entry
 				if (value === null) {
 					stmts.keyDelete.run(entry.type, entry.id)
 				} else if (entry.type === 'lid-mapping' && typeof value === 'string' && writes.length > 1) {
@@ -1014,18 +1006,11 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 		const writeRuntime: WriteRuntime = {
 			file,
 			db: handle,
-			busyWaitMs,
 			assertOpen,
 			canSetTimeout: () => !hasFailed && !isHandleClosed
 		}
 
-		const readOrdered = <T, A, B>(
-			type: string,
-			ids: string[] | undefined,
-			read: (a: A, b: B) => T,
-			a: A,
-			b: B
-		): T | Promise<T> => {
+		const readOrdered = <T>(type: string, read: () => T, ids?: string[]): T | Promise<T> => {
 			assertUsable()
 			if (busyWaitMs && WAITING_WRITES.size) {
 				const waiting = WAITING_WRITES.get(file)
@@ -1037,7 +1022,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 							writeRuntime,
 							() => {
 								assertOpen()
-								out = read(a, b)
+								out = read()
 							},
 							undefined,
 							true
@@ -1047,10 +1032,10 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 			}
 
 			try {
-				return read(a, b)
+				return read()
 			} catch (err) {
 				if (!busyWaitMs || !isSqliteBusyError(err)) throw err
-				return retryBusyAsync(() => read(a, b), err, busyWaitMs, assertUsable)
+				return retryBusyAsync(read, err, busyWaitMs, assertUsable)
 			}
 		}
 
@@ -1129,16 +1114,17 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 			state: {
 				creds,
 				keys: register({
-					get: async (type, ids) => readOrdered(type, ids, readRecords, type, ids),
+					get: async (type, ids) => readOrdered(type, () => readRecords(type, ids), ids),
 					set: async data => {
 						assertUsable()
-						// Read every property once so a getter is never read twice when a lock triggers retry.
+						// Serialize every entry before opening a transaction so getters and toJSON() run once and cannot
+						// start a nested write inside an open transaction that later rolls back.
 						const writes: KeyWrite[] = []
 						for (const category in data) {
 							const type = category as keyof SignalDataTypeMap
 							const bucket = data[type]
 							if (!bucket) continue
-							for (const id in bucket) writes.push({ type, id, raw: bucket[id] })
+							for (const id in bucket) writes.push({ type, id, value: encodeKeyValue(type, bucket[id]) })
 						}
 
 						if (!writes.length) return
@@ -1152,14 +1138,6 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 							}
 						}
 
-						// Snapshot mutable objects before returning the pending promise.
-						for (const entry of writes) {
-							if (entry.value === undefined) {
-								entry.value = encodeKeyValue(entry.type, entry.raw)
-								entry.raw = undefined
-							}
-						}
-
 						await enqueueWrite(writeRuntime, () => change(apply, writes), writes)
 					},
 					clear: () => writeOrQueue(() => void stmts.clearKeys.run(), 'clear'),
@@ -1169,7 +1147,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 							stmts.keyListNext,
 							[type],
 							assertOpen,
-							read => readOrdered(type, undefined, read, undefined, undefined),
+							read => readOrdered(type, read),
 							row => {
 								let value: any = JSON.parse(row.value, BufferJSON.reviver)
 								if (type === 'app-state-sync-key' && value) {
@@ -1185,7 +1163,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 							stmts.keyListNext,
 							[type],
 							assertOpen,
-							read => readOrdered(type, undefined, read, undefined, undefined),
+							read => readOrdered(type, read),
 							row => row.id
 						)
 				})

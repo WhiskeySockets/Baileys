@@ -803,4 +803,27 @@ describe.each(DRIVERS)('useSqliteAuthState on a locked database (%s)', driver =>
 		expect(await store.state.keys.get('session', ['outer', 'inner'])).toEqual({ outer: bytes(1) })
 		store.close()
 	})
+
+	it.each([false, true])(
+		'keeps a nested write started by toJSON() even when toJSON() throws (multi=%s)',
+		async multi => {
+			const store = await useSqliteAuthState({ dbPath, driver })
+			let nested: Promise<void> | undefined
+			const bad = {
+				toJSON() {
+					nested = Promise.resolve(store.state.keys.set({ session: { inner: bytes(2) } }))
+					throw new Error('cannot serialize')
+				}
+			} as never
+			const batch: Record<string, Uint8Array> = multi ? { x: bytes(1), outer: bad } : { outer: bad }
+			await expect(store.state.keys.set({ session: batch })).rejects.toThrow('cannot serialize')
+			await expect(nested).resolves.toBeUndefined()
+			expect(await store.state.keys.get('session', ['x', 'outer', 'inner'])).toEqual({ inner: bytes(2) })
+			store.close()
+
+			const reopened = await useSqliteAuthState({ dbPath, driver })
+			expect(await reopened.state.keys.get('session', ['x', 'outer', 'inner'])).toEqual({ inner: bytes(2) })
+			reopened.close()
+		}
+	)
 })

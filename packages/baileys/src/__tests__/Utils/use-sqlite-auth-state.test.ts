@@ -566,16 +566,21 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 
 		itBuiltIn('refuses later changes after one that threw undefined and could not be undone', async () => {
 			let failsNow = false
-			const Database = await failOn(sql => (failsNow && sql === 'ROLLBACK' ? 'ROLLBACK failed' : undefined))
-			const { state, close } = await useSqliteAuthState({ dbPath: ':memory:', database: new Database(':memory:') })
+			const Base = (await sqliteDriverLoaders[driver]()) as unknown as new (path: string) => NodeSqliteDatabase
 			const thrown: unknown = undefined
-			const peer: any = {
-				toJSON() {
-					throw thrown
+			class FailingDb extends Base {
+				override exec(sql: string) {
+					if (failsNow && sql === 'COMMIT') throw thrown
+					if (failsNow && sql === 'ROLLBACK') throw new Error('ROLLBACK failed')
+					return super.exec(sql)
 				}
 			}
+
+			const { state, close } = await useSqliteAuthState({ dbPath: ':memory:', database: new FailingDb(':memory:') })
 			failsNow = true
-			await expect(state.keys.set({ session: { other: sampleSession(1), peer } })).rejects.toBeUndefined()
+			await expect(
+				state.keys.set({ session: { other: sampleSession(1), peer: sampleSession(2) } })
+			).rejects.toBeUndefined()
 			failsNow = false
 			await expect(state.keys.set({ session: { peer: sampleSession(1) } })).rejects.toThrow(/could not undo it/)
 			close()
@@ -678,9 +683,10 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 			expect(seen).toContain('COMMIT')
 
 			seen.length = 0
-			const circular: any = {}
-			circular.self = circular
-			await expect(state.keys.set({ session: { a: sampleSession(3), bad: circular } })).rejects.toThrow()
+			database.exec(
+				"CREATE TRIGGER reject_bad BEFORE INSERT ON signal_keys WHEN NEW.id = 'bad' BEGIN SELECT RAISE(ABORT, 'bad'); END"
+			)
+			await expect(state.keys.set({ session: { a: sampleSession(3), bad: sampleSession(4) } })).rejects.toThrow()
 			expect(seen).toContain('ROLLBACK')
 			close()
 		})
