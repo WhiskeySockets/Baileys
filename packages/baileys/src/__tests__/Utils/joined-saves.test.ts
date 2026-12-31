@@ -36,6 +36,9 @@ const makeStore = () => {
 	return { store, rows, sets, control }
 }
 
+/** Like the one that `better-sqlite3` and `bun:sqlite` give when another process writes to the file. */
+const lockedError = () => Object.assign(new Error('database is locked'), { code: 'SQLITE_BUSY' })
+
 const RETRIES = { maxCommitRetries: 2, delayBetweenTriesMs: 1 }
 const withTransactions = (store: SignalKeyStore) => addTransactionCapability(store, logger, RETRIES)
 type Keys = ReturnType<typeof withTransactions>
@@ -155,7 +158,7 @@ describe('saves of one moment in joinSaves', () => {
 	it('wait for a locked database once, and are tried again together', async () => {
 		const { store, sets, control, rows } = makeStore()
 		control.save = async () => {
-			if (sets.length < 2) throw new Error('database is locked')
+			if (sets.length < 2) throw lockedError()
 		}
 
 		const keys = withTransactions(canJoinSaves(store))
@@ -174,7 +177,7 @@ describe('saves of one moment in joinSaves', () => {
 	it('take one save more, and lose nothing, if the pause of one of them ends before the others', async () => {
 		const { store, sets, control, rows } = makeStore()
 		control.save = async () => {
-			if (sets.length < 2) throw new Error('database is locked')
+			if (sets.length < 2) throw lockedError()
 		}
 
 		const keys = withTransactions(canJoinSaves(store))
@@ -193,7 +196,7 @@ describe('saves of one moment in joinSaves', () => {
 	it('fail together if the database stays locked', async () => {
 		const { store, sets, control } = makeStore()
 		control.save = async () => {
-			throw new Error('database is locked')
+			throw lockedError()
 		}
 
 		const keys = withTransactions(canJoinSaves(store))
@@ -212,7 +215,7 @@ describe('saves of one moment in joinSaves', () => {
 		const { store, sets, control, rows } = makeStore()
 		control.save = async data => {
 			const ids = idsOf(data)
-			if (sets.length === 3) throw new Error('database is locked')
+			if (sets.length === 3) throw lockedError()
 			if (ids.length > 1 && ids.includes('bad')) throw new Error('refused')
 		}
 
@@ -420,5 +423,71 @@ describe('sessions in useSqliteAuthState', () => {
 		expect(results.map(({ status }) => status)).toEqual(['fulfilled', 'rejected', 'fulfilled'])
 		expect(Object.keys(await auth.state.keys.get('session', ['a', 'bad', 'c']))).toEqual(['a', 'c'])
 		auth.close()
+	})
+})
+
+const isAvailable = (name: 'node:sqlite') =>
+	sqliteDriverLoaders[name]().then(
+		() => true,
+		() => false
+	)
+const drivers = [driver, ...((await isAvailable('node:sqlite')) ? ['node:sqlite' as const] : [])] as const
+
+describe.each(drivers)('joined saves with the errors of %s', name => {
+	type Database = { exec(sql: string): unknown; close(): unknown }
+	let dir: string
+	let database: Database
+	let other: Database
+	let sets: string[][]
+	let keys: Keys
+	let get: SignalKeyStore['get']
+
+	beforeEach(async () => {
+		dir = await fs.mkdtemp(join(tmpdir(), 'baileys-joined-'))
+		const Driver = (await sqliteDriverLoaders[name]()) as unknown as new (path: string) => Database
+		database = new Driver(join(dir, 'me.db'))
+		const { state } = await useSqliteAuthState({ dbPath: join(dir, 'me.db'), database: database as never })
+		database.exec('PRAGMA busy_timeout = 20')
+		other = new Driver(join(dir, 'me.db'))
+		sets = []
+		const inner = state.keys
+		get = inner.get
+		const set: SignalKeyStore['set'] = data => {
+			sets.push(idsOf(data))
+			return inner.set(data)
+		}
+
+		keys = withTransactions(canJoinSaves({ ...inner, set }, inner))
+	})
+
+	afterEach(async () => {
+		jest.restoreAllMocks()
+		other.close()
+		database.close()
+		await fs.rm(dir, { recursive: true, force: true })
+	})
+
+	it('wait once for another connection that writes, and are tried again together', async () => {
+		other.exec('BEGIN IMMEDIATE')
+		const { end } = holdPauses()
+		const all = joinSaves(() => Promise.all(['a', 'b', 'c'].map(id => saveSession(keys, id))))
+		for (let i = 0; !sets.length && i < 100; i++) await nextEvent()
+		other.exec('ROLLBACK')
+		await end(3)
+		await all
+		expect(sets).toEqual([
+			['a', 'b', 'c'],
+			['a', 'b', 'c']
+		])
+		expect(Object.keys(await get('session', ['a', 'b', 'c']))).toEqual(['a', 'b', 'c'])
+	})
+
+	it('reach the other devices when a trigger refuses one with a message that sounds like a lock', async () => {
+		database.exec(`CREATE TRIGGER refuse BEFORE INSERT ON signal_keys WHEN NEW.id = 'bad'
+			BEGIN SELECT RAISE(ABORT, 'session blocked: database is locked'); END`)
+		const results = await joinSaves(() => Promise.allSettled(['a', 'bad', 'c'].map(id => saveSession(keys, id))))
+		expect(results.map(({ status }) => status)).toEqual(['fulfilled', 'rejected', 'fulfilled'])
+		expect(sets).toEqual([['a', 'bad', 'c'], ['a'], ['bad'], ['c'], ['bad']])
+		expect(Object.keys(await get('session', ['a', 'bad', 'c']))).toEqual(['a', 'c'])
 	})
 })

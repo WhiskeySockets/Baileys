@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'async_hooks'
 import { setImmediate } from 'node:timers'
 import type { SignalDataSet, SignalKeyStore } from '../Types'
+import { hasSqliteCode } from './sqlite-errors'
 
 type Waiting = { change: SignalDataSet; resolve: () => void; reject: (error: unknown) => void }
 
@@ -29,8 +30,13 @@ export const canJoinSaves = <T extends SignalKeyStore>(store: T, inner?: SignalK
  */
 export const joinSaves = <T>(work: () => Promise<T>): Promise<T> => current.run(new Map(), work)
 
-/** Another process is writing to the file. The save has waited for it already, and any other save would wait as long again. */
-const isLocked = (error: unknown) => /locked|busy/i.test(error instanceof Error ? error.message : String(error))
+const SQLITE_LOCKS = { SQLITE_BUSY: 5, SQLITE_LOCKED: 6 }
+
+/**
+ * Another process is writing to the file. The save has waited for it already, and any other save would wait as long again.
+ * The message doesn't count, as a trigger of the app can say anything about a single record.
+ */
+const isLocked = (error: unknown) => hasSqliteCode(error, SQLITE_LOCKS)
 
 const saveTogether = async (store: SignalKeyStore, group: Waiting[]) => {
 	if (group.length > 1) {
