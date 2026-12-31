@@ -1,4 +1,5 @@
 import * as core from 'baileys-core'
+import { isUint8Bytes } from './bytes.js'
 import { fromCoreError } from './errors.js'
 import type { LegacySessionRecord } from './legacy-session.js'
 import type { LegacyChainJson, LegacyEntryJson } from './legacy-session-codec.js'
@@ -183,10 +184,6 @@ const promote = (sessions: NonNullable<LegacySessionRecord['_sessions']>, ranked
 		sessions[indexInfo.baseKey] = { ...entry, indexInfo }
 	}
 }
-
-const isUint8Bytes = (value: unknown): value is Uint8Array =>
-	value instanceof Uint8Array ||
-	(ArrayBuffer.isView(value) && Object.prototype.toString.call(value) === '[object Uint8Array]')
 
 /**
  * Runs only on the exact row shape the codec writes. Undefined leaves the
