@@ -336,6 +336,23 @@ describe('fetchProps on login init', () => {
 			expect(updates.some(update => update.serverProps)).toBe(false)
 		})
 
+		it('starts with the values an older version saved, and asks for the new ones', async () => {
+			const values = Object.fromEntries(
+				Object.entries(VALUES).filter(([code]) => !['11261', '11262', '40287'].includes(code))
+			)
+			const { sock, asked, atStart } = await login(
+				{ hash: 'old', values },
+				{
+					tag: 'props',
+					attrs: { hash: 'old' },
+					content: makePropsChildren([{ config_code: '40287', config_value: '1' }])
+				}
+			)
+			expect(atStart).toMatchObject({ ...FROM_SERVER, privacyTokenOnLookup: false })
+			expect(asked.attrs.hash).toBeUndefined()
+			expect(sock.serverProps.privacyTokenOnLookup).toBe(true)
+		})
+
 		it('adds what changed to the saved values', async () => {
 			const { sock, creds } = await login(
 				{ hash: 'old', values: VALUES },
@@ -351,10 +368,10 @@ describe('fetchProps on login init', () => {
 		})
 
 		it.each([
-			['none were saved', undefined],
-			['some are missing', { hash: 'old', values: { '14303': '1' } }],
-			['they belong to another hash', { hash: 'older', values: VALUES }]
-		])('asks for all values if %s', async (_, saved) => {
+			['none were saved', undefined, false],
+			['some are missing', { hash: 'old', values: { '14303': '1' } }, true],
+			['they belong to another hash', { hash: 'older', values: VALUES }, false]
+		])('asks for all values if %s', async (_, saved, startsWithLid) => {
 			const { sock, asked, creds, updates, atStart } = await login(saved, {
 				tag: 'props',
 				attrs: { hash: 'old' },
@@ -365,7 +382,7 @@ describe('fetchProps on login init', () => {
 			})
 			// a lifetime made up from missing values would delete tokens that still count
 			expect(atStart.tcTokenLifetime).toBeUndefined()
-			expect(atStart.lidTrustedTokenIssueToLid).toBe(false)
+			expect(atStart.lidTrustedTokenIssueToLid).toBe(startsWithLid)
 			expect(asked.attrs.hash).toBeUndefined()
 			expect(sock.serverProps.lidTrustedTokenIssueToLid).toBe(true)
 			expect(sock.serverProps.tcTokenLifetime).toEqual({ duration: 604800, buckets: 4 })

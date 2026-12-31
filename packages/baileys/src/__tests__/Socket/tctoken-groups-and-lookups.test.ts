@@ -107,6 +107,19 @@ describe('privacy tokens', () => {
 		expect(without.map(node => tokenOf(node, 'privacy'))).toEqual(people.map(() => undefined))
 	})
 
+	it('stay with their people when the app changes its list meanwhile', async () => {
+		const list = [LID, STRANGER]
+		const participants = await sentBy(sock => {
+			const created = sock.groupCreate('Name', list)
+			list.reverse()
+			return created
+		}, 'participant')
+		expect(participants.map(node => [node.attrs.jid, tokenOf(node, 'privacy')])).toEqual([
+			[LID, TOKEN],
+			[STRANGER, undefined]
+		])
+	})
+
 	it('stay out of removals', async () => {
 		const participants = await sentBy(sock => sock.groupParticipantsUpdate(GROUP, people, 'remove'), 'participant')
 		expect(participants.map(node => tokenOf(node, 'privacy'))).toEqual(people.map(() => undefined))
