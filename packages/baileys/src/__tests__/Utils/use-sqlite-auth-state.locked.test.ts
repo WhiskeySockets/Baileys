@@ -472,6 +472,11 @@ describe.each(DRIVERS)('useSqliteAuthState on a locked database (%s)', driver =>
 		]
 		await lock()
 		await lock(join(dir, 'other.db'))
+		// the listener of the test before this one goes away a moment after its last write
+		while (process.listeners('exit').some(({ name }) => name === 'saveAllBeforeExit')) {
+			await new Promise(resolve => setTimeout(resolve, 5))
+		}
+
 		const before = process.listeners('exit')
 		const writes = Promise.allSettled(stores.map(({ state }) => state.keys.set({ session: { a: bytes(1) } })))
 		const [added] = process.listeners('exit').filter(listener => !before.includes(listener))
