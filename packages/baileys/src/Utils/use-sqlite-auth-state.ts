@@ -407,14 +407,10 @@ const fileIdOf = (db: SqliteConnection): string | undefined => {
 	}
 }
 
-type KeyWrite = { type: keyof SignalDataTypeMap; id: string; value: string | null }
+/** Flat `[type, id, value, ...]` triples of encoded key writes. */
+type EncodedWrites = (string | null | undefined)[]
 /** The keys a write sets, or all keys when it deletes them. */
-type KeyChange = KeyWrite[] | 'clear' | 'lid-mapping'
-
-const encodeKeyValue = (type: keyof SignalDataTypeMap, raw: unknown): string | null =>
-	raw === null
-		? null
-		: JSON.stringify(raw, type === 'lid-mapping' && typeof raw === 'string' ? undefined : BufferJSON.replacer)
+type KeyChange = EncodedWrites | 'clear' | 'lid-mapping'
 
 interface WriteRuntime {
 	/** Which file it is, the same for every connection to it. A database in memory is only equal to itself. */
@@ -576,10 +572,15 @@ const enqueueWrite = (runtime: WriteRuntime, run: () => void, change?: KeyChange
 	return saved
 }
 
-const matchesChange = (change: KeyChange | undefined, type: string, wanted?: Set<string>) =>
-	change === 'clear' ||
-	(change === 'lid-mapping' && type === 'lid-mapping') ||
-	(Array.isArray(change) && change.some(w => w.type === type && (wanted?.has(w.id) ?? true)))
+const matchesChange = (change: KeyChange | undefined, type: string, wanted?: Set<string>) => {
+	if (change === 'clear' || (change === 'lid-mapping' && type === 'lid-mapping')) return true
+	if (!Array.isArray(change)) return false
+	for (let i = 0; i < change.length; i += 3) {
+		if (change[i] === type && (!wanted || wanted.has(change[i + 1]!))) return true
+	}
+
+	return false
+}
 
 const waitForWrites = (file: WriteRuntime['file']): Promise<unknown> | undefined => {
 	const writes = WAITING_WRITES.size ? WAITING_WRITES.get(file) : undefined
@@ -962,17 +963,19 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 		if (WAITING_WRITES.has(file) && !(db.inTransaction?.() ?? false)) await waitForWrites(file)
 		const creds = await runWithBusyRetry(() => loadCreds(), busyWaitMs)
 
-		const applyEncoded = (writes: KeyWrite[]) => {
+		const applyEncoded = (writes: EncodedWrites) => {
 			let rows: string[] | undefined
-			for (const entry of writes) {
-				const { value } = entry
+			for (let i = 0; i < writes.length; i += 3) {
+				const type = writes[i]!
+				const id = writes[i + 1]!
+				const value = writes[i + 2]
 				if (value === null) {
-					stmts.keyDelete.run(entry.type, entry.id)
-				} else if (entry.type === 'lid-mapping' && typeof value === 'string' && writes.length > 1) {
+					stmts.keyDelete.run(type, id)
+				} else if (type === 'lid-mapping' && typeof value === 'string' && writes.length > 3) {
 					rows ??= []
-					rows.push(entry.id, value)
+					rows.push(id, value)
 				} else {
-					stmts.keyUpsert.run(entry.type, entry.id, value)
+					stmts.keyUpsert.run(type, id, value)
 				}
 			}
 
@@ -1119,16 +1122,26 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 						assertUsable()
 						// Serialize every entry before opening a transaction so getters and toJSON() run once and cannot
 						// start a nested write inside an open transaction that later rolls back.
-						const writes: KeyWrite[] = []
+						const writes: EncodedWrites = []
 						for (const category in data) {
 							const type = category as keyof SignalDataTypeMap
 							const bucket = data[type]
 							if (!bucket) continue
-							for (const id in bucket) writes.push({ type, id, value: encodeKeyValue(type, bucket[id]) })
+							const isLid = type === 'lid-mapping'
+							for (const id in bucket) {
+								const raw = bucket[id]
+								writes.push(
+									type,
+									id,
+									raw === null
+										? null
+										: JSON.stringify(raw, isLid && typeof raw === 'string' ? undefined : BufferJSON.replacer)
+								)
+							}
 						}
 
 						if (!writes.length) return
-						const apply = writes.length === 1 && !needsTransaction ? applyEncoded : applyEncodedTx
+						const apply = writes.length === 3 && !needsTransaction ? applyEncoded : applyEncodedTx
 						if (canRunNow()) {
 							try {
 								change(apply, writes)
