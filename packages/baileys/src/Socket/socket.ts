@@ -1677,7 +1677,7 @@ export const makeSocket = (config: SocketConfig) => {
 
 		if (closingPromise) {
 			await closingPromise
-			if (destroying) return promise
+			if (destroying || stopReconnecting) return promise
 		}
 
 		if (reconnectTimer) {
