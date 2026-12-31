@@ -407,3 +407,92 @@ describe('two messages in one chat', () => {
 		}
 	)
 })
+
+describe('group image recovered from the phone', () => {
+	it.each([
+		'phone first',
+		'preview and device metadata',
+		'direct first',
+		'different group',
+		'different sender',
+		'different file',
+		'changed caption',
+		'changed mentions',
+		'view once',
+		'missing media key',
+		'changed secret',
+		'empty response'
+	] as const)('%s', async scenario => {
+		const { sock, teardown } = await setup()
+		try {
+			const key = { id: 'IMAGE1', remoteJid: GROUP, participant: SENDER, fromMe: false }
+			const image = {
+				caption: 'hello',
+				fileSha256: Buffer.alloc(32, 1),
+				fileEncSha256: Buffer.alloc(32, 2),
+				mediaKey: scenario === 'missing media key' ? undefined : Buffer.alloc(32, 3),
+				directPath: '/test',
+				jpegThumbnail: Buffer.from([1]),
+				viewOnce: scenario === 'view once' ? true : undefined
+			}
+			const original: WAMessage = { key, messageTimestamp: 1700000000, message: { imageMessage: image } }
+			const events: (string | undefined)[] = []
+			const updates: string[] = []
+			sock.ev.on('messages.upsert', ({ messages, requestId }) => {
+				for (const m of messages) if (m.key.id === key.id && m.message?.imageMessage) events.push(requestId)
+			})
+			sock.ev.on('chats.update', chats => {
+				for (const chat of chats) if (chat.id) updates.push(chat.id)
+			})
+			const deliver = async (msg: WAMessage) => {
+				await sock.upsertInboundMessage(msg, 'notify')
+				sock.ev.flush()
+			}
+
+			if (scenario === 'direct first') await deliver(original)
+			await sock.placeholderResendCache.set(key.id, { key: { ...key } })
+			const bytes = proto.WebMessageInfo.encode({
+				...original,
+				key: { ...key, participant: undefined },
+				message: scenario === 'empty response' ? undefined : original.message
+			}).finish()
+			await deliver({
+				key: { id: 'RESPONSE', remoteJid: '1234567890@s.whatsapp.net', fromMe: true },
+				messageTimestamp: 1700000001,
+				message: {
+					protocolMessage: {
+						type: proto.Message.ProtocolMessage.Type.PEER_DATA_OPERATION_REQUEST_RESPONSE_MESSAGE,
+						peerDataOperationRequestResponseMessage: {
+							stanzaId: 'REQUEST',
+							peerDataOperationResult: [{ placeholderMessageResendResponse: { webMessageInfoBytes: bytes } }]
+						}
+					}
+				}
+			})
+			const direct = structuredClone(original)
+			const copy = direct.message!.imageMessage!
+			if (scenario === 'preview and device metadata') {
+				copy.jpegThumbnail = Buffer.from([2])
+				copy.viewOnce = false
+				direct.message!.messageContextInfo = { deviceListMetadataVersion: 2 }
+				direct.message!.senderKeyDistributionMessage = { groupId: GROUP }
+			}
+
+			if (scenario === 'changed mentions') copy.contextInfo = { mentionedJid: [SENDER] }
+			if (scenario === 'changed secret') direct.message!.messageContextInfo = { messageSecret: Buffer.alloc(32, 4) }
+			if (scenario === 'different file') copy.fileSha256 = Buffer.alloc(32, 5)
+			if (scenario === 'changed caption') copy.caption = 'changed'
+			if (scenario === 'different group') direct.key.remoteJid = OTHER_GROUP
+			if (scenario === 'different sender') direct.key.participant = '200000000000000@lid'
+			await deliver(direct)
+			if (scenario === 'phone first' || scenario === 'preview and device metadata') {
+				expect(events).toStrictEqual(['REQUEST'])
+				expect(updates).toContain(GROUP)
+			} else if (scenario === 'direct first') expect(events).toStrictEqual([undefined, 'REQUEST'])
+			else if (scenario === 'empty response') expect(events).toStrictEqual([undefined])
+			else expect(events).toStrictEqual(['REQUEST', undefined])
+		} finally {
+			await teardown()
+		}
+	})
+})

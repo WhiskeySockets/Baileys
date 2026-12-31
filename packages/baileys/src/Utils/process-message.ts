@@ -54,6 +54,7 @@ import { buildMergedTcTokenIndexWrite, resolveTcTokenJid } from './tc-token-util
 type ProcessMessageContext = {
 	shouldProcessHistoryMsg: boolean
 	placeholderResendCache?: CacheStore
+	rememberPhoneImage?: (message: WAMessage) => void
 	/**
 	 * Optional cache used to dedupe redelivered messages. When supplied
 	 * with a (msgId, chat, sender) key set, `processMessage` short-circuits a second
@@ -753,6 +754,7 @@ const processMessage = async (
 	{
 		shouldProcessHistoryMsg,
 		placeholderResendCache,
+		rememberPhoneImage,
 		processedMessageCache,
 		claimedKey,
 		ev,
@@ -1116,6 +1118,8 @@ const processMessage = async (
 									type: 'notify',
 									requestId: response.stanzaId!
 								})
+								// eslint-disable-next-line max-depth
+								if (response.stanzaId) rememberPhoneImage?.(finalMsg)
 								// the phone hands over a tag or theme change like any message, but it did not pass the switch below
 								emitMemberTag(finalMsg, ev)
 								emitChatTheme(finalMsg, ev, meId)
