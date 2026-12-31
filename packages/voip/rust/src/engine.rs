@@ -208,6 +208,31 @@ impl VoipEngine {
         })
     }
 
+    /// End a retained direct offer at the application's ringing deadline.
+    pub fn timeout(&self, call_id: String) -> Promise {
+        let host = self.host.clone();
+        // Claim synchronously: a later ingest may replace the entry while the send is pending.
+        let offer = self.offer(&call_id).and_then(|offer| {
+            if offer.group.is_some()
+                || !matches!(
+                    &offer.action,
+                    CallAction::Offer {
+                        group_jid: None,
+                        ..
+                    }
+                )
+            {
+                return Err(error("timeout requires a direct offer"));
+            }
+            self.offers.borrow_mut().remove(&call_id);
+            Ok(offer)
+        });
+        future_to_promise(async move {
+            direct::timeout(&*host, &offer?).await.map_err(error)?;
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+
     /// Decline a retained offer on every device (1:1 or group).
     pub fn reject(&self, call_id: String) -> Promise {
         let host = self.host.clone();

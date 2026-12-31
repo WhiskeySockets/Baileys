@@ -225,6 +225,30 @@ test('a call link of the wrong media is refused before anything is sent', async 
 	assert.equal(host.sent.length, 0)
 })
 
+test('timeout signals the retained direct caller once, without declining', async () => {
+	const host = fakeHost()
+	const engine = new VoipEngine(host)
+	const from = '1234:1@lid'
+	const id = 'ABCDEF0123456789ABCDEF0123456789'
+	const attrs = { 'call-id': id, 'call-creator': from }
+	const stanza: BinaryNode = {
+		tag: 'call',
+		attrs: { from, id: 'offer-1', t: String(Math.floor(Date.now() / 1000)) },
+		content: [{ tag: 'offer', attrs, content: [{ tag: 'audio', attrs: { enc: 'opus', rate: '16000' } }] }]
+	}
+	await engine.ingest(encodeBinaryNode(stanza))
+	const start = host.sent.length
+	await engine.timeout(id)
+	await assert.rejects(engine.timeout(id), /no pending offer/)
+	await assert.rejects(engine.reject(id), /no pending offer/)
+	assert.equal(host.sent.length, start + 1)
+	const sent = host.sent[start]!
+	assert.equal(sent.tag, 'call')
+	assert.equal(sent.attrs.to, from)
+	assert.deepEqual(getBinaryNodeChild(sent, 'terminate')?.attrs, { ...attrs, reason: 'timeout' })
+	engine.disconnect()
+})
+
 test('ingest reports who owns the ack and surfaces nothing for a stanza it cannot use', async () => {
 	const host = fakeHost()
 	const engine = new VoipEngine(host)
