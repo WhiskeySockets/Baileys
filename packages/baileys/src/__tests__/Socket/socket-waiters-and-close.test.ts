@@ -728,4 +728,335 @@ describe('socket waiters and close lifecycle', () => {
 			}
 		})
 	})
+
+	describe('re-entrant close from registerConnectionEndHandler', () => {
+		it.each(['end', 'destroy'] as const)(
+			'does not hang when a connection end handler awaits %s() during disconnect() and keeps event order',
+			async method => {
+				const { state, clear } = await makeSession()
+				const sock = makeSocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, autoConnect: false, reconnect: false })
+				const ws = sock.ws as unknown as FakeSocketClient
+				const order: string[] = []
+
+				sock.ev.on('connection.update', ({ connection }) => {
+					if (connection === 'close') order.push('close')
+				})
+				sock.registerConnectionEndHandler(async () => {
+					order.push('conn-end-1-start')
+					await sock[method](undefined)
+					order.push('conn-end-1-after')
+				})
+				sock.registerConnectionEndHandler(() => {
+					order.push('conn-end-2')
+				})
+				sock.registerSocketEndHandler(() => {
+					order.push('socket-end')
+				})
+
+				try {
+					const connected = sock.connect()
+					connected.catch(() => {})
+					ws.state = 'open'
+
+					await raceTimeout(sock.disconnect())
+					expect(sock.getStatus()).toBe('destroyed')
+					expect(order).toEqual(['conn-end-1-start', 'conn-end-1-after', 'conn-end-2', 'close', 'socket-end'])
+				} finally {
+					await clear()
+				}
+			}
+		)
+
+		it.each(['end', 'destroy'] as const)(
+			'does not hang or reconnect when a connection end handler awaits %s() on a transport close',
+			async method => {
+				const { state, clear } = await makeSession()
+				const sock = makeSocket({
+					...DEFAULT_CONNECTION_CONFIG,
+					auth: state,
+					autoConnect: false,
+					reconnect: () => 5
+				})
+				const ws = sock.ws as unknown as FakeSocketClient
+				const order: string[] = []
+				let socketEnded!: () => void
+				const done = new Promise<void>(resolve => (socketEnded = resolve))
+
+				sock.ev.on('connection.update', ({ connection }) => {
+					if (connection === 'close') order.push('close')
+				})
+				sock.registerConnectionEndHandler(async () => {
+					order.push('conn-end-start')
+					await sock[method](undefined)
+					order.push('conn-end-after')
+				})
+				sock.registerSocketEndHandler(() => {
+					order.push('socket-end')
+					socketEnded()
+				})
+
+				try {
+					const connected = sock.connect()
+					connected.catch(() => {})
+					ws.state = 'open'
+					ws.state = 'closed'
+					ws.emit('close')
+
+					await raceTimeout(done)
+					await new Promise(resolve => setTimeout(resolve, 25))
+					expect(sock.getStatus()).toBe('destroyed')
+					expect(order).toEqual(['conn-end-start', 'conn-end-after', 'close', 'socket-end'])
+				} finally {
+					await clear()
+				}
+			}
+		)
+
+		it('does not hang when a connection end handler awaits disconnect() during disconnect()', async () => {
+			const { state, clear } = await makeSession()
+			const sock = makeSocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, autoConnect: false, reconnect: false })
+			const ws = sock.ws as unknown as FakeSocketClient
+			const order: string[] = []
+
+			sock.ev.on('connection.update', ({ connection }) => {
+				if (connection === 'close') order.push('close')
+			})
+			sock.registerConnectionEndHandler(async () => {
+				order.push('conn-end-start')
+				await sock.disconnect()
+				order.push('conn-end-after')
+			})
+
+			try {
+				const connected = sock.connect()
+				connected.catch(() => {})
+				ws.state = 'open'
+
+				await raceTimeout(sock.disconnect())
+				expect(sock.getStatus()).toBe('closed')
+				expect(order).toEqual(['conn-end-start', 'conn-end-after', 'close'])
+			} finally {
+				await sock.destroy()
+				await clear()
+			}
+		})
+
+		it.each(['end', 'destroy'] as const)(
+			'still waits for full destruction when an external caller awaits %s() during an async connection end handler',
+			async method => {
+				const { state, clear } = await makeSession()
+				const sock = makeSocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, autoConnect: false, reconnect: false })
+				const ws = sock.ws as unknown as FakeSocketClient
+				const order: string[] = []
+				let handlerStarted!: () => void
+				const started = new Promise<void>(resolve => (handlerStarted = resolve))
+				let releaseHandler!: () => void
+				const released = new Promise<void>(resolve => (releaseHandler = resolve))
+
+				sock.ev.on('connection.update', ({ connection }) => {
+					if (connection === 'close') order.push('close')
+				})
+				sock.registerConnectionEndHandler(async () => {
+					order.push('conn-end-start')
+					handlerStarted()
+					await released
+					order.push('conn-end-after')
+				})
+				sock.registerSocketEndHandler(() => {
+					order.push('socket-end')
+				})
+
+				try {
+					const connected = sock.connect()
+					connected.catch(() => {})
+					ws.state = 'open'
+
+					const disconnecting = sock.disconnect()
+					await raceTimeout(started)
+
+					let externalResolved = false
+					const externalClose = sock[method](undefined).then(() => {
+						externalResolved = true
+						expect(sock.getStatus()).toBe('destroyed')
+						order.push('external-resolved')
+					})
+					await new Promise(resolve => setTimeout(resolve, 15))
+					expect(externalResolved).toBe(false)
+
+					releaseHandler()
+					await raceTimeout(Promise.all([disconnecting, externalClose]))
+					expect(order).toEqual(['conn-end-start', 'conn-end-after', 'close', 'socket-end', 'external-resolved'])
+				} finally {
+					await clear()
+				}
+			}
+		)
+
+		describe.each(['end', 'destroy'] as const)('with %s()', method => {
+			/** a connected socket whose connection-end handler runs `inHandler` once */
+			const setup = async (inHandler: (sock: ReturnType<typeof makeSocket>) => unknown) => {
+				const { state, clear } = await makeSession()
+				const sock = makeSocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, autoConnect: false, reconnect: false })
+				const ws = sock.ws as unknown as FakeSocketClient
+				ws.onSentNode = (_, cb) => {
+					cb?.(new Error('skip login queries'))
+					return true
+				}
+
+				let handled = false
+				sock.registerConnectionEndHandler(async () => {
+					if (handled) return
+					handled = true
+					await inHandler(sock)
+				})
+				const connected = sock.connect()
+				await new Promise(resolve => setImmediate(resolve))
+				ws.state = 'open'
+				ws.emit('CB:success', { tag: 'success', attrs: { lid: '9990001:1@lid' } })
+				await raceTimeout(connected)
+				return {
+					sock,
+					teardown: async () => {
+						await sock.destroy()
+						await clear()
+					}
+				}
+			}
+
+			it('returns to work that a handler of an earlier close started only after the socket end handlers', async () => {
+				let firstClosed!: () => void
+				const afterFirstClose = new Promise<void>(resolve => (firstClosed = resolve))
+				let later!: Promise<void>
+				const { sock, teardown } = await setup(sock => {
+					// goes on in the async context of the handler
+					later = afterFirstClose.then(async () => {
+						sock.connect().catch(() => {})
+						await sock.disconnect()
+					})
+				})
+				const order: string[] = []
+				sock.registerSocketEndHandler(async () => {
+					order.push('socket-end')
+					await new Promise(resolve => setImmediate(resolve))
+					order.push('socket-end-done')
+				})
+				try {
+					await raceTimeout(sock.disconnect())
+					const ended = new Promise<void>(resolve => {
+						sock.ev.on('connection.update', async ({ connection }) => {
+							if (connection !== 'close') return
+							order.push('close')
+							await sock[method](undefined)
+							order.push('returned')
+							resolve()
+						})
+					})
+					firstClosed()
+					await raceTimeout(Promise.all([later, ended]))
+					expect(order).toEqual(['close', 'socket-end', 'socket-end-done', 'returned'])
+				} finally {
+					await teardown()
+				}
+			})
+
+			it.each(['calls', 'awaits'] as const)(
+				'rejects a connect() made during the close before the socket end handlers finish, if a handler %s it',
+				async mode => {
+					let connecting!: Promise<unknown>
+					const { sock, teardown } = await setup(async sock => {
+						connecting = sock.connect().catch(error => error)
+						const closing = sock[method](new Error('ended by the handler'))
+						if (mode === 'awaits') await closing
+					})
+					let connectSettled = false
+					const settledBeforeSocketEnd = new Promise<boolean>(resolve => {
+						sock.registerSocketEndHandler(async () => {
+							void connecting.then(() => (connectSettled = true))
+							await new Promise(resolve => setImmediate(resolve))
+							resolve(connectSettled)
+						})
+					})
+					try {
+						await raceTimeout(sock.disconnect(new Error('disconnected by the app')))
+						// when connect() can't pass the rejection on yet, it is an unhandled one
+						expect(await raceTimeout(settledBeforeSocketEnd)).toBe(true)
+						expect(await raceTimeout(connecting)).toBeInstanceOf(Error)
+					} finally {
+						await teardown()
+					}
+				}
+			)
+
+			it('does not wait for the app to save credentials, as outside a handler', async () => {
+				let finishSave!: () => void
+				const saving = new Promise<void>(resolve => (finishSave = resolve))
+				const order: string[] = []
+				const { sock, teardown } = await setup(async sock => {
+					sock.ev.emit('creds.update', { lastAccountSyncTimestamp: 1 })
+					await sock[method](undefined)
+					order.push('returned')
+				})
+				sock.ev.on('creds.update', async () => {
+					order.push('save')
+					await saving
+					order.push('saved')
+				})
+				try {
+					await raceTimeout(sock.disconnect())
+					expect(order).toEqual(['save', 'returned'])
+					finishSave()
+					await new Promise(resolve => setImmediate(resolve))
+					expect(order).toEqual(['save', 'returned', 'saved'])
+				} finally {
+					finishSave()
+					await teardown()
+				}
+			})
+		})
+
+		it('settles connect() when work that a handler started calls disconnect()', async () => {
+			const { state, clear } = await makeSession()
+			const sock = makeSocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, autoConnect: false, reconnect: false })
+			let firstClosed!: () => void
+			const afterFirstClose = new Promise<void>(resolve => (firstClosed = resolve))
+			const reason = new Error('stopped by the app')
+			let later: Promise<unknown> | undefined
+			sock.registerConnectionEndHandler(() => {
+				later ??= afterFirstClose.then(async () => {
+					const connecting = sock.connect().catch(error => error)
+					await sock.disconnect(reason)
+					return connecting
+				})
+			})
+			try {
+				sock.connect().catch(() => {})
+				await raceTimeout(sock.disconnect())
+				firstClosed()
+				await expect(raceTimeout(later!)).resolves.toBe(reason)
+			} finally {
+				await sock.destroy()
+				await clear()
+			}
+		})
+
+		it('still sends events that a socket end handler held back when a handler calls end()', async () => {
+			const { state, clear } = await makeSession()
+			const sock = makeSocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, autoConnect: false, reconnect: false })
+			const updated: unknown[] = []
+			sock.ev.on('chats.update', chats => updated.push(...chats.map(({ id }) => id)))
+			sock.registerConnectionEndHandler(() => void sock.end(undefined))
+			sock.registerSocketEndHandler(() => {
+				sock.ev.buffer()
+				sock.ev.emit('chats.update', [{ id: '15550000002@s.whatsapp.net', unreadCount: 1 }])
+			})
+			try {
+				sock.connect().catch(() => {})
+				await raceTimeout(sock.disconnect())
+				expect(updated).toEqual(['15550000002@s.whatsapp.net'])
+			} finally {
+				await sock.destroy()
+				await clear()
+			}
+		})
+	})
 })

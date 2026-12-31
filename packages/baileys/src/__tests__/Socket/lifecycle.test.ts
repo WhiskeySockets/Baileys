@@ -622,6 +622,34 @@ describe('autoConnect: false', () => {
 		}
 	})
 
+	it.each([
+		['connect', 'connecting', 2],
+		['disconnect', 'closed', 1]
+	] as const)('does what the reconnect policy asks for with %s()', async (method, status, connects) => {
+		let called: Promise<unknown> | undefined
+		const { sock, ws, loginSucceeds, teardown } = await setup({
+			autoConnect: false,
+			reconnect: () => {
+				called ??= sock[method]().catch((error: Error) => error)
+				return 20
+			}
+		})
+		try {
+			const opened = sock.connect()
+			loginSucceeds()
+			await opened
+			ws.drop()
+			while (!called) await tick(1)
+			await tick(50)
+			expect(sock.status).toBe(status)
+			expect(ws.connects).toBe(connects)
+			if (method === 'connect') loginSucceeds()
+			expect(await called).toBeUndefined()
+		} finally {
+			await teardown()
+		}
+	})
+
 	it('destroy() releases the socket for good', async () => {
 		const { sock, ws, updates, loginSucceeds, teardown } = await setup({ autoConnect: false })
 		try {
@@ -649,6 +677,142 @@ describe('autoConnect: false', () => {
 		} finally {
 			await teardown()
 		}
+	})
+
+	describe('a call from work that a finished connection-end handler left behind', () => {
+		/** ends a connection whose first handler leaves work behind, and says how far the close is when its call returns */
+		const closeWith = async (
+			next: (work: () => Promise<void>) => Promise<void>,
+			release: (work: () => Promise<void>) => Promise<void> = async () => {},
+			method: 'destroy' | 'end' = 'destroy'
+		) => {
+			const { sock, ws, connections, loginSucceeds, teardown } = await setup({ autoConnect: false, reconnect: false })
+			let work!: Promise<void>
+			let isReleased = false
+			let whenReturned: { status: string; isReleased: boolean } | undefined
+			let returned!: () => void
+			const callReturned = new Promise<void>(resolve => (returned = resolve))
+			sock.registerSocketEndHandler(async () => {
+				await release(() => work)
+				isReleased = true
+			})
+			sock.registerConnectionEndHandler(() => {
+				work = tick(5).then(async () => {
+					await (method === 'end' ? sock.end(undefined) : sock.destroy())
+					whenReturned = { status: sock.status, isReleased }
+					returned()
+				})
+			})
+			sock.registerConnectionEndHandler(() => next(() => work))
+			const opened = sock.connect()
+			loginSucceeds()
+			await opened
+			ws.drop()
+			await callReturned
+			while (!isReleased) await tick(1)
+			return { sock, connections, whenReturned, teardown }
+		}
+
+		it('waits until the socket is released', async () => {
+			const { whenReturned, teardown } = await closeWith(() => tick(40).then(() => {}))
+			try {
+				expect(whenReturned).toEqual({ status: 'destroyed', isReleased: true })
+			} finally {
+				await teardown()
+			}
+		})
+
+		describe('with the 10 seconds shortened', () => {
+			let timers: jest.SpiedFunction<typeof setTimeout>
+			beforeEach(() => {
+				const { setTimeout: original } = globalThis
+				timers = jest
+					.spyOn(globalThis, 'setTimeout')
+					.mockImplementation(((call: () => void, ms?: number) => original(call, ms === 10_000 ? 50 : ms)) as never)
+			})
+			afterEach(() => timers.mockRestore())
+
+			it('returns earlier if the next handler waits for that work, and the close still finishes', async () => {
+				const { sock, connections, whenReturned, teardown } = await closeWith(work => work())
+				try {
+					expect(whenReturned).toEqual({ status: 'closing', isReleased: false })
+					expect(sock.status).toBe('destroyed')
+					expect(connections().filter(connection => connection === 'close')).toHaveLength(1)
+				} finally {
+					await teardown()
+				}
+			})
+
+			it.each(['destroy', 'end'] as const)(
+				'returns earlier if a socket-end handler waits for that work, with %s()',
+				async method => {
+					const { sock, whenReturned, teardown } = await closeWith(
+						() => tick(10).then(() => {}),
+						work => work(),
+						method
+					)
+					try {
+						expect(whenReturned).toMatchObject({ isReleased: false })
+						await tick(5)
+						expect(sock.status).toBe('destroyed')
+					} finally {
+						await teardown()
+					}
+				}
+			)
+
+			it('returns earlier if a socket-end handler waits for work that calls after the close is done', async () => {
+				const { sock, loginSucceeds, teardown } = await setup({ autoConnect: false })
+				let work: Promise<void> | undefined
+				let isReleased = false
+				sock.registerConnectionEndHandler(() => {
+					work ??= tick(20).then(() => sock.destroy())
+				})
+				sock.registerSocketEndHandler(async () => {
+					await work
+					isReleased = true
+				})
+				try {
+					const opened = sock.connect()
+					loginSucceeds()
+					await opened
+					await sock.disconnect()
+					expect(sock.status).toBe('closed')
+					await work
+					await tick(5)
+					expect(isReleased).toBe(true)
+				} finally {
+					await teardown()
+				}
+			})
+
+			it.each(['disconnect', 'destroy', 'end'] as const)(
+				'returns earlier if a handler of the next close waits for that work, with %s()',
+				async method => {
+					const { sock, connections, loginSucceeds, teardown } = await setup({ autoConnect: false })
+					let work: Promise<void> | undefined
+					sock.registerConnectionEndHandler(() => {
+						work ??= tick(30).then(() => (method === 'end' ? sock.end(undefined) : sock[method]()))
+					})
+					try {
+						const opened = sock.connect()
+						loginSucceeds()
+						await opened
+						await sock.disconnect()
+						sock.registerConnectionEndHandler(() => work)
+						const reopened = sock.connect()
+						loginSucceeds()
+						await reopened
+						await sock.disconnect()
+						await work
+						expect(connections().filter(connection => connection === 'close')).toHaveLength(2)
+						if (method === 'disconnect') expect(sock.status).toBe('closed')
+					} finally {
+						await teardown()
+					}
+				}
+			)
+		})
 	})
 
 	it('does not leak listeners or timers across many reconnects', async () => {
@@ -762,8 +926,15 @@ describe('sock.user', () => {
 describe('defaultReconnectPolicy', () => {
 	const base = { error: undefined, initiatedBy: 'server' as const, attempt: 1, isLoggedIn: true }
 
-	it('restarts at once after the post-pairing restart, even before login', () => {
+	it('restarts at once only on the first 515 in a row, and backs off on repeated 515s', () => {
 		expect(defaultReconnectPolicy({ ...base, statusCode: DisconnectReason.restartRequired, isLoggedIn: false })).toBe(0)
+		expect(defaultReconnectPolicy({ ...base, statusCode: DisconnectReason.restartRequired, attempt: 1 })).toBe(0)
+		const second = defaultReconnectPolicy({ ...base, statusCode: DisconnectReason.restartRequired, attempt: 2 })
+		expect(second).toBeGreaterThanOrEqual(1500)
+		expect(second).toBeLessThan(2500)
+		expect(
+			defaultReconnectPolicy({ ...base, statusCode: DisconnectReason.restartRequired, attempt: 2, isLoggedIn: false })
+		).toBe(false)
 	})
 
 	it.each([
@@ -784,25 +955,114 @@ describe('defaultReconnectPolicy', () => {
 		const delay = (attempt: number, openForMs?: number) =>
 			defaultReconnectPolicy({ ...base, statusCode, attempt, openForMs }) as number
 		expect(delay(1, 10_000)).toBeLessThan(250)
-		expect(delay(1, 9_999)).toBeGreaterThanOrEqual(1000)
-		expect(delay(1)).toBeGreaterThanOrEqual(1000)
-		expect(delay(2, 10_000)).toBeGreaterThanOrEqual(2000)
+		expect(delay(1, 9_999)).toBeGreaterThanOrEqual(750)
+		expect(delay(1)).toBeGreaterThanOrEqual(750)
+		expect(delay(2, 10_000)).toBeGreaterThanOrEqual(1500)
 	})
 
 	it('waits after any other error, however long the connection was open', () => {
 		for (const statusCode of [undefined, 500, 503]) {
-			expect(defaultReconnectPolicy({ ...base, statusCode, openForMs: 60_000 })).toBeGreaterThanOrEqual(1000)
+			expect(defaultReconnectPolicy({ ...base, statusCode, openForMs: 60_000 })).toBeGreaterThanOrEqual(750)
 		}
 
 		expect(defaultReconnectPolicy({ ...base, statusCode: DisconnectReason.loggedOut, openForMs: 60_000 })).toBe(false)
 	})
 
-	it('backs off exponentially up to 30 s', () => {
+	it('backs off exponentially with proportional jitter up to 30 s', () => {
 		const delay = (attempt: number) => defaultReconnectPolicy({ ...base, statusCode: 428, attempt }) as number
-		expect(delay(1)).toBeGreaterThanOrEqual(1000)
+		expect(delay(1)).toBeGreaterThanOrEqual(750)
 		expect(delay(1)).toBeLessThan(1250)
-		expect(delay(3)).toBeGreaterThanOrEqual(4000)
-		expect(delay(20)).toBeGreaterThanOrEqual(30_000)
-		expect(delay(20)).toBeLessThan(30_250)
+		expect(delay(3)).toBeGreaterThanOrEqual(3000)
+		expect(delay(3)).toBeLessThan(5000)
+		expect(delay(20)).toBeGreaterThanOrEqual(22_500)
+		expect(delay(20)).toBeLessThan(30_000)
+	})
+
+	it('answers the 515 right after first pairing immediately even after several QR codes expired', async () => {
+		const { sock, ws, loginSucceeds, teardown } = await setup({ autoConnect: false, qrTimeout: 15 }, false)
+		try {
+			const qrs: string[] = []
+			const threeQrs = new Promise<void>(resolve => {
+				sock.ev.on('connection.update', update => {
+					if (update.qr) {
+						qrs.push(update.qr)
+						if (qrs.length === 3) resolve()
+					}
+				})
+			})
+
+			const opened = sock.connect()
+			await tick()
+			expect(ws.connects).toBe(1)
+			ws.opened = true
+			await latestNoise.finishInit()
+
+			// Server sends a batch of QR refs; let several expire before the phone scans
+			ws.emit('CB:iq,type:set,pair-device', {
+				tag: 'iq',
+				attrs: { id: 'pair-1', type: 'set', from: 's.whatsapp.net' },
+				content: [
+					{
+						tag: 'pair-device',
+						attrs: {},
+						content: Array.from({ length: 10 }, (_, idx) => ({
+							tag: 'ref',
+							attrs: {},
+							content: Buffer.from(`qr-ref-${idx + 1}`)
+						}))
+					}
+				]
+			} as BinaryNode)
+
+			await threeQrs
+			expect(new Set(qrs).size).toBeGreaterThanOrEqual(3)
+			expect(ws.connects).toBe(1)
+
+			// Phone scans and WhatsApp closes the pairing connection with 515 to restart
+			ws.emit('CB:stream:error', { tag: 'stream:error', attrs: { code: '515' } } as BinaryNode)
+			await tick(40)
+			expect(ws.connects).toBe(2)
+
+			loginSucceeds()
+			await expect(opened).resolves.toBeUndefined()
+			expect(sock.status).toBe('open')
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('backs off in a real socket on repeated 515s and resets after an open', async () => {
+		const { sock, ws, loginSucceeds, teardown } = await setup({ autoConnect: false })
+		try {
+			const sendStream515 = () =>
+				ws.emit('CB:stream:error', { tag: 'stream:error', attrs: { code: '515' } } as BinaryNode)
+
+			void sock.connect()
+			expect(ws.connects).toBe(1)
+
+			// First 515 reconnects immediately (attempt 1 -> 0 ms)
+			sendStream515()
+			await tick(40)
+			expect(ws.connects).toBe(2)
+
+			// Second 515 without opening in between backs off (attempt 2 -> [1500, 2500) ms)
+			sendStream515()
+			await tick(100)
+			expect(ws.connects).toBe(2)
+			expect(sock.status).toBe('reconnecting')
+
+			// Opening and settling resets the attempt counter, so a later 515 is immediate again
+			const opened = sock.connect()
+			loginSucceeds()
+			await opened
+			// Let activeSettled resolve (defaultQueryTimeoutMs is 200 ms, or emit result to active iq)
+			await tick(250)
+			const before = ws.connects
+			sendStream515()
+			await tick(40)
+			expect(ws.connects).toBe(before + 1)
+		} finally {
+			await teardown()
+		}
 	})
 })

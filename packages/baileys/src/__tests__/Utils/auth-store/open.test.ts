@@ -168,6 +168,22 @@ describe.each(DRIVERS)('the file of a store (%s)', driver => {
 				if (sql === 'COMMIT') watched.commits.push(settingsOf(this))
 				return super.exec(sql)
 			}
+
+			override prepare(sql: string) {
+				const statement = super.prepare(sql)
+				if (!sql.startsWith('INSERT INTO') || !sql.includes('FROM baileys_sql_accounts')) return statement
+				const db = this
+				return new Proxy(statement, {
+					get(target, prop) {
+						const value = Reflect.get(target, prop, target)
+						if (typeof value !== 'function') return value
+						return (...args: unknown[]) => {
+							if (prop === 'run' || prop === 'all') watched.commits.push(settingsOf(db))
+							return (value as (...a: unknown[]) => unknown).apply(target, args)
+						}
+					}
+				})
+			}
 		}
 		useDriver(Watched)
 		return watched

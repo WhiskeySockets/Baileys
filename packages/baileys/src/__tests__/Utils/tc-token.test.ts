@@ -4,6 +4,7 @@ import { SERVER_ERROR_CODES } from '../../Utils'
 import {
 	buildMergedTcTokenIndexWrite,
 	buildTcTokenFromJid,
+	canDeleteTcToken,
 	isTcTokenExpired,
 	readTcTokenIndex,
 	resolveIssuanceJid,
@@ -348,6 +349,38 @@ describe('isTcTokenExpired', () => {
 	})
 })
 
+describe('token lifetimes from the server', () => {
+	const WEEK = 604800
+	const weeksAgo = (weeks: number) => (Math.floor(nowSeconds() / WEEK) - weeks) * WEEK
+
+	it('counts the periods the server sent', () => {
+		const lifetime = { duration: WEEK, buckets: 26 }
+		expect(isTcTokenExpired(weeksAgo(25), lifetime)).toBe(false)
+		expect(isTcTokenExpired(weeksAgo(25) - 1, lifetime)).toBe(true)
+	})
+
+	it('counts at most 180 days per period, like WA Web', () => {
+		const max = 15552000
+		const lifetime = { duration: max * 10, buckets: 1 }
+		const start = Math.floor(nowSeconds() / max) * max
+		expect(isTcTokenExpired(start, lifetime)).toBe(false)
+		expect(isTcTokenExpired(start - 1, lifetime)).toBe(true)
+	})
+
+	it('deletes nothing younger than 26 weeks before the server told the lifetime', () => {
+		expect(canDeleteTcToken(weeksAgo(25), undefined)).toBe(false)
+		expect(canDeleteTcToken(weeksAgo(26), undefined)).toBe(true)
+		expect(canDeleteTcToken(weeksAgo(4), { duration: WEEK, buckets: 4 })).toBe(true)
+	})
+
+	it('sends a new token once per period of the server', () => {
+		const day = 86400
+		const yesterday = (Math.floor(nowSeconds() / day) - 1) * day
+		expect(shouldSendNewTcToken(yesterday, { duration: day, buckets: 4 })).toBe(true)
+		expect(shouldSendNewTcToken(nowSeconds(), { duration: day, buckets: 4 })).toBe(false)
+	})
+})
+
 describe('shouldSendNewTcToken', () => {
 	it('returns true for undefined', () => {
 		expect(shouldSendNewTcToken(undefined)).toBe(true)
@@ -433,7 +466,12 @@ describe('buildTcTokenFromJid', () => {
 		// @ts-ignore
 		mockKeys.get.mockResolvedValue({ [TEST_JID]: { token: VALID_TOKEN, timestamp: EXPIRED_TS } })
 
-		await buildTcTokenFromJid({ authState: { keys: mockKeys }, getLIDForPN: noopGetLID, jid: TEST_JID })
+		await buildTcTokenFromJid({
+			authState: { keys: mockKeys },
+			getLIDForPN: noopGetLID,
+			jid: TEST_JID,
+			lifetime: { duration: 604800, buckets: 4 }
+		})
 
 		expect(mockKeys.set).toHaveBeenCalledWith({ tctoken: { [TEST_JID]: null } })
 	})
@@ -445,13 +483,46 @@ describe('buildTcTokenFromJid', () => {
 			[TEST_JID]: { token: VALID_TOKEN, timestamp: EXPIRED_TS, senderTimestamp: senderTs }
 		})
 
-		await buildTcTokenFromJid({ authState: { keys: mockKeys }, getLIDForPN: noopGetLID, jid: TEST_JID })
+		await buildTcTokenFromJid({
+			authState: { keys: mockKeys },
+			getLIDForPN: noopGetLID,
+			jid: TEST_JID,
+			lifetime: { duration: 604800, buckets: 4 }
+		})
 
 		expect(mockKeys.set).toHaveBeenCalledWith({
 			tctoken: {
 				[TEST_JID]: { token: Buffer.alloc(0), senderTimestamp: senderTs }
 			}
 		})
+	})
+
+	it('keeps a token past the default lifetime until the server told the real one', async () => {
+		// @ts-ignore
+		mockKeys.get.mockResolvedValue({ [TEST_JID]: { token: VALID_TOKEN, timestamp: EXPIRED_TS } })
+
+		const result = await buildTcTokenFromJid({
+			authState: { keys: mockKeys },
+			getLIDForPN: noopGetLID,
+			jid: TEST_JID
+		})
+
+		expect(result).toBeUndefined()
+		expect(mockKeys.set).not.toHaveBeenCalled()
+	})
+
+	it('uses a token as long as the server says', async () => {
+		// @ts-ignore
+		mockKeys.get.mockResolvedValue({ [TEST_JID]: { token: VALID_TOKEN, timestamp: EXPIRED_TS } })
+
+		const result = await buildTcTokenFromJid({
+			authState: { keys: mockKeys },
+			getLIDForPN: noopGetLID,
+			jid: TEST_JID,
+			lifetime: { duration: 604800, buckets: 26 }
+		})
+
+		expect(result?.[0]).toMatchObject({ tag: 'tctoken', attrs: { t: EXPIRED_TS } })
 	})
 
 	it('does NOT delete when token is simply missing', async () => {
@@ -611,7 +682,12 @@ describe('tctoken integration scenarios', () => {
 			// @ts-ignore
 			mockKeys.get.mockResolvedValueOnce({ [JID_A]: { token: TOKEN_A, timestamp: expiredTs } })
 
-			const result1 = await buildTcTokenFromJid({ authState: { keys: mockKeys }, getLIDForPN: noopGetLID, jid: JID_A })
+			const result1 = await buildTcTokenFromJid({
+				authState: { keys: mockKeys },
+				getLIDForPN: noopGetLID,
+				jid: JID_A,
+				lifetime: { duration: 604800, buckets: 4 }
+			})
 			expect(result1).toBeUndefined()
 			expect(isTcTokenExpired(expiredTs)).toBe(true)
 

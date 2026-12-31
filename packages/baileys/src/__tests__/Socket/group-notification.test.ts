@@ -3,7 +3,7 @@ import { promises as fs } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { AbstractSocketClient } from '../../Socket/Client/types'
-import type { Chat, ChatUpdate, Contact, GroupMetadata, SocketConfig, WAMessage } from '../../Types'
+import type { BaileysEventMap, Chat, ChatUpdate, Contact, GroupMetadata, SocketConfig, WAMessage } from '../../Types'
 import type { BinaryNode } from '../../WABinary'
 import { decodeBinaryNode } from '../../WABinary'
 
@@ -667,6 +667,32 @@ it('keeps both directions of a new group roster across a restart before the firs
 		})
 	} finally {
 		await fs.rm(dir, { recursive: true, force: true })
+	}
+})
+
+it.each([
+	['with the invite link', 'invite', undefined],
+	['by accepting a private invite', 'accept', undefined],
+	['through the community', 'linked_group_join', undefined],
+	['added by an admin', undefined, ADMIN_LID]
+])('says how a member joined: %s', async (_, reason, author) => {
+	const client = await setup()
+	try {
+		await client.receive(
+			groupNotification(author ? { participant: author } : {}, {
+				tag: 'add',
+				attrs: reason ? { reason } : {},
+				content: [{ tag: 'participant', attrs: { jid: REQUESTER_LID, phone_number: REQUESTER_PN } }]
+			})
+		)
+
+		expect(client.participantsChanged).toHaveBeenCalledTimes(1)
+		const event = client.participantsChanged.mock.calls[0]![0] as BaileysEventMap['group-participants.update']
+		expect(event).toMatchObject({ id: GROUP, action: 'add', participants: [{ id: REQUESTER_LID }] })
+		expect(event.author).toBe(author)
+		expect(event.participants[0]!.reason).toBe(reason)
+	} finally {
+		await client.teardown()
 	}
 })
 

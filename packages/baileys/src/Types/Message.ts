@@ -559,7 +559,7 @@ export type AnyMediaMessageContent = (
 			isLottie?: boolean
 			/** Premium status of the sticker pack it came from. */
 			premium?: number
-			/** Sound to play with the sticker: Ogg Opus or MP4/M4A, at most 1 MB and 30 seconds. */
+			/** Sound to play with the sticker, at most 1 MB and 30 seconds. Other audio, such as MP3, is converted to Ogg Opus with `ffmpeg`. */
 			sound?: WAMediaUpload
 	  } & WithDimensions)
 	| ({
@@ -669,6 +669,11 @@ export type StickerPackSticker = {
 	emojis?: string[]
 	/** What the sticker shows, for screen readers. */
 	accessibilityLabel?: string
+	/**
+	 * Audio to play when the sticker is tapped, at most 256 KB and 10 seconds. Other audio, such as MP3,
+	 * is converted to Ogg Opus with `ffmpeg`. Stickers with and without audio can be mixed in one pack.
+	 */
+	audio?: WAMediaUpload
 }
 
 /**
@@ -681,7 +686,7 @@ export type StickerPackSticker = {
  * 		name: 'Cats',
  * 		publisher: 'Me',
  * 		cover: { url: './cover.png' },
- * 		stickers: [{ data: { url: './cat-1.webp' }, emojis: ['😺'] }]
+ * 		stickers: [{ data: { url: './cat-1.webp' }, emojis: ['😺'], audio: { url: './meow.opus' } }]
  * 	}
  * })
  * ```
@@ -739,6 +744,10 @@ export type AnyRegularMessageContent = (
 	| {
 			/** A sticker pack. */
 			stickerPack: StickerPackOptions
+	  }
+	| {
+			/** A sticker pack with sound, in the same shape as `stickerPack`; at least one sticker needs `audio`. */
+			audioStickerPack: StickerPackOptions
 	  }
 	| {
 			/** An event people can answer. */

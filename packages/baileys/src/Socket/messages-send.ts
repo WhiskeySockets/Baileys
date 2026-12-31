@@ -66,6 +66,7 @@ import {
 	getUrlFromDirectPath,
 	getWAUploadToServer,
 	hasGroupStatusWrapper,
+	hmacSign,
 	isGroupStatusAddon,
 	MAX_STATUS_MENTIONS,
 	type MediaDownloadOptions,
@@ -114,6 +115,7 @@ import {
 import { endHandshakeTurns, type Handshakes, takeHandshakeTurn, takeKeysTurn } from '../Utils/handshake-turns'
 import { withoutPrivateHeaders } from '../Utils/headers'
 import { getBizNodeForMessage, patchInteractiveMessageForDevice } from '../Utils/interactive-messages'
+import { joinSaves } from '../Utils/joined-saves'
 import { getUrlInfo } from '../Utils/link-preview'
 import type { ILogger } from '../Utils/logger'
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
@@ -135,6 +137,7 @@ import {
 import { getSentUploads, rememberUploads } from '../Utils/sent-uploads'
 import { makeSmallNodeCache } from '../Utils/small-node-cache'
 import {
+	canDeleteTcToken,
 	isRegularUser,
 	issueTcTokenIfNeeded,
 	isTcTokenExpired,
@@ -1853,7 +1856,10 @@ export const makeMessagesSocket = (
 		// in `signalRepository.encryptMessage` is the correct serialization
 		// scope: it commits atomically per encrypt and naturally serializes
 		// against inbound decrypts on the same wireJid.
-		await (async () => {
+		//
+		// `joinSaves` leaves all of that as it is. It only puts commits that are due at the same moment into one save,
+		// and each `transactWith` still holds its locks until its own change is saved.
+		await joinSaves(async () => {
 			const associationType = message.messageContextInfo?.messageAssociation?.associationType
 			let distributionHash: string | undefined
 			let refreshing: { stale: boolean } | undefined
@@ -2912,13 +2918,19 @@ export const makeMessagesSocket = (
 			const existingTokenEntry = contactTcTokenData[tcTokenJid]
 			let tcTokenBuffer = existingTokenEntry?.token
 
-			// Treat expired tokens the same as missing — clear from cache
-			if (tcTokenBuffer?.length && isTcTokenExpired(existingTokenEntry?.timestamp)) {
-				logger.debug({ jid: destinationJid, timestamp: existingTokenEntry?.timestamp }, 'tctoken expired, clearing')
+			// Treat expired tokens the same as missing
+			if (tcTokenBuffer?.length && isTcTokenExpired(existingTokenEntry?.timestamp, serverProps.tcTokenLifetime)) {
+				logger.debug({ jid: destinationJid, timestamp: existingTokenEntry?.timestamp }, 'tctoken expired')
 				tcTokenBuffer = undefined
+			}
+
+			if (
+				existingTokenEntry?.token?.length &&
+				canDeleteTcToken(existingTokenEntry.timestamp, serverProps.tcTokenLifetime)
+			) {
 				// Preserve senderTimestamp so the fire-and-forget issuance dedupe survives cleanup.
 				const cleared =
-					existingTokenEntry?.senderTimestamp !== undefined
+					existingTokenEntry.senderTimestamp !== undefined
 						? { token: Buffer.alloc(0), senderTimestamp: existingTokenEntry.senderTimestamp }
 						: null
 				try {
@@ -2933,6 +2945,23 @@ export const makeMessagesSocket = (
 					tag: 'tctoken',
 					attrs: {},
 					content: tcTokenBuffer
+				})
+			} else if (
+				serverProps.nctTokenSendEnabled &&
+				meLid &&
+				is1on1Send &&
+				authState.creds.nctSalt?.length &&
+				isRegularUser(destinationJid) &&
+				isLidUser(tcTokenJid) &&
+				isRegularUser(tcTokenJid) &&
+				!isOwnDevice(destinationJid) &&
+				!isOwnDevice(tcTokenJid) &&
+				!additionalNodes?.some(node => node.tag === 'tctoken' || node.tag === 'cstoken')
+			) {
+				;(stanza.content as BinaryNode[]).push({
+					tag: 'cstoken',
+					attrs: {},
+					content: hmacSign(Buffer.from(jidNormalizedUser(tcTokenJid)), authState.creds.nctSalt)
 				})
 			}
 
@@ -3025,7 +3054,7 @@ export const makeMessagesSocket = (
 				// The entry read before the send only tells that nothing is due, and only while it is still stored
 				// under the same JID: a LID learned in the meantime has an entry of its own. Otherwise all of it is
 				// looked up again.
-				const isDue = () => shouldSendNewTcToken(existingTokenEntry?.senderTimestamp)
+				const isDue = () => shouldSendNewTcToken(existingTokenEntry?.senderTimestamp, serverProps.tcTokenSentLifetime)
 				const isUpToDate = async () => {
 					if (isDue()) return false
 					const storageJid = await resolveTcTokenJid(destinationJid, getLIDForPN).catch(() => undefined)
@@ -3063,7 +3092,7 @@ export const makeMessagesSocket = (
 				messageRetryManager?.deleteRecentMessage(destinationJid, revokedKey.id)
 				sentMessageRecipients?.delete(`${destinationJid}\u0000${revokedKey.id}`)
 			}
-		})().catch(err => {
+		}).catch(err => {
 			directSetup?.finish()
 			if (revokedKey?.id) revokedMessages.delete(revokedKey.id)
 			throw err

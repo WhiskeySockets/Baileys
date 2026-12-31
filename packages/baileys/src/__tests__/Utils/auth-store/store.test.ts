@@ -736,6 +736,8 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 		if (current.database.dialect !== 'postgres') return
 		const { Pool } = (await import('pg')).default
 		const pool = new Pool({ connectionString: current.database.address })
+		// the database is dropped before the server has closed every connection
+		pool.on('error', () => {})
 		const valueOf = (name: string, value: unknown) => {
 			if (value === null) return undefined
 			return name === 'bytes' ? new Uint8Array(value as Uint8Array).buffer : value
@@ -1066,7 +1068,7 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 
 			let isHeld = false
 			const store = await openWithHook((sql, when) => {
-				if (!isHeld || when !== 'before' || !sql.startsWith('SELECT id, jid, owner')) return
+				if (!isHeld || when !== 'before' || !sql.startsWith('INSERT INTO baileys_sql_keys')) return
 				isHeld = false
 				return new Promise<void>(resolve => (resume = resolve))
 			})
@@ -1210,7 +1212,7 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 	it('saves concurrent sessions together and reports success only after commit', async () => {
 		const order: string[] = []
 		const store = await openWithHook((sql, when) => {
-			if (when === 'after' && sql === 'COMMIT') order.push('commit')
+			if (when === 'after' && (sql === 'COMMIT' || sql.startsWith('WITH account'))) order.push('commit')
 		})
 		const { state } = await openPaired(store)
 		const record = sessionFromGo(fixtureRows('whatsmeow_sessions')[0]!.session)
@@ -1224,7 +1226,7 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 		expect(order).toEqual(['commit', 'saved', 'saved'])
 	})
 
-	it('saves a session alone in a transaction in Postgres, and in one statement in SQLite', async () => {
+	it('saves a session alone in one statement', async () => {
 		const statements: string[] = []
 		const store = await openWithHook((sql, when) => {
 			if (when === 'before') statements.push(sql.split(' ', 1)[0]!)
@@ -1233,7 +1235,7 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 		const record = sessionFromGo(fixtureRows('whatsmeow_sessions')[0]!.session)
 		statements.length = 0
 		await state.keys.set({ session: { '9222_1.7': record } })
-		expect(statements).toEqual(current.database.dialect === 'postgres' ? ['BEGIN', 'INSERT', 'COMMIT'] : ['INSERT'])
+		expect(statements).toHaveLength(1)
 	})
 
 	it('keeps the other account’s session when one owner in a SQLite commit was replaced', async () => {
@@ -1260,45 +1262,71 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 	it('finishes sessions that are saved together before another process gets the account', async () => {
 		if (current.database.dialect === 'sqlite') return
 		const other = await open()
-		let taking: ReturnType<AuthStore['account']> | undefined
+		const ids = ['9222_1.7', '9333_1.8', '9444_1.9']
+		const take = async () => {
+			const { state } = await other.account('alice')
+			// right away, as the sessions must be there by then
+			return { taken: state, seen: Object.keys(await state.keys.get('session', ids)).sort() }
+		}
+
+		let taking: ReturnType<typeof take> | undefined
 		let isSaving = false
-		const store = await openWithHook(async (sql, when) => {
-			if (!isSaving || taking || when !== 'after' || !sql.startsWith('INSERT INTO whatsmeow_sessions')) return
-			taking = other.account('alice')
-			await new Promise(resolve => setTimeout(resolve, 50))
+		const store = await openWithHook((sql, when) => {
+			if (!isSaving || taking || when !== 'before' || !sql.includes('INSERT INTO whatsmeow_sessions')) return
+			// while the statement runs, as that takes 300 ms
+			setTimeout(() => (taking = take()), 100)
 		})
+		await current.database.query(
+			'CREATE FUNCTION wait() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(0.1); RETURN new; END $$'
+		)
+		await current.database.query(
+			'CREATE TRIGGER wait BEFORE INSERT ON whatsmeow_sessions FOR EACH ROW EXECUTE FUNCTION wait()'
+		)
 		const { state } = await openPaired(store)
 		const record = sessionFromGo(fixtureRows('whatsmeow_sessions')[0]!.session)
-		const ids = ['9222_1.7', '9333_1.8', '9444_1.9']
 		const save = () => Promise.allSettled(ids.map(id => state.keys.set({ session: { [id]: record } })))
 		isSaving = true
 		expect((await save()).map(({ status }) => status)).toEqual(['fulfilled', 'fulfilled', 'fulfilled'])
-		const { state: taken } = await taking!
-		expect(Object.keys(await taken.keys.get('session', ids)).sort()).toEqual(ids)
+		const { taken, seen } = await taking!
+		expect(seen).toEqual(ids)
 		// from now on, all of a group are refused
 		await taken.keys.set({ session: Object.fromEntries(ids.map(id => [id, null])) })
 		for (const result of await save()) expect(result).toMatchObject({ status: 'rejected', reason: REPLACED })
 		expect(await taken.keys.get('session', ids)).toEqual({})
 	})
 
-	it('isolates a failed session save from others queued with it', async () => {
-		let inserts = 0
-		let transactions = 0
-		const store = await openWithHook((sql, when) => {
-			// a bare BEGIN only checks whether one is open in SQLite
-			if (when === 'before' && sql.startsWith('BEGIN ')) transactions++
-			if (when === 'before' && sql.startsWith('INSERT INTO whatsmeow_sessions') && ++inserts === 2) {
-				throw refusal(current.database.dialect)
-			}
+	it('gives each caller bytes of its own when they ask for one row by both JIDs', async () => {
+		const store = await open()
+		const { state } = await openPaired(store)
+		const [pn, lid] = ['777@s.whatsapp.net', '9777@lid']
+		const secretId = (jid: string) => `${jid}_${jid}_M1`
+		await state.keys.set({ 'lid-mapping': { '777': '9777', '9777_reverse': '777' } })
+		await state.keys.set({
+			tctoken: { [lid]: { token: Buffer.from([1, 2, 3]), timestamp: '5' } },
+			'message-secret': { [secretId(lid)]: { secret: Buffer.alloc(32, 7) } as never }
 		})
+		const [byPn, byLid] = await Promise.all([pn, lid].map(jid => state.keys.get('tctoken', [jid])))
+		byPn![pn]!.token[0] = 9
+		expect([...byLid![lid]!.token]).toEqual([1, 2, 3])
+		const [secretByPn, secretByLid] = await Promise.all(
+			[pn, lid].map(jid => state.keys.get('message-secret', [secretId(jid)]))
+		)
+		secretByPn![secretId(pn)]!.secret[0] = 9
+		expect(secretByLid![secretId(lid)]!.secret[0]).toBe(7)
+	})
+
+	it('isolates a failed session save from others queued with it', async () => {
+		const store = await open()
 		const { state } = await openPaired(store)
 		const record = sessionFromGo(fixtureRows('whatsmeow_sessions')[0]!.session)
+		await current.database.query(
+			current.database.dialect === 'postgres'
+				? "ALTER TABLE whatsmeow_sessions ADD CHECK (their_id <> '9333_1:8')"
+				: "CREATE TRIGGER refuse BEFORE INSERT ON whatsmeow_sessions WHEN new.their_id = '9333_1:8' BEGIN SELECT RAISE(ABORT, 'refused'); END"
+		)
 		const ids = ['9222_1.7', '9333_1.8', '9444_1.9']
-		transactions = 0
 		const results = await Promise.allSettled(ids.map(id => state.keys.set({ session: { [id]: record } })))
 		expect(results.map(result => result.status)).toEqual(['fulfilled', 'rejected', 'fulfilled'])
-		// in Postgres, the two that were saved on their own have one each
-		expect(transactions).toBe(current.database.dialect === 'postgres' ? 3 : 1)
 		expect(Object.keys(await state.keys.get('session', ids)).sort()).toEqual([ids[0], ids[2]])
 	})
 
@@ -1311,8 +1339,8 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 		let isFailing = false
 		const store = await openWithHook((sql, when) => {
 			if (!isFailing || when !== 'before') return
-			// in SQLite, a statement of its own has no BEGIN
-			if (!sql.startsWith(failing) && !sql.startsWith('INSERT INTO')) return
+			// a statement of its own has no BEGIN
+			if (!sql.startsWith(failing) && !sql.includes('INSERT INTO')) return
 			attempts++
 			throw new Error(isDown)
 		})
@@ -1330,7 +1358,7 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 	it('stops trying sessions one by one when the database goes away meanwhile', async () => {
 		let inserts = 0
 		const store = await openWithHook((sql, when) => {
-			if (when !== 'before' || !sql.startsWith('INSERT INTO whatsmeow_sessions')) return
+			if (when !== 'before' || !sql.includes('INSERT INTO whatsmeow_sessions')) return
 			inserts++
 			if (inserts === 1) throw refusal(current.database.dialect)
 			if (inserts === 3) throw new Error('Connection terminated unexpectedly')
@@ -1339,7 +1367,7 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 		const record = sessionFromGo(fixtureRows('whatsmeow_sessions')[0]!.session)
 		const ids = ['9222_1.7', '9333_1.8', '9444_1.9', '9555_1.1']
 		const results = await Promise.allSettled(ids.map(id => state.keys.set({ session: { [id]: record } })))
-		expect(results.map(({ status }) => status)).toEqual(['rejected', 'fulfilled', 'rejected', 'rejected'])
+		expect(results.map(({ status }) => status)).toEqual(['fulfilled', 'rejected', 'rejected', 'rejected'])
 		expect(inserts).toBe(3)
 	})
 
@@ -1363,8 +1391,9 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 		let inserts = 0
 		const store = await openWithHook((sql, when) => {
 			if (when !== 'after') return
-			if (sql.startsWith('INSERT INTO whatsmeow_sessions')) inserts++
-			if (lost && sql === 'COMMIT') throw new Error('no answer')
+			const isSave = sql.includes('INSERT INTO whatsmeow_sessions')
+			if (isSave) inserts++
+			if (lost && (sql === 'COMMIT' || (isSave && sql.startsWith('WITH')))) throw new Error('no answer')
 		})
 		const { state } = await openPaired(store)
 		const record = sessionFromGo(fixtureRows('whatsmeow_sessions')[0]!.session)
@@ -1373,7 +1402,7 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 		const results = await Promise.allSettled(ids.map(id => state.keys.set({ session: { [id]: record } })))
 		lost = false
 		expect(results.map(result => result.status)).toEqual(['rejected', 'rejected'])
-		expect(inserts).toBe(2)
+		expect(inserts).toBe(1)
 		expect(Object.keys(await state.keys.get('session', ids)).sort()).toEqual(ids)
 	})
 
@@ -1629,25 +1658,6 @@ describe.each(DATABASES)('a failure in %s', (_, makeDatabase) => {
 				blocker.release(isBlocking)
 				await pool.end()
 				await others.end()
-			}
-		})
-
-		it.each(LATER)('and its COMMIT comes late, the database ends up with %s that came later', async (_name, change) => {
-			if (current.database.dialect === 'sqlite') return
-			const { Pool } = (await import('pg')).default
-			const pool = new Pool({ connectionString: current.database.address })
-			pool.on('error', () => {})
-			try {
-				const losing = makeLosingPool(pool)
-				const store = await openPostgresAuthStore({ pool: losing.pool, logger: silent })
-				const { state } = await store.account(FIXTURE.jid)
-				losing.commitAfterMs = 200
-				await expect(state.keys.set({ session: { [id]: older! } })).rejects.toThrow('Connection terminated')
-				await state.keys.set({ session: change })
-				expect((await state.keys.get('session', [id]))[id]).toEqual(change[id] ?? undefined)
-				await store.close()
-			} finally {
-				await pool.end()
 			}
 		})
 	})
