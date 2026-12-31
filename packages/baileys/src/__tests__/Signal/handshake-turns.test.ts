@@ -12,6 +12,8 @@ import type { BinaryNode } from '../../WABinary'
 
 const logger = P({ level: 'silent' })
 const pass = () => new Promise<void>(resolve => setImmediate(resolve))
+/** a slow machine must not use up the time of a pass, or let a request count as waiting for too long */
+const stopClock = () => jest.spyOn(clock, 'now').mockReturnValue(clock.now())
 const userOf = (i: number) => String(100000000000 + i)
 
 const makeAccount = (jid = `${userOf(1)}@lid`) => {
@@ -78,6 +80,10 @@ const passesDuring = async (work: () => Promise<unknown>) => {
 }
 
 describe('setting up many sessions at once', () => {
+	afterEach(() => {
+		jest.restoreAllMocks()
+	})
+
 	it('lets the event loop go on while the sessions of a large group are set up', async () => {
 		const me = makeAccount()
 		const members = strangers(80)
@@ -124,8 +130,11 @@ describe('setting up many sessions at once', () => {
 
 	it('starts what has the least left to do', async () => {
 		await pass()
+		stopClock()
+		const connection = {}
+		const take = (left: number) => takeHandshakeTurn(left, { connection })
 		const order: number[] = []
-		const all = [40, 3, 40, 7, 1, 30].map(left => takeHandshakeTurn(left).then(() => order.push(left)))
+		const all = [40, 3, 40, 7, 1, 30].map(left => take(left).then(() => order.push(left)))
 		// the first four begin at once, nobody else is there yet
 		await Promise.all(all)
 		expect(order).toEqual([40, 3, 40, 7, 1, 30])
@@ -135,10 +144,12 @@ describe('setting up many sessions at once', () => {
 		const free = Array.from({ length: 4 }, () => takeHandshakeTurn())
 		await Promise.all([
 			...free,
-			...[40, 3, 41, 7, 1, 30, 3].map((left, i) => takeHandshakeTurn(left).then(() => order.push(left + i / 10)))
+			...[40, 3, 41, 7, 1, 30, 3].map((left, i) => take(left).then(() => order.push(left + i / 10)))
 		])
 		// the fourth turn is for the one that came first
 		expect(order).toEqual([1.4, 3.1, 3.6, 40, 7.3, 30.5, 41.2])
+		// they never finish, and the next test must not count them
+		endHandshakeTurns(connection)
 	})
 
 	it.each([8, 64, 200])('goes on with a large group while %i smaller ones keep coming', async count => {
@@ -245,6 +256,7 @@ describe('setting up many sessions at once', () => {
 
 	it('asks for keys shortly before the turn of a message, and at once for a small one', async () => {
 		await pass()
+		stopClock()
 		const connection = {}
 		const asked: number[] = []
 		const messages = Array.from({ length: 10 }, () => ({ connection }) as Handshakes)
@@ -265,8 +277,7 @@ describe('setting up many sessions at once', () => {
 
 	it('does not ask for more keys than it can use soon while small messages keep coming', async () => {
 		await pass()
-		// on a slow machine the first ones would count as waiting for too long
-		const now = jest.spyOn(clock, 'now').mockReturnValue(clock.now())
+		stopClock()
 		const connection = {}
 		let isBusy = true
 		const others = Array.from({ length: 8 }, async () => {
@@ -279,7 +290,6 @@ describe('setting up many sessions at once', () => {
 		isBusy = false
 		endHandshakeTurns(connection)
 		await Promise.all([...others, ...all])
-		now.mockRestore()
 		// 1,200 handshakes are ahead of the fourth one
 		expect(askedMeanwhile).toBe(3)
 	})
