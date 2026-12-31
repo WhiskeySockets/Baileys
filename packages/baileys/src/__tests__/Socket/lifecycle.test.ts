@@ -651,6 +651,77 @@ describe('autoConnect: false', () => {
 		}
 	})
 
+	describe('destroy() from work that a finished connection-end handler left behind', () => {
+		/** ends a connection whose first handler leaves work behind, and says how far the close is when `destroy()` returns */
+		const closeWith = async (next: (work: () => Promise<void>) => Promise<void>, releaseMs = 0) => {
+			const { sock, ws, connections, loginSucceeds, teardown } = await setup({ autoConnect: false, reconnect: false })
+			let work!: Promise<void>
+			let isReleased = false
+			let whenReturned: { status: string; isReleased: boolean } | undefined
+			let returned!: () => void
+			const destroyReturned = new Promise<void>(resolve => (returned = resolve))
+			sock.registerSocketEndHandler(async () => {
+				await tick(releaseMs)
+				isReleased = true
+			})
+			sock.registerConnectionEndHandler(() => {
+				work = tick(5).then(async () => {
+					await sock.destroy()
+					whenReturned = { status: sock.status, isReleased }
+					returned()
+				})
+			})
+			sock.registerConnectionEndHandler(() => next(() => work))
+			const opened = sock.connect()
+			loginSucceeds()
+			await opened
+			ws.drop()
+			await destroyReturned
+			while (!isReleased) await tick(1)
+			return { sock, connections, whenReturned, teardown }
+		}
+
+		it('waits until the socket is released', async () => {
+			const { whenReturned, teardown } = await closeWith(() => tick(40).then(() => {}))
+			try {
+				expect(whenReturned).toEqual({ status: 'destroyed', isReleased: true })
+			} finally {
+				await teardown()
+			}
+		})
+
+		describe('with the 10 seconds shortened', () => {
+			let timers: jest.SpiedFunction<typeof setTimeout>
+			beforeEach(() => {
+				const { setTimeout: original } = globalThis
+				timers = jest
+					.spyOn(globalThis, 'setTimeout')
+					.mockImplementation(((call: () => void, ms?: number) => original(call, ms === 10_000 ? 50 : ms)) as never)
+			})
+			afterEach(() => timers.mockRestore())
+
+			it('returns earlier if the next handler waits for that work, and the close still finishes', async () => {
+				const { sock, connections, whenReturned, teardown } = await closeWith(work => work())
+				try {
+					expect(whenReturned).toEqual({ status: 'closing', isReleased: false })
+					expect(sock.status).toBe('destroyed')
+					expect(connections().filter(connection => connection === 'close')).toHaveLength(1)
+				} finally {
+					await teardown()
+				}
+			})
+
+			it('waits longer once the other handlers are done', async () => {
+				const { whenReturned, teardown } = await closeWith(() => tick(10).then(() => {}), 150)
+				try {
+					expect(whenReturned).toEqual({ status: 'destroyed', isReleased: true })
+				} finally {
+					await teardown()
+				}
+			})
+		})
+	})
+
 	it('does not leak listeners or timers across many reconnects', async () => {
 		const { sock, ws, loginSucceeds, teardown } = await setup({ autoConnect: false })
 		const timers = () => process.getActiveResourcesInfo().filter(r => r === 'Timeout').length

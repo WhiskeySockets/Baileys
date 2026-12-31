@@ -128,10 +128,21 @@ const abortPendingWaiters = (waiters: LiveMap<(err?: Error) => void, true>, erro
 	for (const abort of [...waiters.keys()]) abort(error)
 }
 
-const runHandlers = async (handlers: SocketEndHandler[], error: Error | undefined, logger: ILogger) => {
+/**
+ * How long `end()`, `destroy()` and `disconnect()` wait for other connection-end handlers when work calls them that a
+ * finished handler left running. One of the others can wait for that work, and then neither would ever finish.
+ */
+const OTHER_HANDLERS_WAIT_MS = 10_000
+
+const runHandlers = async (
+	handlers: SocketEndHandler[],
+	error: Error | undefined,
+	logger: ILogger,
+	run = (call: () => void | Promise<void>) => call()
+) => {
 	for (const handler of handlers) {
 		try {
-			await handler(error)
+			await run(() => handler(error))
 		} catch (err) {
 			logger.error({ err }, 'error in socket end handler')
 		}
@@ -956,8 +967,8 @@ export const makeSocket = (config: SocketConfig) => {
 	let pendingConnect: { promise: Promise<void>; resolve: () => void; reject: (err: Error) => void } | undefined
 	/** resolves when the connection that is closing has finished closing */
 	let closingPromise: Promise<void> | undefined
-	/** set while `closeConnection` runs the connection-end handlers; a new object each time */
-	let handlerRun: object | undefined
+	/** set while `closeConnection` runs the connection-end handlers; a new object each time, with the current handler */
+	let handlerRun: { current?: object } | undefined
 	/** settles when every close that a connection-end handler asked for is done */
 	let handlerClose: Promise<void> | undefined
 	/** set once `end()` or `destroy()` starts */
@@ -1563,9 +1574,11 @@ export const makeSocket = (config: SocketConfig) => {
 			} catch {}
 
 			await drainNoiseFrames(closingNoise)
-			handlerRun = {}
-			const context = new Map(sharedTxStorage.getStore()).set(handlerRun, true)
-			await sharedTxStorage.run(context, () => runHandlers(connectionEndHandlers, error, logger))
+			const run: { current?: object } = (handlerRun = {})
+			await runHandlers(connectionEndHandlers, error, logger, call => {
+				run.current = {}
+				return sharedTxStorage.run(new Map(sharedTxStorage.getStore()).set(run, run.current), call)
+			})
 			handlerRun = undefined
 			const pending = destroying && receiverFor(creds, ev)?.finish()
 			if (pending) await pending
@@ -1827,18 +1840,29 @@ export const makeSocket = (config: SocketConfig) => {
 	/**
 	 * The close waits for its connection-end handlers, so a call from one of them can't wait for the close.
 	 * There, `end()` and `destroy()` wait only for messages that are still being processed, and `disconnect()` returns
-	 * right away.
+	 * right away. Work that a finished handler left running, like a timer, waits for the close: see `OTHER_HANDLERS_WAIT_MS`.
 	 */
 	const callableFromHandler =
 		(close: (error: Error | undefined) => Promise<void>) =>
 		(error?: Error): Promise<void> => {
 			const closing = close(error)
-			if (!handlerRun || !sharedTxStorage.getStore()?.has(handlerRun)) return closing
+			const run = handlerRun
+			const handler = run && sharedTxStorage.getStore()?.get(run)
+			if (!handler) return closing
 			const earlier = handlerClose
-			handlerClose = closing
-				.catch(err => onUnexpectedError(err, 'closing from a connection end handler'))
-				.then(() => earlier)
-			return Promise.resolve(receiverFor(creds, ev)?.saving)
+			const closed = closing.catch(err => onUnexpectedError(err, 'closing from a connection end handler'))
+			handlerClose = closed.then(() => earlier)
+			if (handler === run.current) return Promise.resolve(receiverFor(creds, ev)?.saving)
+
+			return new Promise(resolve => {
+				const timer = setTimeout(() => {
+					if (handlerRun === run) resolve()
+				}, OTHER_HANDLERS_WAIT_MS)
+				void closed.then(() => {
+					clearTimeout(timer)
+					resolve()
+				})
+			})
 		}
 
 	const waitForSocketOpen = async () => {
