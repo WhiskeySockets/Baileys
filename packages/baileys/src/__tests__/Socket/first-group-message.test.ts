@@ -1,7 +1,7 @@
 import { jest } from '@jest/globals'
 import { EventEmitter } from 'events'
 import P from 'pino'
-import type { AuthenticationState, SignalDataTypeMap } from '../../Types'
+import type { AuthenticationState, SignalDataTypeMap, SignalKeyStoreWithRecordTransaction } from '../../Types'
 import type { BinaryNode } from '../../WABinary'
 
 class SyntheticSocket extends EventEmitter {
@@ -304,6 +304,21 @@ describe('the first message to a large group', () => {
 		}
 	})
 
+	it('sets up a direct message while others take all turns', async () => {
+		const { send, messages } = await start()
+		let isBusy = true
+		const others = Array.from({ length: 16 }, async () => {
+			while (isBusy) await takeHandshakeTurn()
+		})
+		try {
+			await send('one', FRIEND)
+			expect((await messages()).map(({ attrs }) => attrs.id)).toEqual(['one'])
+		} finally {
+			isBusy = false
+			await Promise.all(others)
+		}
+	})
+
 	it('sends the next direct message when the one before it fails', async () => {
 		const { sock, send, messages } = await start()
 		jest.spyOn(sock.signalRepository, 'encryptMessage').mockImplementationOnce(async () => {
@@ -316,6 +331,76 @@ describe('the first message to a large group', () => {
 		expect(one.status).toBe('rejected')
 		expect(two.status).toBe('fulfilled')
 		expect((await messages()).map(({ attrs }) => attrs.id)).toEqual(['two'])
+	})
+
+	it('goes on with a direct chat when a message in it never gets ready', async () => {
+		const { sock, send, messages } = await start()
+		const setTimer = globalThis.setTimeout
+		const timers = jest.spyOn(globalThis, 'setTimeout')
+		timers.mockImplementation(((run: () => void, ms?: number) => setTimer(run, ms === 5_000 ? 50 : ms)) as never)
+		const hang = () =>
+			jest.spyOn(sock.signalRepository, 'validateSession').mockImplementationOnce(() => new Promise(() => {}))
+		try {
+			hang()
+			void send('one', FRIEND).catch(() => {})
+			await send('two', FRIEND)
+			// only the one right behind it waits for it
+			timers.mockImplementation(((run: () => void, ms?: number) => setTimer(run, ms)) as never)
+			await send('three', FRIEND)
+
+			hang()
+			void send('four', FRIEND).catch(() => {})
+			await sock.disconnect()
+			;(sock.ws as unknown as SyntheticSocket).isOpen = true
+			const started = performance.now()
+			// the encryption of this transport has ended, so it can't go out, but it fails without waiting
+			await expect(send('five', FRIEND)).rejects.toThrow('Noise session closed')
+			expect(performance.now() - started).toBeLessThan(2_000)
+			expect((await messages()).map(({ attrs }) => attrs.id)).toEqual(['two', 'three'])
+		} finally {
+			timers.mockRestore()
+		}
+	})
+
+	/** a chat in which "one" waits for keys, though the session is there for those after it */
+	const startWithWaiting = async () => {
+		const all = await start()
+		await all.send('hello', FRIEND)
+		let keysArrive!: () => void
+		all.state.keysCanGo = new Promise(resolve => (keysArrive = resolve))
+		const validating = jest.spyOn(all.sock.signalRepository, 'validateSession')
+		validating.mockImplementation(async () => ({ exists: false }))
+		const asked = all.keysAskedFor().length
+		const one = all.send('one', FRIEND)
+		while (all.keysAskedFor().length === asked) await pass()
+		validating.mockRestore()
+		return { ...all, one, keysArrive }
+	}
+
+	it('sends a direct message in a transaction of the app that an earlier one waits for', async () => {
+		const { sock, send, messages, one, keysArrive } = await startWithWaiting()
+		const started = performance.now()
+		const session = { type: 'session' as const, id: `${FRIEND.split('@')[0]}_1.0` }
+		const keys = sock.authState.keys as unknown as SignalKeyStoreWithRecordTransaction
+		const two = keys.transactWith({ records: [session] }, () => send('two', FRIEND))
+		keysArrive()
+		await Promise.all([one, two])
+		expect(performance.now() - started).toBeLessThan(4_000)
+		expect((await messages()).map(({ attrs }) => attrs.id).sort()).toEqual(['hello', 'one', 'two'])
+	})
+
+	it('keeps the order of direct messages when one in between fails', async () => {
+		const { sock, send, messages, one, keysArrive } = await startWithWaiting()
+		jest.spyOn(sock.userDevicesCache, 'mget').mockImplementationOnce(() => {
+			throw new Error('lookup failed')
+		})
+		await expect(send('two', FRIEND)).rejects.toThrow('lookup failed')
+		const three = send('three', FRIEND)
+		for (let i = 0; i < 20; i++) await pass()
+		expect((await messages()).map(({ attrs }) => attrs.id)).toEqual(['hello'])
+		keysArrive()
+		await Promise.all([one, three])
+		expect((await messages()).map(({ attrs }) => attrs.id)).toEqual(['hello', 'one', 'three'])
 	})
 
 	it('ends direct messages that wait for an earlier one with their connection', async () => {

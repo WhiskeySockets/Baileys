@@ -80,7 +80,8 @@ describe('setting up many sessions at once', () => {
 	it('lets the event loop go on while the sessions of a large group are set up', async () => {
 		const me = makeAccount()
 		const members = strangers(80)
-		expect(await passesDuring(() => setUp(me, members))).toBeGreaterThanOrEqual(19)
+		// a pass has 2 ms, and 80 handshakes take a fast machine 25
+		expect(await passesDuring(() => setUp(me, members))).toBeGreaterThanOrEqual(5)
 		expect(sessionsOf(me)).toBe(80)
 	})
 
@@ -156,6 +157,51 @@ describe('setting up many sessions at once', () => {
 
 		await all
 		expect(most).toBeLessThanOrEqual(8)
+	})
+
+	it('lets a message go on in the same pass, and something smaller before it', async () => {
+		await pass()
+		const order: string[] = []
+		const takeAll = async (name: string, count: number) => {
+			const handshakes: Handshakes = {}
+			for (let left = count; left; left--) {
+				await takeHandshakeTurn(left, handshakes)
+				order.push(name)
+			}
+		}
+
+		// these use up what may start without waiting
+		await Promise.all(Array.from({ length: 4 }, () => takeHandshakeTurn()))
+		const all = Promise.all([takeAll('a', 5), takeAll('b', 5)])
+		await pass()
+		await all
+		expect(order.join('')).toBe('aaaaabbbbb')
+
+		await pass()
+		order.length = 0
+		const big = (async () => {
+			const handshakes: Handshakes = {}
+			for (let left = 6; left; left--) {
+				await takeHandshakeTurn(left, handshakes)
+				order.push('big')
+				if (left === 5) void takeHandshakeTurn(1).then(() => order.push('small'))
+			}
+		})()
+		await big
+		expect(order.join(' ')).toBe('big big small big big big big')
+	})
+
+	it('lets the event loop go on when the time of a pass is over', async () => {
+		await pass()
+		const handshakes: Handshakes = {}
+		await takeHandshakeTurn(3, handshakes)
+		const start = performance.now()
+		while (performance.now() - start < 10);
+		let hasTurn = false
+		const turn = takeHandshakeTurn(2, handshakes).then(() => (hasTurn = true))
+		for (let i = 0; i < 50; i++) await Promise.resolve()
+		expect(hasTurn).toBe(false)
+		await turn
 	})
 
 	it('ends the waiting of one connection only', async () => {

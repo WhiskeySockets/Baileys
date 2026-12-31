@@ -303,6 +303,10 @@ const isViewOnceMedia = (message: proto.IMessage) => {
 
 /** Guards the recursive unwrap below against a maliciously deep message */
 const MAX_ENC_MEDIA_TYPE_DEPTH = 10
+/** A direct message doesn't wait longer for the ones before it, as their store or the server may never answer. */
+const MAX_WAIT_FOR_EARLIER_MS = 5_000
+/** The most devices a direct message can go to: five of the contact and four others of our own */
+const MAX_DIRECT_DEVICES = 9
 
 /** a `scheduledTimestamp` option in unix seconds, or 0 when it is not a valid time */
 const toScheduledSeconds = (value: Date | number) => {
@@ -1047,44 +1051,66 @@ export const makeMessagesSocket = (
 		}
 	}
 
-	/** The turns of one message. They throw before and after waiting when the connection has ended. */
+	/**
+	 * The turns of one message. They throw before and after waiting when the connection has ended. A few sessions are no
+	 * long calculation, so a direct message never waits here.
+	 */
 	const makeTurns = (checkConnection: () => void) => {
 		const handshakes: Handshakes = { connection }
+		let hasFew = false
 		const wait = (take: typeof takeKeysTurn) => async (count: number) => {
 			checkConnection()
+			if (hasFew) return
 			await take(count, handshakes)
 			checkConnection()
 		}
 
-		return { beforeKeys: wait(takeKeysTurn), beforeHandshake: wait(takeHandshakeTurn) }
+		const beforeKeys = wait(takeKeysTurn)
+		return {
+			beforeKeys: (count: number) => {
+				hasFew = count <= MAX_DIRECT_DEVICES
+				return beforeKeys(count)
+			},
+			beforeHandshake: wait(takeHandshakeTurn)
+		}
 	}
 
 	type Turns = ReturnType<typeof makeTurns>
 
 	/** The latest message of each direct chat that isn't ready to be encrypted yet */
 	const directSetups = new Map<string, Promise<void>>()
+	// a message of the next connection doesn't wait for one that can't go out any more
+	registerConnectionEndHandler(() => directSetups.clear())
 
 	/**
 	 * Direct chats have no queue, so a message that finds the sessions ready could overtake those that still wait for
-	 * them. All prepare at the same time, but each one is encrypted only when the earlier ones are ready or have failed.
+	 * them. All prepare at the same time, but each one is encrypted only when the earlier ones are ready or have failed,
+	 * or after `MAX_WAIT_FOR_EARLIER_MS`.
 	 */
 	const startDirectSetup = (jid: string) => {
 		const checkConnection = watchConnection()
-		const earlier = directSetups.get(jid)
-		let resolve!: () => void
+		let earlier = directSetups.get(jid)
+		let resolve!: (earlier?: Promise<void>) => void
 		const setup = new Promise<void>(done => (resolve = done))
 		directSetups.set(jid, setup)
+		void setup.then(() => {
+			if (directSetups.get(jid) === setup) directSetups.delete(jid)
+		})
 		return {
+			// an earlier message can need a lock that the app's transaction holds
 			waitForEarlier:
-				earlier &&
-				(async () => {
-					await earlier
-					checkConnection()
-				}),
-			finish: () => {
-				if (directSetups.get(jid) === setup) directSetups.delete(jid)
-				resolve()
-			}
+				earlier && !authState.keys.isInTransaction()
+					? async () => {
+							let timer: NodeJS.Timeout | undefined
+							const limit = new Promise<void>(done => (timer = setTimeout(done, MAX_WAIT_FOR_EARLIER_MS)))
+							await Promise.race([earlier, limit])
+							clearTimeout(timer)
+							earlier = undefined
+							checkConnection()
+						}
+					: undefined,
+			// when this one hasn't waited, as it failed, the next one still waits for those before
+			finish: () => resolve(earlier)
 		}
 	}
 

@@ -3,8 +3,8 @@ import { setImmediate, setTimeout } from 'node:timers'
 import { runOutsideContext } from './async-context'
 
 /** After this much time, sockets and timers get their turn. A handshake that has begun is not interrupted. */
-const PASS_MS = 8
-/** Together they take about 3 ms on a fast machine. Those that start together haven't used any time yet, so they are counted. */
+const PASS_MS = 2
+/** So many messages may start together when nothing waits. None of them has used any time yet, so they are counted. */
 const PER_PASS = 4
 /** With this many handshakes ahead of it, a message doesn't ask for its keys yet. They take a fast machine 0.3 seconds. */
 const MAX_AHEAD = 1000
@@ -80,7 +80,6 @@ const runPass = () => {
 	passStart = undefined
 	if (!waiting.size || !startNext()) return waitForAnswers()
 	startPass()
-	for (started = 1; started < PER_PASS; ) if (!startNext()) break
 }
 
 /** All that wait would ask too early. Without an answer, the next one asks when the others have waited for long enough. */
@@ -96,23 +95,25 @@ const waitForAnswers = () => {
 
 const takeTurn = async (left: number, handshakes: Handshakes, asks: boolean) => {
 	if (passStart === undefined) startPass()
-	if (
-		!waiting.size &&
-		started < PER_PASS &&
-		performance.now() - passStart! < PASS_MS &&
-		!(asks && isTooEarly({ left, handshakes }))
-	) {
+	const hasTime = performance.now() - passStart! < PASS_MS
+	if (!waiting.size && started < PER_PASS && hasTime && !(asks && isTooEarly({ left, handshakes }))) {
 		begin(left, handshakes)
 		return
 	}
 
+	// It has just done a handshake, so another one can follow in this pass. As it has the least left, that is its own
+	// next one, unless something smaller came in the meantime.
+	const goesOn = hasTime && handshakes.lastTurn !== undefined && !asks
 	if (!asks) {
 		handshakes.left = left
 		handshakes.lastTurn = undefined
 		begun.add(handshakes)
 	}
 
-	await new Promise<void>(start => waiting.add({ left, asks, handshakes, start }))
+	await new Promise<void>(start => {
+		waiting.add({ left, asks, handshakes, start })
+		if (goesOn) startNext()
+	})
 }
 
 /**
