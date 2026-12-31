@@ -180,6 +180,7 @@ export type WASocketConnection = {
 	 * With `autoConnect: false`, work that a finished handler left running, such as a timer, can call them while other
 	 * connection-end handlers still run. These calls wait until the close is done, but for at most 10 seconds, and not if
 	 * the socket is already being destroyed. An end handler can wait for that work, so the close may finish afterwards.
+	 * The 10 seconds also apply to later calls from anything the handler started, such as a new connection.
 	 *
 	 * @param handler - the clean-up to run
 	 */

@@ -760,6 +760,58 @@ describe('autoConnect: false', () => {
 					}
 				}
 			)
+
+			it('returns earlier if a socket-end handler waits for work that calls after the close is done', async () => {
+				const { sock, loginSucceeds, teardown } = await setup({ autoConnect: false })
+				let work: Promise<void> | undefined
+				let isReleased = false
+				sock.registerConnectionEndHandler(() => {
+					work ??= tick(20).then(() => sock.destroy())
+				})
+				sock.registerSocketEndHandler(async () => {
+					await work
+					isReleased = true
+				})
+				try {
+					const opened = sock.connect()
+					loginSucceeds()
+					await opened
+					await sock.disconnect()
+					expect(sock.status).toBe('closed')
+					await work
+					await tick(5)
+					expect(isReleased).toBe(true)
+				} finally {
+					await teardown()
+				}
+			})
+
+			it.each(['disconnect', 'destroy', 'end'] as const)(
+				'returns earlier if a handler of the next close waits for that work, with %s()',
+				async method => {
+					const { sock, connections, loginSucceeds, teardown } = await setup({ autoConnect: false })
+					let work: Promise<void> | undefined
+					sock.registerConnectionEndHandler(() => {
+						work ??= tick(30).then(() => (method === 'end' ? sock.end(undefined) : sock[method]()))
+					})
+					try {
+						const opened = sock.connect()
+						loginSucceeds()
+						await opened
+						await sock.disconnect()
+						sock.registerConnectionEndHandler(() => work)
+						const reopened = sock.connect()
+						loginSucceeds()
+						await reopened
+						await sock.disconnect()
+						await work
+						expect(connections().filter(connection => connection === 'close')).toHaveLength(2)
+						if (method === 'disconnect') expect(sock.status).toBe('closed')
+					} finally {
+						await teardown()
+					}
+				}
+			)
 		})
 	})
 

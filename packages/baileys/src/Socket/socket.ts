@@ -969,6 +969,8 @@ export const makeSocket = (config: SocketConfig) => {
 	let closingPromise: Promise<void> | undefined
 	/** set while `closeConnection` runs the connection-end handlers; a new object each time, with the current handler */
 	let handlerRun: { current?: object } | undefined
+	/** the async context of an end handler, and of all work it leaves running, has the handler's own object under this */
+	const endHandlerKey = {}
 	/** settles when every close that a connection-end handler asked for is done */
 	let handlerClose: Promise<void> | undefined
 	/** set once `end()` or `destroy()` starts */
@@ -1577,7 +1579,7 @@ export const makeSocket = (config: SocketConfig) => {
 			const run: { current?: object } = (handlerRun = {})
 			await runHandlers(connectionEndHandlers, error, logger, call => {
 				run.current = {}
-				return sharedTxStorage.run(new Map(sharedTxStorage.getStore()).set(run, run.current), call)
+				return sharedTxStorage.run(new Map(sharedTxStorage.getStore()).set(endHandlerKey, run.current), call)
 			})
 			handlerRun = undefined
 			const pending = destroying && receiverFor(creds, ev)?.finish()
@@ -1848,13 +1850,15 @@ export const makeSocket = (config: SocketConfig) => {
 		(close: (error: Error | undefined) => Promise<void>) =>
 		(error?: Error): Promise<void> => {
 			const closing = close(error)
-			const run = handlerRun
-			const handler = run && sharedTxStorage.getStore()?.get(run)
+			const handler = sharedTxStorage.getStore()?.get(endHandlerKey)
 			if (!handler) return closing
-			const earlier = handlerClose
 			const closed = closing.catch(err => onUnexpectedError(err, 'closing from a connection end handler'))
-			handlerClose = closed.then(() => earlier)
-			if (handler === run.current) return Promise.resolve(receiverFor(creds, ev)?.saving)
+			if (handlerRun) {
+				const earlier = handlerClose
+				handlerClose = closed.then(() => earlier)
+			}
+
+			if (handler === handlerRun?.current) return Promise.resolve(receiverFor(creds, ev)?.saving)
 
 			return new Promise(resolve => {
 				const timer = setTimeout(resolve, LATE_CALL_WAIT_MS)
