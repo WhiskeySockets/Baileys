@@ -173,6 +173,8 @@ const makeHarness = (config: Partial<SocketConfig> = {}) => {
 	const missing = new Set<string>()
 	/** devices whose signed pre-key has a wrong signature */
 	const broken = new Set<string>()
+	/** devices whose signed pre-key is left out */
+	const incomplete = new Set<string>()
 	let members = [NEW_LID, KNOWN_LID, ME_LID]
 	/** gives the error code for a whole key query, `false` to answer it as usual or `undefined` for no answer */
 	let refuseQuery: (jids: string[]) => string | false | undefined = () => false
@@ -257,6 +259,11 @@ const makeHarness = (config: Partial<SocketConfig> = {}) => {
 							}
 						: recipient(attrs.jid!).keyBundle(attrs.jid!, broken.has(attrs.jid!))
 			)
+		for (const user of list) {
+			if (!incomplete.has(user.attrs.jid!)) continue
+			user.content = (user.content as BinaryNode[]).filter(({ tag }) => tag !== 'skey')
+		}
+
 		return [{ tag: 'list', attrs: {}, content: list }]
 	}
 
@@ -314,6 +321,7 @@ const makeHarness = (config: Partial<SocketConfig> = {}) => {
 		refused,
 		missing,
 		broken,
+		incomplete,
 		hooks,
 		send,
 		retry,
@@ -630,6 +638,18 @@ describe('key query of the first message to a contact', () => {
 				expect(group.senderKeyDistributionMessage?.groupId).toBe(GROUP)
 				expect(recipient(jid).preKeys()).toEqual({ issued: 2, used: 1 })
 			}
+		} finally {
+			await sock.end(undefined)
+		}
+	})
+
+	it('sends to the rest of a group, and the next message too, when the keys of a device are incomplete', async () => {
+		const { sock, incomplete, send } = makeHarness()
+		try {
+			incomplete.add(NEW_LID)
+			const others = [device(NEW_LID, 2), ...devicesOf(KNOWN_LID), ...devicesOf(ME_LID)].sort()
+			const [first] = await Promise.all([send(GROUP), send(GROUP)])
+			expect(first).toEqual(others)
 		} finally {
 			await sock.end(undefined)
 		}
