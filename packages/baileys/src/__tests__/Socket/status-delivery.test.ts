@@ -533,7 +533,12 @@ it('uses the decryption-time status mode when retrying after the mode changes', 
 	await new Promise<void>(resolve => process.nextTick(resolve))
 	sock.ev.emit('connection.update', { receivedPendingNotifications: true })
 	const id = 'authored-mode-change'
-	sock.messageRetryManager!.incrementRetryCount(id)
+	sock.messageRetryManager!.incrementRetryCount({
+		remoteJid: 'status@broadcast',
+		id,
+		fromMe: false,
+		participant: '200000000002:2@lid'
+	})
 	try {
 		sock.ws.emit('CB:status', {
 			tag: 'status',
@@ -617,7 +622,12 @@ it('shares retry cooldown across phone and linked aliases while keeping scopes s
 			['authored-alias-lid', lid, true],
 			['authored-alias-chat', pn, false]
 		] as const) {
-			sock.messageRetryManager!.incrementRetryCount(id)
+			sock.messageRetryManager!.incrementRetryCount({
+				remoteJid: scoped ? 'status@broadcast' : participant,
+				id,
+				fromMe: false,
+				participant
+			})
 			await sock.sendRetryRequest({
 				tag: scoped ? 'status' : 'message',
 				attrs: {
@@ -714,7 +724,15 @@ it.each([
 	const sock = await retryTestSocket({})
 	const transport = sock.ws as unknown as SyntheticSocket
 	const id = 'authored-missing-sender-key'
-	if (limitReached) while (sock.messageRetryManager!.tryIncrement(id).proceed);
+	if (limitReached)
+		while (
+			sock.messageRetryManager!.tryIncrement({
+				remoteJid: '120363000000001@g.us',
+				id,
+				fromMe: false,
+				participant: '200000000002:2@lid'
+			}).proceed
+		);
 	const delivered: WAMessage[] = []
 	sock.ev.on('messages.upsert', ({ messages }) => delivered.push(...messages))
 	try {
@@ -861,7 +879,7 @@ it('orders a retry marker reset after an in-flight group relay finishes its mark
 		}
 
 		// the relay marked the requester, then the retry forgot it and left the other device alone
-		expect(rows.get(`sender-key-memory/${group}`)).toEqual({ '400000000004:2@lid': true })
+		expect(rows.get(`sender-key-memory/${group}`)).toEqual({ '400000000004:2@lid': true, '200000000002:2@lid': false })
 		await sock.relayMessage(
 			group,
 			{ conversation: 'authored after reset' },
@@ -915,7 +933,7 @@ it('shares the default retry cooldown across incoming and outgoing retries', asy
 		lid = '300000000003:2@lid'
 	await repository.lidMapping.storeLIDPNMappings([{ pn, lid }])
 	try {
-		sock.messageRetryManager!.incrementRetryCount('authored-incoming-chat')
+		sock.messageRetryManager!.incrementRetryCount({ remoteJid: pn, id: 'authored-incoming-chat', fromMe: false })
 		await sock.sendRetryRequest({
 			tag: 'message',
 			attrs: { id: 'authored-incoming-chat', from: pn, t: String(Math.floor(Date.now() / 1000)) },

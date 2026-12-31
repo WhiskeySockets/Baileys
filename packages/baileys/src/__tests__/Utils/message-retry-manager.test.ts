@@ -23,6 +23,31 @@ const advance = async (ms: number) => {
 	await new Promise(resolve => setTimeout(resolve, 5))
 }
 
+/** Holds all new timers until the returned function moves the clock past their time */
+const holdTimers = () => {
+	const timers = new Map<object, { at: number; run: () => void }>()
+	jest.spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void, ms = 0) => {
+		const timer = { unref: () => timer }
+		timers.set(timer, { at: now + ms, run })
+		return timer
+	}) as never)
+	jest.spyOn(globalThis, 'clearTimeout').mockImplementation(timer => void timers.delete(timer as object))
+
+	return (ms: number) => {
+		const end = now + ms
+		for (;;) {
+			const next = [...timers].filter(([, { at }]) => at <= end).sort(([, a], [, b]) => a.at - b.at)[0]
+			if (!next) break
+			const [timer, { at, run }] = next
+			timers.delete(timer)
+			now = Math.max(now, at)
+			run()
+		}
+
+		now = end
+	}
+}
+
 beforeEach(() => {
 	now = Date.now()
 	jest.spyOn(performance, 'now').mockImplementation(() => now)
@@ -230,20 +255,19 @@ describe('MessageRetryManager groupReconnectScope edge cases', () => {
 		expect(unlimited.getRecentMessage('1@g.us', 'B')).toBeDefined()
 	})
 
-	it('frees the place of a carried entry once its remaining time is over', async () => {
-		// the place is freed by a real timer in lru-cache, so this one runs on the real clock.
-		// B outlives the check by almost a second, enough for a busy machine
-		jest.restoreAllMocks()
+	it('frees the place of a carried entry once its remaining time is over', () => {
+		// the place is freed by a timer in lru-cache, so the timers move with the clock here
+		const pass = holdTimers()
 		const scope = {}
 		const first = new MessageRetryManager(silent, 5, { groupReconnectScope: scope, ttlMs: 1500 })
 		first.addRecentMessage('1@g.us', 'A', {})
-		await new Promise(resolve => setTimeout(resolve, 1000))
+		pass(1000)
 		first.addRecentMessage('1@g.us', 'B', {})
 
 		const second = new MessageRetryManager(silent, 5, { groupReconnectScope: scope, ttlMs: 1510, maxMessages: 2 })
 		// using A makes B the oldest entry, so B would go first if A still held a place after it expired
 		second.getRecentMessage('1@g.us', 'A')
-		await new Promise(resolve => setTimeout(resolve, 550))
+		pass(550)
 		second.addRecentMessage('1@g.us', 'C', {})
 
 		expect(second.getRecentMessage('1@g.us', 'A')).toBeUndefined()
@@ -399,6 +423,21 @@ describe('MessageRetryManager.deleteRecentMessage', () => {
 	})
 })
 
+it('forgets a direct message after one lookup, unless it is kept for other devices', () => {
+	const m = new MessageRetryManager(silent, 5)
+	const jid = '2@s.whatsapp.net'
+	const cache = m['recentMessagesMap']
+	const lookups = [jest.spyOn(cache, 'get'), jest.spyOn(cache, 'peek')]
+	m.addRecentMessage(jid, 'plain', { conversation: 'a' })
+	m.addRecentMessage(jid, 'kept', { conversation: 'b' }, { sendOverrides: {} })
+	m.getRecentMessage(jid, 'plain')
+	m.markRetrySuccess('plain', jid)
+	expect(lookups.flatMap(lookup => lookup.mock.calls)).toHaveLength(1)
+	m.markRetrySuccess('kept', jid, true)
+	expect(m.getRecentMessage(jid, 'plain')).toBeUndefined()
+	expect(m.getRecentMessage(jid, 'kept')).toBeDefined()
+})
+
 it('keeps a group payload available to subsequent recipients while enforcing revocation and eviction', () => {
 	const m = new MessageRetryManager(silent, 5, { maxMessages: 2 })
 	const group = '1@g.us'
@@ -417,4 +456,63 @@ it('keeps a group payload available to subsequent recipients while enforcing rev
 	m.markRetrySuccess('two', group)
 	m.deleteRecentMessage(group, 'two')
 	expect(m.getRecentMessage(group, 'two')).toBeUndefined()
+})
+
+describe('MessageRetryManager composite message identity', () => {
+	const group = '120363000000001@g.us'
+	const alice = { remoteJid: group, id: 'SAME-ID', fromMe: false, participant: '111@s.whatsapp.net' }
+	const bob = { remoteJid: group, id: 'SAME-ID', fromMe: false, participant: '222@s.whatsapp.net' }
+	const dm = { remoteJid: '333@s.whatsapp.net', id: 'SAME-ID', fromMe: false }
+
+	it('keeps retry counters apart for the same ID from different authors and chats', () => {
+		const m = new MessageRetryManager(silent, 2)
+		expect(m.tryIncrement(alice)).toEqual({ proceed: true, count: 1 })
+		expect(m.tryIncrement(alice)).toEqual({ proceed: true, count: 2 })
+		expect(m.tryIncrement(alice).proceed).toBe(false)
+		// bob and the direct chat have their own limits
+		expect(m.tryIncrement(bob)).toEqual({ proceed: true, count: 1 })
+		expect(m.tryIncrement(dm)).toEqual({ proceed: true, count: 1 })
+		expect(m.getRetryCount(alice)).toBe(2)
+		expect(m.getRetryCount(bob)).toBe(1)
+		m.restoreRetryCount(bob, 5)
+		expect(m.getRetryCount(bob)).toBe(5)
+		expect(m.getRetryCount(dm)).toBe(1)
+		expect(m.hasExceededMaxRetries(bob)).toBe(true)
+		expect(m.hasExceededMaxRetries(dm)).toBe(false)
+	})
+
+	it('cancels only the phone request of the same identity', () => {
+		jest.useFakeTimers()
+		try {
+			const m = new MessageRetryManager(silent, 5)
+			const calls: string[] = []
+			m.schedulePhoneRequest(alice, () => calls.push('alice'), 1000)
+			m.schedulePhoneRequest(bob, () => calls.push('bob'), 1000)
+			m.cancelPendingPhoneRequest(alice)
+			jest.advanceTimersByTime(1000)
+			expect(calls).toEqual(['bob'])
+		} finally {
+			jest.useRealTimers()
+		}
+	})
+
+	it('does not remove a sent message when an incoming message with the same ID fails', () => {
+		const m = new MessageRetryManager(silent, 5)
+		m.addRecentMessage('333@s.whatsapp.net', 'SAME-ID', { conversation: 'sent' })
+		m.addRecentMessage('444@s.whatsapp.net', 'SAME-ID', { conversation: 'sent elsewhere' })
+		m.markRetryFailed(dm)
+		expect(m.getRecentMessage('333@s.whatsapp.net', 'SAME-ID')?.message.conversation).toBe('sent')
+		expect(m.getRecentMessage('444@s.whatsapp.net', 'SAME-ID')?.message.conversation).toBe('sent elsewhere')
+	})
+
+	it('removes only the sent message of the chat that succeeded', () => {
+		const m = new MessageRetryManager(silent, 5)
+		m.addRecentMessage('333@s.whatsapp.net', 'SAME-ID', { conversation: 'one' })
+		m.addRecentMessage('444@s.whatsapp.net', 'SAME-ID', { conversation: 'two' })
+		m.incrementRetryCount({ remoteJid: '333@s.whatsapp.net', id: 'SAME-ID', fromMe: true })
+		m.markRetrySuccess({ remoteJid: '333@s.whatsapp.net', id: 'SAME-ID', fromMe: true }, '333@s.whatsapp.net')
+		expect(m.getRecentMessage('333@s.whatsapp.net', 'SAME-ID')).toBeUndefined()
+		expect(m.getRecentMessage('444@s.whatsapp.net', 'SAME-ID')?.message.conversation).toBe('two')
+		expect(m.getRetryCount({ remoteJid: '333@s.whatsapp.net', id: 'SAME-ID', fromMe: true })).toBe(0)
+	})
 })
