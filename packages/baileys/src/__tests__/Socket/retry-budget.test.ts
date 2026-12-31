@@ -288,16 +288,25 @@ describe('group sender key after a retry', () => {
 	}
 
 	it('is forgotten only for the device that asked', async () => {
-		expect(await memoryAfterRetry({ ...OTHERS, [CONTACT_DEVICE]: true }, CONTACT_DEVICE)).toEqual(OTHERS)
+		expect(await memoryAfterRetry({ ...OTHERS, [CONTACT_DEVICE]: true }, CONTACT_DEVICE)).toEqual({
+			...OTHERS,
+			[CONTACT_DEVICE]: false
+		})
 	})
 
 	it('is forgotten when the retry comes in the other addressing', async () => {
-		expect(await memoryAfterRetry({ ...OTHERS, [CONTACT_DEVICE]: true }, PN_DEVICE)).toEqual(OTHERS)
+		expect(await memoryAfterRetry({ ...OTHERS, [CONTACT_DEVICE]: true }, PN_DEVICE)).toEqual({
+			...OTHERS,
+			[CONTACT_DEVICE]: false
+		})
 	})
 
 	it('is kept for a LID that shares its digits with the phone number that asked', async () => {
 		const sameDigits = { '5522222222222:3@lid': true }
-		expect(await memoryAfterRetry({ ...sameDigits, [CONTACT_DEVICE]: true }, PN_DEVICE)).toEqual(sameDigits)
+		expect(await memoryAfterRetry({ ...sameDigits, [CONTACT_DEVICE]: true }, PN_DEVICE)).toEqual({
+			...sameDigits,
+			[CONTACT_DEVICE]: false
+		})
 	})
 
 	it('stays as it is when the device was not in it', async () => {
@@ -305,7 +314,10 @@ describe('group sender key after a retry', () => {
 	})
 
 	it('is forgotten for everyone when the device cannot be matched', async () => {
-		expect(await memoryAfterRetry({ ...OTHERS, [CONTACT_DEVICE]: true }, PN_DEVICE, false)).toBeNull()
+		const everyone = [...Object.keys(OTHERS), CONTACT_DEVICE]
+		expect(await memoryAfterRetry({ ...OTHERS, [CONTACT_DEVICE]: true }, PN_DEVICE, false)).toEqual(
+			Object.fromEntries(everyone.map(jid => [jid, false]))
+		)
 	})
 })
 

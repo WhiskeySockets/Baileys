@@ -1,4 +1,5 @@
 import { parseAddress, senderKeyId } from 'libsignal'
+import { hasConflictingRows } from '../Signal/lid-mapping'
 import type { SignalKeyStoreWithTransaction } from '../Types'
 import type { SignalRepositoryWithLIDStore } from '../Types/Signal'
 import { OnDemandLRU } from '../Utils/bounded-lru'
@@ -41,6 +42,10 @@ const readPairs = async (keys: SignalKeyStoreWithTransaction, users: string[]) =
 	})
 }
 
+/**
+ * The devices that were sent our current key. With `false` the next message sends it to the device again, which can
+ * have it all the same, so the key is replaced for it like for the others (WAWebApiParticipantStore.markForgetSenderKey).
+ */
 type SenderKeyMemory = { [deviceJid: string]: boolean }
 
 export type GroupSenderKeysOptions = {
@@ -119,8 +124,8 @@ export const makeGroupSenderKeys = ({
 
 		usersByGroup.delete(groupJid)
 		const users = new Set<string>()
-		for (const [deviceJid, hasKey] of Object.entries(memory ?? {})) {
-			const user = hasKey && jidNormalizedUser(deviceJid)
+		for (const deviceJid of Object.keys(memory ?? {})) {
+			const user = jidNormalizedUser(deviceJid)
 			if (!user) continue
 			users.add(user)
 			const groups = groupsByUser.get(user)
@@ -231,7 +236,7 @@ export const makeGroupSenderKeys = ({
 	const forgetNow = async (groupJid: string, users: Set<string>) => {
 		const kept = await keys.transaction(async () => {
 			const memory = await readMemory(groupJid)
-			if (!holdsKey(memory, users)) return
+			if (!wasSentKey(memory, users)) return
 			const next = Object.fromEntries(Object.entries(memory!).filter(([jid]) => !users.has(jidNormalizedUser(jid))))
 			await keys.set({ 'sender-key-memory': { [groupJid]: next } })
 			return next
@@ -239,12 +244,9 @@ export const makeGroupSenderKeys = ({
 		if (kept) onMemoryChanged(groupJid, kept)
 	}
 
-	const holdsKey = (memory: SenderKeyMemory | undefined, users: Set<string>, device?: number) =>
-		Object.entries(memory ?? {}).some(
-			([jid, hasKey]) =>
-				hasKey &&
-				users.has(jidNormalizedUser(jid)) &&
-				(device === undefined || (jidDecode(jid)?.device ?? 0) === device)
+	const wasSentKey = (memory: SenderKeyMemory | undefined, users: Set<string>, device?: number) =>
+		Object.keys(memory ?? {}).some(
+			jid => users.has(jidNormalizedUser(jid)) && (device === undefined || (jidDecode(jid)?.device ?? 0) === device)
 		)
 
 	const recordChange = (user: string, devices: Iterable<number | undefined>) => {
@@ -287,7 +289,7 @@ export const makeGroupSenderKeys = ({
 			const users = await resolveUsers([user])
 			if (!isMapped(users)) continue
 			if (communityAnnounceGroups.has(groupJid)) await forgetNow(groupJid, users)
-			else await rotateNow(groupJid, memory => holdsKey(memory, users), { jids: [...users] })
+			else await rotateNow(groupJid, memory => wasSentKey(memory, users), { jids: [...users] })
 			departures!.delete(user)
 		}
 
@@ -311,11 +313,7 @@ export const makeGroupSenderKeys = ({
 				return Math.max(changes?.get(undefined) ?? 0, changes?.get(device) ?? 0) > lastCheck
 			}
 
-			await rotateNow(
-				groupJid,
-				memory => Object.entries(memory ?? {}).some(([jid, hasKey]) => hasKey && hasChanged(jid)),
-				{ missed: true }
-			)
+			await rotateNow(groupJid, memory => Object.keys(memory ?? {}).some(hasChanged), { missed: true })
 		}
 
 		const memory = await readMemory(groupJid)
@@ -345,7 +343,18 @@ export const makeGroupSenderKeys = ({
 		for (const user of users) recordChange(user, [device])
 		if (!isMapped(users)) {
 			tracking?.markUnchecked()
-			for (const user of users) unmappedUsers.set(user, (unmappedUsers.get(user) ?? new Set()).add(device))
+			for (const user of users) {
+				unmappedUsers.set(user, (unmappedUsers.get(user) ?? new Set()).add(device))
+				if (!hasConflictingRows(signalRepository.lidMapping, user)) continue
+				// any group can list them under an address that we don't know, so each one gets a new key
+				lastDroppedChange = change
+				// With the answer of WhatsApp, later changes are clear again. Nothing waits for it.
+				if (isPn(user)) {
+					signalRepository.lidMapping.getLIDForPN(user).catch(err => {
+						logger.warn({ err: describeError(err), jid: user }, 'failed to look up the LID of a changed group member')
+					})
+				}
+			}
 		}
 
 		try {
@@ -360,7 +369,7 @@ export const makeGroupSenderKeys = ({
 			try {
 				// a message sent in the meantime may have replaced the key already
 				const isPending = () => (checkedChanges.get(groupJid) ?? 0) < change
-				await rotateIf(groupJid, memory => isPending() && holdsKey(memory, users, device), { jids, device })
+				await rotateIf(groupJid, memory => isPending() && wasSentKey(memory, users, device), { jids, device })
 			} catch (err) {
 				logger.warn({ err: describeError(err), groupJid }, 'failed to replace our group sender key')
 			}
@@ -376,8 +385,11 @@ export const makeGroupSenderKeys = ({
 		const users = new Set(members.flatMap(member => [...member]))
 		// our own devices may not be listed. If we left, start with a new key when we are back
 		const isMe = getOwnJids().some(jid => users.has(jidNormalizedUser(jid)))
+		// they can have the key under an address that we don't know
+		let isUnsure = false
 		for (const member of isMe ? [] : members) {
 			if (isMapped(member)) continue
+			isUnsure ||= [...member].some(user => hasConflictingRows(signalRepository.lidMapping, user))
 			const departures = unmappedDepartures.get(groupJid) ?? new Set<string>()
 			for (const user of member) departures.add(user)
 			unmappedDepartures.set(groupJid, departures)
@@ -388,15 +400,22 @@ export const makeGroupSenderKeys = ({
 			return
 		}
 
-		await rotateIf(groupJid, memory => isMe || holdsKey(memory, users), { jids })
+		await rotateIf(
+			groupJid,
+			memory => isMe || wasSentKey(memory, users) || (isUnsure && Object.keys(memory ?? {}).length > 0),
+			{ jids }
+		)
 	}
 
 	/**
 	 * Whether a device was sent our current key, so that a resent message may carry it again. Someone who left can
 	 * still ask for an older message. A member who doesn't have the key yet gets it with the next message to the group.
 	 */
-	const hasCurrentKey = async (groupJid: string, deviceJid: string) =>
-		holdsKey(await readMemory(groupJid), await resolveUsers([deviceJid]), jidDecode(deviceJid)?.device ?? 0)
+	const hasCurrentKey = async (groupJid: string, deviceJid: string) => {
+		const memory = await readMemory(groupJid)
+		const holders = Object.fromEntries(Object.entries(memory ?? {}).filter(([, hasKey]) => hasKey))
+		return wasSentKey(holders, await resolveUsers([deviceJid]), jidDecode(deviceJid)?.device ?? 0)
+	}
 
 	/** Always replaces the key of one group, e.g. after a member changed their number */
 	const rotateGroup = (groupJid: string) => rotateIf(groupJid, () => true, {})

@@ -372,10 +372,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		sentMessageRecipients,
 		sentToMissedDevices
 	)
-	const { assertLoggedIn } = messagesSocket
+	const { assertLoggedIn, deviceLookups } = messagesSocket
 	// not part of the socket an app gets
 	delete (messagesSocket as Partial<typeof messagesSocket>).assertLoggedIn
-	const sock: Omit<typeof messagesSocket, 'assertLoggedIn'> = messagesSocket
+	delete (messagesSocket as Partial<typeof messagesSocket>).deviceLookups
+	const sock: Omit<typeof messagesSocket, 'assertLoggedIn' | 'deviceLookups'> = messagesSocket
 	const {
 		userDevicesCache,
 		devicesMutex,
@@ -2238,9 +2239,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 							await signalRepository.deleteSession(jids)
 						} else {
 							const users = await groupSenderKeys.resolveUsers(jids)
-							await devicesMutex.mutex(async () => {
-								for (const user of users) await userDevicesCache.del(deviceCacheKey(jidDecode(user)!))
-							})
+							await dropDeviceLists([...users].map(user => deviceCacheKey(jidDecode(user)!)))
 						}
 					} finally {
 						await groupSenderKeys.rotateForUser(jids, offline ? 0 : undefined)
@@ -2600,6 +2599,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			logger.warn({ err: describeError(err) }, 'failed to store LID-PN mappings from group notification')
 		)
 
+	const dropDeviceLists = (keys: string[] | Set<string>) =>
+		devicesMutex.mutex(async () => {
+			deviceLookups.markChanged(keys)
+			for (const key of keys) await userDevicesCache.del(key)
+		})
+
 	const handleDevicesNotification = async (node: BinaryNode) => {
 		const [child] = getAllBinaryNodeChildren(node)
 		const from = jidNormalizedUser(node.attrs.from)
@@ -2638,18 +2643,16 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			// Says only whose list changed. WhatsApp Web looks it up at once, here the next message does.
 			const users = await groupSenderKeys.resolveUsers(node.attrs.lid ? [from, node.attrs.lid] : [from])
 			const changed = new Set([...users].map(user => deviceCacheKey(jidDecode(user)!)))
-			const drop = (keys: Iterable<string>) =>
-				devicesMutex.mutex(async () => {
-					for (const key of keys) await userDevicesCache.del(key)
-				})
-			await drop(changed)
+			await dropDeviceLists(changed)
 
 			const { hash } = child.attrs
+			const hasHash = (key: string) => contactHash(jidDecode(key)?.user ?? '') === hash
+			if (hash) await dropDeviceLists(deviceLookups.keys().filter(hasHash))
 			if (hash && 'keys' in userDevicesCache && typeof userDevicesCache.keys === 'function') {
 				try {
 					// a cache of the app can answer with a promise, like in its other methods
 					const keys: Iterable<string> = await userDevicesCache.keys()
-					await drop([...keys].filter(key => contactHash(jidDecode(key)?.user ?? '') === hash))
+					await dropDeviceLists([...keys].filter(hasHash))
 				} catch (err) {
 					logger.warn({ err }, 'could not search the cached devices for the hash in a notification')
 				}
@@ -2675,25 +2678,54 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 		if (!decoded.length) return
 
+		const lidOfSender = (jid: string) => (node.attrs.lid && areJidsSameUser(jid, from) ? [node.attrs.lid] : [])
+		/** The key of the same user's other device list, if the pair is known. A LID in the notification goes first */
+		const getOtherKey = async (key: string) => {
+			const [sender, lid] = [from, node.attrs.lid].map(jid => {
+				const parts = jidDecode(jid)
+				return parts && deviceCacheKey(parts)
+			})
+			if (isPnUser(sender) && isLidUser(lid)) {
+				if (key === sender) return lid
+				if (key === lid) return sender
+			}
+
+			const users = [...(await groupSenderKeys.resolveUsers([key]))].map(user => deviceCacheKey(jidDecode(user)!))
+			return users.find(user => user !== key)
+		}
+
 		try {
 			await devicesMutex.mutex(async () => {
-				const byUser = new Map<string, DecodedDevice[]>()
-				for (const d of decoded) {
-					const key = deviceCacheKey(d)
-					const list = byUser.get(key) || []
-					list.push(d)
-					byUser.set(key, list)
+				// first, as this looks up a LID that we don't know yet
+				if (tag === 'remove') await signalRepository.deleteSession(decoded.map(d => d.jid))
+
+				const byUser = new Map<string, FullJid[]>()
+				const include = (key: string, device: FullJid) => {
+					const list = byUser.get(key) ?? []
+					if (!list.some(d => d.device === device.device)) byUser.set(key, [...list, device])
 				}
 
+				for (const { user, server, device } of decoded)
+					include(deviceCacheKey({ user, server }), { user, server, device })
+				// A user's devices are cached under their phone number and their LID, but a notification can name only one
+				// (WAWebHandleDeviceNotification changes both)
+				for (const [key, entries] of [...byUser]) {
+					const otherKey = await getOtherKey(key)
+					if (!otherKey) continue
+					const { user, server } = jidDecode(otherKey)!
+					const hostedServer = server === 'lid' ? 'hosted.lid' : 'hosted'
+					for (const entry of entries) {
+						const isHosted = entry.server === 'hosted' || entry.server === 'hosted.lid'
+						include(otherKey, { user, server: isHosted ? hostedServer : server, device: entry.device })
+					}
+				}
+
+				deviceLookups.markChanged(byUser.keys())
 				for (const [user, entries] of byUser) {
 					if (tag === 'update') {
 						logger.debug({ user }, `${user}'s device list updated, dropping cached devices`)
 						await userDevicesCache?.del(user)
 						continue
-					}
-
-					if (tag === 'remove') {
-						await signalRepository.deleteSession(entries.map(e => e.jid))
 					}
 
 					const existingCache: FullJid[] = (await userDevicesCache?.get<FullJid[]>(user)) || []
@@ -2735,8 +2767,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			// also when the device cache fails
 			if (tag === 'remove') {
 				for (const { jid, device } of decoded) {
-					const isSender = areJidsSameUser(jid, from)
-					await groupSenderKeys.rotateForUser(isSender && node.attrs.lid ? [jid, node.attrs.lid] : [jid], device ?? 0)
+					await groupSenderKeys.rotateForUser([jid, ...lidOfSender(jid)], device ?? 0)
 				}
 			}
 		}

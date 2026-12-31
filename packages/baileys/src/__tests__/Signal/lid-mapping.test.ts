@@ -74,7 +74,10 @@ describe('LIDMappingStore', () => {
 			const pnUser = '54321'
 
 			// @ts-ignore
-			mockKeys.get.mockResolvedValue({ [`12345_reverse`]: pnUser } as SignalDataTypeMap['lid-mapping'])
+			mockKeys.get.mockResolvedValue({
+				[`12345_reverse`]: pnUser,
+				[pnUser]: '12345'
+			} as SignalDataTypeMap['lid-mapping'])
 
 			const result = await lidMappingStore.getPNForLID(lidWithHostedDevice)
 			expect(result).toBe(`${pnUser}:${HOSTED_DEVICE_ID}@s.whatsapp.net`)
@@ -118,7 +121,7 @@ describe('LIDMappingStore', () => {
 		it('returns only locally stored mappings and never calls USync', async () => {
 			const trace = jest.spyOn(logger, 'trace')
 			// @ts-ignore
-			mockKeys.get.mockResolvedValue({ '111': '900' })
+			mockKeys.get.mockResolvedValue({ '111': '900', '900_reverse': '111' })
 
 			const result = await lidMappingStore.getLIDsForPNs(['111@s.whatsapp.net', '112@s.whatsapp.net'], {
 				useUSync: false
@@ -148,7 +151,7 @@ describe('LIDMappingStore', () => {
 		})
 
 		it('resolves a hosted LID from a stored reverse mapping with an empty cache', async () => {
-			mockKeys.get.mockResolvedValue({ '900_reverse': '111' })
+			mockKeys.get.mockResolvedValue({ '900_reverse': '111', '111': '900' })
 			expect(await lidMappingStore.getPNForLID('900:99@hosted.lid')).toBe('111:99@hosted')
 		})
 
@@ -270,7 +273,7 @@ describe('LIDMappingStore', () => {
 			const pair = { lid: '900@lid', pn: '111@s.whatsapp.net' }
 			await expect(store.storeLIDPNMappings([pair])).rejects.toThrow('disk full')
 			// reads the saved half, as the caller does before it tries again
-			expect(await store.getLIDForPN(pair.pn, { useUSync: false })).toBe('900@lid')
+			expect(await store.getLIDForPN(pair.pn, { useUSync: false })).toBeNull()
 
 			await store.storeLIDPNMappings([pair])
 			expect(data).toEqual({ '111': '900', '900_reverse': '111' })

@@ -535,7 +535,7 @@ describe('base64', () => {
 			}
 			assert.equal(got.error, undefined, JSON.stringify(text))
 			assert.equal(Object.getPrototypeOf(got), Object.getPrototypeOf(want.bytes))
-			assert.equal(got.length, want.bytes.length, JSON.stringify(text))
+			assert.equal(got.length, want.written, JSON.stringify(text))
 			// What protobufjs does not write is whatever the memory held before.
 			assert.equal(hex(got.subarray(0, want.written)), hex(want.bytes.subarray(0, want.written)), JSON.stringify(text))
 			// Neither keeps more memory alive than the other.
