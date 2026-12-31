@@ -11,6 +11,7 @@ import type {
 	WAMessage
 } from '../../Types'
 import { initAuthCreds } from '../../Utils/auth-utils'
+import { stringifyMessageIdentity } from '../../Utils/message-identity'
 import processMessage, { cleanMessage, getChatId } from '../../Utils/process-message'
 
 const createBaseMessage = (key: Partial<WAMessage['key']>, message?: Partial<WAMessage['message']>): WAMessage => {
@@ -447,5 +448,75 @@ describe('processMessage — placeholder resend PDO response', () => {
 		expect(upserts[0]!.requestId).toBe('PDO-REQ-99')
 		expect(upserts[0]!.messages[0]!.key.remoteJid).toBe('1073892823124@lid')
 		expect(upserts[0]!.messages[0]!.message?.conversation).toBe('Hello from ad')
+	})
+
+	it('applies the cached metadata of the same chat and author, not another message with the same ID', async () => {
+		const events = new EventEmitter() as unknown as BaileysEventEmitter
+		const upserts: BaileysEventMap['messages.upsert'][] = []
+		events.on('messages.upsert', data => upserts.push(data))
+		const creds: AuthenticationCreds = {
+			...initAuthCreds(),
+			me: { id: '15550000000:5@s.whatsapp.net', lid: '100000000000000:5@lid' }
+		}
+		const group = '120363000000001@g.us'
+		const alice = { remoteJid: group, fromMe: false, id: 'SAME-ID', participant: '111@s.whatsapp.net' }
+		const bob = { remoteJid: group, fromMe: false, id: 'SAME-ID', participant: '222@s.whatsapp.net' }
+		const placeholders = new Map<string, unknown>([
+			[stringifyMessageIdentity(alice), { key: alice, pushName: 'Alice', messageTimestamp: 1700000001 }],
+			[stringifyMessageIdentity(bob), { key: bob, pushName: 'Bob', messageTimestamp: 1700000002 }]
+		])
+		const processed = new Map<string, unknown>()
+		const mapCache = (data: Map<string, unknown>) => ({
+			get: <T>(key: string) => data.get(key) as T | undefined,
+			set: (key: string, value: unknown) => void data.set(key, value),
+			del: (key: string) => void data.delete(key),
+			flushAll: () => data.clear()
+		})
+		const response = (outerId: string) => ({
+			key: { remoteJid: '15550000000@s.whatsapp.net', fromMe: true, id: outerId },
+			message: {
+				protocolMessage: {
+					type: proto.Message.ProtocolMessage.Type.PEER_DATA_OPERATION_REQUEST_RESPONSE_MESSAGE,
+					peerDataOperationRequestResponseMessage: {
+						stanzaId: 'PDO-REQ-SAME',
+						peerDataOperationResult: [
+							{
+								placeholderMessageResendResponse: {
+									webMessageInfoBytes: proto.WebMessageInfo.encode({
+										key: bob,
+										message: { conversation: 'from bob' },
+										messageTimestamp: 1700000003
+									}).finish()
+								}
+							}
+						]
+					}
+				}
+			},
+			messageTimestamp: 1700000010
+		})
+		const ctx = {
+			shouldProcessHistoryMsg: false,
+			placeholderResendCache: mapCache(placeholders),
+			processedMessageCache: mapCache(processed),
+			ev: events,
+			creds,
+			keyStore: {} as SignalKeyStoreWithTransaction,
+			signalRepository: {} as SignalRepositoryWithLIDStore,
+			logger: P({ level: 'silent' }),
+			options: {},
+			getMessage: async () => undefined
+		}
+
+		await processMessage(response('PDO-RESP-A'), ctx)
+		// the phone answering twice does not emit the recovered message twice
+		await processMessage(response('PDO-RESP-B'), ctx)
+
+		expect(upserts).toHaveLength(1)
+		expect(upserts[0]!.messages[0]!.key).toMatchObject(bob)
+		expect(upserts[0]!.messages[0]!.pushName).toBe('Bob')
+		expect(upserts[0]!.messages[0]!.message?.conversation).toBe('from bob')
+		// alice's entry is still waiting for her own answer
+		expect(placeholders.has(stringifyMessageIdentity(alice))).toBe(true)
 	})
 })

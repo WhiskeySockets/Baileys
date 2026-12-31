@@ -41,13 +41,15 @@ import { getChatThemeChange } from './chat-theme'
 import { describeError } from './describe-error'
 import { getFirstSync } from './first-sync-settings'
 import { toNumber } from './generics'
-import { downloadAndProcessHistorySyncNotification } from './history'
+import { readHistoryWithSalt } from './history'
 import type { ILogger } from './logger'
 import { publishHistoryMemberLabels, publishMemberLabel, rememberMemberLabel } from './member-label'
 import { decryptMessageAddon, getMessageAddonKind, makeAddonParentLookup, SECRET_ENC_TYPE } from './message-addon'
 import { claimInboundMessage } from './message-claim'
+import { stringifyMessageIdentity } from './message-identity'
 import { messageSecretCrypto } from './message-secret-crypto'
 import type { MessageSecretStore } from './message-secret-store'
+import type { HistoryChunk } from './pending-history'
 import { buildMergedTcTokenIndexWrite, resolveTcTokenJid } from './tc-token-utils'
 
 type ProcessMessageContext = {
@@ -91,6 +93,15 @@ type ProcessMessageContext = {
 	 * parent up here before `getMessage`.
 	 */
 	messageSecretStore?: MessageSecretStore
+	/** Set for a history chunk whose notification is kept until it is finished. Otherwise it counts as processed at once. */
+	historyChunk?: HistoryChunk
+}
+
+/** The key of the message that an edit or a delete changes. That one may come from another device. */
+const getChangedMessageKey = (key: WAMessageKey, id: string | null | undefined): WAMessageKey => {
+	const changed = { ...key, id }
+	delete changed.device
+	return changed
 }
 
 /**
@@ -109,7 +120,7 @@ const getRevokedMessageKey = (
 		return { remoteJid: revokeKey.remoteJid, id: targetKey.id, fromMe: isMe, participant: sender }
 	}
 
-	return { ...revokeKey, id: targetKey.id }
+	return getChangedMessageKey(revokeKey, targetKey.id)
 }
 
 const REAL_MSG_STUB_TYPES = new Set([
@@ -125,7 +136,8 @@ async function storeTcTokensFromHistorySync(
 	chats: Chat[],
 	signalRepository: SignalRepositoryWithLIDStore,
 	keyStore: SignalKeyStoreWithTransaction,
-	logger?: ILogger
+	logger?: ILogger,
+	chunk?: HistoryChunk
 ) {
 	const { lidMapping } = signalRepository
 	const candidates: { storageJid: string; token: Buffer; ts: number; senderTs?: number }[] = []
@@ -178,6 +190,7 @@ async function storeTcTokensFromHistorySync(
 		try {
 			// Include updated __index so cross-session pruning picks these JIDs up.
 			const indexWrite = await buildMergedTcTokenIndexWrite(keyStore, Object.keys(entries))
+			chunk?.assertActive()
 			// a copy of an object with a thousand keys takes megabytes
 			await keyStore.set({ tctoken: Object.assign(entries, indexWrite) })
 		} catch (err) {
@@ -549,7 +562,7 @@ async function processMessageAddon(
 
 			ev.emit('messages.update', [
 				{
-					key: { ...message.key, id: result.targetKey.id },
+					key: getChangedMessageKey(message.key, result.targetKey.id),
 					update: {
 						message: { editedMessage: { message: edit.editedMessage } },
 						messageTimestamp: edit.timestampMs
@@ -656,16 +669,21 @@ const emitMemberTag = ({ key, message, messageTimestamp }: WAMessage, ev: CoreEv
 		return
 	}
 
-	publishMemberLabel(ev, {
-		labelTimestamp: Number(protocolMsg.memberLabel.labelTimestamp) || undefined,
-		groupId: jidNormalizedUser(key.remoteJid!),
-		label: protocolMsg.memberLabel.label ?? '',
-		showAdminBadge: !!protocolMsg.memberLabel.showAdminBadge,
-		participant: key.participant!,
-		participantAlt: key.participantAlt!,
-		// a message recovered from the phone can lack one, and 0 or NaN would break ordering by time
-		messageTimestamp: Number(messageTimestamp) || undefined
-	})
+	publishMemberLabel(
+		ev,
+		{
+			labelTimestamp: Number(protocolMsg.memberLabel.labelTimestamp) || undefined,
+			groupId: jidNormalizedUser(key.remoteJid!),
+			label: protocolMsg.memberLabel.label ?? '',
+			showAdminBadge: !!protocolMsg.memberLabel.showAdminBadge,
+			participant: key.participant!,
+			participantAlt: key.participantAlt!,
+			// a message recovered from the phone can lack one, and 0 or NaN would break ordering by time
+			messageTimestamp: Number(messageTimestamp) || undefined
+		},
+		false,
+		key.id ?? undefined
+	)
 }
 
 /** Publish a theme change, whether the message came directly or from the primary phone */
@@ -697,14 +715,15 @@ const readHistoryChunk = async (
 	options: RequestInit,
 	ev: CoreEventSink,
 	logger?: ILogger,
-	host?: string
+	host?: string,
+	chunk?: HistoryChunk
 ) => {
 	const { syncType, chunkOrder, peerDataRequestSessionId } = msg
 	const bootstrap =
 		syncType === proto.Message.HistorySyncType.INITIAL_BOOTSTRAP && !msg.initialHistBootstrapInlinePayload
 	for (let attempts = 1; ; attempts++) {
 		try {
-			return await downloadAndProcessHistorySyncNotification(msg, options, logger, host)
+			return await readHistoryWithSalt(msg, options, logger, host)
 		} catch (err) {
 			let retriable = !options.signal?.aborted && isHistoryNetworkError(err)
 			if (bootstrap && retriable && attempts < 3) {
@@ -717,6 +736,7 @@ const readHistoryChunk = async (
 				}
 			}
 
+			chunk?.assertActive()
 			;(ev as BaileysEventEmitter).emit('messaging-history.error', {
 				syncType,
 				chunkOrder,
@@ -727,6 +747,19 @@ const readHistoryChunk = async (
 			throw err
 		}
 	}
+}
+
+/** Whether a cached placeholder entry really is the message the phone answered for. */
+const isCachedPlaceholderFor = (
+	cachedData: Partial<WAMessage> | true | undefined,
+	identity: string | undefined,
+	meId: string,
+	meLid: string
+) => {
+	if (!cachedData || typeof cachedData !== 'object' || !cachedData.key) return true
+	const cachedKey: WAMessageKey = { ...cachedData.key }
+	cleanMessage({ key: cachedKey }, meId, meLid)
+	return stringifyMessageIdentity(cachedKey) === identity
 }
 
 const processMessage = async (
@@ -746,6 +779,7 @@ const processMessage = async (
 		getMediaHost,
 		upsertType,
 		messageSecretStore,
+		historyChunk,
 		isBlockedNonAdminMessage
 	}: ProcessMessageContext
 ) => {
@@ -900,7 +934,17 @@ const processMessage = async (
 					)
 
 					if (process) {
-						const data = await readHistoryChunk(histNotification, options, ev, logger, getMediaHost?.())
+						const { data, nctSalt } = await readHistoryChunk(
+							histNotification,
+							options,
+							ev,
+							logger,
+							getMediaHost?.(),
+							historyChunk
+						)
+						historyChunk?.assertActive()
+
+						if (nctSalt?.length) ev.emit('creds.update', { nctSalt: Buffer.from(nctSalt) })
 
 						if (data.lidPnMappings?.length) {
 							logger?.debug({ count: data.lidPnMappings.length }, 'processing LID-PN mappings from history sync')
@@ -913,7 +957,9 @@ const processMessage = async (
 								)
 						}
 
-						await storeTcTokensFromHistorySync(data.chats, signalRepository, keyStore, logger)
+						historyChunk?.assertActive()
+						await storeTcTokensFromHistorySync(data.chats, signalRepository, keyStore, logger, historyChunk)
+						historyChunk?.assertActive()
 						messageSecretStore?.rememberMessages(data.messages)
 						if (data.statuses) messageSecretStore?.rememberMessages(data.statuses)
 
@@ -921,8 +967,8 @@ const processMessage = async (
 						// at the same time can't take or repeat the flag
 						const isLatest = isOnDemand
 							? undefined
-							: isConversationHistorySync && !creds.processedHistoryMessages?.length
-						if (isConversationHistorySync) {
+							: isConversationHistorySync && !creds.processedHistoryMessages?.length && !historyChunk?.hasReported()
+						if (isConversationHistorySync && !historyChunk) {
 							ev.emit('creds.update', {
 								processedHistoryMessages: [
 									...(creds.processedHistoryMessages || []),
@@ -938,6 +984,7 @@ const processMessage = async (
 							chunkOrder: histNotification.chunkOrder,
 							peerDataRequestSessionId: histNotification.peerDataRequestSessionId
 						})
+						historyChunk?.onReported(isConversationHistorySync)
 						getFirstSync(ev)?.addChats(data.chats)
 					}
 
@@ -974,7 +1021,7 @@ const processMessage = async (
 							ev.emit('creds.update', { myAppStateKeyId: newestAppStateSyncKeyId(creds.myAppStateKeyId, newKeys) })
 						}
 					} else {
-						logger?.info({ protocolMsg }, 'recv app state sync with 0 keys')
+						logger?.info('recv app state sync with 0 keys')
 					}
 
 					break
@@ -988,10 +1035,7 @@ const processMessage = async (
 
 					ev.emit('messages.update', [
 						{
-							key: {
-								...message.key,
-								id: protocolMsg.key!.id
-							},
+							key: getChangedMessageKey(message.key, protocolMsg.key!.id),
 							update: { message: null, messageStubType: WAMessageStubType.REVOKE, key: message.key }
 						}
 					])
@@ -1030,17 +1074,37 @@ const processMessage = async (
 							try {
 								const webMessageInfo = proto.WebMessageInfo.decode(retryResponse.webMessageInfoBytes)
 								const msgId = webMessageInfo.key?.id
+								const phoneParticipant = webMessageInfo.key?.participant || webMessageInfo.participant
+								// The full identity, in the cleaned form the request was cached under: the same
+								// sender-chosen ID in another chat or from another author is a different message,
+								// and its cached metadata must never land on this one.
+								const responseKey: WAMessageKey = {
+									...webMessageInfo.key,
+									participant: phoneParticipant || undefined
+								}
+								cleanMessage({ key: responseKey }, meId, creds.me?.lid || '')
+								const identity = msgId ? stringifyMessageIdentity(responseKey) : undefined
 								// Retrieve cached original message data (preserves LID details,
 								// timestamps, etc. that the phone may omit in its PDO response)
-								const cachedData = msgId
-									? await placeholderResendCache?.get<Partial<WAMessage> | true>(msgId)
+								let cachedData = identity
+									? await placeholderResendCache?.get<Partial<WAMessage> | true>(identity)
 									: undefined
 								//eslint-disable-next-line max-depth
-								if (msgId) {
-									await placeholderResendCache?.del(msgId)
+								if (identity) {
+									await placeholderResendCache?.del(identity)
 								}
 
-								const phoneParticipant = webMessageInfo.key?.participant || webMessageInfo.participant
+								// A cache entry written for another identity (an older key format, a shared cache)
+								// is not this message's metadata, however the ID matches.
+								//eslint-disable-next-line max-depth
+								if (!isCachedPlaceholderFor(cachedData, identity, meId, creds.me?.lid || '')) {
+									logger?.warn(
+										{ msgId, responseKey },
+										'placeholder resend answer does not match the cached message, ignoring its metadata'
+									)
+									cachedData = undefined
+								}
+
 								let finalMsg: WAMessage
 								//eslint-disable-next-line max-depth
 								if (cachedData && typeof cachedData === 'object') {
@@ -1079,6 +1143,15 @@ const processMessage = async (
 									continue
 								}
 
+								// The phone can answer twice, and the message can also have arrived on its own:
+								// claim it like any incoming message, so it is only delivered once.
+								const claim = await claimInboundMessage(finalMsg, processedMessageCache, meId, logger)
+								//eslint-disable-next-line max-depth
+								if (claim.duplicate) {
+									logger?.debug({ msgId }, 'placeholder resend answer already delivered, skipping')
+									continue
+								}
+
 								messageSecretStore?.rememberMessages([finalMsg])
 
 								ev.emit('messages.upsert', {
@@ -1100,7 +1173,7 @@ const processMessage = async (
 					ev.emit('messages.update', [
 						{
 							// flip the sender / fromMe properties because they're in the perspective of the sender
-							key: { ...message.key, id: protocolMsg.key?.id },
+							key: getChangedMessageKey(message.key, protocolMsg.key?.id),
 							update: {
 								message: {
 									editedMessage: {
@@ -1317,6 +1390,7 @@ const processMessage = async (
 			}
 		}
 
+		historyChunk?.onFailed()
 		throw err
 	})
 }
