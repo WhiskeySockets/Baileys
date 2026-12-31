@@ -32,6 +32,8 @@ mod opus;
 mod relay;
 #[cfg(any(target_arch = "wasm32", test))]
 mod runtime;
+#[cfg(any(target_arch = "wasm32", test))]
+mod voice_chat;
 #[cfg(target_arch = "wasm32")]
 mod wire;
 

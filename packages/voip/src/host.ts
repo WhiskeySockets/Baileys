@@ -50,7 +50,7 @@ export interface VoipHost {
 	 */
 	userDevices(users: string[]): Promise<string[]>
 	/** User jids of the members of `group`, from the group's metadata. */
-	groupParticipants(group: string): Promise<string[]>
+	groupParticipants(group: string, voiceChat?: boolean): Promise<string[]>
 	/**
 	 * Asserts Signal sessions with `devices` and encrypts `plaintext` pairwise for each, like
 	 * `prepareKeys` does for one peer, and `ringDevices` is `devices`.

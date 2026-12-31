@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events'
 import type { AudioPlayer, FrameSink } from './player.js'
 import { CallReceiver } from './receiver.js'
-import { VideoPlayer, type VideoFrameSink } from './video-player.js'
+import { type VideoFrameSink, VideoPlayer } from './video-player.js'
 import { VideoReceiver } from './video-receiver.js'
 import type { WasmCall } from './wasm.js'
 import type {
@@ -366,6 +366,16 @@ export class Call extends EventEmitter {
 	/** Rings `jid` again, a roster member who is not connected. */
 	async ring(jid: string): Promise<void> {
 		await this.wasm.ringParticipant(jid)
+	}
+
+	/** @experimental Wave to one member of a voice chat. */
+	async wave(jid: string): Promise<void> {
+		await this.wasm.waveParticipant(jid)
+	}
+
+	/** @experimental Wave to the whole group in a voice chat. */
+	async waveAll(): Promise<void> {
+		await this.wasm.waveAll()
 	}
 
 	/** Raises (or lowers) our hand in a group call. */
