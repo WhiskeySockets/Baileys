@@ -140,7 +140,7 @@ describe('setting up many sessions at once', () => {
 		expect(order).toEqual([1.4, 3.1, 3.6, 40, 7.3, 30.5, 41.2])
 	})
 
-	it('goes on with a large group while smaller ones keep coming', async () => {
+	it.each([8, 64, 200])('goes on with a large group while %i smaller ones keep coming', async count => {
 		await pass()
 		let isBusy = true
 		const sendAll = async (count: number) => {
@@ -149,12 +149,12 @@ describe('setting up many sessions at once', () => {
 			for (let left = count; left; left--) await takeHandshakeTurn(left, handshakes)
 		}
 
-		const others = Array.from({ length: 8 }, async () => {
+		const others = Array.from({ length: count }, async () => {
 			while (isBusy) await sendAll(10)
 		})
 		const done: number[] = []
 		const large = [100, 90].map(count => sendAll(count).then(() => done.push(count)))
-		for (let i = 0; i < 1_000 && done.length < 2; i++) await pass()
+		for (let i = 0; i < 2_000 && done.length < 2; i++) await pass()
 		const doneMeanwhile = [...done]
 		isBusy = false
 		await Promise.all([...others, ...large])
@@ -260,6 +260,24 @@ describe('setting up many sessions at once', () => {
 		expect(asked).toEqual([0, 1, 2, 3])
 		endHandshakeTurns(connection)
 		await Promise.all(all)
+	})
+
+	it('does not ask for more keys than it can use soon while small messages keep coming', async () => {
+		await pass()
+		const connection = {}
+		let isBusy = true
+		const others = Array.from({ length: 8 }, async () => {
+			while (isBusy) await takeHandshakeTurn()
+		})
+		let asked = 0
+		const all = Array.from({ length: 40 }, () => takeKeysTurn(400, { connection }).then(() => asked++))
+		for (let i = 0; i < 60; i++) await pass()
+		const askedMeanwhile = asked
+		isBusy = false
+		endHandshakeTurns(connection)
+		await Promise.all([...others, ...all])
+		// 1,200 handshakes are ahead of the fourth one
+		expect(askedMeanwhile).toBe(3)
 	})
 
 	it('asks for the keys of others while the server does not answer', async () => {

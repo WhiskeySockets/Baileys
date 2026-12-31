@@ -38,13 +38,16 @@ let places = 0
 let passedOver = 0
 let retry: ReturnType<typeof setTimeout> | undefined
 
-/** Is there enough to do until this message's turn comes? Those with fewer handshakes left go first. */
-const isTooEarly = ({ left, handshakes }: Pick<Waiting, 'left' | 'handshakes'>) => {
+/**
+ * Is there enough to do until this message's turn comes? Those with fewer handshakes left go first. For its share of
+ * the turns only those that came before it count, as there can always be new ones.
+ */
+const isTooEarly = ({ left, handshakes }: Pick<Waiting, 'left' | 'handshakes'>, isShare = false) => {
 	const now = performance.now()
 	let ahead = 0
 	for (const one of begun) {
 		if (one.lastTurn !== undefined && now - one.lastTurn >= MAX_WAIT_MS) begun.delete(one)
-		else if (one !== handshakes && one.left! <= left) ahead += one.left!
+		else if (one !== handshakes && (isShare ? one.place! < handshakes.place! : one.left! <= left)) ahead += one.left!
 	}
 
 	return ahead >= MAX_AHEAD
@@ -72,7 +75,7 @@ const startNext = () => {
 	// when it is too early for the smallest one, it is for the others too
 	if (ask && (!next || ask.left < next.left) && !isTooEarly(ask)) next = ask
 	if (!next) return false
-	if (next !== oldest && ++passedOver >= OLDEST_EVERY) next = oldest!
+	if (next !== oldest && ++passedOver >= OLDEST_EVERY && !(oldest!.asks && isTooEarly(oldest!, true))) next = oldest!
 	if (next === oldest) passedOver = 0
 	waiting.delete(next)
 	begin(next.left, next.handshakes)
