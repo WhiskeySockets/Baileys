@@ -35,6 +35,12 @@ export type ServerProps = {
 	placeholderMessageResendMaxDays: number
 	/** Whether usernames are shown and sent. */
 	usernameContactDisplay: boolean
+	/** Send privacy tokens when creating a group. */
+	privacyTokenOnGroupCreate?: boolean
+	/** Send privacy tokens when adding someone to a group. */
+	privacyTokenOnGroupAdd?: boolean
+	/** Send privacy tokens when checking who is on WhatsApp. */
+	privacyTokenOnLookup?: boolean
 	/** How long a token from a contact counts. Missing until the server sent its settings. */
 	tcTokenLifetime?: TcTokenLifetime
 	/** How long a token sent to a contact counts. Missing until the server sent its settings. */
