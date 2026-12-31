@@ -159,6 +159,7 @@ describe('a listener that throws', () => {
 })
 
 describe('listeners', () => {
+	const error = new Error('first')
 	it('keeps changes on the recovered message when a listener flushes the same id again', () => {
 		const { ev } = setup()
 		const first = upsert('A')
@@ -228,34 +229,95 @@ describe('listeners', () => {
 		expect(listener).toHaveBeenCalledTimes(1)
 	})
 
-	it('that reject leave the rejection to the process, as before', async () => {
+	const turn = () => new Promise(resolve => setImmediate(resolve))
+
+	it('that reject are logged by the name of the event, and stop nothing', async () => {
 		const { ev, logged, seen, listen } = setup()
-		const rejection = Promise.reject(new Error('rejected'))
-		const handled = [jest.spyOn(rejection, 'then'), jest.spyOn(rejection, 'catch')]
-		ev.on('messages.upsert', () => rejection)
+		const error = Object.assign(new Error('rejected'), { command: { args: ['private key'] } })
+		ev.on('messages.upsert', async () => fail(error)())
 		listen()
 		expect(ev.emit('messages.upsert', upsert('A'))).toBe(true)
-		for (const spy of handled) expect(spy).not.toHaveBeenCalled()
-		await expect(rejection).rejects.toThrow('rejected')
-		expect(seen).toEqual(['notify A'])
-		expect(logged).not.toHaveBeenCalled()
+		ev.buffer()
+		ev.emit('messages.upsert', upsert('B'))
+		expect(() => ev.flush()).not.toThrow()
+		await turn()
+		expect(seen).toEqual(['notify A', 'notify B'])
+		expect(logged).toHaveBeenCalledTimes(2)
+		expect(logged).toHaveBeenCalledWith(
+			{ err: expect.objectContaining({ message: 'rejected', stack: error.stack }), event: 'messages.upsert' },
+			'an async listener failed'
+		)
+		expect(JSON.stringify(logged.mock.calls)).not.toContain('private key')
 	})
 
-	it('that reject go to the error handler of an app that asks Node for that', async () => {
-		const before = EventEmitter.captureRejections
-		EventEmitter.captureRejections = true
-		try {
-			const { ev } = setup()
-			const error = new Error('rejected')
-			const onError = jest.fn()
-			const emitter = ev.on('creds.update', async () => fail(error)()) as unknown as EventEmitter
-			emitter.on('error', onError)
-			ev.emit('creds.update', { accountSyncCounter: 1 })
-			await new Promise(resolve => setImmediate(resolve))
-			expect(onError.mock.calls).toEqual([[error]])
-		} finally {
-			EventEmitter.captureRejections = before
+	it.each(['on', 'once', 'process'] as const)('that fail to save the credentials say so, with `%s`', async method => {
+		const { ev, logged } = setup()
+		const save = async () => fail(new Error('database away'))()
+		if (method === 'process') ev.process(save)
+		else (ev.on('agent.update', () => {}) as unknown as EventEmitter)[method]('creds.update', save)
+		ev.emit('creds.update', { accountSyncCounter: 1 })
+		await turn()
+		expect(logged.mock.calls).toEqual([
+			[
+				{ err: expect.objectContaining({ message: 'database away' }), event: 'creds.update' },
+				'a listener of creds.update failed, the credentials may not be saved'
+			]
+		])
+	})
+
+	it('of `process()` that throw are logged like those that reject', async () => {
+		const { ev, logged } = setup()
+		ev.process(fail(error))
+		ev.emit('chats.clear', clear)
+		await turn()
+		expect(logged).toHaveBeenCalledWith(
+			{ err: expect.objectContaining({ message: 'first' }), event: 'chats.clear' },
+			'an async listener failed'
+		)
+	})
+
+	it('that reject with nothing, or after the buffer was destroyed, are logged too', async () => {
+		const { ev, logged } = setup()
+		ev.on('chats.clear', () => Promise.reject(undefined))
+		ev.emit('chats.clear', clear)
+		ev.destroy()
+		await turn()
+		expect(logged).toHaveBeenCalledTimes(1)
+	})
+
+	it.each([true, false])(
+		'that reject go to an `error` listener if the app has one, captureRejections: %s',
+		async global => {
+			const before = EventEmitter.captureRejections
+			EventEmitter.captureRejections = global
+			try {
+				const { ev, logged } = setup()
+				const error = new Error('rejected')
+				const onError = jest.fn()
+				const emitter = ev.on('creds.update', async () => fail(error)()) as unknown as EventEmitter
+				emitter.on('error', onError)
+				ev.emit('creds.update', { accountSyncCounter: 1 })
+				await turn()
+				expect(onError.mock.calls).toEqual([[error]])
+				expect(logged).not.toHaveBeenCalled()
+			} finally {
+				EventEmitter.captureRejections = before
+			}
 		}
+	)
+
+	it('that reject while the app removes its `error` listener are logged', async () => {
+		const { ev, logged } = setup()
+		const onError = jest.fn()
+		const emitter = ev.on('creds.update', async () => {
+			queueMicrotask(() => ev.destroy())
+			throw error
+		}) as unknown as EventEmitter
+		emitter.on('error', onError)
+		ev.emit('creds.update', { accountSyncCounter: 1 })
+		await turn()
+		expect(onError).not.toHaveBeenCalled()
+		expect(logged).toHaveBeenCalledTimes(1)
 	})
 
 	it('of `error` are called as in any emitter, and without one the error is thrown', () => {

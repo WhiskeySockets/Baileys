@@ -953,7 +953,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 			const account = handle.latestCreds!
 			await handle.inOrder(() => saveCredsOnce(handle, account))
 		} catch (error) {
-			// Apps pass this function to an event and handle no errors there, so a rejection would end the process. The
+			// Apps pass this function to an event and handle no errors there, so a rejection would only be logged. The
 			// socket has the error already, and closes with it.
 			if (error === handle.claim.error && handle.claim.onReplaced) return
 			const pause = RETRIES_MS[attempt]
