@@ -835,6 +835,19 @@ async function* readPages<Row extends { id: string }, Out>(
 /** SQLite cuts text off at a NUL, or replaces broken Unicode, so two IDs could become the same. */
 export const isStorable = (id: string) => !id.includes('\0') && !/\p{Surrogate}/u.test(id)
 
+/** Below this, reading rows one by one is as fast as serializing the ID list for json_each. */
+const MIN_IDS_FOR_BATCH_GET = 4
+
+const canBatchIds = (ids: unknown): ids is string[] => {
+	if (!Array.isArray(ids) || ids.length < MIN_IDS_FOR_BATCH_GET) return false
+	for (let i = 0; i < ids.length; i++) {
+		const id = ids[i]
+		if (typeof id !== 'string' || !isStorable(id)) return false
+	}
+
+	return true
+}
+
 /** At most 257 parameters, below even SQLite's old default limit of 999. */
 const PAIRS_PER_INSERT = 128
 
@@ -1094,17 +1107,57 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 			}
 		}
 
+		let keySelectMany: SqliteStatement | undefined
+		let canBatchSelect = true
+
+		const getKeySelectMany = (): SqliteStatement | undefined => {
+			if (keySelectMany || !canBatchSelect) return keySelectMany
+			try {
+				keySelectMany = handle.prepare(
+					'SELECT id, value FROM signal_keys WHERE type = ? AND id IN (SELECT value FROM json_each(?))'
+				)
+			} catch (err) {
+				if (/no such (table|function): json_each/i.test(errorMessage(err))) {
+					canBatchSelect = false
+				} else {
+					throw err
+				}
+			}
+
+			return keySelectMany
+		}
+
+		const decodeRecord = <T extends keyof SignalDataTypeMap>(type: T, raw: string): SignalDataTypeMap[T] => {
+			const value: unknown = JSON.parse(raw, BufferJSON.reviver)
+			if (type === 'app-state-sync-key' && value) {
+				return proto.Message.AppStateSyncKeyData.fromObject(value) as unknown as SignalDataTypeMap[T]
+			}
+
+			return value as SignalDataTypeMap[T]
+		}
+
 		const readRecords = <T extends keyof SignalDataTypeMap>(type: T, ids: string[]) => {
 			const out: Record<string, SignalDataTypeMap[T]> = {}
+			if (canBatchSelect && canBatchIds(ids)) {
+				const batchStmt = getKeySelectMany()
+				if (batchStmt) {
+					const payload = JSON.stringify(ids)
+					const rows = (batchStmt.all ? batchStmt.all(type, payload) : batchStmt.iterate(type, payload)) as Iterable<{
+						id: string
+						value: string
+					}>
+					for (const row of rows) {
+						out[row.id] = decodeRecord(type, row.value)
+					}
+
+					return out
+				}
+			}
+
 			for (const id of ids) {
 				const row = stmts.keySelect.get(type, id) as { value: string } | undefined
 				if (!row) continue
-				let value: any = JSON.parse(row.value, BufferJSON.reviver)
-				if (type === 'app-state-sync-key' && value) {
-					value = proto.Message.AppStateSyncKeyData.fromObject(value)
-				}
-
-				out[id] = value as SignalDataTypeMap[T]
+				out[id] = decodeRecord(type, row.value)
 			}
 
 			return out
