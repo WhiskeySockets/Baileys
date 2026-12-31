@@ -3,13 +3,7 @@
 import type BetterSqlite3Module from 'better-sqlite3'
 import { realpathSync, statSync } from 'fs'
 import { proto } from 'protococktail'
-import type {
-	AuthenticationCreds,
-	AuthenticationState,
-	SignalDataSet,
-	SignalDataTypeMap,
-	SignalKeyStore
-} from '../Types'
+import type { AuthenticationCreds, AuthenticationState, SignalDataTypeMap, SignalKeyStore } from '../Types'
 import { runOutsideContext } from './async-context'
 import { initAuthCreds } from './auth-utils'
 import { BufferJSON, delay } from './generics'
@@ -322,24 +316,6 @@ const BETTER_SQLITE_HINT = 'install `better-sqlite3` (`npm install better-sqlite
 const NODE_SQLITE_HINT = "use Node's built-in `node:sqlite` (Node 22.13+ or 23.4+, no flag needed)"
 
 /**
- * A copy of a change that has only one record. Whatever happens to `data` while it is saved, the copy stays one record.
- * Loops like the code that saves the records, so both count inherited ones. Reads the record only when it is known to
- * be the only one, so no record is read twice.
- */
-const onlyRecord = (data: SignalDataSet): SignalDataSet | undefined => {
-	let read: (() => SignalDataSet) | undefined
-	for (const type in data) {
-		const bucket = data[type as keyof SignalDataTypeMap]
-		for (const id in bucket) {
-			if (read) return undefined
-			read = () => ({ [type]: { [id]: bucket[id] } })
-		}
-	}
-
-	return read?.()
-}
-
-/**
  * On macOS, Bun uses the SQLite of the system. After a save in a transaction, the system can take back the memory of
  * its page cache. After a single statement that saved something, it often can't.
  */
@@ -353,16 +329,11 @@ const errorMessage = (err: unknown) => (err instanceof Error ? err.message : Str
 
 const withCause = (message: string, cause: unknown): Error => Object.assign(new Error(message), { cause })
 
-/**
- * Short synchronous SQLite busy timeout so a locked file never stalls the event
- * loop for seconds; retries happen asynchronously up to {@link BUSY_MAX_WAIT_MS}.
- */
+/** Short synchronous busy timeout so a locked file never stalls the event loop; async retries run up to 5 s. */
 const SYNC_BUSY_TIMEOUT_MS = 5
-/** Total wall time we keep retrying asynchronously on SQLITE_BUSY (matches SQLite's previous 5s wait). */
 const BUSY_MAX_WAIT_MS = 5_000
 const BUSY_INITIAL_DELAY_MS = 5
 const BUSY_MAX_DELAY_MS = 25
-/** How long writes that waited for the lock may run before the event loop gets a turn. */
 const WRITE_SLICE_MS = 5
 
 const SQLITE_BUSY_CODE = 5
@@ -380,7 +351,9 @@ const isSqliteBusyError = (err: unknown): boolean => {
 
 	const num = typeof errcode === 'number' ? errcode : errno
 	if (typeof num === 'number') {
-		return num !== SQLITE_BUSY_SNAPSHOT_CODE && [SQLITE_BUSY_CODE, SQLITE_LOCKED_CODE].includes(num & 0xff)
+		return (
+			num !== SQLITE_BUSY_SNAPSHOT_CODE && ((num & 0xff) === SQLITE_BUSY_CODE || (num & 0xff) === SQLITE_LOCKED_CODE)
+		)
 	}
 
 	return typeof message === 'string' && /database(?: table)? is locked|SQLITE_BUSY/i.test(message)
@@ -412,10 +385,7 @@ const retryBusyAsync = async <T>(
 	}
 }
 
-/**
- * Runs `fn` synchronously on the uncontended fast path; if SQLite reports
- * `SQLITE_BUSY` and `maxWaitMs > 0`, yields to the event loop and retries up to `maxWaitMs`.
- */
+/** Runs `fn` synchronously on the uncontended path; retries asynchronously on `SQLITE_BUSY` when `maxWaitMs > 0`. */
 const runWithBusyRetry = <T>(fn: () => T, maxWaitMs: number, assertStillOpen?: () => void): T | Promise<T> => {
 	try {
 		return fn()
@@ -425,90 +395,84 @@ const runWithBusyRetry = <T>(fn: () => T, maxWaitMs: number, assertStillOpen?: (
 	}
 }
 
-/** The path SQLite opened, empty for a database in memory. */
-const openedFile = (db: SqliteConnection): string =>
-	(db.prepare('PRAGMA database_list').get() as { file?: string | null } | undefined)?.file ?? ''
-
-const idOfFile = (path: string): string | undefined => {
+/** Identifies the file of a connection. Undefined for a database in memory, as that belongs to its connection alone. */
+const fileIdOf = (db: SqliteConnection): string | undefined => {
+	const file = (db.prepare('PRAGMA database_list').get() as { file?: string | null } | undefined)?.file ?? ''
+	if (!file) return undefined
 	try {
-		const { dev, ino } = statSync(path, { bigint: true })
-		// some network drives have no file numbers
-		return ino ? `${dev}:${ino}` : realpathSync(path)
+		const { dev, ino } = statSync(file, { bigint: true })
+		return ino ? `${dev}:${ino}` : realpathSync(file)
 	} catch {
-		return undefined
+		return file
 	}
 }
 
-/** Identifies the file of a connection. Undefined for a database in memory, as that belongs to its connection alone. */
-const fileIdOf = (db: SqliteConnection): string | undefined => {
-	const file = openedFile(db)
-	return file ? (idOfFile(file) ?? file) : undefined
-}
-
-type KeyWrite = { type: keyof SignalDataTypeMap; id: string; value: string | null }
+type KeyWrite = { type: keyof SignalDataTypeMap; id: string; value?: string | null; raw?: unknown }
 /** The keys a write sets, or all keys when it deletes them. */
 type KeyChange = KeyWrite[] | 'clear' | 'lid-mapping'
+
+const encodeKeyValue = (type: keyof SignalDataTypeMap, raw: unknown): string | null =>
+	raw === null
+		? null
+		: JSON.stringify(raw, type === 'lid-mapping' && typeof raw === 'string' ? undefined : BufferJSON.replacer)
 
 interface WriteRuntime {
 	/** Which file it is, the same for every connection to it. A database in memory is only equal to itself. */
 	readonly file: string | object
 	readonly db: SqliteConnection
-	/**
-	 * How long to retry in the background while the file is locked. 0 for a handle of the application: its writes run at
-	 * once with its own timeout, as they may belong to a transaction that is open on it.
-	 */
+	/** 0 for caller-supplied handles: their writes run at once with their own timeout. */
 	readonly busyWaitMs: number
-	/** True after a rollback failed and the handle can no longer be used safely. */
-	readonly isStuck: () => boolean
+	readonly assertOpen: () => void
+	/** True while the underlying SQLite handle is open and not stuck in a failed rollback. */
+	readonly canSetTimeout: () => boolean
 }
 
-/** A write that found the file locked, or came after one that did. */
-interface WaitingWrite {
-	/** The auth state it belongs to, which has to save it before it closes. */
-	owner: object
+/** A write or waiting read queued for a locked file. */
+interface WaitingItem {
 	runtime: WriteRuntime
 	run: () => void
-	/** What it does to the keys, as those who read them wait for it; undefined if it leaves them alone. */
-	change: KeyChange | undefined
-	/** When it fails if the file is still locked. */
+	/** Keys a write changes; undefined for creds writes and queued reads. */
+	change?: KeyChange
+	isRead?: boolean
 	deadline: number
 	resolve: () => void
 	reject: (error: unknown) => void
-	/** What the caller got. */
 	saved: Promise<void>
 }
 
-/**
- * The writes that wait for each file, in the order they were made. All connections that this module has to a file
- * share one list, or an old value could be saved over a newer one. A file has a list for as long as `saveWaiting` runs.
- */
-const WAITING_WRITES = new Map<WriteRuntime['file'], WaitingWrite[]>()
+/** Per-file FIFO queue shared across all connections in this process while a file is locked. */
+const WAITING_WRITES = new Map<WriteRuntime['file'], WaitingItem[]>()
 
 /**
- * Saves the first `count` waiting writes before it returns, and blocks until `deadline` for the lock. If a connection
- * can't write until then, its writes fail, or only those of `owner` if there is one, and the others go on waiting.
+ * Flushes the first `count` queued items synchronously before `deadline`. If a connection stays locked,
+ * its items (or only `onlyRuntime`'s) reject and later connections stay queued.
  */
-const saveWaitingNow = (waiting: WaitingWrite[], count: number, deadline: number, owner?: object) => {
+const saveWaitingNow = (waiting: WaitingItem[], count: number, deadline: number, onlyRuntime?: WriteRuntime) => {
 	const later = waiting.slice(count)
-	const kept: WaitingWrite[] = []
+	const kept: WaitingItem[] = []
 	const locked = new Map<WriteRuntime, unknown>()
 	let blocked: unknown
 	let hasBlocked = false
-	for (const write of waiting.slice(0, count)) {
-		const { runtime } = write
+	for (const item of waiting.slice(0, count)) {
+		const { runtime } = item
 		const setTimeoutTo = (ms: number) => {
-			if (!runtime.isStuck()) setBusyTimeout(runtime.db, ms)
+			if (!runtime.canSetTimeout()) return
+			try {
+				setBusyTimeout(runtime.db, ms)
+			} catch {
+				// closed or unusable handle; item.run() reports its own error
+			}
 		}
 
 		if (!locked.has(runtime) && !hasBlocked) {
 			try {
 				setTimeoutTo(Math.max(0, Math.ceil(deadline - performance.now())))
-				write.run()
-				write.resolve()
+				item.run()
+				item.resolve()
 				continue
 			} catch (cause) {
 				if (!isSqliteBusyError(cause)) {
-					write.reject(cause)
+					item.reject(cause)
 					continue
 				}
 
@@ -519,18 +483,18 @@ const saveWaitingNow = (waiting: WaitingWrite[], count: number, deadline: number
 		}
 
 		const cause = locked.get(runtime) ?? blocked
-		if (!owner || write.owner === owner) {
-			write.reject(cause)
+		if (!onlyRuntime || runtime === onlyRuntime) {
+			item.reject(cause)
 		} else {
-			kept.push(write)
+			kept.push(item)
 			blocked = cause
 			hasBlocked = true
 		}
 	}
 
 	waiting.length = 0
-	for (const write of kept) waiting.push(write)
-	for (const write of later) waiting.push(write)
+	for (const item of kept) waiting.push(item)
+	for (const item of later) waiting.push(item)
 }
 
 /** When the process exits, waiting writes are saved first: `set()` was called before the exit. */
@@ -545,28 +509,24 @@ const saveAllBeforeExit = () => {
 	}
 }
 
-/**
- * The file is locked for a whole connection, so its writes whose time is up needn't try. Those of other connections do,
- * as the reason can be this connection alone.
- */
-const rejectOverdue = (waiting: WaitingWrite[], runtime: WriteRuntime, now: number, cause: unknown) => {
+const rejectOverdue = (waiting: WaitingItem[], runtime: WriteRuntime, now: number, cause: unknown) => {
 	let kept = 0
-	for (const write of waiting) {
-		if (write.runtime === runtime && write.deadline <= now) write.reject(cause)
-		else waiting[kept++] = write
+	for (const item of waiting) {
+		if (!item.isRead && item.runtime === runtime && item.deadline <= now) item.reject(cause)
+		else waiting[kept++] = item
 	}
 
 	waiting.length = kept
 }
 
-const saveWaiting = async (file: WriteRuntime['file'], waiting: WaitingWrite[]) => {
+const saveWaiting = async (file: WriteRuntime['file'], waiting: WaitingItem[]) => {
 	let waitMs = BUSY_INITIAL_DELAY_MS
 	if (!WAITING_WRITES.size) process.on('exit', saveAllBeforeExit)
 	WAITING_WRITES.set(file, waiting)
 	await delay(waitMs)
 	let sliceStart = performance.now()
 	while (waiting.length) {
-		const { runtime, run, deadline, resolve, reject } = waiting[0]!
+		const { runtime, run, isRead, deadline, resolve, reject } = waiting[0]!
 		try {
 			run()
 			waiting.shift()
@@ -581,7 +541,12 @@ const saveWaiting = async (file: WriteRuntime['file'], waiting: WaitingWrite[]) 
 					continue
 				}
 
-				rejectOverdue(waiting, runtime, now, cause)
+				if (isRead) {
+					waiting.shift()
+					reject(cause)
+				} else {
+					rejectOverdue(waiting, runtime, now, cause)
+				}
 			} else {
 				waiting.shift()
 				reject(cause)
@@ -598,12 +563,8 @@ const saveWaiting = async (file: WriteRuntime['file'], waiting: WaitingWrite[]) 
 	if (!WAITING_WRITES.size) process.off('exit', saveAllBeforeExit)
 }
 
-const enqueueWrite = (
-	runtime: WriteRuntime,
-	owner: object,
-	run: () => void,
-	change: KeyChange | undefined
-): Promise<void> => {
+const enqueueWrite = (runtime: WriteRuntime, run: () => void, change?: KeyChange, isRead = false): Promise<void> => {
+	runtime.assertOpen()
 	const { file } = runtime
 	const waiting = WAITING_WRITES.get(file) ?? []
 	let resolve!: () => void
@@ -612,36 +573,34 @@ const enqueueWrite = (
 		resolve = res
 		reject = rej
 	})
-	waiting.push({ owner, runtime, run, change, deadline: performance.now() + BUSY_MAX_WAIT_MS, resolve, reject, saved })
-	// a loop that has just saved the last one, but has not ended yet, sees this one
+	waiting.push({ runtime, run, change, isRead, deadline: performance.now() + BUSY_MAX_WAIT_MS, resolve, reject, saved })
 	if (!WAITING_WRITES.has(file)) void runOutsideContext(saveWaiting, file, waiting)
 	return saved
 }
 
-/**
- * Settles once the writes that wait for a file now are saved or failed, or only those that `concerns` picks. Whoever
- * made a write hears about its failure. Undefined if there are none, so that nobody waits without a reason.
- */
+const matchesChange = (change: KeyChange | undefined, type: string, wanted?: Set<string>) =>
+	change === 'clear' ||
+	(change === 'lid-mapping' && type === 'lid-mapping') ||
+	(Array.isArray(change) && change.some(w => w.type === type && (wanted?.has(w.id) ?? true)))
+
 const waitForWrites = (
 	file: WriteRuntime['file'],
-	concerns: (write: WaitingWrite) => boolean = () => true
+	concerns: (item: WaitingItem) => boolean = () => true
 ): Promise<unknown> | undefined => {
-	const writes = WAITING_WRITES.get(file)?.filter(concerns)
+	const writes = WAITING_WRITES.size ? WAITING_WRITES.get(file)?.filter(concerns) : undefined
 	return writes?.length ? Promise.allSettled(writes.map(({ saved }) => saved)) : undefined
 }
 
-/** Saves what `owner` has waiting, and what came before it, before it returns. */
-const saveWaitingOf = ({ file }: WriteRuntime, owner: object) => {
-	const waiting = WAITING_WRITES.get(file) ?? []
-	let count = 0
+/** Saves what `runtime` has waiting, and what came before it, before it returns. */
+const saveWaitingOf = (runtime: WriteRuntime) => {
+	const waiting = WAITING_WRITES.size ? WAITING_WRITES.get(runtime.file) : undefined
+	if (!waiting) return
 	for (let i = waiting.length - 1; i >= 0; i--) {
-		if (waiting[i]!.owner === owner) {
-			count = i + 1
-			break
+		if (waiting[i]!.runtime === runtime) {
+			saveWaitingNow(waiting, i + 1, performance.now() + BUSY_MAX_WAIT_MS, runtime)
+			return
 		}
 	}
-
-	if (count > 0) saveWaitingNow(waiting, count, performance.now() + BUSY_MAX_WAIT_MS, owner)
 }
 
 /**
@@ -1004,10 +963,6 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 			return JSON.parse(row.value, BufferJSON.reviver) as AuthenticationCreds
 		}
 
-		const persistCreds = (creds: AuthenticationCreds): void => {
-			stmts.credsUpsert.run(CREDS_ROW_KEY, JSON.stringify(creds, BufferJSON.replacer))
-		}
-
 		// On the app's connection a single statement is only committed once a statement of the app that still runs has ended.
 		const needsTransaction =
 			!ownsDb || (await runWithBusyRetry(() => hasTriggers(db!), busyWaitMs)) || keepsPageCache(db)
@@ -1019,78 +974,41 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 		if (WAITING_WRITES.has(file) && !(db.inTransaction?.() ?? false)) await waitForWrites(file)
 		const creds = await runWithBusyRetry(() => loadCreds(), busyWaitMs)
 
-		const applySet = (data: SignalDataSet) => {
-			for (const category in data) {
-				const type = category as keyof SignalDataTypeMap
-				const bucket = data[type]
-				if (!bucket) continue
-				let rows: string[] | undefined
-				for (const id in bucket) {
-					const value = bucket[id]
-					if (value === null) {
-						stmts.keyDelete.run(type, id)
-					} else if (type === 'lid-mapping' && typeof value === 'string') {
-						rows ??= []
-						rows.push(id, JSON.stringify(value))
-					} else {
-						stmts.keyUpsert.run(type, id, JSON.stringify(value, BufferJSON.replacer))
-					}
-				}
-
-				if (rows?.length) putMappings(handle, stmts.keyUpsert, rows)
-			}
-		}
-
-		const encodeSet = (data: SignalDataSet): KeyWrite[] => {
-			const writes: KeyWrite[] = []
-			for (const category in data) {
-				const type = category as keyof SignalDataTypeMap
-				const bucket = data[type]
-				if (!bucket) continue
-				for (const id in bucket) {
-					const value = bucket[id]
-					if (value === null) {
-						writes.push({ type, id, value: null })
-					} else if (type === 'lid-mapping' && typeof value === 'string') {
-						writes.push({ type, id, value: JSON.stringify(value) })
-					} else {
-						writes.push({ type, id, value: JSON.stringify(value, BufferJSON.replacer) })
-					}
-				}
-			}
-
-			return writes
-		}
-
 		const applyEncoded = (writes: KeyWrite[]) => {
 			let rows: string[] | undefined
-			for (const { type, id, value } of writes) {
+			for (const entry of writes) {
+				const value = entry.value !== undefined ? entry.value : encodeKeyValue(entry.type, entry.raw)
 				if (value === null) {
-					stmts.keyDelete.run(type, id)
-				} else if (type === 'lid-mapping') {
+					stmts.keyDelete.run(entry.type, entry.id)
+				} else if (entry.type === 'lid-mapping' && typeof value === 'string') {
 					rows ??= []
-					rows.push(id, value)
+					rows.push(entry.id, value)
 				} else {
-					stmts.keyUpsert.run(type, id, value)
+					stmts.keyUpsert.run(entry.type, entry.id, value)
 				}
 			}
 
 			if (rows?.length) putMappings(handle, stmts.keyUpsert, rows)
 		}
 
-		// One BEGIN IMMEDIATE transaction per `set` call covers every type +
-		// every id at once. The write lock is taken up front, so the whole
-		// call either gets the lock or fails fast, without leaving the
-		// caller mid-write.
-		const applySetTx = db.immediateTransaction(applySet)
+		// Zero-allocation single-record executor (used both directly and inside a transaction on macOS bun:sqlite).
+		let oneType: keyof SignalDataTypeMap = 'session'
+		let oneId = ''
+		let oneValue: string | null | undefined
+		const applyOne = () => {
+			if (oneValue === null) stmts.keyDelete.run(oneType, oneId)
+			else stmts.keyUpsert.run(oneType, oneId, oneValue)
+		}
+
+		const applyOneTx = db.immediateTransaction(applyOne)
+		const runOne = needsTransaction ? () => applyOneTx(undefined) : applyOne
 		const applyEncodedTx = db.immediateTransaction(applyEncoded)
 
-		// `db` is captured by `close` below; the non-null narrowing inside this
-		// successful-init branch is local.
 		const handle = db
 		const given = opts.database as { inTransaction?: boolean; isTransaction?: boolean } | undefined
 		let hasFailed = false
 		let isClosed = false
+		let isHandleClosed = false
 		let isLoginSaved = !!creds.account
 		let failure: unknown
 		const assertUsable = () => {
@@ -1102,26 +1020,28 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 			}
 		}
 
-		/** A listing may still have records of its page, for which the driver has no error. */
-		const assertListable = () => {
+		const assertOpen = () => {
 			assertUsable()
 			if (isClosed) throw new Error('This SQLite auth state is closed')
 		}
 
-		const writeRuntime: WriteRuntime = { file, db: handle, busyWaitMs, isStuck: () => hasFailed }
-
-		/** The writes to these records, or to all of a type, that came before a read and still wait for the file. */
-		const earlierWrites = (type: string, ids?: string[]) => {
-			// nothing waits on a handle of the application, and what does may wait for a transaction that is open on it
-			if (!busyWaitMs || !WAITING_WRITES.has(file)) return undefined
-			const wanted = ids && new Set(ids)
-			return waitForWrites(file, ({ change }) => {
-				if (!change) return false
-				if (change === 'clear') return true
-				if (change === 'lid-mapping') return type === 'lid-mapping'
-				return change.some(write => write.type === type && (wanted?.has(write.id) ?? true))
-			})
+		const writeRuntime: WriteRuntime = {
+			file,
+			db: handle,
+			busyWaitMs,
+			assertOpen,
+			canSetTimeout: () => !hasFailed && !isHandleClosed
 		}
+
+		const hasEarlierWrite = (type: string, ids?: string[]) => {
+			const waiting = busyWaitMs && WAITING_WRITES.size ? WAITING_WRITES.get(file) : undefined
+			if (!waiting) return false
+			const wanted = ids && new Set(ids)
+			return waiting.some(({ change }) => matchesChange(change, type, wanted))
+		}
+
+		const earlierWrites = (type: string) =>
+			busyWaitMs && WAITING_WRITES.size ? waitForWrites(file, ({ change }) => matchesChange(change, type)) : undefined
 
 		const readRecords = <T extends keyof SignalDataTypeMap>(type: T, ids: string[]) => {
 			const out: Record<string, SignalDataTypeMap[T]> = {}
@@ -1140,13 +1060,12 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 		}
 
 		const pages = <Row extends { id: string }>(statement: SqliteStatement, type: string) =>
-			readPages<Row>(statement, stmts.keyListNext, [type], busyWaitMs, assertListable, () => earlierWrites(type))
+			readPages<Row>(statement, stmts.keyListNext, [type], busyWaitMs, assertOpen, () => earlierWrites(type))
 
 		// After a change that can't be undone, its transaction is still open. The next one would become a part of it and
 		// look saved, and all of them would be lost when the file is closed.
 		const change = <T>(run: () => T) => {
 			assertUsable()
-			// a transaction that the caller opened is the caller's to end
 			const isCallers = given && (given.inTransaction ?? given.isTransaction ?? isInTransaction(handle))
 			if (isCallers === 'ours') {
 				hasFailed = true
@@ -1160,7 +1079,10 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 					hasFailed = true
 					failure = err
 					try {
-						if (ownsDb) handle.close()
+						if (ownsDb) {
+							isHandleClosed = true
+							handle.close()
+						}
 					} catch {
 						// the first error wins
 					}
@@ -1170,25 +1092,30 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 			}
 		}
 
+		const canRunNow = () => !busyWaitMs || !WAITING_WRITES.size || !WAITING_WRITES.has(file)
+
+		const writeOrQueue = async (run: () => void, changeKind?: KeyChange, flushNow = false) => {
+			assertUsable()
+			if (canRunNow()) {
+				try {
+					change(run)
+					return
+				} catch (err) {
+					if (!busyWaitMs || hasFailed || !isSqliteBusyError(err)) throw err
+				}
+			}
+
+			const saved = enqueueWrite(writeRuntime, () => change(run), changeKind)
+			if (flushNow) saveWaitingOf(writeRuntime)
+			await saved
+		}
+
 		const register = (keys: SignalKeyStore) =>
 			withMemberInsert(keys, async members => {
-				if (!busyWaitMs || !WAITING_WRITES.has(file)) {
-					try {
-						return change(() => insertMembers(handle, members))
-					} catch (err) {
-						if (!busyWaitMs || hasFailed || !isSqliteBusyError(err)) throw err
-					}
-				}
-
 				let result: Set<string> | undefined
-				await enqueueWrite(
-					writeRuntime,
-					assertUsable,
-					() => {
-						result = change(() => insertMembers(handle, members))
-					},
-					'lid-mapping'
-				)
+				await writeOrQueue(() => {
+					result = insertMembers(handle, members)
+				}, 'lid-mapping')
 				return result
 			})
 
@@ -1198,57 +1125,91 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 				keys: register({
 					get: async (type, ids) => {
 						assertUsable()
-						const earlier = earlierWrites(type, ids)
-						if (earlier) {
-							await earlier
-							assertUsable()
+						if (hasEarlierWrite(type, ids)) {
+							let out!: Record<string, SignalDataTypeMap[typeof type]>
+							await enqueueWrite(
+								writeRuntime,
+								() => {
+									assertOpen()
+									out = readRecords(type, ids)
+								},
+								undefined,
+								true
+							)
+							return out
 						}
 
 						return runWithBusyRetry(() => readRecords(type, ids), busyWaitMs, assertUsable)
 					},
 					set: async data => {
 						assertUsable()
-						if (!busyWaitMs || !WAITING_WRITES.has(file)) {
+						// Read every property once so a getter is never read twice when a lock triggers retry.
+						let firstType: keyof SignalDataTypeMap | undefined
+						let firstId = ''
+						let firstRaw: unknown
+						let writes: KeyWrite[] | undefined
+						for (const category in data) {
+							const type = category as keyof SignalDataTypeMap
+							const bucket = data[type]
+							if (!bucket) continue
+							for (const id in bucket) {
+								const raw = bucket[id]
+								if (firstType === undefined) {
+									firstType = type
+									firstId = id
+									firstRaw = raw
+								} else {
+									writes ??= [{ type: firstType, id: firstId, raw: firstRaw }]
+									writes.push({ type, id, raw })
+								}
+							}
+						}
+
+						if (firstType === undefined) return
+						if (!writes) {
+							const encoded = encodeKeyValue(firstType, firstRaw)
+							if (canRunNow()) {
+								oneType = firstType
+								oneId = firstId
+								oneValue = encoded
+								try {
+									change(runOne)
+									return
+								} catch (err) {
+									if (!busyWaitMs || hasFailed || !isSqliteBusyError(err)) throw err
+								}
+							}
+
+							const batch: KeyWrite[] = [{ type: firstType, id: firstId, value: encoded }]
+							const run = needsTransaction
+								? () => applyEncodedTx(batch)
+								: () => {
+										if (encoded === null) stmts.keyDelete.run(firstType, firstId)
+										else stmts.keyUpsert.run(firstType, firstId, encoded)
+									}
+
+							await enqueueWrite(writeRuntime, () => change(run), batch)
+							return
+						}
+
+						if (canRunNow()) {
 							try {
-								change(() => {
-									// one statement is a transaction of its own, with the same lock and the same wait for it
-									const only = needsTransaction ? undefined : onlyRecord(data)
-									if (only) applySet(only)
-									else applySetTx(data)
-								})
+								change(() => applyEncodedTx(writes))
 								return
 							} catch (err) {
 								if (!busyWaitMs || hasFailed || !isSqliteBusyError(err)) throw err
 							}
 						}
 
-						const writes = encodeSet(data)
-						if (!writes.length) return
-						await enqueueWrite(
-							writeRuntime,
-							assertUsable,
-							() => {
-								change(() => {
-									if (!needsTransaction && writes.length === 1) applyEncoded(writes)
-									else applyEncodedTx(writes)
-								})
-							},
-							writes
-						)
-					},
-					clear: async () => {
-						assertUsable()
-						if (!busyWaitMs || !WAITING_WRITES.has(file)) {
-							try {
-								change(() => stmts.clearKeys.run())
-								return
-							} catch (err) {
-								if (!busyWaitMs || hasFailed || !isSqliteBusyError(err)) throw err
-							}
+						// Snapshot mutable objects before returning the pending promise.
+						for (const entry of writes) {
+							entry.value = encodeKeyValue(entry.type, entry.raw)
+							entry.raw = undefined
 						}
 
-						await enqueueWrite(writeRuntime, assertUsable, () => void change(() => stmts.clearKeys.run()), 'clear')
+						await enqueueWrite(writeRuntime, () => change(() => applyEncodedTx(writes)), writes)
 					},
+					clear: () => writeOrQueue(() => void stmts.clearKeys.run(), 'clear'),
 					list: async function* <T extends keyof SignalDataTypeMap>(
 						type: T
 					): AsyncIterable<readonly [string, SignalDataTypeMap[T]]> {
@@ -1268,39 +1229,23 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 			},
 			saveCreds: async () => {
 				assertUsable()
-				// `creds` can change before this is saved
 				const hasLogin = !!creds.account
-				if (!busyWaitMs || !WAITING_WRITES.has(file)) {
-					try {
-						change(() => persistCreds(creds))
-						isLoginSaved = hasLogin
-						return
-					} catch (err) {
-						if (!busyWaitMs || hasFailed || !isSqliteBusyError(err)) throw err
-					}
-				}
-
 				const serialized = JSON.stringify(creds, BufferJSON.replacer)
-				const saved = enqueueWrite(
-					writeRuntime,
-					assertUsable,
-					() => void change(() => stmts.credsUpsert.run(CREDS_ROW_KEY, serialized)),
-					undefined
+				// A newly linked login must be on disk before saveCreds returns, even if another process holds the lock.
+				await writeOrQueue(
+					() => void stmts.credsUpsert.run(CREDS_ROW_KEY, serialized),
+					undefined,
+					hasLogin && !isLoginSaved
 				)
-				// Nobody waits for this before the phone is told that it linked the device. A login that is lost then has to
-				// be paired again, so a new one is in the file when this returns, even if that blocks for a while.
-				if (hasLogin && !isLoginSaved) saveWaitingOf(writeRuntime, assertUsable)
-				await saved
 				isLoginSaved = hasLogin
 			},
 			close: () => {
 				if (isClosed) return
 				isClosed = true
-				// `set()` was called before `close()`, so its keys have to be in the file when this returns
 				try {
-					if (busyWaitMs) saveWaitingOf(writeRuntime, assertUsable)
+					if (busyWaitMs) saveWaitingOf(writeRuntime)
 				} finally {
-					// our own connection is closed by then
+					isHandleClosed = true
 					if (!hasFailed || !ownsDb) handle.close()
 				}
 			}

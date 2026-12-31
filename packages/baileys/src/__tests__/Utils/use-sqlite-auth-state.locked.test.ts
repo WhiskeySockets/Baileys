@@ -118,10 +118,10 @@ describe.each(DRIVERS)('useSqliteAuthState on a locked database (%s)', driver =>
 		const context = new AsyncLocalStorage<object>()
 		const kept: unknown[] = []
 		const { setTimeout } = globalThis
-		const spy = jest.spyOn(globalThis, 'setTimeout').mockImplementation(((...args: Parameters<typeof setTimeout>) => {
+		const spy = jest.spyOn(globalThis, 'setTimeout').mockImplementation((...args: Parameters<typeof setTimeout>) => {
 			kept.push(context.getStore())
 			return setTimeout(...args)
-		}) as typeof setTimeout)
+		})
 		try {
 			const write = context.run({}, () => store.state.keys.set({ session: { a: bytes(1) } }))
 			await new Promise(resolve => setImmediate(resolve))
@@ -686,6 +686,59 @@ describe.each(DRIVERS)('useSqliteAuthState on a locked database (%s)', driver =>
 			await write
 		}
 
+		store.close()
+	})
+
+	it('never lets a closed connection reject another connection waiting on the same file', async () => {
+		const a = await useSqliteAuthState({ dbPath, driver })
+		const b = await useSqliteAuthState({ dbPath, driver })
+		const c = await useSqliteAuthState({ dbPath, driver })
+		c.close()
+
+		const unlock = await lock()
+		const writeA = a.state.keys.set({ session: { a: bytes(1) } })
+		const writeC = c.state.keys.set({ session: { c: bytes(2) } })
+		const writeB = b.state.keys.set({ session: { b: bytes(3) } })
+		unlock()
+
+		expect(() => b.close()).not.toThrow()
+		await expect(writeA).resolves.toBeUndefined()
+		await expect(writeC).rejects.toThrow(/closed|not open|finalized/i)
+		await expect(writeB).resolves.toBeUndefined()
+		expect(await a.state.keys.get('session', ['a', 'b', 'c'])).toEqual({ a: bytes(1), b: bytes(3) })
+		a.close()
+	})
+
+	it('reads a getter only once when a single-record write hits a lock', async () => {
+		const store = await useSqliteAuthState({ dbPath, driver })
+		const unlock = await lock()
+		let reads = 0
+		const payload = {
+			session: {
+				get x() {
+					return bytes(++reads)
+				}
+			}
+		}
+		const write = store.state.keys.set(payload)
+		unlock()
+		await write
+		expect(reads).toBe(1)
+		expect(await store.state.keys.get('session', ['x'])).toEqual({ x: bytes(1) })
+		store.close()
+	})
+
+	it('keeps set(first), get(), set(second) in order while the file is locked', async () => {
+		const store = await useSqliteAuthState({ dbPath, driver })
+		const unlock = await lock()
+		const first = store.state.keys.set({ session: { k: bytes(1) } })
+		const read = store.state.keys.get('session', ['k'])
+		const second = store.state.keys.set({ session: { k: bytes(2) } })
+		unlock()
+
+		await Promise.all([first, second])
+		expect(await read).toEqual({ k: bytes(1) })
+		expect(await store.state.keys.get('session', ['k'])).toEqual({ k: bytes(2) })
 		store.close()
 	})
 })
