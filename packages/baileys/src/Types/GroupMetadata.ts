@@ -12,7 +12,11 @@ export type GroupParticipant = Contact & {
 	joinTime?: number
 	/** WhatsApp's history sharing state for this member. */
 	historySentState?: string
-	/** Reason for the addition or removal, when supplied. */
+	/**
+	 * How this member joined, or why they were removed, if WhatsApp says so. Joins: `'invite'` (invite link), `'accept'`
+	 * (accepted a private invite), `'linked_group_join'` (through the community), and `'auto_add'`, `'invite_auto_add'`,
+	 * `'general_chat_auto_add'`, `'default_sub_group_admin_add'` or `'default_sub_group_promote'` (added by WhatsApp).
+	 */
 	reason?: string
 	/** Whether the member is an admin. Not always filled: use `admin`. */
 	isAdmin?: boolean
