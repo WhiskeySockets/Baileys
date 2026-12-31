@@ -8,7 +8,10 @@ export {
 	type GroupCallOptions,
 	type JoinCallLinkOptions,
 	type MissedCallInfo,
-	type MissedCallReason
+	type MissedCallReason,
+	type StartVoiceChatOptions,
+	type VoiceChat,
+	type VoiceChatRingOptions
 } from './manager.js'
 export {
 	Call,

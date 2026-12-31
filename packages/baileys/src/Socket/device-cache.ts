@@ -103,6 +103,31 @@ export const resolveCachedDevices = async (
 	return { deviceResults, toFetch }
 }
 
+/** Keeps track of the device queries that are not answered yet, as an answer can be older than a change we hear of */
+export const makeDeviceLookups = () => {
+	const pending = new Set<{ keys: string[]; changed: Set<string> }>()
+	return {
+		/** @returns the lists that change until `end` is called */
+		start: (users: string[]) => {
+			const lookup = {
+				keys: users.map(jid => (plainUser.test(jid) ? jid : deviceCacheKey(jidDecode(jid)!))),
+				changed: new Set<string>()
+			}
+			pending.add(lookup)
+			return { changed: lookup.changed, end: () => pending.delete(lookup) }
+		},
+		/** Call it in the lock of the cached lists, also when none is cached */
+		markChanged: (keys: Iterable<string>) => {
+			if (!pending.size) return
+			for (const key of keys) {
+				for (const { changed } of pending) changed.add(key)
+			}
+		},
+		/** The keys of the lists that are being looked up */
+		keys: () => [...pending].flatMap(({ keys }) => keys)
+	}
+}
+
 /** The hash that stands for a contact in some notifications (WAWebApiContact.getContactHash) */
 export const contactHash = (user: string) =>
 	Buffer.from(md5(Buffer.from(`${user}WA_ADD_NOTIF`)))
