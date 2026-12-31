@@ -622,6 +622,34 @@ describe('autoConnect: false', () => {
 		}
 	})
 
+	it.each([
+		['connect', 'connecting', 2],
+		['disconnect', 'closed', 1]
+	] as const)('does what the reconnect policy asks for with %s()', async (method, status, connects) => {
+		let called: Promise<unknown> | undefined
+		const { sock, ws, loginSucceeds, teardown } = await setup({
+			autoConnect: false,
+			reconnect: () => {
+				called ??= sock[method]().catch((error: Error) => error)
+				return 20
+			}
+		})
+		try {
+			const opened = sock.connect()
+			loginSucceeds()
+			await opened
+			ws.drop()
+			while (!called) await tick(1)
+			await tick(50)
+			expect(sock.status).toBe(status)
+			expect(ws.connects).toBe(connects)
+			if (method === 'connect') loginSucceeds()
+			expect(await called).toBeUndefined()
+		} finally {
+			await teardown()
+		}
+	})
+
 	it('destroy() releases the socket for good', async () => {
 		const { sock, ws, updates, loginSucceeds, teardown } = await setup({ autoConnect: false })
 		try {
@@ -649,6 +677,142 @@ describe('autoConnect: false', () => {
 		} finally {
 			await teardown()
 		}
+	})
+
+	describe('a call from work that a finished connection-end handler left behind', () => {
+		/** ends a connection whose first handler leaves work behind, and says how far the close is when its call returns */
+		const closeWith = async (
+			next: (work: () => Promise<void>) => Promise<void>,
+			release: (work: () => Promise<void>) => Promise<void> = async () => {},
+			method: 'destroy' | 'end' = 'destroy'
+		) => {
+			const { sock, ws, connections, loginSucceeds, teardown } = await setup({ autoConnect: false, reconnect: false })
+			let work!: Promise<void>
+			let isReleased = false
+			let whenReturned: { status: string; isReleased: boolean } | undefined
+			let returned!: () => void
+			const callReturned = new Promise<void>(resolve => (returned = resolve))
+			sock.registerSocketEndHandler(async () => {
+				await release(() => work)
+				isReleased = true
+			})
+			sock.registerConnectionEndHandler(() => {
+				work = tick(5).then(async () => {
+					await (method === 'end' ? sock.end(undefined) : sock.destroy())
+					whenReturned = { status: sock.status, isReleased }
+					returned()
+				})
+			})
+			sock.registerConnectionEndHandler(() => next(() => work))
+			const opened = sock.connect()
+			loginSucceeds()
+			await opened
+			ws.drop()
+			await callReturned
+			while (!isReleased) await tick(1)
+			return { sock, connections, whenReturned, teardown }
+		}
+
+		it('waits until the socket is released', async () => {
+			const { whenReturned, teardown } = await closeWith(() => tick(40).then(() => {}))
+			try {
+				expect(whenReturned).toEqual({ status: 'destroyed', isReleased: true })
+			} finally {
+				await teardown()
+			}
+		})
+
+		describe('with the 10 seconds shortened', () => {
+			let timers: jest.SpiedFunction<typeof setTimeout>
+			beforeEach(() => {
+				const { setTimeout: original } = globalThis
+				timers = jest
+					.spyOn(globalThis, 'setTimeout')
+					.mockImplementation(((call: () => void, ms?: number) => original(call, ms === 10_000 ? 50 : ms)) as never)
+			})
+			afterEach(() => timers.mockRestore())
+
+			it('returns earlier if the next handler waits for that work, and the close still finishes', async () => {
+				const { sock, connections, whenReturned, teardown } = await closeWith(work => work())
+				try {
+					expect(whenReturned).toEqual({ status: 'closing', isReleased: false })
+					expect(sock.status).toBe('destroyed')
+					expect(connections().filter(connection => connection === 'close')).toHaveLength(1)
+				} finally {
+					await teardown()
+				}
+			})
+
+			it.each(['destroy', 'end'] as const)(
+				'returns earlier if a socket-end handler waits for that work, with %s()',
+				async method => {
+					const { sock, whenReturned, teardown } = await closeWith(
+						() => tick(10).then(() => {}),
+						work => work(),
+						method
+					)
+					try {
+						expect(whenReturned).toMatchObject({ isReleased: false })
+						await tick(5)
+						expect(sock.status).toBe('destroyed')
+					} finally {
+						await teardown()
+					}
+				}
+			)
+
+			it('returns earlier if a socket-end handler waits for work that calls after the close is done', async () => {
+				const { sock, loginSucceeds, teardown } = await setup({ autoConnect: false })
+				let work: Promise<void> | undefined
+				let isReleased = false
+				sock.registerConnectionEndHandler(() => {
+					work ??= tick(20).then(() => sock.destroy())
+				})
+				sock.registerSocketEndHandler(async () => {
+					await work
+					isReleased = true
+				})
+				try {
+					const opened = sock.connect()
+					loginSucceeds()
+					await opened
+					await sock.disconnect()
+					expect(sock.status).toBe('closed')
+					await work
+					await tick(5)
+					expect(isReleased).toBe(true)
+				} finally {
+					await teardown()
+				}
+			})
+
+			it.each(['disconnect', 'destroy', 'end'] as const)(
+				'returns earlier if a handler of the next close waits for that work, with %s()',
+				async method => {
+					const { sock, connections, loginSucceeds, teardown } = await setup({ autoConnect: false })
+					let work: Promise<void> | undefined
+					sock.registerConnectionEndHandler(() => {
+						work ??= tick(30).then(() => (method === 'end' ? sock.end(undefined) : sock[method]()))
+					})
+					try {
+						const opened = sock.connect()
+						loginSucceeds()
+						await opened
+						await sock.disconnect()
+						sock.registerConnectionEndHandler(() => work)
+						const reopened = sock.connect()
+						loginSucceeds()
+						await reopened
+						await sock.disconnect()
+						await work
+						expect(connections().filter(connection => connection === 'close')).toHaveLength(2)
+						if (method === 'disconnect') expect(sock.status).toBe('closed')
+					} finally {
+						await teardown()
+					}
+				}
+			)
+		})
 	})
 
 	it('does not leak listeners or timers across many reconnects', async () => {
