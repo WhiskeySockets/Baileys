@@ -230,6 +230,27 @@ describe('retry resend target', () => {
 	})
 })
 
+it.each([
+	['with', true],
+	['without', false]
+])('does not resend a message whose retry count cannot be saved, %s the retry manager', async (_, retryManager) => {
+	const cache: CacheStore = {
+		get: () => undefined,
+		set: async () => {
+			throw new Error('cache outage')
+		},
+		del: () => {},
+		flushAll: () => {}
+	}
+	const client = setup(3, { retryManager, cache })
+	try {
+		for (let i = 0; i < 5; i++) await client.receive(retryReceipt('MSG_A', 1))
+		expect(await client.resent()).toEqual([])
+	} finally {
+		await client.end()
+	}
+})
+
 describe('group sender key after a retry', () => {
 	const GROUP = '120363000000000000@g.us'
 	const PN_DEVICE = '5522222222222:3@s.whatsapp.net'
