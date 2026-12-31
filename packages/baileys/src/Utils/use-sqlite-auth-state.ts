@@ -3,7 +3,13 @@
 import type BetterSqlite3Module from 'better-sqlite3'
 import { realpathSync, statSync } from 'fs'
 import { proto } from 'protococktail'
-import type { AuthenticationCreds, AuthenticationState, SignalDataTypeMap, SignalKeyStore } from '../Types'
+import type {
+	AuthenticationCreds,
+	AuthenticationState,
+	SignalDataSet,
+	SignalDataTypeMap,
+	SignalKeyStore
+} from '../Types'
 import { runOutsideContext } from './async-context'
 import { initAuthCreds } from './auth-utils'
 import { BufferJSON, delay } from './generics'
@@ -332,8 +338,7 @@ const withCause = (message: string, cause: unknown): Error => Object.assign(new 
 /** Short synchronous busy timeout so a locked file never stalls the event loop; async retries run up to 5 s. */
 const SYNC_BUSY_TIMEOUT_MS = 5
 const BUSY_MAX_WAIT_MS = 5_000
-const BUSY_INITIAL_DELAY_MS = 5
-const BUSY_MAX_DELAY_MS = 25
+const BUSY_RETRY_DELAY_MS = 5
 const WRITE_SLICE_MS = 5
 
 const SQLITE_BUSY_CODE = 5
@@ -369,18 +374,16 @@ const retryBusyAsync = async <T>(
 ): Promise<T> => {
 	const deadline = performance.now() + maxWaitMs
 	let lastErr = firstErr
-	let waitMs = BUSY_INITIAL_DELAY_MS
 	while (true) {
 		const remaining = deadline - performance.now()
 		if (remaining <= 0) throw lastErr
-		await delay(Math.min(waitMs, remaining))
+		await delay(Math.min(BUSY_RETRY_DELAY_MS, remaining))
 		assertStillOpen?.()
 		try {
 			return fn()
 		} catch (err) {
 			if (!isSqliteBusyError(err)) throw err
 			lastErr = err
-			waitMs = Math.min(waitMs + 5, BUSY_MAX_DELAY_MS)
 		}
 	}
 }
@@ -407,10 +410,39 @@ const fileIdOf = (db: SqliteConnection): string | undefined => {
 	}
 }
 
-/** Flat `[type, id, value, ...]` triples of encoded key writes. */
-type EncodedWrites = (string | null | undefined)[]
+/** Encoded writes for one key category as flat `[id, value, ...]` pairs. */
+type KeyBatch = { type: keyof SignalDataTypeMap; entries: (string | null | undefined)[] }
 /** The keys a write sets, or all keys when it deletes them. */
-type KeyChange = EncodedWrites | 'clear' | 'lid-mapping'
+type KeyChange = KeyBatch[] | 'clear' | 'lid-mapping'
+
+/** Serializes every entry before opening a transaction so getters and `toJSON()` run once outside any transaction. */
+const encodeWrites = (data: SignalDataSet): KeyBatch[] => {
+	const batches: KeyBatch[] = []
+	for (const category in data) {
+		const type = category as keyof SignalDataTypeMap
+		const bucket = data[type]
+		if (!bucket) continue
+		const entries: (string | null | undefined)[] = []
+		if (type === 'lid-mapping') {
+			for (const id in bucket) {
+				const raw = bucket[id]
+				entries.push(
+					id,
+					raw === null ? null : typeof raw === 'string' ? JSON.stringify(raw) : JSON.stringify(raw, BufferJSON.replacer)
+				)
+			}
+		} else {
+			for (const id in bucket) {
+				const raw = bucket[id]
+				entries.push(id, raw === null ? null : JSON.stringify(raw, BufferJSON.replacer))
+			}
+		}
+
+		if (entries.length) batches.push({ type, entries })
+	}
+
+	return batches
+}
 
 interface WriteRuntime {
 	/** Which file it is, the same for every connection to it. A database in memory is only equal to itself. */
@@ -514,10 +546,9 @@ const rejectOverdue = (waiting: WaitingItem[], runtime: WriteRuntime, now: numbe
 }
 
 const saveWaiting = async (file: WriteRuntime['file'], waiting: WaitingItem[]) => {
-	let waitMs = BUSY_INITIAL_DELAY_MS
 	if (!WAITING_WRITES.size) process.on('exit', saveAllBeforeExit)
 	WAITING_WRITES.set(file, waiting)
-	await delay(waitMs)
+	await delay(BUSY_RETRY_DELAY_MS)
 	let sliceStart = performance.now()
 	while (waiting.length) {
 		const { runtime, run, isRead, deadline, resolve, reject } = waiting[0]!
@@ -529,8 +560,7 @@ const saveWaiting = async (file: WriteRuntime['file'], waiting: WaitingItem[]) =
 			if (isSqliteBusyError(cause)) {
 				const now = performance.now()
 				if (deadline > now) {
-					await delay(Math.min(waitMs, deadline - now))
-					waitMs = Math.min(waitMs + 5, BUSY_MAX_DELAY_MS)
+					await delay(Math.min(BUSY_RETRY_DELAY_MS, deadline - now))
 					sliceStart = performance.now()
 					continue
 				}
@@ -547,7 +577,6 @@ const saveWaiting = async (file: WriteRuntime['file'], waiting: WaitingItem[]) =
 			}
 		}
 
-		waitMs = BUSY_INITIAL_DELAY_MS
 		if (performance.now() - sliceStart < WRITE_SLICE_MS) continue
 		await new Promise(resolve => setImmediate(resolve))
 		sliceStart = performance.now()
@@ -575,8 +604,12 @@ const enqueueWrite = (runtime: WriteRuntime, run: () => void, change?: KeyChange
 const matchesChange = (change: KeyChange | undefined, type: string, wanted?: Set<string>) => {
 	if (change === 'clear' || (change === 'lid-mapping' && type === 'lid-mapping')) return true
 	if (!Array.isArray(change)) return false
-	for (let i = 0; i < change.length; i += 3) {
-		if (change[i] === type && (!wanted || wanted.has(change[i + 1]!))) return true
+	for (const batch of change) {
+		if (batch.type !== type) continue
+		if (!wanted) return true
+		for (let i = 0; i < batch.entries.length; i += 2) {
+			if (wanted.has(batch.entries[i]!)) return true
+		}
 	}
 
 	return false
@@ -963,19 +996,24 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 		if (WAITING_WRITES.has(file) && !(db.inTransaction?.() ?? false)) await waitForWrites(file)
 		const creds = await runWithBusyRetry(() => loadCreds(), busyWaitMs)
 
-		const applyEncoded = (writes: EncodedWrites) => {
+		const applyEncoded = (batches: KeyBatch[]) => {
 			let rows: string[] | undefined
-			for (let i = 0; i < writes.length; i += 3) {
-				const type = writes[i]!
-				const id = writes[i + 1]!
-				const value = writes[i + 2]
-				if (value === null) {
-					stmts.keyDelete.run(type, id)
-				} else if (type === 'lid-mapping' && typeof value === 'string' && writes.length > 3) {
-					rows ??= []
-					rows.push(id, value)
+			const isSingle = batches.length === 1 && batches[0]!.entries.length === 2
+			for (const { type, entries } of batches) {
+				if (type === 'lid-mapping' && !isSingle) {
+					for (let i = 0; i < entries.length; i += 2) {
+						const id = entries[i]!
+						const value = entries[i + 1]
+						if (value === null) stmts.keyDelete.run(type, id)
+						else if (typeof value === 'string') (rows ??= []).push(id, value)
+						else stmts.keyUpsert.run(type, id, value)
+					}
 				} else {
-					stmts.keyUpsert.run(type, id, value)
+					for (let i = 0; i < entries.length; i += 2) {
+						const value = entries[i + 1]
+						if (value === null) stmts.keyDelete.run(type, entries[i]!)
+						else stmts.keyUpsert.run(type, entries[i]!, value)
+					}
 				}
 			}
 
@@ -1120,38 +1158,22 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 					get: async (type, ids) => readOrdered(type, () => readRecords(type, ids), ids),
 					set: async data => {
 						assertUsable()
-						// Serialize every entry before opening a transaction so getters and toJSON() run once and cannot
-						// start a nested write inside an open transaction that later rolls back.
-						const writes: EncodedWrites = []
-						for (const category in data) {
-							const type = category as keyof SignalDataTypeMap
-							const bucket = data[type]
-							if (!bucket) continue
-							const isLid = type === 'lid-mapping'
-							for (const id in bucket) {
-								const raw = bucket[id]
-								writes.push(
-									type,
-									id,
-									raw === null
-										? null
-										: JSON.stringify(raw, isLid && typeof raw === 'string' ? undefined : BufferJSON.replacer)
-								)
-							}
-						}
-
-						if (!writes.length) return
-						const apply = writes.length === 3 && !needsTransaction ? applyEncoded : applyEncodedTx
+						const batches = encodeWrites(data)
+						if (!batches.length) return
+						const apply =
+							batches.length === 1 && batches[0]!.entries.length === 2 && !needsTransaction
+								? applyEncoded
+								: applyEncodedTx
 						if (canRunNow()) {
 							try {
-								change(apply, writes)
+								change(apply, batches)
 								return
 							} catch (err) {
 								if (!busyWaitMs || hasFailed || !isSqliteBusyError(err)) throw err
 							}
 						}
 
-						await enqueueWrite(writeRuntime, () => change(apply, writes), writes)
+						await enqueueWrite(writeRuntime, () => change(apply, batches), batches)
 					},
 					clear: () => writeOrQueue(() => void stmts.clearKeys.run(), 'clear'),
 					list: <T extends keyof SignalDataTypeMap>(type: T): AsyncIterable<readonly [string, SignalDataTypeMap[T]]> =>

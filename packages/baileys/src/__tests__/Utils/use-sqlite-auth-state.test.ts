@@ -146,17 +146,16 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 		close()
 	})
 
-	it('rolls back a partial set when one of the inner writes throws', async () => {
+	it('rejects a set and writes nothing when one of the values cannot be serialized', async () => {
 		const { state, close } = await useSqliteAuthState({ dbPath: ':memory:' })
 		const jid = 'peer@s.whatsapp.net'
 
-		// Pre-seed identity-key so the partial-write test has something to
-		// observe; if rollback works, this value remains.
+		// Pre-seed identity-key so we can observe that nothing is overwritten
+		// when serialization fails before any SQLite statement runs.
 		await state.keys.set({ 'identity-key': { [jid]: sampleSession(0xa0) } })
 
-		// Simulate a corrupt value that fails JSON.stringify by passing a
-		// circular reference. The whole call runs inside BEGIN IMMEDIATE; a
-		// throw inside rolls back the whole tx.
+		// Simulate an unserializable value via a circular reference; encoding
+		// runs before BEGIN IMMEDIATE so the whole call rejects without writing.
 		const circular: any = {}
 		circular.self = circular
 
@@ -167,7 +166,7 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 			})
 		).rejects.toThrow()
 
-		// Session was NOT written (rolled back); identity-key still holds A0.
+		// Session was NOT written; identity-key still holds A0.
 		const got = await state.keys.get('session', [jid])
 		expect(got[jid]).toBeUndefined()
 
