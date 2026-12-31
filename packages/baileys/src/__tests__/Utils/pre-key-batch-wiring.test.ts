@@ -106,21 +106,27 @@ describe('Batched key generation', () => {
 	})
 })
 
-it('gives every key half its own 32-byte backing buffer', async () => {
+it('keeps private and public halves in separate small blocks', async () => {
 	const { generateOrGetPreKeys } = await loadSignalFresh('buffers')
 	reachBatchPath(generateOrGetPreKeys)
 	batch.mockClear()
 
-	const { newPreKeys } = generateOrGetPreKeys(initAuthCreds(), 61)
-	expect(batch).toHaveBeenLastCalledWith(61, expect.any(Uint8Array))
+	const { newPreKeys } = generateOrGetPreKeys(initAuthCreds(), 300)
+	expect(batch).toHaveBeenLastCalledWith(300, expect.any(Uint8Array))
 	const pairs = Object.values(newPreKeys)
-	const buffers = pairs.flatMap(pair => [pair.private.buffer, pair.public.buffer])
-	expect(new Set(buffers).size).toBe(122)
-	for (const pair of pairs) {
-		expect(pair.private.buffer).not.toBe(pair.public.buffer)
-		expect(pair.private.buffer.byteLength).toBe(32)
-		expect(pair.public.buffer.byteLength).toBe(32)
-	}
+	const privates = new Set(pairs.map(pair => pair.private.buffer))
+	const publics = new Set(pairs.map(pair => pair.public.buffer))
+	expect([privates.size, publics.size]).toEqual([3, 3])
+	expect(new Set([...privates, ...publics]).size).toBe(6)
+	for (const block of [...privates, ...publics]) expect(block.byteLength).toBeLessThanOrEqual(4096)
+	const base = Buffer.alloc(32)
+	base[0] = 9
+	for (const pair of pairs) expect(Curve.sharedKey(pair.private, base)).toEqual(pair.public)
+
+	// clearing one key leaves its neighbours alone
+	const next = Buffer.from(newPreKeys[2]!.private)
+	newPreKeys[1]!.private.fill(0)
+	expect(newPreKeys[2]!.private).toEqual(next)
 })
 
 it('clears reusable scratch if the generator throws after writing to it', async () => {

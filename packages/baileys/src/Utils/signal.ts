@@ -78,8 +78,9 @@ const SIMD_BATCH_MIN_KEYS = 28
 const SIMD_BATCH_START_AFTER_NATIVE = 8
 let nativeLargeBatchesSeen = 0
 
-// Each key half gets its own 32-byte backing buffer so public.buffer never shares
-// memory with private key bytes and retaining one key never pins another.
+// Keys share small blocks of memory, as a block of its own for each half takes more than twice the memory.
+// Private and public halves are never in the same one.
+const KEYS_PER_BLOCK = 128
 let batchScratch: Uint8Array | undefined
 
 const fillBatchPreKeys = (
@@ -105,15 +106,17 @@ const fillBatchPreKeys = (
 			throw new Error('Unexpected pre-key batch size')
 		}
 
-		let id = startId
-		for (let pos = 0; pos < needed; pos += 64) {
-			const priv = Buffer.allocUnsafeSlow(32)
-			const pub = Buffer.allocUnsafeSlow(32)
-			priv.set(bytes.subarray(pos, pos + 32))
-			pub.set(bytes.subarray(pos + 32, pos + 64))
-			out[id++] = {
-				private: priv,
-				public: pub
+		for (let first = 0; first < count; first += KEYS_PER_BLOCK) {
+			const size = Math.min(KEYS_PER_BLOCK, count - first)
+			const privates = Buffer.allocUnsafeSlow(size * 32)
+			const publics = Buffer.allocUnsafeSlow(size * 32)
+			for (let i = 0; i < size; i++) {
+				const from = (first + i) * 64
+				const at = i * 32
+				const pair = { private: privates.subarray(at, at + 32), public: publics.subarray(at, at + 32) }
+				pair.private.set(bytes.subarray(from, from + 32))
+				pair.public.set(bytes.subarray(from + 32, from + 64))
+				out[startId + first + i] = pair
 			}
 		}
 	} finally {
