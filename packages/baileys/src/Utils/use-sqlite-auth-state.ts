@@ -124,11 +124,11 @@ const wrapBetterSqlite = (db: BetterSqliteDatabase): SqliteConnection => ({
  * already open on the handle. `isTransaction` exists from Node 22.16; older
  * versions are detected by SQLite's nested-transaction error.
  */
-const beginImmediate = (db: NodeSqliteDatabase | BunSqliteDatabase): boolean => {
+const beginImmediate = (db: NodeSqliteDatabase | BunSqliteDatabase, exec: (sql: string) => void): boolean => {
 	if ((db as NodeSqliteDatabase).isTransaction === true) return false
 	if ((db as BunSqliteDatabase).inTransaction === true) return false
 	try {
-		db.exec('BEGIN IMMEDIATE')
+		exec('BEGIN IMMEDIATE')
 		return true
 	} catch (err) {
 		if (
@@ -225,7 +225,7 @@ const wrapBuiltinSqlite = (
 		// back the whole call. Inside a transaction the caller opened, nest
 		// through a savepoint like better-sqlite3 does.
 		immediateTransaction: fn => arg => {
-			if (!beginImmediate(db)) {
+			if (!beginImmediate(db, exec)) {
 				runInSavepoint(db, () => fn(arg))
 				return
 			}
@@ -1001,8 +1001,10 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 		}
 
 		const applyOneTx = db.immediateTransaction(applyOne)
-		const runOne = needsTransaction ? () => applyOneTx(undefined) : applyOne
+		const runOne: () => void = needsTransaction ? (applyOneTx as () => void) : applyOne
 		const applyEncodedTx = db.immediateTransaction(applyEncoded)
+		let credsValue = ''
+		const applyCreds = () => void stmts.credsUpsert.run(CREDS_ROW_KEY, credsValue)
 
 		const handle = db
 		const given = opts.database as { inTransaction?: boolean; isTransaction?: boolean } | undefined
@@ -1094,7 +1096,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 
 		const canRunNow = () => !busyWaitMs || !WAITING_WRITES.size || !WAITING_WRITES.has(file)
 
-		const writeOrQueue = async (run: () => void, changeKind?: KeyChange, flushNow = false) => {
+		const writeOrQueue = async (run: () => void, changeKind?: KeyChange) => {
 			assertUsable()
 			if (canRunNow()) {
 				try {
@@ -1105,9 +1107,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 				}
 			}
 
-			const saved = enqueueWrite(writeRuntime, () => change(run), changeKind)
-			if (flushNow) saveWaitingOf(writeRuntime)
-			await saved
+			await enqueueWrite(writeRuntime, () => change(run), changeKind)
 		}
 
 		const register = (keys: SignalKeyStore) =>
@@ -1125,7 +1125,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 				keys: register({
 					get: async (type, ids) => {
 						assertUsable()
-						if (hasEarlierWrite(type, ids)) {
+						if (busyWaitMs && WAITING_WRITES.size && hasEarlierWrite(type, ids)) {
 							let out!: Record<string, SignalDataTypeMap[typeof type]>
 							await enqueueWrite(
 								writeRuntime,
@@ -1139,7 +1139,12 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 							return out
 						}
 
-						return runWithBusyRetry(() => readRecords(type, ids), busyWaitMs, assertUsable)
+						try {
+							return readRecords(type, ids)
+						} catch (err) {
+							if (!busyWaitMs || !isSqliteBusyError(err)) throw err
+							return retryBusyAsync(() => readRecords(type, ids), err, busyWaitMs, assertUsable)
+						}
 					},
 					set: async data => {
 						assertUsable()
@@ -1231,12 +1236,23 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 				assertUsable()
 				const hasLogin = !!creds.account
 				const serialized = JSON.stringify(creds, BufferJSON.replacer)
+				if (canRunNow()) {
+					credsValue = serialized
+					try {
+						change(applyCreds)
+						isLoginSaved = hasLogin
+						return
+					} catch (err) {
+						if (!busyWaitMs || hasFailed || !isSqliteBusyError(err)) throw err
+					}
+				}
+
 				// A newly linked login must be on disk before saveCreds returns, even if another process holds the lock.
-				await writeOrQueue(
-					() => void stmts.credsUpsert.run(CREDS_ROW_KEY, serialized),
-					undefined,
-					hasLogin && !isLoginSaved
+				const saved = enqueueWrite(writeRuntime, () =>
+					change(() => void stmts.credsUpsert.run(CREDS_ROW_KEY, serialized))
 				)
+				if (hasLogin && !isLoginSaved) saveWaitingOf(writeRuntime)
+				await saved
 				isLoginSaved = hasLogin
 			},
 			close: () => {
