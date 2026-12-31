@@ -678,12 +678,30 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		return ts > 0 && unixTimestampSeconds() - ts > maxAgeSeconds
 	}
 
-	const incrementRetryAndGet = async (msgId: string, participant: string, minCount = 0) => {
+	// A cache that fails must not stop the retry receipt: the message also says how often it was sent again.
+	const readRetryCount = async (key: string) => {
+		try {
+			return (await msgRetryCache.get<number>(key)) ?? 0
+		} catch (error) {
+			logger.warn({ error: describeError(error), key }, 'failed to read the retry count')
+			return 0
+		}
+	}
+
+	const saveRetryCount = async (key: string, count: number) => {
+		try {
+			await msgRetryCache.set(key, count)
+		} catch (error) {
+			logger.warn({ error: describeError(error), key }, 'failed to save the retry count')
+		}
+	}
+
+	const incrementRetryAndGet = async (msgId: string, participant: string, minCount: number) => {
 		return retryLocks.withLock(retryLockRef(msgId, participant), async () => {
 			const key = `${msgId}:${participant}`
-			const stored = (await msgRetryCache.get<number>(key)) ?? 0
+			const stored = await readRetryCount(key)
 			const next = Math.max(stored, minCount) + 1
-			await msgRetryCache.set(key, next)
+			await saveRetryCount(key, next)
 			return { next, isFirst: !stored }
 		})
 	}
@@ -1925,9 +1943,16 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						}
 					})
 				} else {
-					// Fallback to immediate request
-					const msgId = await requestPlaceholderResend(msgKey, fullMessage)
-					logger.debug(`sendRetryRequest: requested placeholder resend for message ${msgId}`)
+					// Fallback to immediate request. The retry receipt, or the ack at the limit, goes out even if it fails
+					try {
+						const requestId = await requestPlaceholderResend(msgKey, fullMessage)
+						logger.debug(`sendRetryRequest: requested placeholder resend for message ${requestId}`)
+					} catch (error) {
+						logger[isConnectionClosed(error) ? 'debug' : 'warn'](
+							{ error: describeError(error), msgId },
+							'failed to request the message from the phone'
+						)
+					}
 				}
 			}
 		}
@@ -1942,12 +1967,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		if (messageRetryManager) {
 			const attempt = await retryLocks.withLock(retryLockRef(msgId, retryParticipant), async () => {
 				// the durable count outlives the in-memory one, e.g. across a reconnect
-				const stored = (await msgRetryCache.get<number>(key)) ?? 0
+				const stored = await readRetryCount(key)
 				const isFirst = !stored && !messageRetryManager.getRetryCount(msgId)
 				messageRetryManager.restoreRetryCount(msgId, Math.max(stored, incomingEncRetryCount))
 				const result = { ...messageRetryManager.tryIncrement(msgId), isFirst }
 				if (result.proceed) {
-					await msgRetryCache.set(key, result.count)
+					await saveRetryCount(key, result.count)
 				}
 
 				return result
@@ -2052,7 +2077,6 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		assertConnected()
 		if (retryCount > 1 || forceIncludeKeys || shouldRecreateSession) {
 			const content = receipt.content! as BinaryNode[]
-			let prepared = false
 			const runOutside = captureContext()
 			try {
 				// saved before the receipt is sent: without the key, the resent message can't be decrypted
@@ -2083,7 +2107,6 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					})
 
 					runOutside(() => ev.emit('creds.update', update))
-					prepared = true
 				}
 
 				await authState.keys.transaction(
@@ -2091,12 +2114,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					authState.creds.me?.id || 'sendRetryRequest'
 				)
 			} catch (err) {
-				if (!prepared) throw err
 				// the sender can still resend the message, as it does for a first retry receipt, which has no keys
-				content.pop()
+				if (content.at(-1)?.tag === 'keys') content.pop()
 				logger.error(
 					{ err: describeError(err), msgId },
-					'failed to save the pre-key, sending the retry receipt without keys'
+					'failed to prepare the pre-key, sending the retry receipt without keys'
 				)
 			}
 
@@ -3059,7 +3081,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const updateSendMessageAgainCount = async (id: string, participant: string) => {
 		// Route through the shared retryLocks so this increment cannot
 		// race against the `sendRetryRequest` path's update to the same key.
-		await incrementRetryAndGet(id, participant)
+		// Unlike there, nothing is sent again if the count can't be saved, so the limit always holds.
+		await retryLocks.withLock(retryLockRef(id, participant), async () => {
+			const key = `${id}:${participant}`
+			const count = (await msgRetryCache.get<number>(key)) ?? 0
+			await msgRetryCache.set(key, count + 1)
+		})
 	}
 
 	/**

@@ -9,6 +9,7 @@ import { promises as fs } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { performance } from 'perf_hooks'
+import { joinSaves, save as saveJoined } from '../../Utils/joined-saves'
 import {
 	type BunSqliteDatabase,
 	type NodeSqliteDatabase,
@@ -826,4 +827,45 @@ describe.each(DRIVERS)('useSqliteAuthState on a locked database (%s)', driver =>
 			reopened.close()
 		}
 	)
+
+	it('waits in the background and stays all-or-nothing when a joined save meets a locked file', async () => {
+		const store = await useSqliteAuthState({ dbPath, driver })
+		await lockElsewhere(120)
+		let ticks = 0
+		const timer = setInterval(() => {
+			ticks++
+		}, 15)
+
+		try {
+			await joinSaves(() =>
+				Promise.all([
+					saveJoined(store.state.keys, { session: { a: bytes(1) } }),
+					saveJoined(store.state.keys, { session: { b: bytes(2) } })
+				])
+			)
+		} finally {
+			clearInterval(timer)
+		}
+
+		expect(ticks).toBeGreaterThanOrEqual(2)
+		expect(await store.state.keys.get('session', ['a', 'b'])).toEqual({ a: bytes(1), b: bytes(2) })
+
+		// A constraint failure on one record in a joined save must roll back the joined batch and still save the valid one on retry.
+		const Database = (await sqliteDriverLoaders[driver]()) as new (path: string) => NodeSqliteDatabase
+		const other = new Database(dbPath)
+		other.exec(
+			"CREATE TRIGGER reject_bad BEFORE INSERT ON signal_keys WHEN NEW.id = 'bad' BEGIN SELECT RAISE(ABORT, 'bad'); END"
+		)
+		const results = await joinSaves(() =>
+			Promise.allSettled([
+				saveJoined(store.state.keys, { session: { good: bytes(3) } }),
+				saveJoined(store.state.keys, { session: { bad: bytes(4) } })
+			])
+		)
+		expect(results.map(r => r.status)).toEqual(['fulfilled', 'rejected'])
+		expect(await store.state.keys.get('session', ['good', 'bad'])).toEqual({ good: bytes(3) })
+		if (isBun) (other as unknown as BunSqliteDatabase).close(true)
+		else other.close()
+		store.close()
+	})
 })

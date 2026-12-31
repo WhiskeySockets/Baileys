@@ -13,6 +13,7 @@ import type {
 import { runOutsideContext } from './async-context'
 import { initAuthCreds } from './auth-utils'
 import { BufferJSON, delay } from './generics'
+import { canJoinSaves } from './joined-saves'
 import { type Member, withMemberInsert } from './member-pairs'
 
 /** A live `better-sqlite3` database handle (the instance type, not the constructor). */
@@ -1143,13 +1144,15 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 		}
 
 		const register = (keys: SignalKeyStore) =>
-			withMemberInsert(keys, async members => {
-				let result: Set<string> | undefined
-				await writeOrQueue(() => {
-					result = insertMembers(handle, members)
-				}, 'lid-mapping')
-				return result
-			})
+			canJoinSaves(
+				withMemberInsert(keys, async members => {
+					let result: Set<string> | undefined
+					await writeOrQueue(() => {
+						result = insertMembers(handle, members)
+					}, 'lid-mapping')
+					return result
+				})
+			)
 
 		return {
 			state: {
