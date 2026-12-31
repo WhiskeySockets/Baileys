@@ -103,6 +103,32 @@ const getChangedMessageKey = (key: WAMessageKey, id: string | null | undefined):
 	return changed
 }
 
+const isLidJid = (jid: string | undefined) => Boolean(isLidUser(jid) || isHostedLidUser(jid))
+const isPnJid = (jid: string | undefined) => Boolean(isPnUser(jid) || isHostedPnUser(jid))
+
+// areJidsSameUser compares only the user part, and a phone number can share digits with a LID
+const isSameNamespaceUser = (a: string | undefined, b: string | undefined) => {
+	if (!a || !b || !areJidsSameUser(a, b)) {
+		return false
+	}
+
+	if (isLidJid(a) || isLidJid(b)) {
+		return isLidJid(a) && isLidJid(b)
+	}
+
+	if (isPnJid(a) || isPnJid(b)) {
+		return isPnJid(a) && isPnJid(b)
+	}
+
+	return jidDecode(a)?.server === jidDecode(b)?.server
+}
+
+const isMeJid = (jid: string | undefined, me: AuthenticationCreds['me']) =>
+	Boolean(
+		jid &&
+		(isLidJid(jid) ? me?.lid && areJidsSameUser(jid, me.lid) : isPnJid(jid) && me?.id && areJidsSameUser(jid, me.id))
+	)
+
 /**
  * The revoked message's key from our side. The revoke carries it from the
  * revoker's side: an admin revoke names the original sender as participant,
@@ -114,9 +140,8 @@ const getRevokedMessageKey = (
 	{ me }: Pick<AuthenticationCreds, 'me'>
 ): WAMessageKey => {
 	const sender = targetKey.participant
-	if (sender && !areJidsSameUser(sender, revokeKey.participant || revokeKey.remoteJid!)) {
-		const isMe = areJidsSameUser(sender, me?.id) || (!!me?.lid && areJidsSameUser(sender, me.lid))
-		return { remoteJid: revokeKey.remoteJid, id: targetKey.id, fromMe: isMe, participant: sender }
+	if (sender && !isSameNamespaceUser(sender, revokeKey.participant || revokeKey.remoteJid || undefined)) {
+		return { remoteJid: revokeKey.remoteJid, id: targetKey.id, fromMe: isMeJid(sender, me), participant: sender }
 	}
 
 	return getChangedMessageKey(revokeKey, targetKey.id)
@@ -445,13 +470,12 @@ const isSamePollActor = async (
 	me: AuthenticationCreds['me'],
 	lidMapping: SignalRepositoryWithLIDStore['lidMapping']
 ) => {
-	const isAddon = (jid: string) => addonForms.some(form => !!form && areJidsSameUser(jid, form))
+	const isAddon = (jid: string) => addonForms.some(form => isSameNamespaceUser(jid, form || undefined))
 	if (isAddon(original)) {
 		return true
 	}
 
-	const isMe = (jid: string) => (!!me?.id && areJidsSameUser(jid, me.id)) || (!!me?.lid && areJidsSameUser(jid, me.lid))
-	if (isMe(original) && addonForms.some(form => !!form && isMe(form))) {
+	if (isMeJid(original, me) && addonForms.some(form => isMeJid(form || undefined, me))) {
 		return true
 	}
 
