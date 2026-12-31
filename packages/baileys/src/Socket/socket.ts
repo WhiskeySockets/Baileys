@@ -900,7 +900,7 @@ export const makeSocket = (config: SocketConfig) => {
 		if (results) {
 			const pairs = results.list.filter(a => !!a.lid).map(({ lid, id }) => ({ pn: id, lid: lid as string }))
 			// no answer is not the same as an answer without LIDs
-			return pairs.length || !backoff ? pairs : undefined
+			return pairs.length || !results.errors?.lid ? pairs : undefined
 		}
 	}
 

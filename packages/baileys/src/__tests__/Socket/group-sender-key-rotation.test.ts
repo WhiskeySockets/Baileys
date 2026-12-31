@@ -931,6 +931,30 @@ describe('group sender key rotation (#2297)', () => {
 		}
 	})
 
+	it.each([
+		['number', '5511999990099', '100000000000003', ['5511999990099:2@s.whatsapp.net']],
+		['LID', '100000000000003_reverse', '5511999990099', ['100000000000003:2@lid']]
+	])('replaces the key when only the row of the %s of a changed user is stored', async (_, id, value, changed) => {
+		const holder = _ === 'number' ? '100000000000003:2@lid' : '5511999990099:2@s.whatsapp.net'
+		const client = await setup({
+			groups: { [GROUP_A]: makeGroup(GROUP_A, [{ id: BOB_LID }]) },
+			initialRows: [
+				[`lid-mapping/${id}`, value],
+				[`sender-key-memory/${GROUP_A}`, { [holder]: true, [BOB_LID]: true }]
+			]
+		})
+		try {
+			await client.sock.signalRepository.getSenderKeyDistributionMessage({ group: GROUP_A, meId: ME_LID })
+			await client.sock.groupSenderKeys.rotateForUser(changed, 2)
+			await client.sock.relayMessage(GROUP_A, { conversation: 'after' }, { messageId: 'OR1' })
+			await client.sock.relayMessage(GROUP_A, { conversation: 'later' }, { messageId: 'OR2' })
+			expect(client.skdmsSent.map(s => s.jid)).toEqual([BOB_LID])
+			expect(client.rows.get(`sender-key-memory/${GROUP_A}`)).toEqual({ [BOB_LID]: true })
+		} finally {
+			await client.end()
+		}
+	})
+
 	it('keeps a key that a message sent after the change already replaced', async () => {
 		const client = await setup({
 			initialRows: [

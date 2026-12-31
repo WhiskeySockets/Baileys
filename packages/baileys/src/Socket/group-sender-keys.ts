@@ -345,8 +345,11 @@ export const makeGroupSenderKeys = ({
 			tracking?.markUnchecked()
 			for (const user of users) {
 				unmappedUsers.set(user, (unmappedUsers.get(user) ?? new Set()).add(device))
-				// The next message handles the change if the answer is there. Nothing waits for it.
-				if (isPn(user) && hasConflictingRows(signalRepository.lidMapping, user)) {
+				if (!hasConflictingRows(signalRepository.lidMapping, user)) continue
+				// any group can list them under an address that we don't know, so each one gets a new key
+				lastDroppedChange = change
+				// With the answer of WhatsApp, later changes are clear again. Nothing waits for it.
+				if (isPn(user)) {
 					signalRepository.lidMapping.getLIDForPN(user).catch(err => {
 						logger.warn({ err: describeError(err), jid: user }, 'failed to look up the LID of a changed group member')
 					})
