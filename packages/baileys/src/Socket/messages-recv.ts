@@ -4,6 +4,7 @@ import type Long from 'long'
 import { proto } from 'protococktail'
 import {
 	DEFAULT_CACHE_TTLS,
+	DEFAULT_CONNECTION_CONFIG,
 	INITIAL_PREKEY_COUNT,
 	KEY_BUNDLE_TYPE,
 	PLACEHOLDER_MAX_AGE_SECONDS,
@@ -154,6 +155,7 @@ import {
 	isLidUser,
 	isPnUser,
 	jidDecode,
+	jidEncode,
 	jidNormalizedUser,
 	S_WHATSAPP_NET
 } from '../WABinary'
@@ -168,6 +170,7 @@ import {
 } from './groups'
 import { makeMessagesSocket, messageAckKey, type PendingNewsletterAck, rememberGroupStatusId } from './messages-send'
 import { aggregateReceipts, receiptTimestampField } from './receipt'
+import { copyForPatch } from './send-overrides'
 
 type MexGqlData = Record<string, unknown>
 
@@ -325,9 +328,32 @@ const assertWsOpen = (ws: { isOpen: boolean }) => {
 	if (!ws.isOpen) throw new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
 }
 
+/**
+ * Returns the chat JID for retry lookups and per-chat serialization without a device suffix, mapping hosted user
+ * domains to the plain user chat (WAWebRetryRequestChatResolution.getTargetChat, WAWebWidFactory.asUserWidOrThrow).
+ */
+const normalizeRetryChatJid = (jid: string): string => {
+	if (isHostedLidUser(jid)) {
+		const user = jidDecode(jid)?.user
+		return user ? jidEncode(user, 'lid') : jid
+	}
+
+	if (isHostedPnUser(jid)) {
+		const user = jidDecode(jid)?.user
+		return user ? jidEncode(user, 's.whatsapp.net') : jid
+	}
+
+	if (isPnUser(jid) || isLidUser(jid)) {
+		return jidNormalizedUser(jid)
+	}
+
+	return jid
+}
+
 export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const { logger, retryRequestDelayMs, maxMsgRetryCount, getMessage, shouldIgnoreJid, enableAutoSessionRecreation } =
 		config
+	const hasMessagePatch = config.patchMessageBeforeSending !== DEFAULT_CONNECTION_CONFIG.patchMessageBeforeSending
 	const pendingMessageAcks = new Map<string, PendingNewsletterAck>()
 	const newsletterServerIds = new OnDemandLRU<string, string>(1024)
 	/** Normalized recipient user JIDs per sent group/status/reaction message, used to authorize retry receipts. */
@@ -3232,7 +3258,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			if (messageRetryManager) {
 				const cachedMsg = messageRetryManager.getRecentMessage(remoteJid, id)
 				if (cachedMsg) {
-					msg = cachedMsg.message
+					// it stays in the cache for the other devices, so a hook must not change that one
+					msg = hasMessagePatch ? copyForPatch(cachedMsg.message) : cachedMsg.message
 					sendOverrides = cachedMsg.sendOverrides
 					if (cachedMsg.groupStatus) {
 						groupStatusIds.add(id)
@@ -3259,9 +3286,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				msg = undefined
 				deniedUnauthorized = true
 			} else if (msg && messageRetryManager && !isJidBroadcast(remoteJid)) {
-				// Keep broadcast/status payloads cached so other audience members can still retry.
-				// Another device can ask for the same patch, and getMessage only restores the content.
-				messageRetryManager.markRetrySuccess(id, remoteJid, !!sendOverrides)
+				// Keep cached payloads for other devices (linked devices of the contact or ours) and for per-send overrides;
+				// the cache is bounded by maxMessages/ttlMs and cleared on revoke and socket end.
+				messageRetryManager.markRetrySuccess(id, remoteJid, true)
 			}
 
 			if (msg && sendOverrides) (overrides ??= new Map()).set(msgs.length, sendOverrides)
@@ -3482,13 +3509,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 		try {
 			await Promise.all([
-				// Per-chat receipt serialization: keyed on `remoteJid`
-				// so receipts for different chats process in parallel; same-chat
-				// receipts still serialize to preserve per-chat ordering.
-				// `remoteJid ?? '__no-chat__'` falls back to a sentinel so a
-				// receipt without a chat id (rare; defensive) doesn't try to
-				// acquire an empty-string key bucket.
-				receiptMutex.mutex(remoteJid ?? '__no-chat__', async () => {
+				// Per-chat receipt serialization: keyed on the normalized chat JID
+				// so receipts from different devices of the same chat serialize while
+				// different chats process in parallel.
+				// `'__no-chat__'` falls back to a sentinel so a receipt without a chat
+				// id (rare; defensive) doesn't try to acquire an empty-string key bucket.
+				receiptMutex.mutex(remoteJid ? normalizeRetryChatJid(remoteJid) : '__no-chat__', async () => {
 					const participants = Array.isArray(content) && getBinaryNodeChild(node, 'participants')
 					if (participants) {
 						if (remoteJid && (isJidGroup(remoteJid) || isJidStatusBroadcast(remoteJid))) {
@@ -3534,8 +3560,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					}
 
 					if (attrs.type === 'retry') {
-						// correctly set who is asking for the retry
+						// correctly set who is asking for the retry, while using the chat JID without device for lookups
+						// (WAWebRetryRequestChatResolution.getTargetChat)
 						key.participant = key.participant || attrs.from
+						if (key.remoteJid) key.remoteJid = normalizeRetryChatJid(key.remoteJid)
 						const retryNode = getBinaryNodeChild(node, 'retry')
 						if (!retryNode) {
 							logger.warn({ attrs, key }, 'recv retry receipt missing <retry> node')

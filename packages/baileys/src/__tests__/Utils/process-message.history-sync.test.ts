@@ -84,6 +84,18 @@ describe('processMessage history sync isLatest (#2005)', () => {
 		return { ctx, creds, historyEvents }
 	}
 
+	it('keeps the salt out of history events and retains it across chunks without one', async () => {
+		const { ctx, creds, historyEvents } = makeCtx()
+		const syncType = proto.HistorySync.HistorySyncType.INITIAL_BOOTSTRAP
+		const nctSalt = Buffer.from('history salt')
+		const payload = deflateSync(proto.HistorySync.encode({ syncType, nctSalt }).finish())
+		await processMessage(makeHistoryNotificationMsg('salt', syncType, payload), ctx)
+		await processMessage(makeHistoryNotificationMsg('next', syncType), ctx)
+		expect(creds.nctSalt).toEqual(nctSalt)
+		expect(historyEvents).toHaveLength(2)
+		for (const event of historyEvents) expect(event).not.toHaveProperty('nctSalt')
+	})
+
 	it('orders snapshots, edits, clears and removals by the label edit time across addresses', async () => {
 		const { ctx } = makeCtx()
 		const group = '42@g.us'

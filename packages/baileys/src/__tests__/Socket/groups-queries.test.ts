@@ -13,6 +13,7 @@ const ev = Object.assign(new EventEmitter(), { createBufferedFunction: <T>(fn: T
 
 jest.unstable_mockModule('../../Socket/chats', () => ({
 	makeChatsSocket: () => ({
+		serverProps: {},
 		authState: { creds: { me: { id: '1:1@s.whatsapp.net' } } },
 		ev,
 		ws: new EventEmitter(),

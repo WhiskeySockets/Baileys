@@ -433,9 +433,9 @@ describe('details of the sent stanza', () => {
 			for (const device of devices) expect(contentOf(device).extendedTextMessage?.text).toBe('Hi ' + device.attrs.jid)
 		})
 
-		it('does not allow an extra node to replace the transport payload', async () => {
+		it.each(['enc', 'tctoken', 'cstoken'])('does not allow an extra %s node', async tag => {
 			await expect(
-				sock.sendMessage(peerChat, { text: 'hi' }, { additionalNodes: [{ tag: 'enc', attrs: {} }] })
+				sock.sendMessage(peerChat, { text: 'hi' }, { additionalNodes: [{ tag, attrs: {} }] })
 			).rejects.toMatchObject({ output: { statusCode: 400 } })
 			expect(sendNode).not.toHaveBeenCalled()
 		})
