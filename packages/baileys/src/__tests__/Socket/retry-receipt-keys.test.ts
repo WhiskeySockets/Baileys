@@ -153,12 +153,10 @@ const setup = async (
 		/** resolves when the message with `LAST_ID` is answered */
 		lastAnswered: lastAnswered.done,
 		/** delivers the message, and resolves when the socket is done with it */
-		deliver: async (node: BinaryNode) => {
-			const [handle] = ws.listeners('CB:message')
+		deliver: async (node: BinaryNode, event = 'CB:message') => {
+			const [handle] = ws.listeners(event)
 			await handle!(node)
 		},
-		/** decoded frames sent for `ID` */
-		answerNodes: () => Promise.all(frames.map(frame => decodeBinaryNode(frame))),
 		/** what was sent: `retry <count>` or `ack` */
 		answers: () =>
 			Promise.all(
@@ -168,6 +166,8 @@ const setup = async (
 					return count ? `retry ${count}` : node.tag
 				})
 			),
+		/** whether each receipt has a `keys` node */
+		hasKeys: () => Promise.all(frames.map(async frame => !!getBinaryNodeChild(await decodeBinaryNode(frame), 'keys'))),
 		hasKey: (key = publicKey) => frames.map(frame => !!key && frame.includes(Buffer.from(key))),
 		teardown: () => sock.end(undefined)
 	}
@@ -265,13 +265,18 @@ describe('the pre-key of a retry receipt', () => {
 	})
 
 	it.each([
-		['fails', 'its ID cannot be read from the store', () => Promise.reject(new Error('disk failure')), 'disk failure'],
-		['is not used up', 'the connection ends while it is prepared', reconnect, 'Connection Closed']
-	])('%s when %s', async (_, __, read, message) => {
+		[
+			'is left out',
+			'its ID cannot be read from the store',
+			() => Promise.reject(new Error('disk failure')),
+			['retry 1']
+		],
+		['is not used up', 'the connection ends while it is prepared', reconnect, []]
+	])('%s when %s', async (_, __, read, expected) => {
 		const creds = initAuthCreds()
 		creds.me = { id: '5511999999999:4@s.whatsapp.net', lid: '123456789012345:4@lid', name: 'Me' }
 		const save = jest.fn(async () => {})
-		const { sock, ws, answers, teardown } = await setup(() => {}, {
+		const { sock, ws, answers, hasKeys, teardown } = await setup(() => {}, {
 			auth: {
 				creds,
 				keys: {
@@ -287,8 +292,11 @@ describe('the pre-key of a retry receipt', () => {
 		sock.ev.on('creds.update', updates)
 		save.mockClear()
 		try {
-			expect(await sock.sendRetryRequest(undecryptable, true).catch(error => error)).toMatchObject({ message })
-			expect(await answers()).toEqual([])
+			const request = sock.sendRetryRequest(undecryptable, true)
+			if (expected.length) await request
+			else await expect(request).rejects.toMatchObject(NOT_CONNECTED)
+			expect(await answers()).toEqual(expected)
+			expect(await hasKeys()).toEqual(expected.map(() => false))
 			expect(save).not.toHaveBeenCalled()
 			expect(updates).not.toHaveBeenCalled()
 		} finally {
@@ -475,75 +483,74 @@ it('a retry receipt whose connection ended does not delete the session', async (
 	}
 })
 
-describe('a failed retry receipt on an open connection', () => {
-	it.each([
-		['with', true],
-		['without', false]
-	])(
-		'leaves the message unacked when msgRetryCounterCache fails (%s retry manager)',
-		async (_, enableRecentMessageCache) => {
-			let fail = true
-			const counts = new Map<string, unknown>()
-			const flakyCache: CacheStore = {
-				get: async <T>(key: string) => {
-					if (fail) throw new Error('cache outage')
-					return counts.get(key) as T
-				},
-				set: (key, value) => void counts.set(key, value),
-				del: key => void counts.delete(key),
-				flushAll: () => counts.clear()
-			}
-			const { deliver, answers, teardown } = await setup(() => {}, {
-				enableRecentMessageCache,
-				msgRetryCounterCache: flakyCache
-			})
-			try {
-				await deliver(undecryptable)
-				expect(await answers()).toEqual([])
-				fail = false
-				await deliver(undecryptable)
-				expect(await answers()).toEqual(['retry 1'])
-			} finally {
-				await teardown()
-			}
+describe.each([
+	['with', true],
+	['without', false]
+])('a message that could not be read, %s the retry manager', (_, enableRecentMessageCache) => {
+	const failing = (method: 'get' | 'set'): CacheStore => {
+		const fail = async () => {
+			throw new Error('cache outage')
 		}
-	)
 
-	it('leaves the message unacked when pre-key lookup fails during inbound retry', async () => {
-		let fail = true
-		const creds = initAuthCreds()
-		creds.me = { id: '5511999999999:4@s.whatsapp.net', lid: '123456789012345:4@lid', name: 'Me' }
+		return {
+			get: method === 'get' ? fail : () => undefined,
+			set: method === 'set' ? fail : () => {},
+			del: () => {},
+			flushAll: () => {}
+		}
+	}
+
+	const recent = (node: BinaryNode): BinaryNode => ({
+		...node,
+		attrs: { ...node.attrs, t: `${Math.floor(Date.now() / 1000)}` }
+	})
+
+	it.each(['get', 'set'] as const)('is requested again when %s() of the retry cache fails', async method => {
 		const { deliver, answers, teardown } = await setup(() => {}, {
-			auth: {
-				creds,
-				keys: {
-					get: async type => {
-						if (type === 'pre-key' && fail) throw new Error('store outage')
-						return {}
-					},
-					set: async () => {}
-				}
-			}
+			enableRecentMessageCache,
+			msgRetryCounterCache: failing(method)
 		})
 		try {
-			await deliver(resent(1))
-			expect(await answers()).toEqual([])
-			fail = false
-			await deliver(resent(1))
-			expect(await answers()).toEqual(['retry 3'])
+			await deliver(undecryptable)
+			expect(await answers()).toEqual(['retry 1'])
+			await deliver(resent(3))
+			// the message says how often it was sent again, so the limit still applies
+			expect(await answers()).toEqual(['retry 1', 'retry 4'])
+			await deliver(resent(5))
+			expect(await answers()).toEqual(['retry 1', 'retry 4', 'ack'])
 		} finally {
 			await teardown()
 		}
 	})
 
-	it('still sends a plain ack without error when the retry limit is genuinely exhausted', async () => {
-		const { deliver, answerNodes, teardown } = await setup(() => {}, { maxMsgRetryCount: 1 })
+	it('is requested again when a <status> arrives while the retry cache fails', async () => {
+		const { ws, deliver, answers, teardown } = await setup(() => {}, {
+			enableRecentMessageCache,
+			enableAutoPlaceholderResend: false,
+			msgRetryCounterCache: failing('get')
+		})
+		const { from: participant, ...attrs } = recent(undecryptable).attrs
+		const status = { ...undecryptable, tag: 'status', attrs: { ...attrs, from: 'status@broadcast', participant } }
 		try {
-			await deliver(resent(1))
-			const sent = await answerNodes()
-			expect(sent).toHaveLength(1)
-			expect(sent[0]?.tag).toBe('ack')
-			expect(sent[0]?.attrs.error).toBeUndefined()
+			await deliver(status as BinaryNode, 'CB:status')
+			expect(await answers()).toEqual(['retry 1'])
+			expect(ws.open).toBe(true)
+		} finally {
+			await teardown()
+		}
+	})
+
+	it.each([
+		['is requested again', undecryptable, 'retry 1'],
+		['is still acked at the limit', resent(5), 'ack']
+	])('%s when the phone cannot be asked for it', async (_, message, answer) => {
+		const { deliver, answers, teardown } = await setup(() => {}, {
+			enableRecentMessageCache,
+			placeholderResendCache: failing('get')
+		})
+		try {
+			await deliver(recent(message))
+			expect(await answers()).toEqual([answer])
 		} finally {
 			await teardown()
 		}
