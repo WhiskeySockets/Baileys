@@ -634,6 +634,8 @@ export const addTransactionCapability = (
 		)
 	}
 
+	/** Whether saves keep failing, also from one to the next. */
+	let isFailing = false
 	async function retryCommit<T>(
 		mutationCount: number,
 		commit: () => Promise<T>,
@@ -655,6 +657,11 @@ export const addTransactionCapability = (
 				}
 
 				const saved = await commit()
+				if (isFailing) {
+					isFailing = false
+					logger.info('keys are saved again')
+				}
+
 				logger.trace({ mutationCount }, 'committed transaction')
 				return saved
 			} catch (error) {
@@ -664,7 +671,13 @@ export const addTransactionCapability = (
 				// The store belongs to another socket or process now, so trying again can only fail.
 				if (hasClaim && (error as Boom)?.output?.statusCode === DisconnectReason.connectionReplaced) throw error
 				const retriesLeft = commitAttempts - attempt - 1
-				logger.warn(`failed to commit mutations, retries left=${retriesLeft}`)
+				// a short failure is over at the next try, and nobody has to act on it
+				const level = isFailing || attempt > 0 ? 'error' : 'warn'
+				logger[level](
+					{ err: describeError(error), types: mutations && Object.keys(mutations) },
+					`could not save keys, ${retriesLeft ? 'messages wait until it works' : 'giving up'}, retries left=${retriesLeft}`
+				)
+				isFailing = level === 'error' || retriesLeft === 0
 
 				if (retriesLeft === 0) {
 					throw error

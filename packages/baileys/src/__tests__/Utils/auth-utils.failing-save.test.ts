@@ -1,0 +1,101 @@
+import { jest } from '@jest/globals'
+import P from 'pino'
+import type { SignalKeyStore } from '../../Types'
+import { addTransactionCapability } from '../../Utils/auth-utils'
+
+describe('a store that cannot save', () => {
+	const failure = Object.assign(new Error('database is away'), { command: { args: ['private key'] } })
+	const open = (maxCommitRetries = 3) => {
+		const logger = P({ level: 'silent' })
+		const logged: [string, unknown, string?][] = []
+		for (const level of ['error', 'warn', 'info'] as const) {
+			jest
+				.spyOn(logger, level)
+				.mockImplementation((data: unknown, text?: string) => void logged.push([level, data, text]))
+		}
+
+		const store = { failures: 0, tries: 0 }
+		const set: SignalKeyStore['set'] = async () => {
+			store.tries++
+			if (store.failures > 0 && store.failures--) throw failure
+		}
+
+		const keys = addTransactionCapability({ get: async () => ({}), set }, logger, {
+			maxCommitRetries,
+			delayBetweenTriesMs: 1
+		})
+		const save = (id = '1') => keys.transaction(async () => keys.set({ 'lid-mapping': { [id]: '2' } }), id)
+		const lines = () => logged.splice(0).map(([level, data, text]) => `${level}: ${text ?? data}`)
+		return { store, save, logged, lines }
+	}
+
+	it('is a warning if the next try works, with the reason and nothing that it was told to save', async () => {
+		const { store, save, logged } = open()
+		store.failures = 1
+		await save()
+		expect(store.tries).toBe(2)
+		const err = { name: 'Error', message: failure.message, code: undefined, stack: failure.stack }
+		expect(logged).toEqual([
+			['warn', { err, types: ['lid-mapping'] }, 'could not save keys, messages wait until it works, retries left=2']
+		])
+	})
+
+	it('is an error from the second failure on, and it says once when saving works again', async () => {
+		const { store, save, lines } = open()
+		store.failures = 2
+		await save()
+		expect(store.tries).toBe(3)
+		expect(lines()).toEqual([
+			'warn: could not save keys, messages wait until it works, retries left=2',
+			'error: could not save keys, messages wait until it works, retries left=1',
+			'info: keys are saved again'
+		])
+
+		await save()
+		expect(lines()).toEqual([])
+		store.failures = 1
+		await save()
+		expect(lines()).toEqual(['warn: could not save keys, messages wait until it works, retries left=2'])
+	})
+
+	it('stays an error for the next save after one was given up', async () => {
+		const { store, save, lines } = open()
+		store.failures = 4
+		await expect(save()).rejects.toBe(failure)
+		expect(store.tries).toBe(3)
+		expect(lines()).toEqual([
+			'warn: could not save keys, messages wait until it works, retries left=2',
+			'error: could not save keys, messages wait until it works, retries left=1',
+			'error: could not save keys, giving up, retries left=0',
+			'error: transaction failed, rolling back'
+		])
+
+		await save()
+		expect(lines()).toEqual([
+			'error: could not save keys, messages wait until it works, retries left=2',
+			'info: keys are saved again'
+		])
+	})
+
+	it('is a warning for each of several saves that fail once at the same time', async () => {
+		const { store, save, lines } = open()
+		store.failures = 3
+		await Promise.all([save('1'), save('2'), save('3')])
+		expect(lines()).toEqual(Array(3).fill('warn: could not save keys, messages wait until it works, retries left=2'))
+	})
+
+	it('also counts from one save to the next without retries', async () => {
+		const { store, save, lines } = open(0)
+		store.failures = 2
+		await expect(save()).rejects.toBe(failure)
+		await expect(save()).rejects.toBe(failure)
+		await save()
+		expect(lines()).toEqual([
+			'warn: could not save keys, giving up, retries left=0',
+			'error: transaction failed, rolling back',
+			'error: could not save keys, giving up, retries left=0',
+			'error: transaction failed, rolling back',
+			'info: keys are saved again'
+		])
+	})
+})
