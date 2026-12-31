@@ -1921,6 +1921,62 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		return picked
 	}
 
+	/**
+	 * Accounts that synced with an older version have dropped the salt, and the server doesn't send a change twice.
+	 * This looks it up in a fresh snapshot once, and saves and reports nothing else from it. An empty salt means that
+	 * the account has none, one that comes later arrives like any other change.
+	 */
+	const ensureNctSalt = async () => {
+		// the first sync of an account brings the salt itself
+		if (!authState.creds.accountSyncCounter || authState.creds.nctSalt) return
+		const name = 'regular_high'
+		const connection = appStateConnection
+		await appStatePatchMutex.mutex(name, async () => {
+			if (authState.creds.nctSalt) return
+			const { version: savedVersion } = await readAppState(name)
+			let state = newLTHashState()
+			let salt: Uint8Array | null | undefined
+			let more = true
+			while (more) {
+				if (!isAppStateConnectionActive(connection)) return
+				const first = !state.version
+				const reply = await appStateQuery({
+					tag: 'collection',
+					attrs: { name, version: String(state.version), return_snapshot: String(first) }
+				})
+				const { [name]: page } = await extractSyncdPatches(reply, downloadOptions, getMediaHost())
+				if (!page) throw new Boom('missing app-state collection in query response', { statusCode: 502 })
+				const next = await applyAppStatePage(
+					name,
+					page,
+					state,
+					ids => Promise.resolve(authState.keys.get('app-state-sync-key', ids)),
+					downloadOptions,
+					getMediaHost(),
+					appStateMacVerification,
+					state.version,
+					true,
+					() => isAppStateConnectionActive(connection)
+				)
+				more = page.hasMorePatches
+				if (more && next.state.version <= state.version) {
+					throw new Boom('app-state pagination did not advance', { statusCode: 502 })
+				}
+
+				state = next.state
+				const change = Object.values(next.mutations).find(({ index }) => index[0] === 'nct_salt_sync')
+				if (change) {
+					const removed = change.operation === proto.SyncdMutation.SyncdOperation.REMOVE
+					salt = removed ? undefined : change.syncAction.value?.nctSaltSyncAction?.salt
+				}
+			}
+
+			if (state.version < savedVersion) throw new Boom(`Incomplete ${name} snapshot`, { statusCode: 409 })
+			if (!isAppStateConnectionActive(connection) || authState.creds.nctSalt) return
+			ev.emit('creds.update', { nctSalt: Buffer.from(salt ?? []) })
+		})
+	}
+
 	/** fetch AB props */
 	const fetchProps = async () => {
 		const { creds } = authState
@@ -1956,6 +2012,13 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 		Object.assign(values, pickServerProps(propsNode))
 		applyServerProps(serverProps, values)
+		if (serverProps.nctTokenSendEnabled) {
+			void ensureNctSalt().catch(error => {
+				// with the keys from the phone, the next connection can read it
+				if (isMissingKeyError(error)) requestMissingKeys(error)
+				else onUnexpectedError(error, 'NCT salt sync')
+			})
+		}
 
 		// on some clients, the hash is returning as undefined
 		const { hash } = propsNode.attrs

@@ -13,7 +13,8 @@ const transportNodes = new Set([
 	'plaintext',
 	'reaction',
 	'reporting',
-	'tctoken'
+	'tctoken',
+	'cstoken'
 ])
 
 /** These pick who gets the message, or tell the server and the devices how it was encrypted. */

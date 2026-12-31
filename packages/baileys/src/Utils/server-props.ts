@@ -4,6 +4,7 @@ import { DEFAULT_TC_TOKEN_LIFETIME } from './tc-token-utils'
 
 /** The numbers of the server settings Baileys uses. Some servers send their names instead. */
 export const SERVER_PROP_CODES = new Map([
+	['wa_nct_token_send_enabled', '24941'],
 	['privacy_token_sending_on_all_1_on_1_messages', '10518'],
 	['profile_scraping_privacy_token_in_photo_iq', '9666'],
 	['lid_trusted_token_issue_to_lid', '14303'],
@@ -49,6 +50,7 @@ export const applyServerProps = (serverProps: ServerProps, values: SavedServerPr
 		}
 	}
 
+	serverProps.nctTokenSendEnabled = flag('24941', !!serverProps.nctTokenSendEnabled)
 	serverProps.privacyTokenOn1to1 = flag('10518', serverProps.privacyTokenOn1to1)
 	serverProps.profilePicPrivacyToken = flag('9666', serverProps.profilePicPrivacyToken)
 	serverProps.lidTrustedTokenIssueToLid = flag('14303', serverProps.lidTrustedTokenIssueToLid)
@@ -69,6 +71,8 @@ export const applyServerProps = (serverProps: ServerProps, values: SavedServerPr
 /** The settings saved in the credentials, or WA Web's defaults. The server doesn't send them again while they are unchanged. */
 export const makeServerProps = (creds: AuthenticationCreds): ServerProps => {
 	const serverProps: ServerProps = {
+		/** AB prop 24941: send a cstoken to contacts without a valid tctoken. WA Web default: false. */
+		nctTokenSendEnabled: false,
 		/** AB prop 10518: gate tctoken on 1:1 messages. Default true (safe: avoids 463). */
 		privacyTokenOn1to1: true,
 		/** AB prop 9666: gate tctoken on profile picture IQs. WA Web default: true. */

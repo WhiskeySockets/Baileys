@@ -159,6 +159,8 @@ export type AuthenticationCreds = SignalCreds & {
 	registered: boolean
 	/** The pairing code that was last requested. */
 	pairingCode: string | undefined
+	/** Account secret used to derive a recipient's fallback privacy token. Empty if the account has none. */
+	nctSalt?: Uint8Array
 	/** The hash of the server settings this device already has. */
 	lastPropHash: string | undefined
 	/** The server settings Baileys uses. WhatsApp sends them again only if they changed. */

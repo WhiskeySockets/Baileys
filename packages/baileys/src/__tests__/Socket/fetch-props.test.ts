@@ -99,6 +99,7 @@ describe('fetchProps on login init', () => {
 		[
 			'codes',
 			[
+				{ config_code: '24941', config_value: '1' },
 				{ config_code: '10518', config_value: '0' },
 				{ config_code: '9666', config_value: 'false' },
 				{ config_code: '14303', config_value: 'true' },
@@ -110,6 +111,7 @@ describe('fetchProps on login init', () => {
 		[
 			'names',
 			[
+				{ name: 'wa_nct_token_send_enabled', value: 'true' },
 				{ name: 'privacy_token_sending_on_all_1_on_1_messages', value: 'false' },
 				{ name: 'profile_scraping_privacy_token_in_photo_iq', value: 'false' },
 				{ name: 'lid_trusted_token_issue_to_lid', value: 'true' },
@@ -118,14 +120,17 @@ describe('fetchProps on login init', () => {
 				{ name: 'username_contact_display', value: 'false' }
 			]
 		]
-	])('populates serverProps and lastPropHash during login init from %s', async (_, entries) => {
+	])('populates serverProps and lastPropHash during login init from %s', async (format, entries) => {
 		const creds = initAuthCreds()
 		creds.me = { id: '15551234567:1@s.whatsapp.net', lid: '100000000000001:1@lid', name: 'Test' }
 		creds.registered = true
+		creds.accountSyncCounter = 1
 		creds.nextPreKeyId = 813
 
+		if (format === 'names') creds.nctSalt = Buffer.from('present')
 		const credsUpdates: Array<Partial<typeof creds>> = []
 		let abtQueries = 0
+		const collections: string[] = []
 
 		const propsChildren: BinaryNode[] = []
 		for (let i = 0; i < 200; i++) {
@@ -162,6 +167,18 @@ describe('fetchProps on login init', () => {
 					return
 				}
 
+				if (node.attrs.xmlns === 'w:sync:app:state') {
+					const collection = getBinaryNodeChild(getBinaryNodeChild(node, 'sync'), 'collection')
+					const name = collection?.attrs.name ?? ''
+					collections.push(name)
+					ws.emit(`TAG:${id}`, {
+						tag: 'iq',
+						attrs: { from: S_WHATSAPP_NET, type: 'result', id },
+						content: [{ tag: 'sync', attrs: {}, content: [{ tag: 'collection', attrs: { name } }] }]
+					})
+					return
+				}
+
 				if (node.attrs.xmlns === 'abt') {
 					abtQueries++
 					ws.emit(`TAG:${id}`, {
@@ -187,6 +204,10 @@ describe('fetchProps on login init', () => {
 
 		await waitFor(() => abtQueries >= 1 && creds.lastPropHash === 'hash-init-1')
 
+		if (format === 'codes') await waitFor(() => collections.length > 0)
+		await pause()
+		expect(collections).toEqual(format === 'codes' ? ['regular_high'] : [])
+		expect(sock.serverProps.nctTokenSendEnabled).toBe(true)
 		expect(sock.serverProps.privacyTokenOn1to1).toBe(false)
 		expect(sock.serverProps.profilePicPrivacyToken).toBe(false)
 		expect(sock.serverProps.lidTrustedTokenIssueToLid).toBe(true)
@@ -199,11 +220,13 @@ describe('fetchProps on login init', () => {
 		const creds = initAuthCreds()
 		creds.me = { id: '15551234567:1@s.whatsapp.net', lid: '100000000000001:1@lid', name: 'Test' }
 		creds.registered = true
+		creds.accountSyncCounter = 1
 		creds.nextPreKeyId = 813
 		creds.lastPropHash = 'hash-same-1'
 
 		const credsUpdates: Array<Partial<typeof creds>> = []
 		let abtQueries = 0
+		const collections: string[] = []
 
 		const sock = makeWASocket({
 			...DEFAULT_CONNECTION_CONFIG,
@@ -231,6 +254,11 @@ describe('fetchProps on login init', () => {
 					return
 				}
 
+				if (node.attrs.xmlns === 'w:sync:app:state') {
+					const collection = getBinaryNodeChild(getBinaryNodeChild(node, 'sync'), 'collection')
+					collections.push(collection?.attrs.name ?? '')
+				}
+
 				if (node.attrs.xmlns === 'abt') {
 					abtQueries++
 					ws.emit(`TAG:${id}`, {
@@ -256,11 +284,14 @@ describe('fetchProps on login init', () => {
 
 		await waitFor(() => abtQueries >= 1)
 		await pause()
+		expect(collections).toEqual([])
+		expect(sock.serverProps.nctTokenSendEnabled).toBe(false)
 		expect(credsUpdates.some(u => u.lastPropHash !== undefined)).toBe(false)
 	})
 
 	describe('after a reconnect', () => {
 		const VALUES = {
+			'24941': '1',
 			'10518': '1',
 			'9666': '1',
 			'14303': '1',
@@ -279,10 +310,12 @@ describe('fetchProps on login init', () => {
 			const creds = initAuthCreds()
 			creds.me = { id: '15551234567:1@s.whatsapp.net', lid: '100000000000001:1@lid', name: 'Test' }
 			creds.registered = true
+			creds.accountSyncCounter = 1
 			creds.lastPropHash = 'old'
 			creds.serverProps = saved as typeof creds.serverProps
 			const updates: Array<Partial<typeof creds>> = []
 			let asked: BinaryNode | undefined
+			const synced: string[] = []
 			const sock = makeWASocket({
 				...DEFAULT_CONNECTION_CONFIG,
 				auth: { creds, keys: makeKeys() },
@@ -303,6 +336,11 @@ describe('fetchProps on login init', () => {
 					if (xmlns === 'abt') {
 						asked = getBinaryNodeChild(node, 'props')
 						content = [answer]
+					} else if (xmlns === 'w:sync:app:state') {
+						const sync = getBinaryNodeChild(node, 'sync')
+						for (const child of (sync?.content ?? []) as BinaryNode[]) {
+							if (child.attrs.name) synced.push(child.attrs.name)
+						}
 					} else if (xmlns === 'encrypt' && getBinaryNodeChild(node, 'count')) {
 						content = [{ tag: 'count', attrs: { value: '800' } }]
 					}
@@ -314,10 +352,11 @@ describe('fetchProps on login init', () => {
 			ws.emit('CB:success', { tag: 'success', attrs: { lid: '100000000000001:1@lid', t: '1700000000' } })
 			await waitFor(() => !!asked)
 			await pause()
-			return { sock, creds, updates, asked: asked!, atStart }
+			return { sock, creds, updates, asked: asked!, atStart, synced }
 		}
 
 		const FROM_SERVER = {
+			nctTokenSendEnabled: true,
 			lidTrustedTokenIssueToLid: true,
 			placeholderMessageResendMaxDays: 7,
 			usernameContactDisplay: false,
@@ -326,7 +365,7 @@ describe('fetchProps on login init', () => {
 		}
 
 		it('keeps the values when the server says nothing changed', async () => {
-			const { sock, asked, atStart, updates } = await login(
+			const { sock, asked, atStart, updates, synced } = await login(
 				{ hash: 'old', values: VALUES },
 				{ tag: 'props', attrs: { protocol: '1' }, content: [] }
 			)
@@ -334,6 +373,8 @@ describe('fetchProps on login init', () => {
 			expect(asked.attrs.hash).toBe('old')
 			expect(sock.serverProps).toMatchObject(FROM_SERVER)
 			expect(updates.some(update => update.serverProps)).toBe(false)
+			// the setting is only in the saved values, and the salt was never synced
+			expect(new Set(synced)).toEqual(new Set(['regular_high']))
 		})
 
 		it('starts with the values an older version saved, and asks for the new ones', async () => {

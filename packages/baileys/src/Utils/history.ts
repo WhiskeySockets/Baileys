@@ -329,6 +329,17 @@ export const downloadAndProcessHistorySyncNotification = async (
 	host?: string,
 	maxInflatedBytes = HISTORY_MAX_INFLATED_BYTES
 ) => {
+	const { data } = await readHistoryWithSalt(msg, options, logger, host, maxInflatedBytes)
+	return data
+}
+
+export const readHistoryWithSalt = async (
+	msg: proto.Message.IHistorySyncNotification,
+	options: RequestInit,
+	logger?: ILogger,
+	host?: string,
+	maxInflatedBytes = HISTORY_MAX_INFLATED_BYTES
+) => {
 	let historyMsg: proto.HistorySync
 	if (msg.initialHistBootstrapInlinePayload) {
 		historyMsg = proto.HistorySync.decode(await inflateInline(msg.initialHistBootstrapInlinePayload, maxInflatedBytes))
@@ -336,7 +347,7 @@ export const downloadAndProcessHistorySyncNotification = async (
 		historyMsg = await downloadHistory(msg, options, host, maxInflatedBytes)
 	}
 
-	return processHistoryMessage(historyMsg, logger)
+	return { data: processHistoryMessage(historyMsg, logger), nctSalt: historyMsg.nctSalt }
 }
 
 /**
