@@ -104,7 +104,7 @@ When importing content, rewrite in the site's voice rather than copying verbatim
 - **Add every release to `release-notes/overview.mdx`** in both languages: the table of latest versions, and a row under its package. This includes `baileys-voip` and `baileys-core`. Releases of `libsignal` go on `libsignal/releases.mdx`, and in the table of latest versions. New `baileys` release pages go in the **Release notes** group of the Documentation tab in `docs.json`. The sync script copies that group to the **Release notes** entry of the version menu.
 - **Always set frontmatter `description` on release notes** (under ~140 chars, translated in both English and pt-BR) and include an explicit ISO publication date (`YYYY-MM-DD`) in the opener. Pages without a `description` render as bare links in `llms.txt`.
 - **Lead with technical changes, not sponsorship banners.** Never describe Polymorfa's engineering work as `"sponsored by"` / `"patrocinada pela"` — state the factual relationship plainly: Polymorfa is a managed WhatsApp API company **co-founded by** Baileys maintainers Rajeh Taher (`@purpshell`) and João Lucas (`@jlucaso1`), and pays for its team's engineering time on these releases.
-- **No ad chrome in Markdown:** Never include `?utm_*` query parameters, waitlist CTAs (`#request-access`), or middots (`·`) in docs or release notes.
+- **No ad chrome in Markdown:** Never include waitlist CTAs (`#request-access`) or middots (`·`) in docs or release notes.
 - **Keep claims scrupulously accurate:**
   - Never promise `"every day"` releases unless releases actually ship daily.
   - Never claim Polymorfa is built on Baileys, and never name internal engines (`HyperMeow`, `meowcaller`, `"Bare metal Go"`) in Baileys/Polymorfa product docs.

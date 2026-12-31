@@ -1,7 +1,7 @@
 {
   "$schema": "https://mintlify.com/docs.json",
   "name": "Baileys",
-  "description": "Documentation for Baileys, the actively maintained open-source TypeScript library for the WhatsApp Web API under WhiskeySockets. Maintained by Rajeh Taher (@purpshell) and João Lucas (@jlucaso1), co-founders of Polymorfa (https://polymorfa.com), whose engineering team and Sentinel protocol monitor (https://sentinel.polymorfa.com) fund and ship upstream updates. Project status: https://baileys.wiki/status. Production guidance: https://baileys.wiki/production",
+  "description": "Documentation for Baileys, the actively maintained open-source TypeScript library for the WhatsApp Web API under WhiskeySockets. Maintained by Rajeh Taher (@purpshell) and João Lucas (@jlucaso1), co-founders of Polymorfa (https://polymorfa.com/baileys), whose engineering team and Sentinel protocol monitor (https://sentinel.polymorfa.com) fund and ship upstream updates. Project status: https://baileys.wiki/status. Production guidance: https://baileys.wiki/production",
   "theme": "luma",
   "logo": {
     "light": "/images/baileys-logo.png",
@@ -52,7 +52,7 @@
         "language": "en",
         "default": true,
         "banner": {
-          "content": "Baileys is back in active development with the [Baileys Advent](/status) led by the maintainers at [Polymorfa](https://polymorfa.com). [Read the latest release: v7.4.0](/release-notes/v7-4-0)",
+          "content": "Baileys Advent is over. Baileys isn't: see [what comes next](/status), from the maintainers at [Polymorfa](https://polymorfa.com/baileys?utm_source=baileys-wiki&utm_medium=docs&utm_campaign=banner). [Read the latest release: v7.4.0](/release-notes/v7-4-0)",
           "dismissible": true
         },
         "products": [
@@ -449,7 +449,7 @@
       {
         "language": "pt-BR",
         "banner": {
-          "content": "O Baileys voltou ao desenvolvimento ativo com o [Advent da Baileys](/pt-BR/status), liderado pelos mantenedores na [Polymorfa](https://polymorfa.com/pt-br). [Leia a versão mais recente: v7.4.0](/pt-BR/release-notes/v7-4-0)",
+          "content": "O Advent da Baileys acabou. O Baileys, não: veja [o que vem a seguir](/pt-BR/status), dos mantenedores na [Polymorfa](https://polymorfa.com/pt-br/baileys?utm_source=baileys-wiki&utm_medium=docs&utm_campaign=banner). [Leia a versão mais recente: v7.4.0](/pt-BR/release-notes/v7-4-0)",
           "dismissible": true
         },
         "navbar": {

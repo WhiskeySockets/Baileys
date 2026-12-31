@@ -18,7 +18,7 @@
       action: 'Learn more',
       actionLabel: 'Learn more about Polymorfa',
       dismiss: 'Dismiss Rajeh\'s note',
-      href: 'https://polymorfa.com/',
+      href: 'https://polymorfa.com/baileys?utm_source=baileys-wiki&utm_medium=docs&utm_campaign=note',
     },
     pt: {
       quote: '“Para produção, eu criei a Polymorfa.”',
@@ -28,7 +28,7 @@
       action: 'Saiba mais',
       actionLabel: 'Saiba mais sobre a Polymorfa',
       dismiss: 'Fechar o recado de Rajeh',
-      href: 'https://polymorfa.com/pt-br',
+      href: 'https://polymorfa.com/pt-br/baileys?utm_source=baileys-wiki&utm_medium=docs&utm_campaign=note',
     },
   }
 

@@ -1,6 +1,6 @@
 ---
 title: "v7.4.0"
-description: "A security fix, payment buttons, forms, chat themes, one database for all your accounts and less memory for each connection."
+description: "A security fix, payment buttons, forms and one database for all your accounts."
 ---
 
 Released on 2026-12-31. 7.4.0 is the last big release of the year, and the largest one of Baileys Advent. Your bot can send payment buttons, forms and chat themes. All your accounts fit in one SQLite file or a Postgres database. Messages take less work and connections less memory, and more than 100 fixes went in.
@@ -46,6 +46,7 @@ pnpm add baileys@^7.4.0
 - [Bug fixes](#bug-fixes)
 - [Docs and types](#docs-and-types)
 - [Community contributions](#community-contributions)
+- [A message from Rajeh](#a-message-from-rajeh)
 - [Who worked on this release](#who-worked-on-this-release)
 
 ## Security fix
@@ -332,9 +333,23 @@ The SQL store builds on the tables and record formats of [whatsmeow](https://git
 
 Thank you also to everyone who reported a bug, tested a button or answered a question.
 
+## A message from Rajeh
+
+This has been an incredible and most joyous month to work on Baileys, and I am excited for what's next. We managed to bring this wonderful community back alive, with the help of **200+ people** who submitted patches, tested and reported bugs, and asked for features.
+
+We wouldn't have been able to achieve this without the generous support of my team at [Polymorfa](https://polymorfa.com/baileys?utm_source=baileys-wiki&utm_medium=docs&utm_campaign=release-v7-4-0), who donated inference and access to Sentinel, as well as testing servers and equipment to make it all possible. They even ran specific WA-related patches and fixes on their servers and gave us valuable feedback.
+
+One more thing: this is not over. The Baileys Advent was a simple trial for me to see if the community was still interested in keeping Baileys alive and taking it further. A lot of people expressed concern that this is just a thing I am doing for a month, and that things would become worse again after December.
+
+**Baileys is now an operational _priority_ for me personally going forward into 2027, for at least the next 6 months.** That means the exact level of support, active maintenance and online activity I had at my peak, during this month and back in 2023. I am determined to fight for this community and for open source.
+
+On a closing note: thank you to all the sponsors, and to all the people who gave me a chance in the years prior and let me chase my dream of maintaining cool open-source projects like Baileys & whatsmeow for a living. Thank you to everyone who has believed in me, and to those who rely on me to deliver, here and at Polymorfa, as the new year approaches.
+
+Happy new year!
+
 ## Who worked on this release
 
-The maintainers and their team wrote the changes that are not credited to a contributor above. [Sentinel](https://sentinel.polymorfa.com) helped find the slow spots and compare Baileys with live WhatsApp Web, and [Polymorfa](https://polymorfa.com) provided the test servers and the AI inference.
+The maintainers and their team wrote the changes that are not credited to a contributor above. [Sentinel](https://sentinel.polymorfa.com) helped find the slow spots and compare Baileys with live WhatsApp Web, and [Polymorfa](https://polymorfa.com/baileys?utm_source=baileys-wiki&utm_medium=docs&utm_campaign=release-v7-4-0) provided the test servers and the AI inference.
 
 Disclosure: Rajeh Taher ([@purpshell](https://github.com/purpshell)) and João Lucas ([@jlucaso1](https://github.com/jlucaso1)) maintain Baileys and co-founded Polymorfa, which offers a managed WhatsApp API. Baileys remains open source under WhiskeySockets. See [Project status](/status) or [Run Baileys in production](/production) for more details.
 
