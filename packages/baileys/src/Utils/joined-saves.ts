@@ -5,7 +5,13 @@ import { hasSqliteCode } from './sqlite-errors'
 
 type Waiting = { change: SignalDataSet; resolve: () => void; reject: (error: unknown) => void }
 
-const joinable = new WeakSet<SignalKeyStore>()
+/** The marked key stores, with the `set()` they had then. An app can put its own function there later. */
+const joinable = new WeakMap<SignalKeyStore, { set: SignalKeyStore['set']; inner?: SignalKeyStore }>()
+
+const canJoin = (store: SignalKeyStore): boolean => {
+	const mark = joinable.get(store)
+	return !!mark && mark.set === store.set && (!mark.inner || canJoin(mark.inner))
+}
 
 /** The changes that wait to be saved, by key store. One for all sockets, as each instance can slow down every promise. */
 const current = new AsyncLocalStorage<Map<SignalKeyStore, Waiting[]>>()
@@ -16,10 +22,11 @@ const current = new AsyncLocalStorage<Map<SignalKeyStore, Waiting[]>>()
  *
  * @param store - the key store
  * @param inner - the key store that `store` passes its changes on to, if any. Then this one decides
- * @returns `store` itself. A copy of it, or a wrapper around it, isn't marked
+ * @returns `store` itself. A copy of it, or a wrapper around it, isn't marked. The mark ends when an app replaces
+ * its `set()`
  */
 export const canJoinSaves = <T extends SignalKeyStore>(store: T, inner?: SignalKeyStore): T => {
-	if (!inner || joinable.has(inner)) joinable.add(store)
+	if (!inner || canJoin(inner)) joinable.set(store, { set: store.set, inner })
 	return store
 }
 
@@ -85,7 +92,7 @@ export const save = (
 	change: SignalDataSet,
 	isRetry = false
 ): ReturnType<SignalKeyStore['set']> => {
-	const groups = joinable.has(store) ? current.getStore() : undefined
+	const groups = canJoin(store) ? current.getStore() : undefined
 	if (!groups) return store.set(change)
 
 	return new Promise<void>((resolve, reject) => {

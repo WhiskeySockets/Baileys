@@ -266,6 +266,23 @@ describe('saves of one moment in joinSaves', () => {
 		}
 	})
 
+	it.each(['directly', 'behind the built-in cache'])(
+		'stay apart once an app has replaced `set()` of the store, %s',
+		async where => {
+			const { store, sets } = makeStore()
+			const marked = canJoinSaves(store)
+			const keys = withTransactions(where === 'directly' ? marked : makeCacheableSignalKeyStore(marked, logger))
+			const both = () => joinSaves(() => Promise.all([saveSession(keys, 'a'), saveSession(keys, 'b')]))
+			await both()
+			expect(sets.splice(0)).toEqual([['a', 'b']])
+
+			const { set } = store
+			store.set = data => set(data)
+			await both()
+			expect(sets).toEqual([['a'], ['b']])
+		}
+	)
+
 	it('stay apart outside of it, and from those of another one', async () => {
 		const { store, sets } = makeStore()
 		const keys = withTransactions(canJoinSaves(store))
