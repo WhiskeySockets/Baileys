@@ -10,10 +10,20 @@ let pausedAt = 0
 /** Runs a function outside of what the first socket was created in, which the timer would otherwise keep in memory */
 const runDetached = AsyncLocalStorage.snapshot()
 
-const look = () => {
+/** The clock can be set back, often right after sleep. The last pause moves with it, so it is neither lost nor in the future */
+const readClock = () => {
 	const now = Date.now()
+	if (now < lookedAt) {
+		pausedAt -= lookedAt - now
+		lookedAt = now
+	}
+
+	return now
+}
+
+const look = () => {
+	const now = readClock()
 	if (now - lookedAt > 2 * LOOK_MS) pausedAt = now
-	else if (pausedAt > now) pausedAt = 0
 	lookedAt = now
 }
 
@@ -35,8 +45,6 @@ export const watchPauses = () => {
 
 /** Whether a pause ended after this time. Counts one that ends right now, before its timer has run */
 export const hasPausedSince = (date: number) => {
-	const now = Date.now()
-	if (pausedAt > now) pausedAt = 0
-	if (now < lookedAt) lookedAt = now
+	const now = readClock()
 	return pausedAt > date || now - lookedAt > 2 * LOOK_MS
 }

@@ -997,6 +997,35 @@ describe('pauses of the process', () => {
 		}
 	})
 
+	it.each([
+		['before', 0],
+		['after', 1_000]
+	])('remembers a pause when the clock is set back a little, %s the next look', async (_, wait) => {
+		const clock = useClock()
+		let wallOffset = 0
+		const baseNow = Date.now
+		Date.now = () => baseNow() + wallOffset
+		const stop = watchPauses()
+		try {
+			await clock.run(2_000)
+			const beforePause = Date.now()
+			clock.pause(10_000)
+			await clock.run(1_000)
+			await clock.run(3_000)
+			const afterPause = Date.now()
+			wallOffset = -6_000
+			await clock.run(wait)
+			expect(hasPausedSince(beforePause)).toBe(true)
+			// setting the clock back is not a pause
+			expect(hasPausedSince(afterPause)).toBe(false)
+			expect(hasPausedSince(Date.now())).toBe(false)
+		} finally {
+			Date.now = baseNow
+			stop()
+			clock.restore()
+		}
+	})
+
 	it('leaves the keep-alive of a new connection alone when the login of the one before finishes late', async () => {
 		const { sock, ws, openConnection, teardown } = await setup({
 			autoConnect: false,
