@@ -1,6 +1,6 @@
 ---
 title: "Status do projeto"
-description: "O Baileys voltou ao desenvolvimento ativo. Como manutenção, Advent da Baileys, Sentinel e Polymorfa se conectam."
+description: "O Advent da Baileys acabou, e o Baileys continua. Quem mantém o projeto e o que esperar de 2027."
 ---
 
 O Baileys está em desenvolvimento e manutenção ativos. Se você ouviu dizer que o projeto estava sendo encerrado ou abandonado, essa informação está desatualizada.
@@ -13,11 +13,15 @@ Antes da v7.0.0, o Baileys passou por um longo período mais parado em que a man
 
 O Baileys voltou ao desenvolvimento ativo e recebe manutenção contínua com o mesmo nível de dedicação de engenharia que a [Polymorfa](https://polymorfa.com/pt-br/baileys?utm_source=baileys-wiki&utm_medium=docs&utm_campaign=status) dedica ao ecossistema open-source de WhatsApp como um todo, incluindo [`whatsapp-rust`](https://github.com/oxidezap/whatsapp-rust), [`whatsmeow`](https://github.com/tulir/whatsmeow), [`Cobalt`](https://github.com/Auties00/Cobalt), [`zapo`](https://github.com/vinikjkkj/zapo), [`BaileysCSharp`](https://github.com/WhiskeySockets/BaileysCSharp) (Shard), [`WaCalls`](https://github.com/JotaDev66/WaCalls), [`protococktail`](https://github.com/WhiskeySockets/Baileys/tree/master/packages/proto) e [`libsignal`](https://github.com/WhiskeySockets/Baileys/tree/master/packages/libsignal). Agora temos capacidade de continuar entregando, e vamos continuar fazendo isso.
 
-## O que é o Advent da Baileys
+## O Advent da Baileys acabou. O Baileys, não
 
-Durante dezembro de 2026, estamos publicando uma sequência focada de releases chamada **Advent da Baileys**, em vez de esperar meses entre uma versão e outra.
+O **Advent da Baileys** foi o nosso dezembro de 2026: uma release atrás da outra, em vez de meses entre as versões, terminando com a [v7.4.0](/pt-BR/release-notes/v7-4-0) em 2026-12-31. Mais de 200 pessoas enviaram patches, testaram, relataram bugs e pediram recursos.
 
-Além de correções de bugs e novos recursos de protocolo, o objetivo da reforma de dezembro é estrutural: modernizar o monorepo, o estado de autenticação, o ciclo de vida da conexão, a suíte de testes e o pipeline do [`protococktail`](https://github.com/WhiskeySockets/Baileys/tree/master/packages/proto) para que sistemas automatizados de protocolo como o [Sentinel](https://sentinel.polymorfa.com) consigam detectar mudanças do WhatsApp Web, verificar comportamentos e contribuir com correções upstream de forma confiável muito depois que dezembro acabar.
+Ele também começou como uma pergunta: alguém ainda quer que o Baileys continue? Vocês responderam. O calendário ficou sem portinhas para abrir, e nós continuamos aqui.
+
+Para 2027, Rajeh fez do Baileys uma prioridade pessoal por pelo menos os próximos 6 meses, com o mesmo suporte e a mesma manutenção de dezembro. Leia [a mensagem de Rajeh](/pt-BR/release-notes/v7-4-0#uma-mensagem-de-rajeh).
+
+Dezembro também mudou a forma como o Baileys é construído. O monorepo, o estado de autenticação, o tratamento da conexão, os testes e o [`protococktail`](https://github.com/WhiskeySockets/Baileys/tree/master/packages/proto) foram modernizados, para que sistemas como o [Sentinel](https://sentinel.polymorfa.com) possam notar mudanças no WhatsApp Web, verificá-las e nos enviar correções. Essa parte não precisa de um Advent.
 
 ## Como Baileys, Sentinel e Polymorfa se conectam
 
@@ -39,7 +43,7 @@ Se você está decidindo entre hospedar o Baileys por conta própria ou usar uma
 
 <CardGroup cols={2}>
   <Card title="Notas da última release" icon="newspaper" href="/pt-BR/release-notes/v7-4-0">
-    Leia o que saiu nas releases recentes do Advent da Baileys e como cada mudança foi verificada.
+    Leia o que saiu na versão mais recente.
   </Card>
   <Card title="Navegador de protocolos Sentinel" icon="magnifying-glass" href="https://sentinel.polymorfa.com/protocol/explorer?kind=proto-message">
     Inspecione definições de protobuf do WhatsApp Web, consultas MEX e atualizações de protocolo sem precisar de login.
