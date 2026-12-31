@@ -733,7 +733,7 @@ export const makeSocket = (config: SocketConfig) => {
 					lidQuery.withLIDProtocol()
 				}
 
-				lidQuery.withUser(new USyncUser().withId(jidNormalizedUser(jid)).withTcToken(tcToken))
+				lidQuery.withUser(Object.assign(new USyncUser().withId(jidNormalizedUser(jid)), { tcToken }))
 			} else {
 				if (!contactEnabled) {
 					contactEnabled = true
@@ -741,7 +741,7 @@ export const makeSocket = (config: SocketConfig) => {
 				}
 
 				const phone = `+${jid.replace('+', '').split('@')[0]?.split(':')[0]}`
-				phoneQuery.withUser(new USyncUser().withPhone(phone).withTcToken(tcToken))
+				phoneQuery.withUser(Object.assign(new USyncUser().withPhone(phone), { tcToken }))
 			}
 		}
 

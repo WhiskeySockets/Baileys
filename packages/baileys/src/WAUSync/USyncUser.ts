@@ -93,15 +93,4 @@ export class USyncUser {
 		this.personaId = personaId
 		return this
 	}
-
-	/**
-	 * Sets the privacy token they gave you.
-	 *
-	 * @param tcToken - the token
-	 * @returns the same user
-	 */
-	withTcToken(tcToken: Uint8Array | undefined) {
-		this.tcToken = tcToken
-		return this
-	}
 }
