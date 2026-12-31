@@ -374,8 +374,10 @@ export async function participantNodesWithTcTokens(
 	enabled: boolean | undefined,
 	logger?: ILogger
 ): Promise<BinaryNode[]> {
-	const tokens = enabled ? await readTcTokens(sock, jids, logger) : undefined
-	return jids.map(jid => {
+	// a copy, as the app may change its list meanwhile
+	const people = [...jids]
+	const tokens = enabled ? await readTcTokens(sock, people, logger) : undefined
+	return people.map(jid => {
 		const token = tokens?.get(jid)
 		return {
 			tag: 'participant',

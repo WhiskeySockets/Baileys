@@ -387,6 +387,90 @@ describe('MessageSecretStore', () => {
 		await settle()
 	})
 
+	it('lets the event loop go on between the writes of a history sync, until the connection ends', async () => {
+		const { store, data } = memoryKeys()
+		const set = store.set
+		let turn = 0
+		let isOpen = true
+		const turnOfWrite: number[] = []
+		store.set = async d => {
+			turnOfWrite.push(turn)
+			return set(d)
+		}
+
+		// every write is long enough for a break
+		let now = 0
+		const clock = jest.spyOn(performance, 'now').mockImplementation(() => (now += 10))
+		const s = new MessageSecretStore(
+			store,
+			() => ME_ID,
+			silent,
+			undefined,
+			true,
+			() => isOpen
+		)
+		const remember = (part: string) =>
+			s.rememberMessages(
+				Array.from({ length: 1_200 }, (_, i) => ({
+					key: { ...parentKey, id: `${part}${i}` },
+					message: pollMessage(Buffer.alloc(32, `secret ${i} `))
+				}))
+			)
+		try {
+			remember('A')
+			for (; turn < 20; turn++) await settle()
+			expect(turnOfWrite).toHaveLength(3)
+			expect(new Set(turnOfWrite).size).toBe(3)
+
+			// the connection ends in the first break
+			turnOfWrite.length = 0
+			remember('B')
+			while (!turnOfWrite.length) await settle()
+			isOpen = false
+			turn++
+			await s.finish()
+			expect(turnOfWrite).toEqual([turn - 1, turn, turn])
+			expect(Object.keys(data['message-secret']!)).toHaveLength(2_400)
+		} finally {
+			clock.mockRestore()
+		}
+	})
+
+	it('saves secrets on its own when the connection ends inside a transaction', async () => {
+		const { store, data } = memoryKeys()
+		const keys = addTransactionCapability(store, silent, { maxCommitRetries: 1, delayBetweenTriesMs: 1 })
+		const s = new MessageSecretStore(keys, () => ME_ID, silent)
+		const end = async (id: string) => {
+			s.rememberMessages([{ key: { ...parentKey, id }, message: pollMessage(Buffer.alloc(32, id)) }])
+			await s.finish()
+		}
+
+		const rolledBack = keys.transaction(async () => {
+			await end('A')
+			throw new Error('rolled back')
+		}, 'app')
+		await expect(rolledBack).rejects.toThrow('rolled back')
+
+		let late: Promise<void> | undefined
+		await keys.transaction(async () => {
+			late = settle().then(() => end('B'))
+		}, 'app')
+		await late
+		expect(Object.keys(data['message-secret'] ?? {})).toHaveLength(2)
+	})
+
+	it('does not hold up the end of the connection for a slow key store', async () => {
+		const { store } = memoryKeys()
+		let finishWrite = () => {}
+
+		store.set = () => new Promise<void>(resolve => (finishWrite = resolve))
+		const s = new MessageSecretStore(store, () => ME_ID, silent)
+		s.rememberMessages([{ key: parentKey, message: pollMessage(Buffer.alloc(32, 'secret')) }])
+		await s.finish()
+		finishWrite()
+		await s.flush()
+	})
+
 	it('loses no secret that comes while earlier ones are being written, also when a write fails', async () => {
 		const { store, data } = memoryKeys()
 		const set = store.set

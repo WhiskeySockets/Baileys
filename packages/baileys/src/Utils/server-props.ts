@@ -22,14 +22,15 @@ for (const code of [...SERVER_PROP_CODES.values()]) SERVER_PROP_CODES.set(code, 
 
 export type SavedServerProps = NonNullable<AuthenticationCreds['serverProps']>
 
-/** The saved settings, unless another version of Baileys saved fewer of them or got newer ones without saving them. */
-export const savedServerProps = ({
-	serverProps: saved,
-	lastPropHash
-}: AuthenticationCreds): SavedServerProps | undefined =>
-	saved?.values && saved.hash === lastPropHash && [...SERVER_PROP_CODES.values()].every(code => code in saved.values)
-		? saved
-		: undefined
+/** The saved settings, unless another version of Baileys got newer ones without saving them. */
+const currentServerProps = ({ serverProps: saved, lastPropHash }: AuthenticationCreds): SavedServerProps | undefined =>
+	saved?.values && saved.hash === lastPropHash ? saved : undefined
+
+/** The saved settings if none are missing, as after an update of Baileys. Only then can the server send just the changes. */
+export const savedServerProps = (creds: AuthenticationCreds): SavedServerProps | undefined => {
+	const saved = currentServerProps(creds)
+	return saved && [...SERVER_PROP_CODES.values()].every(code => code in saved.values) ? saved : undefined
+}
 
 export const applyServerProps = (serverProps: ServerProps, values: SavedServerProps['values']) => {
 	const flag = (code: string, current: boolean) => {
@@ -57,8 +58,9 @@ export const applyServerProps = (serverProps: ServerProps, values: SavedServerPr
 	serverProps.privacyTokenOnGroupCreate = flag('11261', !!serverProps.privacyTokenOnGroupCreate)
 	serverProps.privacyTokenOnGroupAdd = flag('11262', !!serverProps.privacyTokenOnGroupAdd)
 	serverProps.privacyTokenOnLookup = flag('40287', !!serverProps.privacyTokenOnLookup)
-	serverProps.tcTokenLifetime = lifetime('865', '909')
-	serverProps.tcTokenSentLifetime = lifetime('996', '997')
+	// a lifetime made up from missing values could delete tokens that still count
+	if ('865' in values && '909' in values) serverProps.tcTokenLifetime = lifetime('865', '909')
+	if ('996' in values && '997' in values) serverProps.tcTokenSentLifetime = lifetime('996', '997')
 
 	const days = values['3639'] ? Number(values['3639']) : NaN
 	if (Number.isFinite(days) && days >= 0) {
@@ -88,7 +90,7 @@ export const makeServerProps = (creds: AuthenticationCreds): ServerProps => {
 		/** AB prop 40287: send tctokens when looking someone up. WA Web default: false. */
 		privacyTokenOnLookup: false
 	}
-	const saved = savedServerProps(creds)
+	const saved = currentServerProps(creds)
 	if (saved) {
 		applyServerProps(serverProps, saved.values)
 	}
