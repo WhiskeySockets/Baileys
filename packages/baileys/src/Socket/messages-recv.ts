@@ -708,11 +708,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		statusSessionMode?: ReturnType<NonNullable<SocketConfig['getStatusSessionMode']>>,
 		statusKind?: WAMessage['statusKind'],
 		retryReason?: RetryReason
-	): Promise<boolean> => {
+	): Promise<'sent' | 'exhausted' | 'failed'> => {
 		try {
 			if (!ws.isOpen || connection !== endedConnections) {
 				logger.debug({ node }, 'Connection closed, skipping retry')
-				return false
+				return 'failed'
 			}
 
 			const encNode = getBinaryNodeChild(node, 'enc')
@@ -721,10 +721,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				await delay(retryRequestDelayMs)
 			}
 
-			return sent
+			return sent ? 'sent' : 'exhausted'
 		} catch (err) {
 			logger.error({ err: describeError(err) }, 'Failed to send retry')
-			return false
+			return 'failed'
 		}
 	}
 
@@ -4253,7 +4253,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 						// WAWeb only retry-receipts here; server emits PreKeyLow if prekeys run low.
 						// No lock of its own: the outer `messageMutex` already serializes this.
-						const retrySent = await attemptRetryRequest(
+						const retryOutcome = await attemptRetryRequest(
 							node,
 							connection,
 							statusSessionMode,
@@ -4263,8 +4263,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 						acked = true
 						// The retry receipt already answers the stanza: WA Web sends nothing after it
-						// (WAWebHandleMsgSendReceipt). Ack only when no receipt went out, so the
-						// server does not keep redelivering the message.
+						// (WAWebHandleMsgSendReceipt). Ack only when the retry limit was reached, so
+						// the server stops redelivering. When sending the retry failed with an error,
+						// leave the stanza unacked (matching WAWebSendRetryReceiptJob) so the server
+						// redelivers it on the next connection instead of dropping it.
 						// Skip the ack if the socket is no longer open. Without
 						// this guard, `sendMessageAck` would throw a
 						// `Connection Closed` Boom inside the receive pipeline,
@@ -4273,7 +4275,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						// on; missing an ack on a closed socket is benign.
 						// If the connection ended meanwhile, even one that is open again gets no
 						// ack, so the server sends the message again.
-						if (!retrySent && ws.isOpen && connection === endedConnections) {
+						if (retryOutcome === 'exhausted' && ws.isOpen && connection === endedConnections) {
 							await sendMessageAck(node)
 						}
 					}
