@@ -21,6 +21,7 @@ import type {
 import { QueryIds, WAMessageAddressingMode, WAMessageStubType, XWAPaths } from '../Types'
 import { generateMessageIDV2, getGroupMetadataUsernames, unixTimestampSeconds } from '../Utils'
 import { describeError } from '../Utils/describe-error'
+import { participantNodesWithTcTokens } from '../Utils/tc-token-utils'
 import {
 	areJidsSameUser,
 	type BinaryNode,
@@ -105,9 +106,11 @@ const batchBySize = (groups: { jid: string; size: number }[], max: number) => {
 }
 
 export const makeGroupsSocket = (config: SocketConfig) => {
+	const { logger } = config
 	const sock = makeChatsSocket(config)
 	const {
 		authState,
+		serverProps,
 		ev,
 		ws,
 		user,
@@ -372,10 +375,12 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 		groupMetadataBatch,
 		groupCreate: async (subject: string, participants: string[], options: GroupCreateOptions = {}) => {
 			const key = generateMessageIDV2()
-			const content: BinaryNode[] = participants.map(jid => ({
-				tag: 'participant',
-				attrs: { jid }
-			}))
+			const content = await participantNodesWithTcTokens(
+				sock,
+				participants,
+				serverProps.privacyTokenOnGroupCreate,
+				logger
+			)
 			if (options.description)
 				content.push({
 					tag: 'description',
@@ -525,10 +530,12 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 				{
 					tag: action,
 					attrs: {},
-					content: participants.map(jid => ({
-						tag: 'participant',
-						attrs: { jid }
-					}))
+					content: await participantNodesWithTcTokens(
+						sock,
+						participants,
+						action === 'add' && serverProps.privacyTokenOnGroupAdd,
+						logger
+					)
 				}
 			])
 			const node = getBinaryNodeChild(result, action)

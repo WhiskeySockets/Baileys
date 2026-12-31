@@ -8,6 +8,7 @@ const GROUP = '120363000000000000@g.us'
 
 jest.unstable_mockModule('../../Socket/chats', () => ({
 	makeChatsSocket: () => ({
+		serverProps: {},
 		authState: { creds: { me: { id: '1:1@s.whatsapp.net' } } },
 		ev: Object.assign(new EventEmitter(), { createBufferedFunction: <T>(fn: T) => fn }),
 		ws: new EventEmitter(),
