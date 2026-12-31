@@ -1,9 +1,9 @@
 ---
 title: "v7.4.0"
-description: "Uma correção de segurança, botões de pagamento, formulários, temas de conversa e reações com figurinhas, um só banco SQLite ou Postgres para todas as suas contas, menos memória por conexão e mais de 100 correções."
+description: "Uma correção de segurança, botões de pagamento, formulários, temas de conversa, um banco de dados para todas as suas contas e menos memória por conexão."
 ---
 
-A 7.4.0 é a última grande versão do ano e a maior do Advent da Baileys. O seu bot pode enviar botões de pagamento, formulários e temas de conversa. Todas as suas contas cabem em um arquivo SQLite ou em um banco Postgres. As mensagens dão menos trabalho, as conexões usam menos memória, e entraram mais de 100 correções.
+Lançada em 2026-12-31. A 7.4.0 é a última grande versão do ano e a maior do Advent da Baileys. O seu bot pode enviar botões de pagamento, formulários e temas de conversa. Todas as suas contas cabem em um arquivo SQLite ou em um banco Postgres. As mensagens dão menos trabalho, as conexões usam menos memória, e entraram mais de 100 correções.
 
 Você não precisa conectar as contas de novo, e nada foi removido da API pública. Alguns comportamentos mudaram. Leia [Antes de atualizar](#antes-de-atualizar).
 
@@ -76,7 +76,7 @@ A maioria dos projetos não precisa mudar nada. Confira estes pontos se eles val
 
 ## Mais rápido e mais leve
 
-Com 250 conexões em um processo, um bot em repouso precisa de menos da metade da memória que usava na 7.3.0. Mensagens diretas levam cerca de metade do tempo no Node e 39% menos no Bun.
+Com 250 conexões em um processo, um bot em repouso precisa de menos da metade da memória que usava na 7.3.0. Mensagens diretas levam menos da metade do tempo no Node e metade do tempo no Bun.
 
 {/* chart */}
 <Frame caption="7.4.0, 7.3.0 e 7.0.0-rc14 com 250 contas no Node.js e no Bun">
@@ -87,19 +87,16 @@ Com 250 conexões em um processo, um bot em repouso precisa de menos da metade d
 
 | 7.3.0 → 7.4.0 | Node | Bun |
 |---|---|---|
-| Atraso de uma mensagem direta | 4,45 → 2,37 ms (**-49%**) | 2,23 → 1,35 ms (**-39%**) |
-| 1% das mensagens diretas mais lentas | 26,4 → 11,2 ms (**-58%**) | 10,0 → 6,0 ms (**-43%**) |
-| Atraso de uma mensagem em grupo | 19,81 → 16,33 ms (**-17%**) | 14,26 → 11,43 ms (**-20%**) |
-| Primeira mensagem para um grupo novo | 1.022 → 781 ms (**-23%**) | 831 → 548 ms (**-34%**) |
-| CPU por mensagem direta | 5,45 → 3,58 ms (**-34%**) | 3,13 → 2,27 ms (**-26%**) |
-| CPU por mensagem em grupo | 1,73 → 1,44 ms (**-13%**) | 1,31 → 0,93 ms (**-28%**) |
-| CPU por primeira mensagem para um grupo novo | 6,26 → 4,43 ms (**-29%**) | 4,44 → 2,86 ms (**-34%**) |
-| CPU por mensagem, tráfego misto | 9,21 → 9,25 ms (**+3%**) | 4,41 → 3,63 ms (**-17%**) |
-| Memória em repouso | 810 → 358 MB (**-56%**) | 783 → 285 MB (**-64%**) |
-| Pico de memória | 1.335 → 1.057 MB (**-22%**) | 1.566 → 722 MB (**-54%**) |
-| Conectar todas as 250 | 19,8 → 16,6 s (**-16%**) | 16,2 → 9,5 s (**-41%**) |
+| Atraso de uma mensagem direta | 5,05 → 2,15 ms (**-57%**) | 2,50 → 1,25 ms (**-50%**) |
+| 1% das mensagens diretas mais lentas | 29,3 → 9,39 ms (**-68%**) | 11,8 → 5,12 ms (**-57%**) |
+| Atraso de uma mensagem em grupo | 20,8 → 14,3 ms (**-31%**) | 14,9 → 10,1 ms (**-32%**) |
+| Primeira mensagem para um grupo novo | 1.042 → 705 ms (**-32%**) | 852 → 489 ms (**-43%**) |
+| CPU por mensagem, tráfego misto | 8,10 → 9,24 ms (**+14%**) | 4,55 → 3,37 ms (**-26%**) |
+| Memória em repouso | 821 → 255 MB (**-69%**) | 785 → 268 MB (**-66%**) |
+| Pico de memória | 1.299 → 932 MB (**-28%**) | 1.603 → 648 MB (**-60%**) |
+| Conectar todas as 250 | 20,1 → 11,6 s (**-42%**) | 16,2 → 9,34 s (**-42%**) |
 
-Rodamos as duas versões 16 vezes no nosso próprio servidor de testes, com o estado de autenticação na memória. Cada porcentagem é a mediana da mudança entre essas rodadas, então pode diferir um pouco dos dois valores ao lado.
+Rodamos as duas versões várias vezes no nosso próprio servidor de testes, com o estado de autenticação na memória. Cada valor é a mediana dessas rodadas.
 
 O que mudou:
 

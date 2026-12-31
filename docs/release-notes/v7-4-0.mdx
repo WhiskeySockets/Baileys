@@ -1,9 +1,9 @@
 ---
 title: "v7.4.0"
-description: "A security fix, payment buttons, forms, chat themes and sticker reactions, one SQLite or Postgres store for all your accounts, less memory for each connection, and more than 100 fixes."
+description: "A security fix, payment buttons, forms, chat themes, one database for all your accounts and less memory for each connection."
 ---
 
-7.4.0 is the last big release of the year, and the largest one of Baileys Advent. Your bot can send payment buttons, forms and chat themes. All your accounts fit in one SQLite file or a Postgres database. Messages take less work and connections less memory, and more than 100 fixes went in.
+Released on 2026-12-31. 7.4.0 is the last big release of the year, and the largest one of Baileys Advent. Your bot can send payment buttons, forms and chat themes. All your accounts fit in one SQLite file or a Postgres database. Messages take less work and connections less memory, and more than 100 fixes went in.
 
 You don't have to link your accounts again, and nothing was removed from the public API. A few behaviors changed. Read [Before you upgrade](#before-you-upgrade).
 
@@ -76,7 +76,7 @@ Most projects need no changes. Check these if they apply to you:
 
 ## Faster and lighter
 
-With 250 connections in one process, an idle bot needs less than half the memory it did in 7.3.0. Direct messages take about half the time on Node and 39% less on Bun.
+With 250 connections in one process, an idle bot needs less than half the memory it did in 7.3.0. Direct messages take less than half the time on Node and half the time on Bun.
 
 {/* chart */}
 <Frame caption="7.4.0, 7.3.0 and 7.0.0-rc14 with 250 accounts on Node.js and Bun">
@@ -87,19 +87,16 @@ With 250 connections in one process, an idle bot needs less than half the memory
 
 | 7.3.0 → 7.4.0 | Node | Bun |
 |---|---|---|
-| Direct message delay | 4.45 → 2.37 ms (**-49%**) | 2.23 → 1.35 ms (**-39%**) |
-| Slowest 1% of direct messages | 26.4 → 11.2 ms (**-58%**) | 10.0 → 6.0 ms (**-43%**) |
-| Group message delay | 19.81 → 16.33 ms (**-17%**) | 14.26 → 11.43 ms (**-20%**) |
-| First message to a new group | 1,022 → 781 ms (**-23%**) | 831 → 548 ms (**-34%**) |
-| CPU per direct message | 5.45 → 3.58 ms (**-34%**) | 3.13 → 2.27 ms (**-26%**) |
-| CPU per group message | 1.73 → 1.44 ms (**-13%**) | 1.31 → 0.93 ms (**-28%**) |
-| CPU per first message to a new group | 6.26 → 4.43 ms (**-29%**) | 4.44 → 2.86 ms (**-34%**) |
-| CPU per message, mixed traffic | 9.21 → 9.25 ms (**+3%**) | 4.41 → 3.63 ms (**-17%**) |
-| Memory when idle | 810 → 358 MB (**-56%**) | 783 → 285 MB (**-64%**) |
-| Peak memory | 1,335 → 1,057 MB (**-22%**) | 1,566 → 722 MB (**-54%**) |
-| Connecting all 250 | 19.8 → 16.6 s (**-16%**) | 16.2 → 9.5 s (**-41%**) |
+| Direct message delay | 5.05 → 2.15 ms (**-57%**) | 2.50 → 1.25 ms (**-50%**) |
+| Slowest 1% of direct messages | 29.3 → 9.39 ms (**-68%**) | 11.8 → 5.12 ms (**-57%**) |
+| Group message delay | 20.8 → 14.3 ms (**-31%**) | 14.9 → 10.1 ms (**-32%**) |
+| First message to a new group | 1,042 → 705 ms (**-32%**) | 852 → 489 ms (**-43%**) |
+| CPU per message, mixed traffic | 8.10 → 9.24 ms (**+14%**) | 4.55 → 3.37 ms (**-26%**) |
+| Memory when idle | 821 → 255 MB (**-69%**) | 785 → 268 MB (**-66%**) |
+| Peak memory | 1,299 → 932 MB (**-28%**) | 1,603 → 648 MB (**-60%**) |
+| Connecting all 250 | 20.1 → 11.6 s (**-42%**) | 16.2 → 9.34 s (**-42%**) |
 
-We ran both versions 16 times against our own test server, with the auth state in memory. Each percentage is the median change across those runs, so it can differ slightly from the two values next to it.
+We ran both versions several times against our own test server, with the auth state in memory. Each value is the median of those runs.
 
 What changed:
 
