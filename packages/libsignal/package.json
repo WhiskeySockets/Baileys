@@ -69,7 +69,8 @@
 	"files": [
 		"dist",
 		"README.md",
-		"LICENSE"
+		"LICENSE",
+		"THIRD_PARTY_LICENSES.md"
 	],
 	"scripts": {
 		"clean": "node scripts/clean.mjs",

@@ -1,5 +1,5 @@
 // Counts what the library asks SQLite to do, through the released `useSqliteAuthState`.
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -67,19 +67,46 @@ const COUNTING = {
 	'bun:sqlite': countCalls
 }
 
-/** Lets the library open its files with drivers that count. */
-export const countStatements = ({ sqliteDriverLoaders }) => {
+/** The connection that the library has to each file. */
+const databases = new Map()
+
+/**
+ * SQLite copies its log into the database after every 1000 pages, so this would fall into some runs of a case only. Here
+ * the library opens its files without that, and `checkpoint` does it between the runs.
+ */
+export const holdCheckpoints = ({ sqliteDriverLoaders }, wrap = (_, Database) => Database) => {
 	for (const [driver, load] of Object.entries(sqliteDriverLoaders)) {
 		sqliteDriverLoaders[driver] = async () => {
-			const Counting = COUNTING[driver](await load())
+			const Database = wrap(driver, await load())
 			return function (path) {
-				const database = new Counting(path)
-				// the log of changes then keeps every page, so that `written` can count them
+				const database = new Database(path)
 				database.exec('PRAGMA wal_autocheckpoint = 0')
+				databases.set(path, database)
 				return database
 			}
 		}
 	}
+}
+
+/** Lets the library open its files with drivers that count. The log keeps every page, so that `written` can count them. */
+export const countStatements = library => holdCheckpoints(library, (driver, Database) => COUNTING[driver](Database))
+
+/** When the log of each file last changed before a checkpoint. */
+const copied = new Map()
+
+/**
+ * Copies the log into the database, so that the next commit starts it anew. The library's own connection does it, as in an
+ * app: after one of another connection, it would have to read everything from the file again.
+ *
+ * @returns whether there was something new to copy
+ */
+export const checkpoint = path => {
+	const log = statSync(`${path}-wal`, { bigint: true, throwIfNoEntry: false })
+	if (!log?.size || copied.get(path) === log.mtimeNs) return false
+	const { busy, log: pages, checkpointed } = databases.get(path).prepare('PRAGMA wal_checkpoint').get()
+	if (busy || pages !== checkpointed) throw new Error(`the checkpoint copied ${checkpointed} of ${pages} pages`)
+	copied.set(path, log.mtimeNs)
+	return true
 }
 
 /** Opens an account in a new file, the way an app does. `reopen` closes the file and opens it again. */

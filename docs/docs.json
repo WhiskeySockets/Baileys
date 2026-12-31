@@ -180,6 +180,7 @@
                       {
                         "group": "Advanced",
                         "pages": [
+                          "advanced/raw-messages",
                           "advanced/custom-functionality",
                           "advanced/usync",
                           "advanced/interactive-internals",
@@ -599,6 +600,7 @@
                       {
                         "group": "Avançado",
                         "pages": [
+                          "pt-BR/advanced/raw-messages",
                           "pt-BR/advanced/custom-functionality",
                           "pt-BR/advanced/usync",
                           "pt-BR/advanced/interactive-internals",

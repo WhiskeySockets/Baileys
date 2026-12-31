@@ -15,8 +15,18 @@ import type { SignalRepositoryWithLIDStore } from '../Signal'
 import type { CacheStore, PossiblyExtendedCacheStore } from '../Socket'
 import type { UsernameUpdate } from '../Username'
 
+/** How long a privacy token counts. */
+export type TcTokenLifetime = {
+	/** The length of one period, in seconds. */
+	duration: number
+	/** How many periods a token counts, with the one it was made in. */
+	buckets: number
+}
+
 /** Settings WhatsApp's server sends that change how Baileys behaves. */
 export type ServerProps = {
+	/** Send a fallback token (`cstoken`) to people who gave you no privacy token. */
+	nctTokenSendEnabled?: boolean
 	/** Send a privacy token with messages in one-to-one chats. */
 	privacyTokenOn1to1: boolean
 	/** Send a privacy token when asking for someone's profile picture. */
@@ -27,6 +37,16 @@ export type ServerProps = {
 	placeholderMessageResendMaxDays: number
 	/** Whether usernames are shown and sent. */
 	usernameContactDisplay: boolean
+	/** Send privacy tokens when creating a group. */
+	privacyTokenOnGroupCreate?: boolean
+	/** Send privacy tokens when adding someone to a group. */
+	privacyTokenOnGroupAdd?: boolean
+	/** Send privacy tokens when checking who is on WhatsApp. */
+	privacyTokenOnLookup?: boolean
+	/** How long a token from a contact counts. Missing until the server sent its settings. */
+	tcTokenLifetime?: TcTokenLifetime
+	/** How long a token sent to a contact counts. Missing until the server sent its settings. */
+	tcTokenSentLifetime?: TcTokenLifetime
 }
 
 /** A device of a person, with its full JID. */

@@ -234,12 +234,24 @@ sock.ev.on('groups.update', (updates) => {
 
 sock.ev.on('group-participants.update', ({ id, author, participants, action }) => {
   // action is 'add' | 'remove' | 'promote' | 'demote' | 'modify'
-  console.log(`Group ${id}: ${action} by ${author}`)
+  console.log(`Group ${id}: ${action} by ${author ?? 'nobody named'}`)
   for (const p of participants) {
-    console.log(` - ${p.id}`)
+    console.log(` - ${p.id}`, p.reason) // for example 'invite': joined with the invite link
   }
 })
 ```
+
+`author` is missing when WhatsApp names nobody, for example when someone was not added by another member. For `add`, each participant's `reason` says how they joined, if WhatsApp sends it:
+
+| `reason` | How they joined |
+|---|---|
+| `invite` | With the group's invite link |
+| `accept` | By accepting a private invite |
+| `linked_group_join` | Through the community the group belongs to |
+| `auto_add`, `invite_auto_add`, `general_chat_auto_add` | Added automatically in a community |
+| `default_sub_group_admin_add`, `default_sub_group_promote` | Added to the community's announcement group, or made an admin there |
+
+Without a `reason` but with an `author`, that person added them.
 
 `modify` fires when a group member changes their phone number. Each entry in `participants` has the member's `id`, plus `phoneNumber` when `id` is a LID, or `lid` when `id` is a phone number JID, if WhatsApp sends them.
 

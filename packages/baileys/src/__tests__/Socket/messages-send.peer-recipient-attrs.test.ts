@@ -1,4 +1,5 @@
 import { jest } from '@jest/globals'
+import { createHmac } from 'node:crypto'
 import P from 'pino'
 import { proto } from 'protococktail'
 import { AbstractSocketClient } from '../../Socket/Client/types'
@@ -39,7 +40,7 @@ jest.unstable_mockModule('../../Socket/Client/index', () => ({
 const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
 const { default: makeWASocket } = await import('../../Socket')
 const { initAuthCreds } = await import('../../Utils/auth-utils')
-const { decodeBinaryNode } = await import('../../WABinary')
+const { decodeBinaryNode, getBinaryNodeChildBuffer } = await import('../../WABinary')
 
 const ME_PN = '5511999999999:4@s.whatsapp.net'
 const ME_PN_BARE = '5511999999999@s.whatsapp.net'
@@ -72,6 +73,7 @@ type SetupOptions = {
 	lidToPn?: Record<string, string>
 	meUsername?: string
 	usernameContactDisplay?: boolean
+	token?: Buffer
 	/** when we last sent the peer a tctoken; `null` for never. By default just now, which prevents the IQ */
 	tcTokenSentAt?: number | null
 }
@@ -117,7 +119,14 @@ const setupSocket = async (opts: SetupOptions = {}) => {
 						const { tcTokenSentAt = Math.floor(Date.now() / 1000) } = opts
 						if (tcTokenSentAt === null) return {}
 						return Object.fromEntries(
-							ids.map(id => [id, { token: Buffer.alloc(0), senderTimestamp: tcTokenSentAt }])
+							ids.map(id => [
+								id,
+								{
+									token: opts.token ?? Buffer.alloc(0),
+									timestamp: String(tcTokenSentAt),
+									senderTimestamp: tcTokenSentAt
+								}
+							])
 						) as { [id: string]: SignalDataTypeMap[T] }
 					}
 
@@ -186,6 +195,60 @@ const setupSocket = async (opts: SetupOptions = {}) => {
 
 	return { sock, ws, relayAndCapture, teardown, usyncSpy, tcTokenReads, getLIDForPNSpy: () => getLIDForPNSpy! }
 }
+
+describe('cstoken fallback', () => {
+	const salt = Buffer.from('test salt')
+	const expected = createHmac('sha256', salt).update(PEER_LID).digest()
+
+	it('requires the send prop and salt and uses the same account LID for both addresses', async () => {
+		const { sock, relayAndCapture, teardown } = await setupSocket({ lidToPn: { [PEER_LID]: PEER_PN } })
+		try {
+			sock.authState.creds.nctSalt = salt
+			expect(getBinaryNodeChildBuffer(await relayAndCapture(PEER_LID), 'cstoken')).toBeUndefined()
+			sock.serverProps.nctTokenSendEnabled = true
+			for (const jid of [PEER_LID, PEER_PN]) {
+				expect(getBinaryNodeChildBuffer(await relayAndCapture(jid), 'cstoken')).toEqual(expected)
+			}
+
+			sock.authState.creds.nctSalt = undefined
+			expect(getBinaryNodeChildBuffer(await relayAndCapture(PEER_LID), 'cstoken')).toBeUndefined()
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('prefers a valid tctoken and falls back after expiry', async () => {
+		const token = Buffer.from('peer token')
+		for (const expired of [false, true]) {
+			const { sock, relayAndCapture, teardown } = await setupSocket({ token, tcTokenSentAt: expired ? 1 : undefined })
+			try {
+				sock.authState.creds.nctSalt = salt
+				sock.serverProps.nctTokenSendEnabled = true
+				const stanza = await relayAndCapture(PEER_LID)
+				expect(getBinaryNodeChildBuffer(stanza, 'tctoken')).toEqual(expired ? undefined : token)
+				expect(getBinaryNodeChildBuffer(stanza, 'cstoken')).toEqual(expired ? expected : undefined)
+			} finally {
+				await teardown()
+			}
+		}
+	})
+
+	it('skips unknown LIDs, self, groups, bots and device retries', async () => {
+		const { sock, relayAndCapture, teardown } = await setupSocket()
+		try {
+			sock.authState.creds.nctSalt = salt
+			sock.serverProps.nctTokenSendEnabled = true
+			for (const jid of [PEER_PN, ME_LID_BARE, GROUP_JID, AI_HUB_LID]) {
+				expect(getBinaryNodeChildBuffer(await relayAndCapture(jid), 'cstoken')).toBeUndefined()
+			}
+
+			const retry = await relayAndCapture(PEER_LID, undefined, { participant: { jid: PEER_LID_DEVICE, count: 1 } })
+			expect(getBinaryNodeChildBuffer(retry, 'cstoken')).toBeUndefined()
+		} finally {
+			await teardown()
+		}
+	})
+})
 
 describe('1:1 send peer_recipient_* attributes (WAWebSendMsgCreateFanoutStanza / WAWebSendMsgCreateDeviceStanza)', () => {
 	describe('initial 1:1 fanout sends to @lid', () => {

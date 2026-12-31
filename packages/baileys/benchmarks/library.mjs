@@ -9,9 +9,15 @@ export const OWN_PACKAGE = fileURLToPath(new URL('..', import.meta.url))
 /** How many runs of a case only warm it up before its time counts: Bun still compiles code in the 7th. */
 export const WARM_UP = 8
 
+/**
+ * Where each process starts. If two that talk to each other had the same numbers, both could make the same ratchet key,
+ * and a session can't hold that. All seeds are places in one cycle of 2 ** 32 numbers, and these are half of it apart.
+ */
+export const SEEDS = { client: 0x5eed, server: 0x5eed + 2 ** 31 }
+
 /** mulberry32: keys, IDs and padding must be the same in every run, not secret */
-const seedRandom = () => {
-	let state = 0x5eed
+const seedRandom = seed => {
+	let state = seed
 	const next = () => {
 		state = (state + 0x6d2b79f5) | 0
 		let t = Math.imul(state ^ (state >>> 15), 1 | state)
@@ -50,7 +56,7 @@ export const logger = {
 }
 
 /** @param packageDir - the `packages/baileys` folder of a built checkout */
-export const loadLibrary = async (packageDir = OWN_PACKAGE) => {
-	seedRandom()
+export const loadLibrary = async (packageDir = OWN_PACKAGE, seed = SEEDS.client) => {
+	seedRandom(seed)
 	return import(pathToFileURL(join(packageDir, 'lib/index.js')).href)
 }

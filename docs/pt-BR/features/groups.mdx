@@ -234,14 +234,26 @@ sock.ev.on('groups.update', (updates) => {
 
 sock.ev.on('group-participants.update', ({ id, author, participants, action }) => {
   // action is 'add' | 'remove' | 'promote' | 'demote' | 'modify'
-  console.log(`Group ${id}: ${action} by ${author}`)
+  console.log(`Group ${id}: ${action} by ${author ?? 'nobody named'}`)
   for (const p of participants) {
-    console.log(` - ${p.id}`)
+    console.log(` - ${p.id}`, p.reason) // for example 'invite': joined with the invite link
   }
 })
 ```
 
 `author` e os participantes costumam ser LIDs. `authorPn` e `authorUsername` vêm preenchidos quando o WhatsApp os envia.
+
+`author` não vem quando o WhatsApp não informa ninguém, por exemplo quando a pessoa não foi adicionada por outro membro. Em `add`, o `reason` de cada participante diz como a pessoa entrou, se o WhatsApp o enviar:
+
+| `reason` | Como a pessoa entrou |
+|---|---|
+| `invite` | Pelo link de convite do grupo |
+| `accept` | Ao aceitar um convite privado |
+| `linked_group_join` | Pela comunidade à qual o grupo pertence |
+| `auto_add`, `invite_auto_add`, `general_chat_auto_add` | Adicionada automaticamente em uma comunidade |
+| `default_sub_group_admin_add`, `default_sub_group_promote` | Adicionada ao grupo de avisos da comunidade, ou promovida a admin nele |
+
+Sem `reason`, mas com `author`, foi essa pessoa quem adicionou.
 
 `modify` dispara quando um membro do grupo troca de número de telefone. Cada item em `participants` traz o `id` do membro, mais `phoneNumber` quando o `id` é um LID, ou `lid` quando o `id` é um JID de número de telefone, se o WhatsApp os enviar.
 

@@ -41,7 +41,7 @@ import { getChatThemeChange } from './chat-theme'
 import { describeError } from './describe-error'
 import { getFirstSync } from './first-sync-settings'
 import { toNumber } from './generics'
-import { downloadAndProcessHistorySyncNotification } from './history'
+import { readHistoryWithSalt } from './history'
 import type { ILogger } from './logger'
 import { publishHistoryMemberLabels, publishMemberLabel, rememberMemberLabel } from './member-label'
 import { decryptMessageAddon, getMessageAddonKind, makeAddonParentLookup, SECRET_ENC_TYPE } from './message-addon'
@@ -668,16 +668,21 @@ const emitMemberTag = ({ key, message, messageTimestamp }: WAMessage, ev: CoreEv
 		return
 	}
 
-	publishMemberLabel(ev, {
-		labelTimestamp: Number(protocolMsg.memberLabel.labelTimestamp) || undefined,
-		groupId: jidNormalizedUser(key.remoteJid!),
-		label: protocolMsg.memberLabel.label ?? '',
-		showAdminBadge: !!protocolMsg.memberLabel.showAdminBadge,
-		participant: key.participant!,
-		participantAlt: key.participantAlt!,
-		// a message recovered from the phone can lack one, and 0 or NaN would break ordering by time
-		messageTimestamp: Number(messageTimestamp) || undefined
-	})
+	publishMemberLabel(
+		ev,
+		{
+			labelTimestamp: Number(protocolMsg.memberLabel.labelTimestamp) || undefined,
+			groupId: jidNormalizedUser(key.remoteJid!),
+			label: protocolMsg.memberLabel.label ?? '',
+			showAdminBadge: !!protocolMsg.memberLabel.showAdminBadge,
+			participant: key.participant!,
+			participantAlt: key.participantAlt!,
+			// a message recovered from the phone can lack one, and 0 or NaN would break ordering by time
+			messageTimestamp: Number(messageTimestamp) || undefined
+		},
+		false,
+		key.id ?? undefined
+	)
 }
 
 /** Publish a theme change, whether the message came directly or from the primary phone */
@@ -717,7 +722,7 @@ const readHistoryChunk = async (
 		syncType === proto.Message.HistorySyncType.INITIAL_BOOTSTRAP && !msg.initialHistBootstrapInlinePayload
 	for (let attempts = 1; ; attempts++) {
 		try {
-			return await downloadAndProcessHistorySyncNotification(msg, options, logger, host)
+			return await readHistoryWithSalt(msg, options, logger, host)
 		} catch (err) {
 			let retriable = !options.signal?.aborted && isHistoryNetworkError(err)
 			if (bootstrap && retriable && attempts < 3) {
@@ -915,8 +920,17 @@ const processMessage = async (
 					)
 
 					if (process) {
-						const data = await readHistoryChunk(histNotification, options, ev, logger, getMediaHost?.(), historyChunk)
+						const { data, nctSalt } = await readHistoryChunk(
+							histNotification,
+							options,
+							ev,
+							logger,
+							getMediaHost?.(),
+							historyChunk
+						)
 						historyChunk?.assertActive()
+
+						if (nctSalt?.length) ev.emit('creds.update', { nctSalt: Buffer.from(nctSalt) })
 
 						if (data.lidPnMappings?.length) {
 							logger?.debug({ count: data.lidPnMappings.length }, 'processing LID-PN mappings from history sync')

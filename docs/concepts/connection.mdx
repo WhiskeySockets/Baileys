@@ -35,11 +35,11 @@ With `autoConnect: false`, the `reconnect` option decides what happens after a d
 
 `defaultReconnectPolicy` does this:
 
-- `restartRequired` (515), which WhatsApp sends after pairing: reconnect at once
+- `restartRequired` (515), which WhatsApp sends after pairing: reconnect at once. If Baileys was already retrying, for any reason, wait as for any other error, or stop if the account is not paired yet
 - `loggedOut` (401), `forbidden` (403), `multideviceMismatch` (411) and `connectionReplaced` (440): stop
 - a close from `disconnect()` or `logout()`: stop
 - the account is not paired yet, for example the QR codes ran out: stop
-- anything else: wait 1 s, 2 s, 4 s and so on, up to 30 s, plus up to 250 ms of jitter. If the connection is lost (408 or 428) after it was open for 10 s or longer, the first attempt does not wait that 1 s
+- anything else: wait 1 s, 2 s, 4 s and so on, up to 30 s. Each wait is up to 25% shorter or longer at random, but never over 30 s, so that many accounts do not all reconnect at the same moment. If the connection is lost (408 or 428) after it was open for 10 s or longer, the first attempt comes within 250 ms
 
 A custom policy gets a `ReconnectContext`:
 
@@ -177,7 +177,7 @@ sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
 
 | `DisconnectReason` | Code | What happened | What to do |
 |---|---|---|---|
-| `restartRequired` | 515 | Normal after pairing | Reconnect at once |
+| `restartRequired` | 515 | Normal after pairing | Reconnect at once, and with backoff if it repeats |
 | `connectionClosed` | 428 | The connection was closed, for example by `disconnect()` | Reconnect with backoff, unless you closed it |
 | `connectionLost`, `timedOut` | 408 | The connection dropped, or a keep-alive went unanswered | Reconnect with backoff |
 | `badSession` | 500 | An error at WhatsApp. The session is not broken. | Reconnect with backoff |
@@ -198,7 +198,7 @@ When WhatsApp ends the connection with a `<stream:error>`, Baileys reports a sta
 | `<conflict type="replaced">`, with or without a `code` | `440` (`connectionReplaced`) | Another client took over the session. Do not reconnect automatically. |
 | `<conflict>` of any other type, such as `device_removed`, with or without a `code` | `401` (`loggedOut`) | The device was removed. Delete the auth state and pair again. |
 | `code="516"` | `401` (`loggedOut`) | WhatsApp Web logs out on this code. Pair again. |
-| `code="515"` | `515` (`restartRequired`) | Reconnect right away. This is normal after pairing. |
+| `code="515"` | `515` (`restartRequired`) | Reconnect right away. This is normal after pairing. If it repeats, reconnect with backoff. |
 | `code` of `401`, `403`, `411` or `440` without a `<conflict>` child | The same code | Do not reconnect. `defaultReconnectPolicy` stops on these codes. After `401` (`loggedOut`), delete the auth state and pair again. |
 | Any other `code` without a `<conflict>` child, such as `500` or `503` | The same code | `500` (`badSession`) is a server-side error, not a broken session. Reconnect with backoff. |
 | No `code` and no `<conflict>` child, with another child such as `<ack>` or `<xml-not-well-formed>`, or with no child at all | `408` (`connectionLost`) | The credentials are fine. Reconnect. |
@@ -255,11 +255,13 @@ sock.ev.on('connection.update', ({ loginFailure }) => {
 
 After `logout`, the credentials no longer work. Delete the auth state before you pair again.
 
-`registerConnectionEndHandler(handler)` runs `handler` each time a connection ends, before `connection: 'close'` is emitted. `registerSocketEndHandler(handler)` runs once, when the socket is destroyed.
+`registerConnectionEndHandler(handler)` runs `handler` each time a connection ends, before `connection: 'close'` is emitted. `registerSocketEndHandler(handler)` runs once, when the socket is destroyed. Inside a connection-end handler, `end()`, `destroy()` and `disconnect()` can return before the connection has finished closing. With `autoConnect: false`, work that a finished handler left running, such as a timer, can call them while your other connection-end handlers still run. These calls wait until the close is done, but for at most 10 seconds, and not if the socket is already being destroyed. The 10 seconds also apply to later calls from anything a handler started, such as a new connection. If the close needs longer than that, it finishes after the calls return.
 
 If a message is still being processed when the connection ends, it reaches your listeners before `connection: 'close'`. The close waits up to 2 seconds for it, but not for chat history or for messages that could not be decrypted. With `autoConnect: false`, these messages, and a message that needs more than the 2 seconds, can arrive after the close. A message that is still waiting for its turn, or a bot reply that could not be acknowledged, is sent again by the server on the next connection. After a logout the server sends nothing again, so with `autoConnect: false` such a message can still arrive after the close.
 
-Before you create the next socket for the same account, wait for `connection: 'close'`. If you end the socket yourself, `await sock.end(undefined)` is enough.
+Before you create the next socket for the same account, wait for `connection: 'close'`. If you end the socket yourself, `await sock.end(undefined)` is enough. Inside a connection-end handler neither works: `end()` can return before the close, and waiting for `connection: 'close'` there never finishes, because the close waits for the handler. Create the next socket in your `connection.update` listener.
+
+The close doesn't wait for your own listeners, such as the one that saves the credentials. Before your process exits or you close your database, close the socket and call `saveCreds()` once more. [Session management](/authentication/session-management) shows the order. If you wrote your own store, wait for its earlier saves first, so that an older one can't finish last.
 
 ## Related
 

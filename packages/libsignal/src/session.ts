@@ -18,6 +18,7 @@ import { isLegacySessionRecord, legacySkippedKeyLimit } from './legacy-session.j
 import { toTypedRecord } from './legacy-session-codec.js'
 import { hasWrites, withCoreAddress, withLock } from './lock.js'
 import { readPreKeyHeader } from './prekey-header.js'
+import { buildSessionFromBundle } from './session-bundle.js'
 import { hasOpenSession, toStoredSession } from './session-format.js'
 import { stepSession } from './session-step.js'
 import type { LocalIdentity, SessionStore, SignalOptions, SignalWrites, StoredSession } from './store.js'
@@ -121,6 +122,7 @@ const toWrites = (id: string, changes: SignalChanges, options: SignalOptions): S
 }
 
 type Stepped = { output: Uint8Array; pkmsg?: true }
+const EMPTY_STEP: Stepped = { output: new Uint8Array(0) }
 
 /**
  * The shared lock → snapshot → core → commit sequence. `run` may throw core
@@ -134,7 +136,8 @@ const runSession = <T extends { changes: SignalChanges }>(
 	direction: Direction,
 	run: (snapshot: SignalSnapshot, handle: ProtocolAddress) => Promise<T>,
 	prekeyMessage?: Uint8Array,
-	payload?: Uint8Array
+	payload?: Uint8Array,
+	bundle?: PreKeyBundle
 ): Promise<T | Stepped> => {
 	const id = addressToString(address)
 	return withLock(
@@ -145,14 +148,15 @@ const runSession = <T extends { changes: SignalChanges }>(
 		],
 		async () => {
 			let rows: Rows | undefined
-			// A step needs no address handle. Leave invalid inputs to the core constructor.
-			if (
-				payload &&
-				(options.sessionFormat ?? 'legacy') === 'legacy' &&
+			const validAddress =
 				typeof address.name === 'string' &&
 				!address.name.includes('.') &&
-				typeof address.deviceId === 'number'
-			) {
+				typeof address.deviceId === 'number' &&
+				Number.isInteger(address.deviceId) &&
+				address.deviceId >= 0 &&
+				address.deviceId <= 0xffff_ffff
+			// A fast path needs no address handle. Leave invalid inputs to the core constructor.
+			if (payload && (options.sessionFormat ?? 'legacy') === 'legacy' && validAddress) {
 				rows = await Promise.all([store.getLocalIdentity(), store.loadSession(id), store.loadIdentity(id)])
 				const [local, stored, peerIdentity] = rows
 				if (isLegacySessionRecord(stored)) {
@@ -160,6 +164,32 @@ const runSession = <T extends { changes: SignalChanges }>(
 					if (step) {
 						await store.commit({ sessions: { [id]: step.row } })
 						return step
+					}
+				}
+			} else if (
+				bundle &&
+				validAddress &&
+				(options.sessionFormat === undefined ||
+					options.sessionFormat === 'legacy' ||
+					options.sessionFormat === 'native')
+			) {
+				rows = await Promise.all([store.getLocalIdentity(), store.loadSession(id), store.loadIdentity(id)])
+				const [local, stored, peerIdentity] = rows
+				if (stored == null) {
+					const session = buildSessionFromBundle(local, peerIdentity, bundle, options.sessionFormat ?? 'legacy')
+					if (session) {
+						const writes: SignalWrites = { sessions: { [id]: session } }
+						if (peerIdentity == null) {
+							const identity = new Uint8Array(bundle.identityKey)
+							if (store.isTrustedIdentity && !(await store.isTrustedIdentity(id, identity, 'sending'))) {
+								throw new UntrustedIdentityError(id, identity)
+							}
+
+							writes.identities = { [id]: identity }
+						}
+
+						await store.commit(writes)
+						return EMPTY_STEP
 					}
 				}
 			}
@@ -310,7 +340,10 @@ export const processPreKeyBundle = async (
 					signature: bundle.signedPreKey.signature
 				}
 			})
-		)
+		),
+		undefined,
+		undefined,
+		bundle
 	)
 }
 

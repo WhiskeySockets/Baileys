@@ -68,6 +68,7 @@ import { bytesField, readFields, varintField } from '../Utils/proto-wire'
 import {
 	isHostedLidUser,
 	isHostedPnUser,
+	isJidGroup,
 	isLidUser,
 	isPnUser,
 	jidDecode,
@@ -173,6 +174,23 @@ export const lookUpSession = <T extends SessionLookup>(
 	return (lookUp ? lookUp(jid, checkConnection) : repository[lookup](jid)) as ReturnType<
 		SignalRepositoryWithLIDStore[T]
 	>
+}
+
+type SessionWriteListener = (id: string) => void
+
+const sessionWriteHooks = new WeakMap<object, { fn?: SessionWriteListener }>()
+
+/** Notifies a socket when a session is saved under a phone number. */
+export const onSessionWrite = (repository: object, listener: SessionWriteListener): boolean => {
+	const hook = sessionWriteHooks.get(repository)
+	if (!hook) return false
+	hook.fn = listener
+	return true
+}
+
+const isLidSessionId = (id: string) => {
+	const dot = id.indexOf('.')
+	return dot > 0 && (id.endsWith('_1', dot) || id.endsWith('_129', dot))
 }
 
 export function makeLibSignalRepository(
@@ -355,12 +373,19 @@ async function encryptForGroup(
 	options: SignalOptions
 ) {
 	let senderKeyReplaced = false
+	const forgetHolders = async () => {
+		await keys.set({ 'sender-key-memory': { [group]: null } })
+		senderKeyReplaced = true
+	}
+
 	const encrypted = await groupEncrypt(store, group, jidToSignalProtocolAddress(meId), data, {
 		...options,
-		// This runs inside the sender key transaction. Its one save must invalidate the old holders too.
-		onSenderKeyReplaced: async () => {
-			await keys.set({ 'sender-key-memory': { [group]: null } })
-			senderKeyReplaced = true
+		// Invalidate stale holders in the same transaction that saves the new sender key.
+		onSenderKeyReplaced: forgetHolders,
+		onSenderKeyCreated: async () => {
+			if (!isJidGroup(group)) return
+			const holders = await keys.get('sender-key-memory', [group])
+			if (holders[group]) await forgetHolders()
 		}
 	})
 	return senderKeyReplaced ? { ...encrypted, senderKeyReplaced } : encrypted
@@ -420,7 +445,8 @@ function makeStandardRepository(
 	 */
 	const readableRows = new WeakSet<object>()
 	const options: SignalOptions = { logger }
-	const sharedStore = signalStore(auth, parsedKeys, readableRows)
+	const onWrite: { fn?: SessionWriteListener } = {}
+	const sharedStore = signalStore(auth, parsedKeys, readableRows, onWrite)
 	const ordinaryStores = makeScopedStores(sharedStore)
 	const { store, statusStore } = ordinaryStores
 
@@ -695,6 +721,7 @@ function makeStandardRepository(
 					: [...(userDevices ?? []), ...((await devicesFromSessionIds())?.get(pn.user) ?? ['0'])]
 			)
 			devices.add(String(pn.device ?? 0))
+			if (lid.device) devices.add(String(lid.device))
 			// The device lookup can outlive a transaction that was also saving the pair.
 			if (sealedTransaction(parsedKeys)) return { migrated: 0, skipped: devices.size, total: devices.size }
 			const { sessionIds, routes } = sessionRoutes(pn.user, lid.user, devices)
@@ -739,6 +766,7 @@ function makeStandardRepository(
 	}
 
 	inboundMigrations.add(repository.migrateSession)
+	sessionWriteHooks.set(repository, onWrite)
 	return repository
 }
 
@@ -760,7 +788,8 @@ function makeLidLayoutRepository(
 	const readableRows = new WeakSet<object>()
 	// such a store converts the core's own records itself
 	const options: SignalOptions = { logger, sessionFormat: 'native', senderKeyFormat: 'native' }
-	const sharedStore = signalStore(auth, parsedKeys, readableRows)
+	const onWrite: { fn?: SessionWriteListener } = {}
+	const sharedStore = signalStore(auth, parsedKeys, readableRows, onWrite)
 
 	/**
 	 * In a transaction of someone else, everything would be saved at its end, but the locks would be free before. Then
@@ -1125,6 +1154,7 @@ function makeLidLayoutRepository(
 	checkedLookups.set(repository.getSessionInfo, getSessionInfo)
 	checkedLookups.set(repository.validateSession, (jid, check) => validateSession(jid, undefined, check))
 	inboundMigrations.add(repository.migrateSession)
+	sessionWriteHooks.set(repository, onWrite)
 	return repository
 }
 
@@ -1436,7 +1466,8 @@ function signalStore(
 	{ creds }: SignalAuthState,
 	keys: SignalKeyStoreWithRecordTransaction,
 	/** Collects the 6.x rows written here: the core made them, so it can read them. */
-	readableRows: WeakSet<object>
+	readableRows: WeakSet<object>,
+	onSessionWrite?: { fn?: SessionWriteListener }
 ): SignalStore {
 	return {
 		getLocalIdentity: () => ({
@@ -1476,9 +1507,11 @@ function signalStore(
 			const update: SignalDataSet = {}
 			if (writes.sessions) {
 				update.session = writes.sessions as SignalDataSet['session']
+				const onWrite = onSessionWrite?.fn
 				for (const id in writes.sessions) {
 					const row = writes.sessions[id]
 					if (isLegacySessionRecord(row)) readableRows.add(row)
+					if (onWrite && row && !isLidSessionId(id)) onWrite(id)
 				}
 			}
 

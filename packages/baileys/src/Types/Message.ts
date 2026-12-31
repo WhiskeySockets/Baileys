@@ -1,3 +1,4 @@
+import type Long from 'long'
 import { proto } from 'protococktail'
 import type { Readable } from 'stream'
 import type { URL } from 'url'
@@ -13,7 +14,7 @@ import type {
 	TemplateOptions
 } from './Interactive'
 import type { WAMessageAssociationType } from './MessageAssociation'
-import type { CacheStore, HttpRequestOptions } from './Socket'
+import type { CacheStore, HttpRequestOptions, SocketConfig } from './Socket'
 
 // export the WAMessage Prototypes
 export { proto as WAProto }
@@ -138,6 +139,44 @@ export type WAMediaPayloadStream = {
 }
 /** A file to send: its bytes, its path or link, or a stream. */
 export type WAMediaUpload = Buffer | WAMediaPayloadStream | WAMediaPayloadURL
+/** A file to upload in place of the media references on a raw message. */
+export type RawMediaUpload = {
+	/** The file. Baileys replaces the URL, keys, hashes and size with those of this upload. */
+	upload?: WAMediaUpload
+}
+
+/** An image that Baileys turns into the `jpegThumbnail` of a raw message. Needs `sharp` or `jimp`. */
+export type RawThumbnailUpload = {
+	/**
+	 * The image, up to 16 MB. A document and a link preview also get a larger version, which is uploaded; for a link
+	 * preview, that is the image itself, of any size. If it fails, the message is sent without the thumbnail.
+	 */
+	upload?: WAMediaUpload
+}
+
+type RawBytes =
+	| Uint8Array
+	| string
+	| {
+			/** The BufferJSON marker. */
+			type: 'Buffer'
+			/** The bytes as base64 or a Node.js Buffer's JSON array. */
+			data: string | number[]
+	  }
+
+type RawField<T> = T extends Uint8Array
+	? RawBytes
+	: T extends Long | number
+		? T | string
+		: T extends object
+			? {
+					[K in keyof T]: RawField<T[K]> | (K extends 'jpegThumbnail' ? RawThumbnailUpload : never)
+				} & (keyof WAGenericMediaMessage extends keyof T ? RawMediaUpload : unknown)
+			: T
+
+/** A WhatsApp message in protobuf or JSON form. Media can include an `upload` at any depth. */
+export type RawMessage = RawField<proto.IMessage>
+
 /** A kind of message, by its name in {@link WAMessageContent}. */
 export type MessageType = keyof proto.Message
 
@@ -520,7 +559,7 @@ export type AnyMediaMessageContent = (
 			isLottie?: boolean
 			/** Premium status of the sticker pack it came from. */
 			premium?: number
-			/** Sound to play with the sticker: Ogg Opus or MP4/M4A, at most 1 MB and 30 seconds. */
+			/** Sound to play with the sticker, at most 1 MB and 30 seconds. Other audio, such as MP3, is converted to Ogg Opus with `ffmpeg`. */
 			sound?: WAMediaUpload
 	  } & WithDimensions)
 	| ({
@@ -630,6 +669,11 @@ export type StickerPackSticker = {
 	emojis?: string[]
 	/** What the sticker shows, for screen readers. */
 	accessibilityLabel?: string
+	/**
+	 * Audio to play when the sticker is tapped, at most 256 KB and 10 seconds. Other audio, such as MP3,
+	 * is converted to Ogg Opus with `ffmpeg`. Stickers with and without audio can be mixed in one pack.
+	 */
+	audio?: WAMediaUpload
 }
 
 /**
@@ -642,7 +686,7 @@ export type StickerPackSticker = {
  * 		name: 'Cats',
  * 		publisher: 'Me',
  * 		cover: { url: './cover.png' },
- * 		stickers: [{ data: { url: './cat-1.webp' }, emojis: ['😺'] }]
+ * 		stickers: [{ data: { url: './cat-1.webp' }, emojis: ['😺'], audio: { url: './meow.opus' } }]
  * 	}
  * })
  * ```
@@ -700,6 +744,10 @@ export type AnyRegularMessageContent = (
 	| {
 			/** A sticker pack. */
 			stickerPack: StickerPackOptions
+	  }
+	| {
+			/** A sticker pack with sound, in the same shape as `stickerPack`; at least one sticker needs `audio`. */
+			audioStickerPack: StickerPackOptions
 	  }
 	| {
 			/** An event people can answer. */
@@ -845,6 +893,10 @@ export type ForwardInfo = {
  * @see https://baileys.wiki/messaging/sending-messages
  */
 export type AnyMessageContent =
+	| {
+			/** Send a protobuf message. Add `upload` to any media that still needs uploading. */
+			raw: RawMessage
+	  }
 	| AnyRegularMessageContent
 	| ({
 			/** The message to forward. `getForwardInfo` tells whether WhatsApp lets people forward it. */
@@ -1008,12 +1060,35 @@ export type StatusAudience = {
 	emoji?: string | null
 }
 
+/** Changes to the outgoing stanza or payload, kept for retries while the message is in the recent message cache. */
+export type MessageSendOverrides = Pick<
+	MiscMessageGenerationOptions,
+	'additionalAttributes' | 'additionalNodes' | 'patchMessageBeforeSending'
+>
+
 /**
  * Options for `sendMessage()`.
  *
  * @see https://baileys.wiki/messaging/sending-messages
  */
 export type MiscMessageGenerationOptions = MinimalRelayOptions & {
+	/**
+	 * Escape hatch for extra stanza attributes. Your values override derived ones such as `edit` and `type`.
+	 * Set the ID with `messageId` and the destination with the chat JID. Baileys refuses these and the other
+	 * attributes that pick the recipient or describe the encryption, such as `participant` and `recipient`.
+	 */
+	additionalAttributes?: BinaryNode['attrs']
+	/**
+	 * Escape hatch for extra stanza children. A `biz` or `bot` replaces the generated node. Your `meta` attributes
+	 * override generated ones. Baileys reserves transport nodes such as `enc` and `participants`.
+	 */
+	additionalNodes?: BinaryNode[]
+	/**
+	 * Changes this message after the socket's hook. Each recipient chosen by the socket hook gets its own call.
+	 * A retry from the recent message cache runs both hooks again. After eviction or a restart, `getMessage`
+	 * supplies only the content. Use the socket-wide hook for changes that must survive a restart.
+	 */
+	patchMessageBeforeSending?: SocketConfig['patchMessageBeforeSending']
 	/** The time of the message. Defaults to now. */
 	timestamp?: Date
 	/**

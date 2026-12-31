@@ -10,3 +10,7 @@ export const equalBytes = (a: Uint8Array | null | undefined, b: Uint8Array | nul
 
 	return true
 }
+
+export const isUint8Bytes = (value: unknown): value is Uint8Array =>
+	value instanceof Uint8Array ||
+	(ArrayBuffer.isView(value) && Object.prototype.toString.call(value) === '[object Uint8Array]')

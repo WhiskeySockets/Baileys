@@ -12,7 +12,13 @@ export * from './validate-connection'
 export * from './crypto'
 export * from './signal'
 export * from './noise-handler'
-export * from './history'
+export {
+	downloadAndProcessHistorySyncNotification,
+	downloadHistory,
+	getHistoryMsg,
+	HISTORY_MAX_INFLATED_BYTES,
+	processHistoryMessage
+} from './history'
 export * from './group-history'
 export * from './chat-utils'
 export * from './lt-hash'
@@ -45,7 +51,14 @@ export * from './reconnect'
 export * from './group-status'
 export * from './status-audience'
 export { getChatThemeChange } from './chat-theme'
-export * from './username'
+export {
+	getGroupMetadataUsernames,
+	getMessageKeyUsernames,
+	isUsernameKey,
+	normalizeUsername,
+	type UsernameValidationError,
+	validateUsername
+} from './username'
 export { issueTcTokenIfNeeded, readTcToken } from './tc-token-utils'
 export * from './scheduled-messages'
 export * from './new-chat-quota'

@@ -9,6 +9,7 @@ const emit = jest.fn()
 
 jest.unstable_mockModule('../../Socket/chats', () => ({
 	makeChatsSocket: () => ({
+		serverProps: {},
 		authState: { creds: { me: { id: '15550000001:1@s.whatsapp.net' } } },
 		ev: { emit, createBufferedFunction: <T>(fn: T) => fn },
 		ws: { on: jest.fn() },

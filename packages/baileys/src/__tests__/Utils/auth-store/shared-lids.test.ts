@@ -1001,7 +1001,7 @@ if (postgres.length) {
 
 			const paused = new Promise<void>(resolve => {
 				onStatement = async sql => {
-					if (sql !== 'COMMIT') return
+					if (sql !== 'COMMIT' && !sql.includes('INSERT INTO whatsmeow_lid_map')) return
 					onStatement = undefined
 					const gate = new Promise<void>(open => (release = open))
 					resolve()
@@ -1026,7 +1026,7 @@ if (postgres.length) {
 			const gate = new Promise<void>(open => (release = open))
 			const paused = new Promise<void>(resolve => {
 				onStatement = async sql => {
-					if (sql !== 'COMMIT') return
+					if (sql !== 'COMMIT' && !sql.includes('INSERT INTO whatsmeow_lid_map')) return
 					onStatement = undefined
 					resolve()
 					await gate

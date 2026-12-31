@@ -112,7 +112,7 @@ O Baileys nunca adiciona os atributos de hospedagem (`actual_actors`, `host_stor
 
 Respostas de native flow levam `native_flow_name` no nó `<enc>`. O Baileys define `messageVersion: 1` nas mensagens de native flow e de carrossel, porque o WhatsApp Web não mostra nada sem isso.
 
-Se você monta o proto por conta própria e envia com `relayMessage`, adicione o nó com `getBizNodeForMessage`:
+Se você monta o proto por conta própria, envie-o em [`raw`](/pt-BR/advanced/raw-messages) e o Baileys adiciona esse nó. Com `relayMessage`, adicione o nó com `getBizNodeForMessage`:
 
 ```typescript
 import { getBizNodeForMessage } from 'baileys'

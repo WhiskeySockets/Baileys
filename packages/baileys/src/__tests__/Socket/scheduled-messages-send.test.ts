@@ -107,6 +107,20 @@ describe('sending scheduled messages', () => {
 		jest.resetAllMocks()
 	})
 
+	it('keeps the schedule key when adding metadata to a raw message', async () => {
+		const { stanza } = await send(
+			peer,
+			{ raw: { conversation: 'Later' } },
+			{
+				scheduledTimestamp: FUTURE,
+				additionalNodes: [{ tag: 'meta', attrs: { custom: '1' } }]
+			}
+		)
+		const meta = getBinaryNodeChild(stanza, 'meta')
+		expect(meta?.attrs).toMatchObject({ type: 'scheduled_message', custom: '1' })
+		expect(getBinaryNodeChild(meta, 'key')?.content).toHaveLength(32)
+	})
+
 	it('sends the message encrypted with its key in the stanza meta, keeping the inner type', async () => {
 		const text = await send(peer, { text: 'see you at 9' }, { scheduledTimestamp: new Date(FUTURE * 1000) })
 		expect(text.stanza.attrs.type).toBe('text')
@@ -230,6 +244,12 @@ describe('sending scheduled messages', () => {
 	it.each([
 		['a past time', { text: 'late' }, { scheduledTimestamp: Math.floor(Date.now() / 1000) - 60 }, 'future'],
 		['an invalid time', { text: 'x' }, { scheduledTimestamp: Number.NaN }, 'unix seconds'],
+		[
+			'a raw document',
+			{ raw: { documentMessage: { upload: Buffer.from('file') } } },
+			{ scheduledTimestamp: FUTURE },
+			'cannot be scheduled'
+		],
 		['a poll', { poll: { name: 'q', values: ['a', 'b'] } }, { scheduledTimestamp: FUTURE }, 'cannot be scheduled'],
 		['a status', { text: 'x' }, { scheduledTimestamp: FUTURE, jid: 'status@broadcast' }, 'individual chats'],
 		['a channel', { text: 'x' }, { scheduledTimestamp: FUTURE, jid: '123@newsletter' }, 'individual chats']
