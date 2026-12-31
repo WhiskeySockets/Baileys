@@ -627,6 +627,40 @@ describe('group sender key rotation (#2297)', () => {
 		}
 	})
 
+	it.each([
+		['LID', GROUP_A, ALICE_LID, ALICE_LID_COMPANION, BOB_LID],
+		['phone number', GROUP_PN, ALICE_PN, ALICE_PN_COMPANION, BOB_PN]
+	])('gives the new key of a %s group to the devices that are left', async (_, group, alice, companion, bob) => {
+		const senders: BinaryNode['attrs'][] = [{ from: ALICE_PN }, { from: ALICE_LID }, { from: ALICE_PN, lid: ALICE_LID }]
+		for (const attrs of senders) {
+			const devicesOf = (user: string, server: FullJid['server']) => [0, 2].map(device => ({ user, server, device }))
+			const client = await setup({
+				devicesByUser: {
+					[ALICE_LID]: devicesOf('100000000000001', 'lid'),
+					[ALICE_PN]: devicesOf('5511999990001', 's.whatsapp.net')
+				}
+			})
+			try {
+				const receivers = async (messageId: string) => {
+					client.skdmsSent.length = 0
+					await client.sock.relayMessage(group, { conversation: messageId }, { messageId })
+					return client.skdmsSent.map(({ jid }) => jid).sort()
+				}
+
+				expect(await receivers('LEFT1')).toEqual([alice, companion, bob].sort())
+				const jid = attrs.from === ALICE_PN ? ALICE_PN_COMPANION : ALICE_LID_COMPANION
+				await client.receiveNotification({
+					tag: 'notification',
+					attrs: { id: 'left-1', type: 'devices', t: '1700000000', ...attrs },
+					content: [{ tag: 'remove', attrs: {}, content: [{ tag: 'device', attrs: { jid } }] }]
+				})
+				expect(await receivers('LEFT2')).toEqual([alice, bob].sort())
+			} finally {
+				await client.end()
+			}
+		}
+	})
+
 	it('rotates group sender key on participant remove, leave, and modify, and skips when removed member held no key', async () => {
 		const client = await setup()
 		try {
