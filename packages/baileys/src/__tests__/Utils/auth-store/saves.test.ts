@@ -580,7 +580,7 @@ if (postgres) {
 			const links: { isSilent: boolean }[] = []
 			const { port, hostname } = new URL(database.address)
 			const proxy = createServer(socket => {
-				const server = connectSocket(Number(port), hostname.replace(/^\[|\]$/g, ''))
+				const server = connectSocket(Number(port) || 5432, hostname.replace(/^\[|\]$/g, ''))
 				const link = { isSilent: false }
 				links.push(link)
 				socket.on('data', data => link.isSilent || server.write(data))
