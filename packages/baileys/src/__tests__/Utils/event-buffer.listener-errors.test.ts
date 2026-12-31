@@ -265,6 +265,20 @@ describe('listeners', () => {
 		])
 	})
 
+	it('of `process()` are logged with their events, also when they change the map', async () => {
+		const { ev, logged } = setup()
+		ev.process(async map => {
+			delete map['creds.update']
+			throw error
+		})
+		ev.emit('creds.update', { accountSyncCounter: 1 })
+		await turn()
+		expect(logged).toHaveBeenCalledWith(
+			{ err: expect.objectContaining({ message: 'first' }), event: 'creds.update' },
+			'a listener of creds.update failed, the credentials may not be saved'
+		)
+	})
+
 	it('of `process()` that throw are logged like those that reject', async () => {
 		const { ev, logged } = setup()
 		ev.process(fail(error))

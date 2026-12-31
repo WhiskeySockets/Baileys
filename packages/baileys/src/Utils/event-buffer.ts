@@ -482,10 +482,12 @@ export const makeEventBufferWith = (
 	const emitter: BaileysBufferableEventEmitter = {
 		process(handler) {
 			const listener = async (map: BaileysEventData) => {
+				// before the handler, which may change the map
+				const events = Object.keys(map)
 				try {
 					await handler(map)
 				} catch (error) {
-					reportRejection(error, Object.keys(map))
+					reportRejection(error, events)
 				}
 			}
 
