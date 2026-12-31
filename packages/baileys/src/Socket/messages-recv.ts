@@ -696,7 +696,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 	}
 
-	const incrementRetryAndGet = async (msgId: string, participant: string, minCount = 0) => {
+	const incrementRetryAndGet = async (msgId: string, participant: string, minCount: number) => {
 		return retryLocks.withLock(retryLockRef(msgId, participant), async () => {
 			const key = `${msgId}:${participant}`
 			const stored = await readRetryCount(key)
@@ -3081,7 +3081,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const updateSendMessageAgainCount = async (id: string, participant: string) => {
 		// Route through the shared retryLocks so this increment cannot
 		// race against the `sendRetryRequest` path's update to the same key.
-		await incrementRetryAndGet(id, participant)
+		// Unlike there, nothing is sent again if the count can't be saved, so the limit always holds.
+		await retryLocks.withLock(retryLockRef(id, participant), async () => {
+			const key = `${id}:${participant}`
+			const count = (await msgRetryCache.get<number>(key)) ?? 0
+			await msgRetryCache.set(key, count + 1)
+		})
 	}
 
 	/**
