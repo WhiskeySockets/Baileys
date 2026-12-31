@@ -54,6 +54,8 @@ If your app puts thumbnails or message JSON from other people into the messages 
 
 This affects 7.3.1 and every older version we tested. 7.4.0 needs no code changes for the fix. Apps that build their messages themselves with a `Buffer` or valid base64 aren't affected. ([GHSA-fx4p-8mp6-vxg4](https://github.com/WhiskeySockets/Baileys/security/advisories/GHSA-fx4p-8mp6-vxg4))
 
+Baileys and `baileys-voip` now also need version 8.23.4 or newer of `ws`, the WebSocket library. It fixes four known ways to overload or crash a process through a WebSocket connection.
+
 ## Before you upgrade
 
 Most projects need no changes. Check these if they apply to you:

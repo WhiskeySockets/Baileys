@@ -54,6 +54,8 @@ Se o seu app coloca miniaturas ou JSON de mensagens de outras pessoas nas mensag
 
 Isso afeta a 7.3.1 e todas as versões anteriores que testamos. A correção na 7.4.0 não exige mudanças no código. Apps que montam as próprias mensagens com um `Buffer` ou base64 válido não são afetados. ([GHSA-fx4p-8mp6-vxg4](https://github.com/WhiskeySockets/Baileys/security/advisories/GHSA-fx4p-8mp6-vxg4))
 
+O Baileys e o `baileys-voip` agora também precisam da versão 8.23.4 ou mais recente do `ws`, a biblioteca de WebSocket. Ela corrige quatro formas conhecidas de sobrecarregar ou derrubar um processo por uma conexão WebSocket.
+
 ## Antes de atualizar
 
 A maioria dos projetos não precisa mudar nada. Confira estes pontos se eles valem para você:
