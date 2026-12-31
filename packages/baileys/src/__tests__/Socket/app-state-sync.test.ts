@@ -28,6 +28,7 @@ const { decodeSyncdMutations, encodeSyncdPatch, newLTHashState, chatModification
 	await import('../../Utils/chat-utils')
 const { registerAppStateKeyRequester } = await import('../../Utils/app-state')
 const { hmacSign } = await import('../../Utils/crypto')
+const { makeServerProps } = await import('../../Utils/server-props')
 const { getMediaKeys } = await import('../../Utils/messages-media')
 const { makeSession } = await import('../TestUtils/session')
 
@@ -65,6 +66,8 @@ async function setup(config: Partial<SocketConfig> = {}) {
 	const getPNsForLIDs = jest.fn(async () => [pair])
 	socket = {
 		sendNode: async () => {},
+		onUnexpectedError: () => {},
+		serverProps: makeServerProps(state.creds),
 		ev,
 		authState: state,
 		ws: Object.assign(new EventEmitter(), { isOpen: true }),
@@ -80,6 +83,12 @@ async function setup(config: Partial<SocketConfig> = {}) {
 			}
 		},
 		query: async (iq: BinaryNode) => {
+			if (iq.attrs.xmlns === 'abt') {
+				const prop = { tag: 'prop', attrs: { config_code: '24941', config_value: '1' } }
+				return { tag: 'iq', attrs: {}, content: [{ tag: 'props', attrs: {}, content: [prop] }] }
+			}
+
+			if (iq.attrs.xmlns !== 'w:sync:app:state') return { tag: 'iq', attrs: {} }
 			const collection = getBinaryNodeChild(getBinaryNodeChild(iq, 'sync'), 'collection')!
 			requests.push(collection)
 			const responder = responses.shift()
@@ -686,6 +695,119 @@ describe('app-state snapshot recovery and 409 conflict retry', () => {
 		const uploads = requests.filter(r => !!getBinaryNodeChild(r, 'patch'))
 		expect(uploads.map(r => r.attrs.version)).toEqual(['0', '1'])
 		expect((await state.keys.get('app-state-sync-version', ['regular'])).regular?.version).toBe(2)
+	})
+})
+
+describe('the salt of accounts that synced with an older version', () => {
+	const name = 'regular_high'
+	const salt = Buffer.alloc(32, 5)
+	const { SET, REMOVE } = proto.SyncdMutation.SyncdOperation
+
+	const encode = async (
+		state: Awaited<ReturnType<typeof encodeSyncdPatch>>['state'],
+		index: string[],
+		syncAction: proto.ISyncActionValue,
+		operation = SET
+	) => {
+		const next = await encodeSyncdPatch(
+			{ type: name, apiVersion: 1, operation, index, syncAction } as WAPatchCreate,
+			keyId,
+			state,
+			async () => key
+		)
+		return { state: next.state, patch: { ...next.patch, version: { version: next.state.version } } }
+	}
+
+	const start = async (savedVersion: number) => {
+		const context = await setup()
+		const { state, ev, connectionEnd, responses } = context
+		state.creds.accountSyncCounter = 1
+		const events: string[] = []
+		ev.process(update => {
+			events.push(...Object.keys(update))
+			if (update['creds.update']) Object.assign(state.creds, update['creds.update'])
+		})
+
+		const mute = await encode(newLTHashState(), ['mute', '15555550101@s.whatsapp.net'], {
+			muteAction: { muted: true, muteEndTimestamp: -1 }
+		})
+		const set = await encode(mute.state, ['nct_salt_sync'], { nctSaltSyncAction: { salt } })
+		const remove = await encode(set.state, ['nct_salt_sync'], { nctSaltSyncAction: {} }, REMOVE)
+		await state.keys.set({ 'app-state-sync-version': { [name]: { ...set.state, version: savedVersion } } })
+		const snapshot = await makeEncryptedSnapshot([mute.patch, set.patch])
+		const sendSnapshot = (more: boolean) =>
+			responses.push(() => ({
+				tag: 'collection',
+				attrs: { name, has_more_patches: String(more) },
+				content: [{ tag: 'snapshot', attrs: {}, content: snapshot }]
+			}))
+
+		const reconnect = async () => {
+			for (const end of connectionEnd) end()
+			ev.emit('connection.update', { connection: 'open' })
+			await new Promise(resolve => setTimeout(resolve, 50))
+		}
+
+		return { ...context, events, remove, sendSnapshot, reconnect }
+	}
+
+	const asked = (requests: BinaryNode[]) => requests.map(({ attrs }) => [attrs.version, attrs.return_snapshot])
+
+	it('is read from a snapshot, without repeating or saving anything else', async () => {
+		const { state, events, requests, sendSnapshot, reconnect } = await start(2)
+		const before = (await state.keys.get('app-state-sync-version', [name]))[name]
+		sendSnapshot(false)
+		await reconnect()
+		expect(state.creds.nctSalt).toEqual(salt)
+		expect(asked(requests)).toEqual([['0', 'true']])
+		// the mute in the snapshot is not reported, the blocklist comes with every login
+		expect(new Set(events)).toEqual(new Set(['connection.update', 'blocklist.set', 'creds.update']))
+		expect((await state.keys.get('app-state-sync-version', [name]))[name]).toEqual(before)
+
+		await reconnect()
+		expect(requests).toHaveLength(1)
+	})
+
+	it('is looked up once if the account has none', async () => {
+		const { state, requests, responses, remove, sendSnapshot, reconnect } = await start(3)
+		sendSnapshot(true)
+		responses.push(() => patchReply(name, [remove.patch]))
+		await reconnect()
+		expect(state.creds.nctSalt).toEqual(Buffer.alloc(0))
+		await reconnect()
+		expect(asked(requests)).toEqual([
+			['0', 'true'],
+			['2', 'false']
+		])
+	})
+
+	it('is looked up again on the next connection after a failure or an old snapshot', async () => {
+		const { state, requests, responses, sendSnapshot, reconnect } = await start(3)
+		responses.push(() => {
+			throw new Error('Connection Closed')
+		})
+		await reconnect()
+		expect(state.creds.nctSalt).toBeUndefined()
+		sendSnapshot(false)
+		await reconnect()
+		expect(state.creds.nctSalt).toBeUndefined()
+
+		await state.keys.set({ 'app-state-sync-version': { [name]: { ...newLTHashState(), version: 2 } } })
+		sendSnapshot(false)
+		await reconnect()
+		expect(state.creds.nctSalt).toEqual(salt)
+		expect(requests).toHaveLength(3)
+	})
+
+	it('waits for the first sync, also if the same socket connects again', async () => {
+		const { state, requests, sendSnapshot, reconnect } = await start(2)
+		state.creds.accountSyncCounter = 0
+		await reconnect()
+		expect(requests).toHaveLength(0)
+		state.creds.accountSyncCounter = 1
+		sendSnapshot(false)
+		await reconnect()
+		expect(state.creds.nctSalt).toEqual(salt)
 	})
 })
 
