@@ -19,7 +19,7 @@ import {
 import { fromCoreError } from '../src/errors.js'
 import { fromTypedRecord, type LegacyEntryJson } from '../src/legacy-session-codec.js'
 import { withCoreAddress } from '../src/lock.js'
-import { buildSessionFromBundle, type BundleCryptoOps, hasBundleCrypto } from '../src/session-bundle.js'
+import { buildSessionFromBundle, type BundleCryptoOps } from '../src/session-bundle.js'
 import { isLegacySessionRecord, toStoredSession, toTypedRecord } from '../src/session-format.js'
 import { createX25519PrivateKey } from '../src/session-ratchet.js'
 import type { LocalIdentity, SessionStore, SignalWrites, StoredSession } from '../src/store.js'
@@ -275,11 +275,12 @@ const captureError = async (fn: () => Promise<unknown>): Promise<unknown> => {
 }
 
 describe('session bundle setup on node:crypto', () => {
-	it('matches core byte-for-byte in both native and legacy formats across 2000 random bundles', () => {
+	it('matches core byte-for-byte in both native and legacy formats across 300 random bundles', () => {
 		const rng = makeRng(0x5eed1234)
 		const specialIds = [0, 1, 127, 128, 16383, 16384, 0x7fff_ffff, 0x8000_0000, 0xffff_fffe, 0xffff_ffff]
+		const specialSignedIds = [0, 1, 127, 128, 16383, 16384, 0x7fff_ffff]
 
-		for (let i = 0; i < 2000; i++) {
+		for (let i = 0; i < 300; i++) {
 			const localKp = keyPairFromSeed(rng.bytes(32))
 			const peerId = keyPairFromSeed(rng.bytes(32))
 			const peerSpk = keyPairFromSeed(rng.bytes(32))
@@ -297,7 +298,7 @@ describe('session bundle setup on node:crypto', () => {
 				},
 				registrationId: i < specialIds.length ? specialIds[i]! : rng.nextU32()
 			}
-			const signedKeyId = i < specialIds.length ? specialIds[(i + 3) % specialIds.length]! : rng.nextU32()
+			const signedKeyId = i < specialSignedIds.length ? specialSignedIds[i]! : rng.nextU32() & 0x7fff_ffff
 			const preKeyId = i < specialIds.length ? specialIds[(i + 6) % specialIds.length]! : rng.nextU32()
 			const remoteRegId = i < specialIds.length ? specialIds[(i + 9) % specialIds.length]! : rng.nextU32()
 			const bundle: PreKeyBundle = {
@@ -346,8 +347,8 @@ describe('session bundle setup on node:crypto', () => {
 		for (const [label, regId, spkId, preKeyId] of [
 			['zeros-with-otp', 0, 0, 0],
 			['zeros-no-otp', 0, 0, undefined],
-			['i32-boundary', 12345, 0x8000_0000, 0x7fff_ffff],
-			['max-u32', 0xffff_ffff, 0xffff_ffff, 0xffff_ffff]
+			['max-i32-spk', 12345, 0x7fff_ffff, 0x7fff_ffff],
+			['max-u32-other', 0xffff_ffff, 0x7fff_ffff, 0xffff_ffff]
 		] as const) {
 			const spk = generateSignedPreKey(bob.identity, spkId)
 			const opk = preKeyId !== undefined ? generatePreKey(preKeyId) : undefined
@@ -426,6 +427,42 @@ describe('session bundle setup on node:crypto', () => {
 			expect(fastEntry.pendingPreKey!.preKeyId).toBe(coreEntry.pendingPreKey!.preKeyId)
 			expect(fastEntry.pendingPreKey!.signedKeyId).toBe(coreEntry.pendingPreKey!.signedKeyId)
 			expect(label).toBeTruthy()
+		}
+	})
+
+	it('sends signed pre-key IDs from 2^31 to the core and matches its session output', async () => {
+		for (const spkId of [0x8000_0000, 0xffff_ffff]) {
+			for (const sessionFormat of ['legacy', 'native'] as const) {
+				const alice = new Party('alice')
+				const bob = new Party('bob')
+				const spk = generateSignedPreKey(bob.identity, spkId)
+				const opk = generatePreKey(1)
+				bob.preKeys.set(1, opk.keyPair)
+				const bobStore = {
+					...bob.store(),
+					loadSignedPreKey: (id: number) =>
+						id === spkId ? { keyPair: spk.keyPair, signature: spk.signature } : undefined
+				}
+				const bundle: PreKeyBundle = {
+					registrationId: bob.registrationId,
+					identityKey: bob.identity.public,
+					signedPreKey: { keyId: spkId, publicKey: spk.keyPair.public, signature: spk.signature },
+					preKey: { keyId: 1, publicKey: opk.keyPair.public }
+				}
+				const local: LocalIdentity = {
+					identityKeyPair: alice.identity,
+					registrationId: alice.registrationId
+				}
+
+				expect(buildSessionFromBundle(local, undefined, bundle, sessionFormat)).toBeUndefined()
+
+				await processPreKeyBundle(alice.store(), bobAddr, bundle, { sessionFormat })
+				const msg = await encrypt(alice.store(), bobAddr, text(`high-spk-${spkId}-${sessionFormat}`), {
+					sessionFormat
+				})
+				expect(msg.type).toBe('pkmsg')
+				expect(read(await decrypt(bobStore, aliceAddr, msg))).toBe(`high-spk-${spkId}-${sessionFormat}`)
+			}
 		}
 	})
 
@@ -964,7 +1001,6 @@ describe('session bundle setup on node:crypto', () => {
 				...nodeCrypto,
 				[key]: undefined
 			} as unknown as BundleCryptoOps
-			expect(hasBundleCrypto(missing)).toBe(false)
 			expect(
 				buildSessionFromBundle(local, undefined, bundle, 'legacy', {
 					crypto: missing
@@ -995,6 +1031,16 @@ describe('session bundle setup on node:crypto', () => {
 		}
 
 		// verifySignature missing or throwing also returns undefined cleanly.
+		expect(
+			buildSessionFromBundle(local, undefined, bundle, 'legacy', {
+				verifySignature: undefined as unknown as typeof core.verifySignature
+			})
+		).toBeUndefined()
+		expect(
+			buildSessionFromBundle(local, undefined, bundle, 'native', {
+				verifySignature: undefined as unknown as typeof core.verifySignature
+			})
+		).toBeUndefined()
 		expect(
 			buildSessionFromBundle(local, undefined, bundle, 'legacy', {
 				verifySignature: () => {

@@ -1,9 +1,10 @@
 /**
  * Signal X3DH outgoing session setup over `node:crypto` with core signature verification.
  *
- * Based on Zapo's `src/signal/session/SessionBuilder.ts`, `src/crypto/curves/X25519.ts`,
- * and `src/crypto/core/primitives.ts` (https://github.com/vinikjkkj/zapo,
- * commit f2eb31a59f47ae4dd4c88a98f8442d5a7bc8c328). Copyright (c) 2026 vinikjkkj, MIT License.
+ * Based on Zapo's `src/signal/session/SignalSession.ts` (`initiateSessionOutgoing`),
+ * `src/crypto/curves/X25519.ts`, and `src/crypto/core/primitives.ts`
+ * (https://github.com/vinikjkkj/zapo, commit f2eb31a59f47ae4dd4c88a98f8442d5a7bc8c328).
+ * Copyright (c) 2026 vinikjkkj, MIT License.
  */
 import * as nodeCrypto from 'node:crypto'
 import { verifySignature } from 'baileys-core'
@@ -21,7 +22,6 @@ import {
 	toBase64,
 	varintSize,
 	writeVarint,
-	X25519_SPKI_PREFIX,
 	type X25519CryptoOps,
 	ZERO_SALT_32
 } from './session-ratchet.js'
@@ -50,14 +50,6 @@ export type BundleDeps = {
 const isU32 = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 0xffff_ffff
 const isKey33 = (v: unknown): v is Uint8Array => isUint8Bytes(v) && v.length === 33 && v[0] === KEY_TYPE
 
-export const hasBundleCrypto = (c: Partial<BundleCryptoOps> = nodeCrypto): boolean =>
-	typeof c.createHash === 'function' &&
-	typeof c.createPrivateKey === 'function' &&
-	typeof c.createPublicKey === 'function' &&
-	typeof c.diffieHellman === 'function' &&
-	typeof c.generateKeyPairSync === 'function' &&
-	typeof c.hkdfSync === 'function'
-
 const getLocalIdentityKey = (priv32: Uint8Array, crypto: BundleCryptoOps): nodeCrypto.KeyObject => {
 	const raw = crypto.createHash('sha256').update(priv32).digest()
 	const digest = new Uint8Array(32)
@@ -76,33 +68,6 @@ const getLocalIdentityKey = (priv32: Uint8Array, crypto: BundleCryptoOps): nodeC
 	return key
 }
 
-const generateBaseKeyPair = (crypto: X25519CryptoOps) => {
-	const { publicKey, privateKey } = crypto.generateKeyPairSync('x25519')
-	const spki = publicKey.export({ format: 'der', type: 'spki' })
-	if (!isUint8Bytes(spki) || spki.length !== 44 || !equalBytes(spki.subarray(0, 12), X25519_SPKI_PREFIX)) {
-		throw new Error('invalid x25519 spki')
-	}
-
-	const pub = new Uint8Array(33)
-	pub[0] = KEY_TYPE
-	pub.set(spki.subarray(12, 44), 1)
-	return { pub, privateKey }
-}
-
-const writeSignedVarint = (out: Uint8Array, off: number, value: number): number => {
-	if (value < 0x8000_0000) return writeVarint(out, off, value)
-	let v = value >>> 0
-	for (let i = 0; i < 4; i++) {
-		out[off++] = (v & 0x7f) | 0x80
-		v >>>= 7
-	}
-
-	out[off++] = (v & 0x0f) | 0xf0
-	out.fill(0xff, off, off + 4)
-	out[off + 4] = 0x01
-	return off + 5
-}
-
 /**
  * Builds a fresh outgoing session from a peer's pre-key bundle using the core
  * for signature verification and `node:crypto` for X25519 + HKDF. Returns
@@ -117,15 +82,20 @@ export const buildSessionFromBundle = (
 	deps?: BundleDeps
 ): StoredSession | undefined => {
 	const crypto = deps?.crypto ?? nodeCrypto
-	const verifySig = deps?.verifySignature ?? verifySignature
-	if (!hasBundleCrypto(crypto) || typeof verifySig !== 'function') return undefined
+	const verifySig = deps && 'verifySignature' in deps ? deps.verifySignature : verifySignature
 	const idPair = local?.identityKeyPair
 	const spk = bundle?.signedPreKey
 	const pk = bundle?.preKey
 	if (!isU32(local?.registrationId) || !isUint8Bytes(idPair?.public) || !isUint8Bytes(idPair?.private)) return undefined
 	const localId33 = idPair.private.length === 32 ? normalizeIdentity33(idPair.public) : undefined
 	if (!localId33 || !isU32(bundle?.registrationId) || !isKey33(bundle.identityKey)) return undefined
-	if (!isU32(spk?.keyId) || !isKey33(spk?.publicKey) || !isUint8Bytes(spk?.signature) || spk.signature.length !== 64) {
+	if (
+		!isU32(spk?.keyId) ||
+		spk.keyId >= 0x8000_0000 ||
+		!isKey33(spk?.publicKey) ||
+		!isUint8Bytes(spk?.signature) ||
+		spk.signature.length !== 64
+	) {
 		return undefined
 	}
 
@@ -137,7 +107,7 @@ export const buildSessionFromBundle = (
 
 	// Verify the signed pre-key in the core before making or importing any keys.
 	try {
-		if (!verifySig(bundle.identityKey, spk.publicKey, spk.signature)) return undefined
+		if (!verifySig!(bundle.identityKey, spk.publicKey, spk.signature)) return undefined
 	} catch {
 		return undefined
 	}
@@ -145,13 +115,21 @@ export const buildSessionFromBundle = (
 	let secretInput: Uint8Array | undefined
 	let master: Uint8Array | undefined
 	let sendRatchet: { rootKey: Uint8Array; chainKey: Uint8Array } | undefined
+	let ownBasePriv: Uint8Array | undefined
 	let ownRatchetPriv: Uint8Array | undefined
 	try {
 		const localPrivKey = getLocalIdentityKey(idPair.private, crypto)
 		const remoteIdKey = createX25519PublicKey(bundle.identityKey, crypto)
 		const remoteSpkKey = createX25519PublicKey(spk.publicKey, crypto)
 		const remoteOpkKey = pk ? createX25519PublicKey(pk.publicKey, crypto) : undefined
-		const base = deps?.generateBaseKeyPair ? deps.generateBaseKeyPair() : generateBaseKeyPair(crypto)
+		let base: { pub: Uint8Array; privateKey: nodeCrypto.KeyObject }
+		if (deps?.generateBaseKeyPair) {
+			base = deps.generateBaseKeyPair()
+		} else {
+			const generated = generateRatchetKeyPair(crypto)
+			ownBasePriv = generated.priv
+			base = generated
+		}
 
 		secretInput = new Uint8Array(remoteOpkKey ? 160 : 128)
 		secretInput.fill(0xff, 0, 32)
@@ -176,8 +154,7 @@ export const buildSessionFromBundle = (
 		const recvChainKey = master.subarray(32, 64)
 
 		if (format === 'native') {
-			const pendingLen =
-				(pk !== undefined ? 1 + varintSize(pk.keyId) : 0) + 36 + (spk.keyId >= 0x8000_0000 ? 10 : varintSize(spk.keyId))
+			const pendingLen = (pk !== undefined ? 1 + varintSize(pk.keyId) : 0) + 36 + varintSize(spk.keyId)
 			const sessionLen =
 				332 + varintSize(pendingLen) + pendingLen + varintSize(bundle.registrationId) + varintSize(local.registrationId)
 			const out = new Uint8Array(1 + varintSize(sessionLen) + sessionLen)
@@ -214,8 +191,7 @@ export const buildSessionFromBundle = (
 			putU32(0x4a, pendingLen)
 			if (pk !== undefined) putU32(0x08, pk.keyId)
 			put(0x12, base.pub)
-			out[off++] = 0x18
-			off = writeSignedVarint(out, off, spk.keyId)
+			putU32(0x18, spk.keyId)
 			putU32(0x50, bundle.registrationId)
 			putU32(0x58, local.registrationId)
 			putU32(0x60, 0)
@@ -256,6 +232,7 @@ export const buildSessionFromBundle = (
 		master?.fill(0)
 		sendRatchet?.rootKey.fill(0)
 		sendRatchet?.chainKey.fill(0)
+		ownBasePriv?.fill(0)
 		ownRatchetPriv?.fill(0)
 	}
 }
