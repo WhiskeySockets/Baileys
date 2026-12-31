@@ -553,6 +553,9 @@ const watchStoreCall = async <T>(
 	}
 }
 
+const hasRecords = (data: SignalDataSet) =>
+	Object.values(data).some(bucket => !!bucket && Object.keys(bucket).length > 0)
+
 /**
  * Adds transactions to a key store. Changes made inside one are saved with a single `set()` at the end, and another
  * transaction of the same kind on the same records waits. Whether a failed save can leave some of the changes behind
@@ -640,6 +643,12 @@ export const addTransactionCapability = (
 
 	/** Whether saves keep failing, also from one to the next. */
 	let isFailing = false
+	const noteSaved = () => {
+		if (!isFailing) return
+		isFailing = false
+		logger.info('keys are saved again')
+	}
+
 	async function retryCommit<T>(
 		types: string[],
 		commit: (attempt: number) => Promise<T>,
@@ -661,11 +670,8 @@ export const addTransactionCapability = (
 				}
 
 				const saved = await commit(attempt)
-				// an insert of members that gives nothing back has saved nothing
-				if (isFailing && (mutations || saved)) {
-					isFailing = false
-					logger.info('keys are saved again')
-				}
+				// an insert of members that gives nothing back has saved nothing, and neither has a save without records
+				if (isFailing && (mutations ? hasRecords(mutations) : saved)) noteSaved()
 
 				logger.trace({ mutationCount: types.length }, 'committed transaction')
 				return saved
@@ -778,17 +784,9 @@ export const addTransactionCapability = (
 					// every bucket is empty — no work to do, and writing
 					// `{ 'pre-key': {} }` is a wasteful no-op against the
 					// storage adapter.
-					let hasAny = false
-					for (const t of types) {
-						const bucket = data[t]
-						if (bucket && Object.keys(bucket).length > 0) {
-							hasAny = true
-							break
-						}
-					}
-
-					if (hasAny) {
+					if (hasRecords(data)) {
 						await watchStoreCall(logger, 'set', Object.keys(data), state.set(data))
+						noteSaved()
 					}
 				})
 				try {

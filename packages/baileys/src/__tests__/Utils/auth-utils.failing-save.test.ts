@@ -34,7 +34,7 @@ describe('a store that cannot save', () => {
 		const save = (id = '1') => keys.transaction(async () => keys.set({ 'lid-mapping': { [id]: '2' } }), id)
 		const lines = () => logged.splice(0).map(([level, data, text]) => `${level}: ${text ?? data}`)
 		const saveMembers = () => memberInsert(keys)!([{ pnUser: '1', lidUser: '2' }])
-		return { store, save, saveMembers, logged, lines }
+		return { store, keys, save, saveMembers, logged, lines }
 	}
 
 	it('is a warning if the next try works, with the reason and nothing that it was told to save', async () => {
@@ -117,6 +117,31 @@ describe('a store that cannot save', () => {
 		store.isDeclined = true
 		await saveMembers()
 		expect(lines()).toEqual([])
+		await save()
+		expect(lines()).toEqual(['info: keys are saved again'])
+	})
+
+	it('is over when a save outside a transaction works', async () => {
+		const { store, keys, save, lines } = open(0)
+		store.failures = 1
+		await expect(save()).rejects.toBe(failure)
+		lines()
+
+		await keys.set({ 'lid-mapping': {} })
+		expect(lines()).toEqual([])
+		await keys.set({ 'lid-mapping': { '1': '2' } })
+		expect(lines()).toEqual(['info: keys are saved again'])
+	})
+
+	it('is not over after a transaction that had nothing to save', async () => {
+		const { store, keys, save, lines } = open(0)
+		store.failures = 1
+		await expect(save()).rejects.toBe(failure)
+		lines()
+
+		// the key is not there, so nothing is left to delete
+		await keys.transaction(async () => keys.set({ 'pre-key': { '1': null } }), 'keys')
+		expect(lines().filter(line => line.startsWith('info'))).toEqual([])
 		await save()
 		expect(lines()).toEqual(['info: keys are saved again'])
 	})
