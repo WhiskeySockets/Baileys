@@ -286,6 +286,34 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	 * The stored value is meaningless: presence alone marks the message as seen.
 	 */
 	const processedMessageCache = makeHandledMessageCache(10 * 60)
+	const recoveredTexts = new OnDemandLRU<string, string>(1024, { ttl: 10 * 60 * 1000 })
+
+	// A requested phone copy goes out under its requestId. The ordinary delivery still
+	// needs to update the chat, so only skip its redundant notification.
+	const groupTextKey = ({ key, message, messageStubType }: WAMessage) => {
+		const { id, remoteJid, participant, fromMe } = key
+		if (!id || fromMe !== false || !participant || !remoteJid || !isJidGroup(remoteJid) || messageStubType) return
+		if (!message?.conversation && !message?.extendedTextMessage?.text) return
+		return JSON.stringify([remoteJid, jidNormalizedUser(participant), id])
+	}
+
+	// The phone copy can omit delivery metadata. Keep the full extended text, including mentions and quotes.
+	const textDigest = ({ message }: WAMessage) => {
+		const { conversation, extendedTextMessage } = message!
+		return sha256(Buffer.from(proto.Message.encode({ conversation, extendedTextMessage }).finish())).toString('base64')
+	}
+
+	const rememberPhoneText = (msg: WAMessage) => {
+		const key = groupTextKey(msg)
+		if (key) recoveredTexts.set(key, textDigest(msg))
+	}
+
+	const isRecoveredText = (msg: WAMessage) => {
+		if (!recoveredTexts.size) return false
+		const key = groupTextKey(msg)
+		const digest = key && recoveredTexts.peek(key)
+		return digest && digest === textDigest(msg)
+	}
 
 	/**
 	 * Secrets of messages we send, receive and sync, kept in the key store so
@@ -2382,7 +2410,9 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		history?: HistoryChunk | false
 	) => {
 		const chunk = history || undefined
-		if (!chunk?.isResumed) ev.emit('messages.upsert', { messages: [msg], type })
+		if (!chunk?.isResumed && !(claim?.key && type === 'notify' && isRecoveredText(msg))) {
+			ev.emit('messages.upsert', { messages: [msg], type })
+		}
 
 		if (!!msg.pushName) {
 			let jid = msg.key.fromMe ? authState.creds.me!.id : msg.key.participant || msg.key.remoteJid
@@ -2514,6 +2544,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				shouldProcessHistoryMsg,
 				placeholderResendCache,
 				processedMessageCache,
+				rememberPhoneText,
 				claimedKey: claim?.key,
 				messageSecretStore,
 				historyChunk: chunk,
@@ -2735,6 +2766,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		if (processedMessageCache.close) {
 			processedMessageCache.close()
 		}
+
+		recoveredTexts.clear()
 
 		usernamesEnded = true
 		knownUsernames.clear()
