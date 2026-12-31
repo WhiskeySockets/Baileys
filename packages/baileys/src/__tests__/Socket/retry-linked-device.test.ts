@@ -49,6 +49,7 @@ const PEER_PN = '5522222222222@s.whatsapp.net'
 const PEER_PN_DEV2 = '5522222222222:2@s.whatsapp.net'
 const PEER_PN_DEV3 = '5522222222222:3@s.whatsapp.net'
 const PEER_PN_HOSTED = '5522222222222:99@hosted'
+const GROUP = '120363000000000001@g.us'
 const SENT_AT = '1700000000'
 
 const decodeSentFrame = async (frame: Uint8Array): Promise<BinaryNode> => {
@@ -81,14 +82,15 @@ const decodeText = (node: BinaryNode): string | null | undefined => {
 	return msg.conversation ?? msg.extendedTextMessage?.text
 }
 
-const retryReceipt = (from: string, id: string, count = 1, recipient?: string): BinaryNode => ({
+const retryReceipt = (from: string, id: string, count = 1, recipient?: string, participant?: string): BinaryNode => ({
 	tag: 'receipt',
 	attrs: {
 		from,
 		id,
 		type: 'retry',
 		t: SENT_AT,
-		...(recipient ? { recipient } : {})
+		...(recipient ? { recipient } : {}),
+		...(participant ? { participant } : {})
 	},
 	content: [{ tag: 'retry', attrs: { count: String(count), id, t: SENT_AT, v: '1' } }]
 })
@@ -140,6 +142,13 @@ const setup = async ({
 		maxMsgRetryCount,
 		enableRecentMessageCache,
 		getMessage: getMessage ?? (async () => undefined),
+		cachedGroupMetadata: async id => ({
+			id,
+			subject: 'Group',
+			owner: undefined,
+			addressingMode: 'lid' as never,
+			participants: [{ id: ME_LID.replace(':4', '') }, { id: PEER_LID }]
+		}),
 		...(patchMessageBeforeSending ? { patchMessageBeforeSending } : {}),
 		userDevicesCache: {
 			get: k => devices.get(k) as never,
@@ -390,6 +399,46 @@ describe('retry receipts from a linked device in direct chats', () => {
 				expect(node?.attrs.custom_tag).toBe('yes')
 				expect(decodePlaintext(node!).extendedTextMessage?.text).toBe(`${target}:shared-raw`)
 			}
+		} finally {
+			await client.end()
+		}
+	})
+
+	it.each([
+		['a direct chat', PEER_LID],
+		['a group', GROUP]
+	])('gives every device in %s the same content when a hook changes messages in place', async (_, chatJid) => {
+		const client = await setup({
+			patchMessageBeforeSending: msg => {
+				const content = msg.interactiveMessage
+				if (content) content.body!.text += '!'
+				return msg
+			}
+		})
+		const isGroup = chatJid === GROUP
+		const ask = (device: string, id: string, count: number) =>
+			client.receive(isGroup ? retryReceipt(chatJid, id, count, undefined, device) : retryReceipt(device, id, count))
+		try {
+			const sent = await client.sock.sendMessage(chatJid, {
+				interactive: { body: 'hello', nativeFlow: { buttons: [{ type: 'cta_copy', text: 'Copy', code: '1' }] } }
+			})
+			const id = sent!.key.id!
+
+			await ask(PEER_LID_DEV2, id, 1)
+			await ask(PEER_LID_DEV3, id, 1)
+			await ask(PEER_LID_DEV2, id, 2)
+
+			const resends = (await client.sentMessages()).filter(node => node.attrs.id === id).slice(1)
+			expect(resends).toHaveLength(3)
+			const texts = resends.map(node => {
+				const message = decodePlaintext(node)
+				return (message.viewOnceMessage?.message ?? message).interactiveMessage?.body?.text
+			})
+			expect(texts[0]).toMatch(/^hello!+$/)
+			expect(texts).toEqual([texts[0], texts[0], texts[0]])
+			const biz = resends.map(node => getBinaryNodeChild(node, 'biz'))
+			expect(biz[0]).toBeDefined()
+			expect(biz).toEqual([biz[0], biz[0], biz[0]])
 		} finally {
 			await client.end()
 		}

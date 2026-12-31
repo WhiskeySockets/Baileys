@@ -4,6 +4,7 @@ import type Long from 'long'
 import { proto } from 'protococktail'
 import {
 	DEFAULT_CACHE_TTLS,
+	DEFAULT_CONNECTION_CONFIG,
 	INITIAL_PREKEY_COUNT,
 	KEY_BUNDLE_TYPE,
 	PLACEHOLDER_MAX_AGE_SECONDS,
@@ -168,6 +169,7 @@ import {
 } from './groups'
 import { makeMessagesSocket, messageAckKey, type PendingNewsletterAck, rememberGroupStatusId } from './messages-send'
 import { aggregateReceipts, receiptTimestampField } from './receipt'
+import { copyForPatch } from './send-overrides'
 
 type MexGqlData = Record<string, unknown>
 
@@ -350,6 +352,7 @@ const normalizeRetryChatJid = (jid: string): string => {
 export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const { logger, retryRequestDelayMs, maxMsgRetryCount, getMessage, shouldIgnoreJid, enableAutoSessionRecreation } =
 		config
+	const hasMessagePatch = config.patchMessageBeforeSending !== DEFAULT_CONNECTION_CONFIG.patchMessageBeforeSending
 	const pendingMessageAcks = new Map<string, PendingNewsletterAck>()
 	const newsletterServerIds = new OnDemandLRU<string, string>(1024)
 	/** Normalized recipient user JIDs per sent group/status/reaction message, used to authorize retry receipts. */
@@ -3242,7 +3245,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			if (messageRetryManager) {
 				const cachedMsg = messageRetryManager.getRecentMessage(remoteJid, id)
 				if (cachedMsg) {
-					msg = cachedMsg.message
+					// it stays in the cache for the other devices, so a hook must not change that one
+					msg = hasMessagePatch ? copyForPatch(cachedMsg.message) : cachedMsg.message
 					sendOverrides = cachedMsg.sendOverrides
 					if (cachedMsg.groupStatus) {
 						groupStatusIds.add(id)
