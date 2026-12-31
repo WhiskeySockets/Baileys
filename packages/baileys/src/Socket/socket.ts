@@ -60,7 +60,13 @@ import {
 	unixTimestampSeconds,
 	xmppSignedPreKey
 } from '../Utils'
-import { afterTransaction, captureContext, outsideTransactions, sealedTransaction } from '../Utils/async-context'
+import {
+	afterTransaction,
+	captureContext,
+	outsideTransactions,
+	sealedTransaction,
+	sharedTxStorage
+} from '../Utils/async-context'
 import { describeError } from '../Utils/describe-error'
 import { makeEventBufferWith } from '../Utils/event-buffer'
 import { flushEvents } from '../Utils/flush-events'
@@ -78,6 +84,8 @@ import {
 	MIN_PREKEY_UPLOAD_PAUSE_SECONDS,
 	reserveRepairPreKeyIds
 } from '../Utils/prekey-digest'
+import { makeServerProps } from '../Utils/server-props'
+import { readTcTokens } from '../Utils/tc-token-utils'
 import {
 	areJidsSameUser,
 	assertNodeErrorFree,
@@ -120,10 +128,21 @@ const abortPendingWaiters = (waiters: LiveMap<(err?: Error) => void, true>, erro
 	for (const abort of [...waiters.keys()]) abort(error)
 }
 
-const runHandlers = async (handlers: SocketEndHandler[], error: Error | undefined, logger: ILogger) => {
+/**
+ * How long `end()`, `destroy()` and `disconnect()` wait for the close when work calls them that a finished
+ * connection-end handler left running. Another end handler can wait for that work, and then neither would ever finish.
+ */
+const LATE_CALL_WAIT_MS = 10_000
+
+const runHandlers = async (
+	handlers: SocketEndHandler[],
+	error: Error | undefined,
+	logger: ILogger,
+	run = (call: () => void | Promise<void>) => call()
+) => {
 	for (const handler of handlers) {
 		try {
-			await handler(error)
+			await run(() => handler(error))
 		} catch (err) {
 			logger.error({ err }, 'error in socket end handler')
 		}
@@ -165,6 +184,7 @@ export const makeSocket = (config: SocketConfig) => {
 		defaultQueryTimeoutMs,
 		transactionOpts,
 		qrTimeout,
+		markOnlineOnConnect,
 		makeSignalRepository
 	} = config
 
@@ -425,7 +445,10 @@ export const makeSocket = (config: SocketConfig) => {
 
 		let result: BinaryNode
 		try {
-			;[result] = await Promise.all([wait, sendNode(node)])
+			const sent = sendNode(node)
+			// Release large request stanzas (e.g. 812-key uploads) while waiting for the reply.
+			node = undefined as unknown as BinaryNode
+			;[result] = await Promise.all([wait, sent])
 		} catch (err) {
 			controller.abort()
 			// the id is free again only once the waiter has cleaned up
@@ -558,7 +581,11 @@ export const makeSocket = (config: SocketConfig) => {
 				attrs: {
 					jid: !user.phone ? user.id : undefined
 				},
-				content: usyncQuery.protocols.map(a => a.getUserElement(user)).filter(a => a !== null)
+				content: [
+					// WAWebUsync puts it before the protocols
+					...(user.tcToken ? [{ tag: 'tctoken', attrs: {}, content: user.tcToken }] : []),
+					...usyncQuery.protocols.map(a => a.getUserElement(user)).filter(a => a !== null)
+				]
 			} as BinaryNode
 		})
 
@@ -714,15 +741,20 @@ export const makeSocket = (config: SocketConfig) => {
 		const lidQuery = new USyncQuery()
 		let contactEnabled = false
 		let lidQueryEnabled = false
+		const userJid = (jid: string) => (jid.includes('@') ? jid : `${jid.replace(/\D/g, '')}@s.whatsapp.net`)
+		const tokens = serverProps.privacyTokenOnLookup
+			? await readTcTokens({ authState: { keys }, signalRepository, serverProps }, phoneNumber.map(userJid), logger)
+			: undefined
 
 		for (const jid of phoneNumber) {
+			const tcToken = tokens?.get(userJid(jid))
 			if (isLidUser(jid) || isHostedLidUser(jid)) {
 				if (!lidQueryEnabled) {
 					lidQueryEnabled = true
 					lidQuery.withLIDProtocol()
 				}
 
-				lidQuery.withUser(new USyncUser().withId(jidNormalizedUser(jid)))
+				lidQuery.withUser(Object.assign(new USyncUser().withId(jidNormalizedUser(jid)), { tcToken }))
 			} else {
 				if (!contactEnabled) {
 					contactEnabled = true
@@ -730,7 +762,7 @@ export const makeSocket = (config: SocketConfig) => {
 				}
 
 				const phone = `+${jid.replace('+', '').split('@')[0]?.split(':')[0]}`
-				phoneQuery.withUser(new USyncUser().withPhone(phone))
+				phoneQuery.withUser(Object.assign(new USyncUser().withPhone(phone), { tcToken }))
 			}
 		}
 
@@ -879,6 +911,7 @@ export const makeSocket = (config: SocketConfig) => {
 		: makeEventBuffer(logger)
 
 	const { creds } = authState
+	const serverProps = makeServerProps(creds)
 	// Some stores can tell when another socket or process has opened the account. One may say so at once, while this socket
 	// is still being made.
 	const ownKeys = authState.keys.claim?.(error => queueMicrotask(() => void end(error))) ?? authState.keys
@@ -938,6 +971,12 @@ export const makeSocket = (config: SocketConfig) => {
 	let pendingConnect: { promise: Promise<void>; resolve: () => void; reject: (err: Error) => void } | undefined
 	/** resolves when the connection that is closing has finished closing */
 	let closingPromise: Promise<void> | undefined
+	/** set while `closeConnection` runs the connection-end handlers; a new object each time, with the current handler */
+	let handlerRun: { current?: object } | undefined
+	/** the async context of an end handler, and of all work it leaves running, has the handler's own object under this */
+	const endHandlerKey = {}
+	/** settles when every close that a connection-end handler asked for is done */
+	let handlerClose: Promise<void> | undefined
 	/** set once `end()` or `destroy()` starts */
 	let destroying = false
 	let cancelDeliveryWait: (() => void) | undefined
@@ -1166,9 +1205,9 @@ export const makeSocket = (config: SocketConfig) => {
 			for (let retryCount = 0; ; retryCount++) {
 				assertCurrent()
 				let isTaken = false
-				let generated: Awaited<ReturnType<typeof makeNode>>
+				let prepared: Awaited<ReturnType<typeof makeNode>> | undefined
 				try {
-					generated = await makeNode(() => {
+					prepared = await makeNode(() => {
 						isTaken = true
 					})
 				} catch (err) {
@@ -1176,7 +1215,6 @@ export const makeSocket = (config: SocketConfig) => {
 					continue
 				}
 
-				const { node, commitUpdate } = generated
 				// the next login makes its own check
 				if (!ws.isOpen) {
 					throw new Boom('socket closed mid-upload, deferring to reconnect', {
@@ -1193,15 +1231,19 @@ export const makeSocket = (config: SocketConfig) => {
 				// upload makes new ones. A retry receipt can have moved the ID further in the meantime.
 				const sentAt = unixTimestampSeconds()
 				const sentUpdate = {
-					firstUnuploadedPreKeyId: Math.max(firstUnuploadedPreKeyId, commitUpdate.firstUnuploadedPreKeyId!),
+					firstUnuploadedPreKeyId: Math.max(firstUnuploadedPreKeyId, prepared.commitUpdate.firstUnuploadedPreKeyId!),
 					pendingPreKeyUpload: { since: (pendingPreKeyUpload && pendingPreKeyUpload.since) || sentAt, sentAt }
 				}
 				ev.emit('creds.update', sentUpdate)
 				try {
-					const content = (node.content as BinaryNode[]).map(child =>
-						child.tag === 'skey' ? xmppSignedPreKey(signedPreKey) : child
-					)
-					await query({ ...node, content })
+					const uploadPending = query({
+						...prepared.node,
+						content: (prepared.node.content as BinaryNode[]).map(child =>
+							child.tag === 'skey' ? xmppSignedPreKey(signedPreKey) : child
+						)
+					})
+					prepared = undefined
+					await uploadPending
 					logger.info({ count }, 'uploaded pre-keys successfully')
 					// a newer upload is still waiting for its own confirmation
 					if (preKeyUpload === upload) {
@@ -1541,7 +1583,12 @@ export const makeSocket = (config: SocketConfig) => {
 			} catch {}
 
 			await drainNoiseFrames(closingNoise)
-			await runHandlers(connectionEndHandlers, error, logger)
+			const run: { current?: object } = (handlerRun = {})
+			await runHandlers(connectionEndHandlers, error, logger, call => {
+				run.current = {}
+				return sharedTxStorage.run(new Map(sharedTxStorage.getStore()).set(endHandlerKey, run.current), call)
+			})
+			handlerRun = undefined
 			const pending = destroying && receiverFor(creds, ev)?.finish()
 			if (pending) await pending
 
@@ -1588,7 +1635,9 @@ export const makeSocket = (config: SocketConfig) => {
 			}
 		}
 
-		if (delay === false || status === 'destroyed') {
+		// the policy can call connect(), disconnect() or destroy() itself
+		if (!closed) return
+		if (delay === false || stopReconnecting || status === 'destroyed') {
 			reconnectAttempt = 0
 			settleConnect(error ?? new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed }))
 			return
@@ -1665,7 +1714,7 @@ export const makeSocket = (config: SocketConfig) => {
 
 		if (closingPromise) {
 			await closingPromise
-			if (destroying) return promise
+			if (destroying || stopReconnecting) return promise
 		}
 
 		if (reconnectTimer) {
@@ -1691,11 +1740,10 @@ export const makeSocket = (config: SocketConfig) => {
 		const reason = error ?? new Boom('Disconnected', { statusCode: DisconnectReason.connectionClosed })
 		// also those that wait for a connection to come, which `closeConnection` doesn't end
 		abortPendingWaiters(pendingWaiterAborts, reason)
-		if (!(await closeConnection(reason, 'local'))) {
-			if (closingPromise) await closingPromise
-		}
-
+		const didClose = await closeConnection(reason, 'local')
+		if (!didClose && closingPromise) await closingPromise
 		settleConnect(reason)
+		if (didClose) await handlerClose
 	}
 
 	/**
@@ -1799,6 +1847,34 @@ export const makeSocket = (config: SocketConfig) => {
 		ev.removeAllListeners('connection.update')
 		ev.destroy()
 	}
+
+	/**
+	 * The close waits for its connection-end handlers, so a call from one of them can't wait for the close.
+	 * There, `end()` and `destroy()` wait only for messages that are still being processed, and `disconnect()` returns
+	 * right away. Work that a finished handler left running, like a timer, waits for the close: see `LATE_CALL_WAIT_MS`.
+	 */
+	const callableFromHandler =
+		(close: (error: Error | undefined) => Promise<void>) =>
+		(error?: Error): Promise<void> => {
+			const closing = close(error)
+			const handler = sharedTxStorage.getStore()?.get(endHandlerKey)
+			if (!handler) return closing
+			const closed = closing.catch(err => onUnexpectedError(err, 'closing from a connection end handler'))
+			if (handlerRun) {
+				const earlier = handlerClose
+				handlerClose = closed.then(() => earlier)
+			}
+
+			if (handler === handlerRun?.current) return Promise.resolve(receiverFor(creds, ev)?.saving)
+
+			return new Promise(resolve => {
+				const timer = setTimeout(resolve, LATE_CALL_WAIT_MS)
+				void closed.then(() => {
+					clearTimeout(timer)
+					resolve()
+				})
+			})
+		}
 
 	const waitForSocketOpen = async () => {
 		if (ws.isOpen) {
@@ -2147,6 +2223,9 @@ export const makeSocket = (config: SocketConfig) => {
 	})
 	// QR gen
 	ws.on('CB:iq,type:set,pair-device', async (stanza: BinaryNode) => {
+		const generation = currentConnection()
+		const isSameConnection = () =>
+			generation === undefined ? !destroying && currentConnection() === undefined : currentConnection() === generation
 		const iq: BinaryNode = {
 			tag: 'iq',
 			attrs: {
@@ -2156,6 +2235,7 @@ export const makeSocket = (config: SocketConfig) => {
 			}
 		}
 		await sendNode(iq)
+		if (!isSameConnection()) return
 
 		const pairDeviceNode = getBinaryNodeChild(stanza, 'pair-device')
 		const refNodes = getBinaryNodeChildren(pairDeviceNode, 'ref')
@@ -2173,14 +2253,14 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 
 		refreshPairingQR = () => {
-			if (currentRef && ws.isOpen) {
+			if (currentRef && ws.isOpen && isSameConnection()) {
 				renderQR(currentRef)
 			}
 		}
 
 		let qrMs = qrTimeout || 60_000 // time to let a QR live
 		const genPairQR = () => {
-			if (!ws.isOpen) {
+			if (!ws.isOpen || !isSameConnection()) {
 				return
 			}
 
@@ -2247,6 +2327,8 @@ export const makeSocket = (config: SocketConfig) => {
 	// login complete
 	ws.on('CB:success', async (node: BinaryNode) => {
 		const generation = connectionGeneration
+		const onLoginStepFailed = (err: unknown) => logger.warn({ err }, 'failed to send initial passive iq')
+		let activeSettled: Promise<unknown> = Promise.resolve()
 		try {
 			updateServerTimeOffset(node)
 			// WAWebHandleSuccess refreshes the media hosts alongside the passive tasks. Nothing waits for them here:
@@ -2261,9 +2343,11 @@ export const makeSocket = (config: SocketConfig) => {
 				uploadPreKeysToServerIfRequired().then(resolve, reject)
 			}).catch((err: unknown) => logger.warn({ err }, 'pre-key check is still running, opening without it'))
 			if (generation !== connectionGeneration) return
-			await sendPassiveIq('active')
+			// WAWebPassiveModeManager doesn't wait for the answer either. The request is written before `open` is emitted,
+			// so whatever an app sends then goes out after it.
+			activeSettled = sendPassiveIq('active').catch(onLoginStepFailed)
 		} catch (err) {
-			logger.warn({ err }, 'failed to send initial passive iq')
+			onLoginStepFailed(err)
 		}
 
 		logger.info('opened connection to WA')
@@ -2287,7 +2371,12 @@ export const makeSocket = (config: SocketConfig) => {
 		if (currentConnection() !== generation) return
 
 		status = 'open'
-		reconnectAttempt = 0
+		// Not at `open`: if the server drops every connection right after the login, the reconnect delays must still grow.
+		// Set up before the event, as a listener can throw. Check `currentConnection()` so a drop that aborts `active`
+		// before the next `startConnection()` cannot reset `reconnectAttempt`.
+		void activeSettled.then(() => {
+			if (currentConnection() === generation) reconnectAttempt = 0
+		})
 		// An application listener can throw before the remaining login work runs.
 		void sendUnifiedSession()
 		try {
@@ -2308,11 +2397,13 @@ export const makeSocket = (config: SocketConfig) => {
 		if (node.attrs.lid && authState.creds.me?.id) {
 			const myLID = node.attrs.lid
 			process.nextTick(async () => {
+				if (currentConnection() !== generation) return
 				try {
 					const myPN = authState.creds.me!.id
 
 					// Store our own LID-PN mapping
 					await signalRepository.lidMapping.storeLIDPNMappings([{ lid: myLID, pn: myPN }])
+					if (currentConnection() !== generation) return
 
 					// Migrate our own sessions; migrateSession uses any stored device-list,
 					// or falls back to stored session ids / primary device 0 plus our own device.
@@ -2457,16 +2548,23 @@ export const makeSocket = (config: SocketConfig) => {
 		if (!creds.accountSyncCounter || !ws.emit('offline-end', report)) report()
 	})
 
+	/** the availability last announced, which a name change must not alter */
+	let isOnline = markOnlineOnConnect
+	ev.on('connection.update', update => {
+		isOnline = update.isOnline ?? isOnline
+	})
+
 	// update credentials when required
 	ev.on('creds.update', update => {
 		const name = update.me?.name
 		// only when a new name has been received: most updates carry no `me`, and a nameless
 		// presence is encoded as a bare <presence/>, which the server treats as "available"
+		// the type goes along for the same reason (approach from zapo's sendPushNameUpdate)
 		if (name && creds.me?.name !== name) {
 			logger.debug('updated pushName')
 			sendNode({
 				tag: 'presence',
-				attrs: { name }
+				attrs: { type: isOnline ? 'available' : 'unavailable', name: name.replace(/@/g, '') }
 			}).catch(err => {
 				logger.warn({ trace: err.stack }, 'error in sending presence update on name change')
 			})
@@ -2624,6 +2722,7 @@ export const makeSocket = (config: SocketConfig) => {
 		ev,
 		authState: { creds, keys },
 		signalRepository,
+		serverProps,
 		get user() {
 			return authState.creds.me
 		},
@@ -2634,10 +2733,10 @@ export const makeSocket = (config: SocketConfig) => {
 		sendRawMessage,
 		sendNode,
 		logout,
-		end,
+		end: callableFromHandler(end),
 		connect,
-		disconnect,
-		destroy,
+		disconnect: callableFromHandler(disconnect),
+		destroy: callableFromHandler(destroy),
 		/** Where the socket is in its life. `sock.status` reads the same value. */
 		getStatus: (): SocketStatus => status,
 		registerSocketEndHandler,

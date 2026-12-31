@@ -1,13 +1,9 @@
 import { Boom } from '@hapi/boom'
 import { randomUUID } from 'crypto'
 import { proto } from 'protococktail'
-import {
-	DEFAULT_CACHE_TTLS,
-	HISTORY_SYNC_PAUSED_TIMEOUT_MS,
-	PLACEHOLDER_MAX_AGE_SECONDS,
-	PROCESSABLE_HISTORY_TYPES
-} from '../Defaults'
+import { DEFAULT_CACHE_TTLS, HISTORY_SYNC_PAUSED_TIMEOUT_MS, PROCESSABLE_HISTORY_TYPES } from '../Defaults'
 import type {
+	AuthenticationCreds,
 	BotListInfo,
 	BusinessAgent,
 	CacheStore,
@@ -92,9 +88,11 @@ import {
 	refusalCode
 } from '../Utils/privacy-exceptions'
 import processMessage from '../Utils/process-message'
+import { applyServerProps, type SavedServerProps, savedServerProps, SERVER_PROP_CODES } from '../Utils/server-props'
 import { makeSmallNodeCache } from '../Utils/small-node-cache'
 import { buildTcTokenFromJid, readTcToken } from '../Utils/tc-token-utils'
 import { normalizeUserJid } from '../Utils/user-jid'
+import { USERNAME_MAX_LENGTH } from '../Utils/username'
 import {
 	areJidsSameUser,
 	assertNodeErrorFree,
@@ -108,6 +106,7 @@ import {
 	isLidUser,
 	isPnUser,
 	jidDecode,
+	jidEncode,
 	jidNormalizedUser,
 	OFFICIAL_BIZ_JID,
 	PSA_WID,
@@ -137,21 +136,38 @@ export const buildProfilePictureQueryContent = (
 	return [picture]
 }
 
-const SERVER_PROP_KEYS = new Set([
-	'10518',
-	'privacy_token_sending_on_all_1_on_1_messages',
-	'9666',
-	'profile_scraping_privacy_token_in_photo_iq',
-	'14303',
-	'lid_trusted_token_issue_to_lid',
-	'3639',
-	'placeholder_message_resend_maximum_days_limit',
-	'4746',
-	'username_contact_display'
-])
-
 /** `history` is set if the app was asked about a history notification: its chunk, or `false` if the app doesn't want it */
 type InboundUpsert = [msg: WAMessage, type: MessageUpsertType, history?: HistoryChunk | false]
+
+/** hosted devices belong to the plain user, as message keys and WA Web have it (WAWebWidFactory.asUserWidOrThrow) */
+const usernameOwner = (jid: string) => {
+	const id = jidNormalizedUser(jid)
+	if (isHostedLidUser(id)) {
+		const user = jidDecode(id)?.user
+		return user ? jidEncode(user, 'lid') : ''
+	}
+
+	if (isHostedPnUser(id)) {
+		const user = jidDecode(id)?.user
+		return user ? jidEncode(user, 's.whatsapp.net') : ''
+	}
+
+	return id
+}
+
+/** normalises a learned username if it is a non-empty string within the length limit; anything else is ignored */
+const parseLearnedUsername = (value: unknown): string | undefined => {
+	if (typeof value !== 'string') return undefined
+	const start = value.startsWith('@') ? 1 : 0
+	const len = value.length - start
+	if (!len || len > USERNAME_MAX_LENGTH) return undefined
+	return start ? value.slice(1) : value
+}
+
+const parseServerTimestamp = (t: number | string | undefined) => {
+	const n = t === undefined || t === '' ? NaN : Number(t)
+	return Number.isSafeInteger(n) && n > 0 ? n : undefined
+}
 
 export const makeChatsSocket = (config: SocketConfig) => {
 	const {
@@ -177,6 +193,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		sendNode,
 		query,
 		signalRepository,
+		serverProps,
 		onUnexpectedError,
 		sendUnifiedSession,
 		registerSocketEndHandler,
@@ -195,20 +212,6 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	const forgetPrivacySettings = () => {
 		privacySettings = undefined
 		privacyGeneration++
-	}
-
-	/** Server-assigned AB props for protocol behavior. */
-	const serverProps = {
-		/** AB prop 10518: gate tctoken on 1:1 messages. Default true (safe: avoids 463). */
-		privacyTokenOn1to1: true,
-		/** AB prop 9666: gate tctoken on profile picture IQs. WA Web default: true. */
-		profilePicPrivacyToken: true,
-		/** AB prop 14303: issue tctokens to LID instead of PN. WA Web default: false. */
-		lidTrustedTokenIssueToLid: false,
-		/** AB prop 3639: placeholder_message_resend_maximum_days_limit. WA Web default: 14 days. */
-		placeholderMessageResendMaxDays: PLACEHOLDER_MAX_AGE_SECONDS / (24 * 60 * 60),
-		/** AB prop 4746: gate username display and peer_recipient_username (WAWebUsernameGatingUtils). WA Web default: true. */
-		usernameContactDisplay: true
 	}
 
 	let syncState: SyncState = SyncState.Connecting
@@ -293,7 +296,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		() => authState.creds.me?.id,
 		logger,
 		signalRepository.lidMapping,
-		persistAllMessageSecrets
+		persistAllMessageSecrets,
+		() => ws.isOpen
 	)
 
 	/** helper function to fetch the given app state sync key */
@@ -554,7 +558,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		const input = await Promise.all(
 			jids.map(async jid => {
 				// tokens come from chats, whose LID is known already, so don't look up the others one by one
-				const token = await readTcToken({ authState, signalRepository }, jid, logger, { useUSync: false })
+				const token = await readTcToken({ authState, signalRepository, serverProps }, jid, logger, { useUSync: false })
 				return { jid, ...(token ? { privacy_token: { tctoken: Buffer.from(token).toString('base64') } } : {}) }
 			})
 		)
@@ -784,7 +788,14 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	 * already in flight, so their older answer cannot overwrite it.
 	 * @internal
 	 */
-	const applySyncedOwnUsername = (username: string | null) => usernameMutex.mutex(() => updateMeUsername(username))
+	const applySyncedOwnUsername = (username: string | null, timestamp?: number | string) => {
+		const ts = parseServerTimestamp(timestamp)
+		return usernameMutex.mutex(() => {
+			const meLid = authState.creds.me?.lid ? usernameOwner(authState.creds.me.lid) : ''
+			if (meLid && isStaleUsername(meLid, ts)) return
+			updateMeUsername(username)
+		})
+	}
 
 	const fetchUsername = async (): Promise<UsernameInfo> => {
 		try {
@@ -894,33 +905,66 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		await sendSetUsernameKey({})
 	}
 
-	// last username emitted per user, so a username repeated on every message is emitted once
+	let usernamesEnded = false
+	// last username the app was told per user (empty once removed), allocated on first entry and released on socket end
 	const knownUsernames = new OnDemandLRU<string, string>(5_000)
+	// server timestamps (seconds) of explicit username changes/removals by LID
+	const explicitUsernameChanges = new OnDemandLRU<string, number>(1_000)
+
+	const isStaleUsername = (id: string, ts: number | undefined) =>
+		!!ts && isLidUser(id) && ts < (explicitUsernameChanges.get(id) ?? 0)
+
+	const cacheUsername = (id: string, value: string, explicitAt?: number) => {
+		if (usernamesEnded) return
+		knownUsernames.set(id, value)
+		if (explicitAt !== undefined && isLidUser(id)) {
+			explicitUsernameChanges.set(id, explicitAt)
+		}
+	}
 
 	/** emit `contacts.update` for usernames learned from WhatsApp, the way WA Web updates its contact records */
-	const learnUsernames = (updates: UsernameUpdate[]) => {
-		const contacts: { id: string; username: string | undefined }[] = []
+	const learnUsernames = (
+		updates: (UsernameUpdate & { timestamp?: number })[],
+		timestamp?: number | string,
+		explicit?: boolean
+	) => {
+		const ts = parseServerTimestamp(timestamp)
+		let contacts: { id: string; username: string | undefined }[] | undefined
 		for (const update of updates) {
-			if (!update.id || update.username === undefined || update.username === '') continue
+			if (!update.id) continue
 
-			const id = jidNormalizedUser(update.id)
-			const username = update.username === null ? null : normalizeUsername(update.username)
-			if (!id || shouldIgnoreJid(id) || knownUsernames.get(id) === (username ?? '')) continue
+			const username = update.username === null ? null : parseLearnedUsername(update.username)
+			if (username === undefined) continue
 
-			knownUsernames.set(id, username ?? '')
+			const id = usernameOwner(update.id)
+			if (!id || shouldIgnoreJid(id)) continue
+
+			const value = username ?? ''
+			const explicitAt = explicit ? ts : undefined
+			if (knownUsernames.get(id) === value) {
+				if (explicitAt && isLidUser(id) && explicitAt > (explicitUsernameChanges.peek(id) ?? 0)) {
+					cacheUsername(id, value, explicitAt)
+				}
+
+				continue
+			}
+
+			if (isStaleUsername(id, update.timestamp ?? ts)) continue
+
+			cacheUsername(id, value, explicitAt)
 			// a removed username is sent as an explicit `undefined`, which Object.assign and spreads apply
-			contacts.push({ id, username: username ?? undefined })
+			;(contacts ??= []).push({ id, username: username ?? undefined })
 		}
 
-		if (contacts.length) {
-			ev.emit('contacts.update', contacts)
-		}
+		if (contacts) ev.emit('contacts.update', contacts)
 	}
 
 	/** the username of a user (without `@`), if it is known */
 	const getKnownUsername = (jid: string): string | undefined => {
-		const id = jidNormalizedUser(jid)
 		const { me } = authState.creds
+		if (!knownUsernames.size && !me?.username) return undefined
+
+		const id = usernameOwner(jid)
 		// setUsername and removeUsername only change the credentials
 		if (me?.lid && id === jidNormalizedUser(me.lid)) {
 			return me.username ? normalizeUsername(me.username) : undefined
@@ -993,10 +1037,11 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			return { keyRequired: true }
 		}
 
-		const lid = jidNormalizedUser(list[0]!.attrs.jid)
-		const resolved = contact.attrs.username ? normalizeUsername(contact.attrs.username) : username
-		knownUsernames.set(lid, resolved)
-		ev.emit('contacts.upsert', [{ id: lid, username: resolved }])
+		const lid = usernameOwner(list[0]!.attrs.jid)
+		const learned = parseLearnedUsername(contact.attrs.username || username)
+		if (lid && learned) cacheUsername(lid, learned)
+		const resolved = learned ?? (contact.attrs.username ? normalizeUsername(contact.attrs.username) : username)
+		ev.emit('contacts.upsert', [{ id: lid, ...(learned ? { username: learned } : {}) }])
 		return { lid, username: resolved }
 	}
 
@@ -1012,7 +1057,12 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 		const items = getBinaryNodeChildren(getBinaryNodeChild(result, 'list'), 'item')
 		// blocked accounts can carry their username (WASmaxInBlocklistsUsernameMixin)
-		learnUsernames(items.map(({ attrs }) => ({ id: attrs.jid, username: attrs.username })))
+		let usernames: UsernameUpdate[] | undefined
+		for (const { attrs } of items) {
+			if (attrs.username) (usernames ??= []).push({ id: attrs.jid, username: attrs.username })
+		}
+
+		if (usernames) learnUsernames(usernames)
 		const blocklist = items.map(n => n.attrs.jid)
 		// the IQ returns the whole list, so WA Web replaces its stored blocklist with it
 		ev.emit('blocklist.set', { blocklist: blocklist.filter((jid): jid is string => !!jid) })
@@ -1556,7 +1606,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			tcTokenContent = await buildTcTokenFromJid({
 				authState,
 				jid: normalizedJid,
-				getLIDForPN
+				getLIDForPN,
+				lifetime: serverProps.tcTokenLifetime
 			})
 		}
 
@@ -1622,15 +1673,14 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 			await sendNode({ tag: 'presence', attrs })
 		} else {
-			const { server } = jidDecode(toJid)!
-			const isLid = server === 'lid'
+			if (!toJid || !jidDecode(toJid)) {
+				throw new Boom(`'${type}' needs the JID of a chat`, { statusCode: 400 })
+			}
 
+			// WA Web (WASmaxChatstateClientNotificationRPC) sends only `to`; the server knows who is typing
 			await sendNode({
 				tag: 'chatstate',
-				attrs: {
-					from: isLid ? me.lid! : me.id,
-					to: toJid!
-				},
+				attrs: { to: toJid },
 				content: [
 					{
 						tag: type === 'recording' ? 'composing' : type,
@@ -1652,13 +1702,25 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		const normalizedToJid = jidNormalizedUser(toJid)
 		const isUserJid = isPnUser(normalizedToJid) || isLidUser(normalizedToJid)
 		const tcTokenContent = isUserJid
-			? await buildTcTokenFromJid({ authState, jid: normalizedToJid, getLIDForPN })
+			? await buildTcTokenFromJid({
+					authState,
+					jid: normalizedToJid,
+					getLIDForPN,
+					lifetime: serverProps.tcTokenLifetime
+				})
+			: undefined
+		// The server doesn't answer a subscription to a phone number. WA Web (WAWebSendPresenceSubscriptionJob)
+		// always subscribes to the LID.
+		const lid = isPnUser(normalizedToJid)
+			? await getLIDForPN(normalizedToJid).catch(err => {
+					logger.warn({ err: describeError(err) }, 'failed to look up the LID for a presence subscription')
+				})
 			: undefined
 
 		return sendNode({
 			tag: 'presence',
 			attrs: {
-				to: toJid,
+				to: lid ? jidNormalizedUser(lid) : isUserJid ? normalizedToJid : toJid,
 				id: generateMessageTag(),
 				type: 'subscribe'
 			},
@@ -1678,8 +1740,10 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		if (tag === 'presence') {
 			presence = {
 				lastKnownPresence: attrs.type === 'unavailable' ? 'unavailable' : 'available',
-				lastSeen: attrs.last && attrs.last !== 'deny' ? +attrs.last : undefined,
-				groupOnlineCount: attrs.count ? +attrs.count : undefined
+				// besides a time, `last` can be deny, none or error (WASmaxPresenceServerUpdateRPC)
+				lastSeen: /^\d+$/.test(attrs.last ?? '') ? +attrs.last! : undefined,
+				// a group with nobody online comes as unavailable, without a count
+				groupOnlineCount: attrs.count ? +attrs.count : isJidGroup(jid) && attrs.type === 'unavailable' ? 0 : undefined
 			}
 		} else if (Array.isArray(content) && content[0]) {
 			const [firstChild] = content
@@ -1831,8 +1895,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 	const appPatch = (patchCreate: WAPatchCreate) => sendAppPatch(patchCreate)
 
-	const pickServerProps = (propsNode: BinaryNode): { [_: string]: string } => {
-		const picked: { [_: string]: string } = {}
+	const pickServerProps = (propsNode: BinaryNode): { [code: string]: string } => {
+		const picked: { [code: string]: string } = {}
 		const { content } = propsNode
 		if (!Array.isArray(content)) {
 			return picked
@@ -1846,16 +1910,77 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 			const { attrs } = child
 			const key = typeof attrs.name === 'string' ? attrs.name : attrs.config_code
-			if (key !== undefined && SERVER_PROP_KEYS.has(key)) {
-				picked[key] = attrs.value! || attrs.config_value!
+			const code = key === undefined ? undefined : SERVER_PROP_CODES.get(key)
+			const value = attrs.value || attrs.config_value
+			if (code !== undefined && value !== undefined) {
+				picked[code] = value
 			}
 		}
 
 		return picked
 	}
 
+	/**
+	 * Accounts that synced with an older version have dropped the salt, and the server doesn't send a change twice.
+	 * This looks it up in a fresh snapshot once, and saves and reports nothing else from it. An empty salt means that
+	 * the account has none, one that comes later arrives like any other change.
+	 */
+	const ensureNctSalt = async () => {
+		// the first sync of an account brings the salt itself
+		if (!authState.creds.accountSyncCounter || authState.creds.nctSalt) return
+		const name = 'regular_high'
+		const connection = appStateConnection
+		await appStatePatchMutex.mutex(name, async () => {
+			if (authState.creds.nctSalt) return
+			const { version: savedVersion } = await readAppState(name)
+			let state = newLTHashState()
+			let salt: Uint8Array | null | undefined
+			let more = true
+			while (more) {
+				if (!isAppStateConnectionActive(connection)) return
+				const first = !state.version
+				const reply = await appStateQuery({
+					tag: 'collection',
+					attrs: { name, version: String(state.version), return_snapshot: String(first) }
+				})
+				const { [name]: page } = await extractSyncdPatches(reply, downloadOptions, getMediaHost())
+				if (!page) throw new Boom('missing app-state collection in query response', { statusCode: 502 })
+				const next = await applyAppStatePage(
+					name,
+					page,
+					state,
+					ids => Promise.resolve(authState.keys.get('app-state-sync-key', ids)),
+					downloadOptions,
+					getMediaHost(),
+					appStateMacVerification,
+					state.version,
+					true,
+					() => isAppStateConnectionActive(connection)
+				)
+				more = page.hasMorePatches
+				if (more && next.state.version <= state.version) {
+					throw new Boom('app-state pagination did not advance', { statusCode: 502 })
+				}
+
+				state = next.state
+				const change = Object.values(next.mutations).find(({ index }) => index[0] === 'nct_salt_sync')
+				if (change) {
+					const removed = change.operation === proto.SyncdMutation.SyncdOperation.REMOVE
+					salt = removed ? undefined : change.syncAction.value?.nctSaltSyncAction?.salt
+				}
+			}
+
+			if (state.version < savedVersion) throw new Boom(`Incomplete ${name} snapshot`, { statusCode: 409 })
+			if (!isAppStateConnectionActive(connection) || authState.creds.nctSalt) return
+			ev.emit('creds.update', { nctSalt: Buffer.from(salt ?? []) })
+		})
+	}
+
 	/** fetch AB props */
 	const fetchProps = async () => {
+		const { creds } = authState
+		// With a hash, the server only sends what changed since. That needs the values which came with it.
+		const saved = savedServerProps(creds)
 		const resultNode = await query({
 			tag: 'iq',
 			attrs: {
@@ -1868,57 +1993,45 @@ export const makeChatsSocket = (config: SocketConfig) => {
 					tag: 'props',
 					attrs: {
 						protocol: '1',
-						...(authState?.creds?.lastPropHash ? { hash: authState.creds.lastPropHash } : {})
+						...(saved ? { hash: saved.hash } : {})
 					}
 				}
 			]
 		})
 
 		const propsNode = getBinaryNodeChild(resultNode, 'props')
+		if (!propsNode) {
+			return
+		}
 
-		let props: { [_: string]: string } = {}
-		if (propsNode) {
-			if (propsNode.attrs?.hash && propsNode.attrs.hash !== authState.creds.lastPropHash) {
-				// on some clients, the hash is returning as undefined
-				authState.creds.lastPropHash = propsNode.attrs.hash
-				ev.emit('creds.update', authState.creds)
+		const values: SavedServerProps['values'] = saved ? { ...saved.values } : {}
+		if (!saved) {
+			for (const code of SERVER_PROP_CODES.values()) values[code] = null
+		}
+
+		Object.assign(values, pickServerProps(propsNode))
+		applyServerProps(serverProps, values)
+		if (serverProps.nctTokenSendEnabled) {
+			void ensureNctSalt().catch(error => {
+				// with the keys from the phone, the next connection can read it
+				if (isMissingKeyError(error)) requestMissingKeys(error)
+				else onUnexpectedError(error, 'NCT salt sync')
+			})
+		}
+
+		// on some clients, the hash is returning as undefined
+		const { hash } = propsNode.attrs
+		if (hash && hash !== saved?.hash) {
+			const update: Partial<AuthenticationCreds> = { serverProps: { hash, values } }
+			if (hash !== creds.lastPropHash) {
+				update.lastPropHash = hash
 			}
 
-			props = pickServerProps(propsNode)
-		}
-
-		// Extract protocol-relevant AB props (only the ones we need)
-		const privacyTokenProp = props['10518'] ?? props['privacy_token_sending_on_all_1_on_1_messages']
-		if (privacyTokenProp !== undefined) {
-			serverProps.privacyTokenOn1to1 = privacyTokenProp === 'true' || privacyTokenProp === '1'
-		}
-
-		const profilePicProp = props['9666'] ?? props['profile_scraping_privacy_token_in_photo_iq']
-		if (profilePicProp !== undefined) {
-			serverProps.profilePicPrivacyToken = profilePicProp === 'true' || profilePicProp === '1'
-		}
-
-		const lidIssueProp = props['14303'] ?? props['lid_trusted_token_issue_to_lid']
-		if (lidIssueProp !== undefined) {
-			serverProps.lidTrustedTokenIssueToLid = lidIssueProp === 'true' || lidIssueProp === '1'
-		}
-
-		const placeholderMaxDaysProp = props['3639'] ?? props['placeholder_message_resend_maximum_days_limit']
-		if (placeholderMaxDaysProp !== undefined) {
-			const days = Number(placeholderMaxDaysProp)
-			if (Number.isFinite(days) && days >= 0) {
-				serverProps.placeholderMessageResendMaxDays = days
-			}
-		}
-
-		const usernameDisplayProp = props['4746'] ?? props['username_contact_display']
-		if (usernameDisplayProp !== undefined) {
-			serverProps.usernameContactDisplay = usernameDisplayProp === 'true' || usernameDisplayProp === '1'
+			Object.assign(creds, update)
+			ev.emit('creds.update', update)
 		}
 
 		logger.debug({ serverProps }, 'fetched props')
-
-		return props
 	}
 
 	/**
@@ -2621,6 +2734,10 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		if (processedMessageCache.close) {
 			processedMessageCache.close()
 		}
+
+		usernamesEnded = true
+		knownUsernames.clear()
+		explicitUsernameChanges.clear()
 	})
 
 	// an app that uses this layer or one above it can read, copy and set `user`; only `makeWASocket` makes it live again

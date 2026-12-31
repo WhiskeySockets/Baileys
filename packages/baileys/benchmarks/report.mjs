@@ -29,6 +29,7 @@ export const METRICS = {
 	warmUp: { title: 'CPU time, warm-up', kind: 'time', format: inMs },
 	duration: { title: 'Duration', kind: 'time', format: inMs },
 	block: { title: 'Longest block', kind: 'time', format: inMs },
+	checkpoint: { title: 'Checkpoint', kind: 'time', format: inMs },
 	memory: { title: 'Memory', kind: 'memory', format: inBytes },
 	size: { title: 'Package size', kind: 'size', format: inBytes }
 }

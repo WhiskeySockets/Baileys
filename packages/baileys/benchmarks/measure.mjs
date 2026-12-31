@@ -9,7 +9,7 @@ import { cases } from './cases.mjs'
 import { befriend, receive, signIn, startServer } from './client.mjs'
 import { loadLibrary, WARM_UP } from './library.mjs'
 import { inOrder, store, times } from './people.mjs'
-import { countStatements, sql, written } from './sqlite.mjs'
+import { checkpoint, countStatements, holdCheckpoints, sql, written } from './sqlite.mjs'
 
 const [, , mode, packageDir, rounds] = process.argv
 /** The cases to measure, if not all. */
@@ -101,15 +101,35 @@ const watchLoop = async work => {
 	return block
 }
 
-/** After the warm-up every second round tells the longest block. The others tell how long the work and the processor take. */
-const time = async (work, _, round) => {
-	if (round >= WARM_UP && round % 2) return { block: await watchLoop(work), duration: 0, cpu: 0 }
+/** How long `work` and the processor take. */
+const clock = async work => {
 	const before = process.cpuUsage()
 	const start = performance.now()
 	await work()
 	const duration = performance.now() - start
 	const { user, system } = process.cpuUsage(before)
-	return { block: 0, duration, cpu: (user + system) / 1000 }
+	return { duration, cpu: (user + system) / 1000 }
+}
+
+/**
+ * After the warm-up every second round tells the longest block. The others tell how long the work and the processor take,
+ * and what a checkpoint of the pages that the work wrote takes. Each round starts with an empty log.
+ */
+const time = async (work, file, round) => {
+	if (file) checkpoint(file)
+	if (round >= WARM_UP && round % 2) return { block: await watchLoop(work), duration: 0, cpu: 0, checkpoint: 0 }
+	const result = { block: 0, ...(await clock(work)), checkpoint: 0 }
+	if (file && round >= WARM_UP) {
+		// some changes are saved right after the work
+		await sleep(10)
+		let isNew
+		const { cpu } = await clock(() => {
+			isNew = checkpoint(file)
+		})
+		if (isNew) result.checkpoint = cpu
+	}
+
+	return result
 }
 
 /** Under valgrind a case takes up to about a minute. This is for a wait that has no limit of its own. */
@@ -243,6 +263,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
 	globalThis.ballast = Array.from({ length: Number(process.env.BENCH_SEED ?? 0) * 1237 }, () => ({}))
 	const baileys = await loadLibrary(packageDir)
 	if (mode === 'calls') countStatements(baileys)
+	if (mode === 'time') holdCheckpoints(baileys)
 	const server = await startServer()
 	const results = await modes[mode](baileys, server)
 	server.stop()

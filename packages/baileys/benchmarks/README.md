@@ -53,6 +53,7 @@ A worse result never fails the job. It fails if a case breaks with the change or
 | CPU time, warm-up         | What the first 8 runs take together, until the compiler has settled                                                 |
 | Duration                  | Time until the work is done, for example until the app has all messages                                             |
 | Longest block             | The longest time that the event loop could do nothing else                                                          |
+| Checkpoint                | Time of the processor to copy what one run wrote from SQLite's log into the database. Not in the other times        |
 | Process memory            | What the operating system gives to a process with 200 connections                                                   |
 | In use, per connection    | What one connection keeps after a garbage collection                                                                |
 | Size                      | The download of each npm package                                                                                    |
@@ -61,7 +62,7 @@ A worse result never fails the job. It fails if a case breaks with the change or
 - **Instructions are not everything.** They leave out the work of the operating system. SQLite locks its file for every statement outside a transaction, so look at the system calls and the CPU time next to them.
 - **Where the engine puts things in memory** also changes the instructions a little, and anything moves them, even the name of a folder. So every process has its own seed and some extra objects, and this luck is a part of the noise.
 - **Times** depend on what else the machine does, so they have the most noise. The versions take turns, and the fastest of 4 runs after the warm-up counts. A change can make the warm-up longer and every later run shorter, or the other way round, so both are shown.
-- **SQLite cases** use a file on the disk, as an app does. Those that load keys open the file again before each run. SQLite's checkpoints are off while calls are counted, so that no page is missed.
+- **SQLite cases** use a file on the disk, as an app does. Those that load keys open the file again before each run. By itself, SQLite does a checkpoint after every 1000 pages, so it would fall into some runs only, and a change of the pages would move it to others. While times are measured, each run starts with an empty log and has no checkpoint in it. The checkpoint after it is measured on its own. An app does fewer, and a page that was written several times in between is copied once, so there it costs less. While calls are counted there are none, so that no page is missed.
 - **Process memory** is measured without asking for a garbage collection, as in an app. The peak is taken while 4000 messages arrive at 200 connections. Only _in use_ collects garbage first, from the benchmark and not from the library.
 - **Bun** runs the same cases. Its instructions are counted without its compiler, which would do other work in every run. Crypto and whole connections are left out there: WebAssembly would run without a compiler too, which no app does. Bun doesn't tell what it allocates.
 

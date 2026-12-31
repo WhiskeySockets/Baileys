@@ -407,7 +407,7 @@ await sock.sendMessage(
 
 ### Figurinha com som
 
-Passe `sound` para enviar uma figurinha que toca áudio. O som deve ser Ogg Opus ou MP4/M4A, com no máximo 1 MB e 30 segundos. O Baileys rejeita qualquer outro arquivo antes do upload. Canais, status e bots não aceitam figurinhas com som.
+Passe `sound` para enviar uma figurinha que toca áudio, com no máximo 1 MB e 30 segundos. Ogg Opus e MP4/M4A são enviados como estão; outro áudio, como um arquivo MP3 ou Buffer, é convertido para Ogg Opus com o `ffmpeg`, que precisa estar instalado. Canais, status e bots não aceitam figurinhas com som.
 
 ```typescript
 await sock.sendMessage(
@@ -458,6 +458,25 @@ await sock.sendMessage(
 - A prévia precisa do `sharp`. Sem ele, o pacote é enviado sem prévia e o WhatsApp Web monta a sua a partir das figurinhas.
 - `packId` é opcional. Use de 1 a 128 letras, dígitos, `.`, `_` e `-`.
 - Canais não aceitam pacotes de figurinhas.
+
+Dê um `audio` a uma figurinha para tocar quando alguém toca nela e envie o pacote como `audioStickerPack` (o mesmo formato de `stickerPack`; um `stickerPack` com áudio é enviado do mesmo jeito); figurinhas sem áudio podem ser misturadas. O áudio pode ter no máximo 256 KB e 10 segundos. Ogg Opus e MP4/M4A são enviados como estão; outro áudio, como um arquivo MP3 ou Buffer, é convertido para Ogg Opus com o `ffmpeg`, que precisa estar instalado. Canais, status e bots não aceitam pacotes com áudio.
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        audioStickerPack: {
+            name: 'Cats',
+            publisher: 'Baileys',
+            cover: { url: './Media/cover.png' },
+            stickers: [
+                { data: { url: './Media/cat-1.webp' }, emojis: ['😺'], audio: { url: './Media/meow.opus' } },
+                { data: { url: './Media/cat-2.webp' } }
+            ]
+        }
+    }
+)
+```
 
 O Baileys verifica tudo isso antes de qualquer upload e lança um erro `Boom` com status 400 quando o pacote quebra alguma regra.
 

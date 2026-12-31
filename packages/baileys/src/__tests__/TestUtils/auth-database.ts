@@ -71,7 +71,14 @@ const openSqliteWithHook = async (
 			}
 		}
 	}
-	return makeAuthStore(openSqliteDatabase(hooked), logger)
+
+	const database = openSqliteDatabase(hooked)
+	try {
+		return await makeAuthStore(database, logger)
+	} catch (error) {
+		await database.close()
+		throw error
+	}
 }
 
 const openPostgresWithHook = (pool: PostgresPool, onStatement: StatementHook, logger: ILogger = silent) =>
@@ -105,11 +112,11 @@ export const refusal = (dialect: TestDatabase['dialect']) =>
 	)
 
 /**
- * A pool for tests of `account()`: once `commitAfterMs` is set, the answer to the next COMMIT is missing. The COMMIT
- * itself runs after that time.
+ * A pool for tests: once `commitAfterMs` is set, the answer to the next COMMIT is missing. The COMMIT itself runs after
+ * that time. With `isSilent`, nobody hears of the loss: there is just no answer any more.
  */
 export const makeLosingPool = (pool: PostgresPool) => {
-	const losing: { pool: PostgresPool; commitAfterMs?: number } = {
+	const losing: { pool: PostgresPool; commitAfterMs?: number; isSilent?: boolean } = {
 		pool: {
 			connect: async () => {
 				const client = await pool.connect()
@@ -123,6 +130,7 @@ export const makeLosingPool = (pool: PostgresPool) => {
 							setTimeout(() => void client.query('COMMIT').then(() => client.release()), commitAfterMs)
 						}
 
+						if (isLost && losing.isSilent) return new Promise(() => {})
 						if (isLost) throw new Error('Connection terminated unexpectedly')
 						return client.query(sql, values)
 					},

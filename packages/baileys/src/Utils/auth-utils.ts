@@ -1,4 +1,5 @@
 import { Boom } from '@hapi/boom'
+import * as baileysCore from 'baileys-core'
 import { randomBytes, randomUUID } from 'crypto'
 import { DEFAULT_CACHE_TTLS } from '../Defaults'
 import {
@@ -14,9 +15,10 @@ import {
 	type TransactionScope
 } from '../Types'
 import { runOutsideContext, sharedTxStorage, transactionContexts, transactionOwners } from './async-context'
-import { Curve, signedKeyPair } from './crypto'
+import { Curve, generateSignalPubKey, signedKeyPair } from './crypto'
 import { describeError } from './describe-error'
 import { delay, generateRegistrationId } from './generics'
+import { canJoinSaves, save } from './joined-saves'
 import { LiveMap } from './live-map'
 import { type LockRef, makeLockManager } from './lock-manager'
 import type { ILogger } from './logger'
@@ -30,6 +32,7 @@ import {
 } from './member-pairs'
 import { getAllocationHooks, type PreKeyAllocationHooks, PreKeyManager } from './pre-key-manager'
 import { SignalKeyCache } from './signal-key-cache'
+import { hasNativeX25519KeyPair } from './x25519-native'
 
 /**
  * Transaction context stored in AsyncLocalStorage.
@@ -461,32 +464,36 @@ function cacheKeys(store: SignalKeyStore, logger?: ILogger, _cache?: CacheStore,
 				}
 			: {})
 	}
-
-	if (_cache || !memberInsert(store)) return cached
-	return withMemberInsert(cached, members =>
-		locks().withLock(MAPPING_LOCK, async () => {
-			const insert = memberInsert(store)
-			if (!insert) return
-			// A confirmed fresh pair goes straight into the caller's mapping cache.
-			// Older reads that still run may not cache what they find, rather than keeping a second copy here.
-			let hasChanged = true
-			try {
-				const known = await insert(members)
-				hasChanged = !!known
-				return known
-			} finally {
-				// also after an error: the store can have saved some of it
-				if (hasChanged) {
-					for (const { pnUser, lidUser } of members) {
-						for (const id of [pnUser, `${lidUser}_reverse`]) {
-							const key = getUniqueId('lid-mapping', id)
-							pendingReads.delete(key)
-							builtIn.del(key)
+	// a cache that was passed in can be slow or fail for one record, which must not hold up or repeat the save of others
+	if (_cache) return cached
+	if (!memberInsert(store)) return canJoinSaves(cached, store)
+	return canJoinSaves(
+		withMemberInsert(cached, members =>
+			locks().withLock(MAPPING_LOCK, async () => {
+				const insert = memberInsert(store)
+				if (!insert) return
+				// A confirmed fresh pair goes straight into the caller's mapping cache.
+				// Older reads that still run may not cache what they find, rather than keeping a second copy here.
+				let hasChanged = true
+				try {
+					const known = await insert(members)
+					hasChanged = !!known
+					return known
+				} finally {
+					// also after an error: the store can have saved some of it
+					if (hasChanged) {
+						for (const { pnUser, lidUser } of members) {
+							for (const id of [pnUser, `${lidUser}_reverse`]) {
+								const key = getUniqueId('lid-mapping', id)
+								pendingReads.delete(key)
+								builtIn.del(key)
+							}
 						}
 					}
 				}
-			}
-		})
+			})
+		),
+		store
 	)
 }
 
@@ -547,6 +554,9 @@ const watchStoreCall = async <T>(
 		runningStoreCalls.delete(call)
 	}
 }
+
+const hasRecords = (data: SignalDataSet) =>
+	Object.values(data).some(bucket => !!bucket && Object.keys(bucket).length > 0)
 
 /**
  * Adds transactions to a key store. Changes made inside one are saved with a single `set()` at the end, and another
@@ -617,7 +627,11 @@ export const addTransactionCapability = (
 	 * Commit transaction with retries. By the time of a retry, the socket of an `allocation` may have been replaced by
 	 * one that saved other pre-keys at the same IDs. Those are on the server, so they must not be replaced.
 	 */
-	function commitWithRetry(mutations: SignalDataSet, allocation?: PreKeyAllocationHooks): Promise<void> | undefined {
+	function commitWithRetry(
+		mutations: SignalDataSet,
+		commit: (attempt: number) => ReturnType<SignalKeyStore['set']>,
+		allocation?: PreKeyAllocationHooks
+	): Promise<void> | undefined {
 		const types = Object.keys(mutations)
 		if (types.length === 0) {
 			logger.trace('no mutations in transaction')
@@ -626,17 +640,20 @@ export const addTransactionCapability = (
 
 		logger.trace('committing transaction')
 		// Not awaited here, as this runs for every message and one async function around the save is enough.
-		return retryCommit(
-			types.length,
-			() => watchStoreCall(logger, 'set', types, state.set(mutations)),
-			allocation,
-			mutations
-		)
+		return retryCommit(types, attempt => watchStoreCall(logger, 'set', types, commit(attempt)), allocation, mutations)
+	}
+
+	/** Whether saves keep failing, also from one to the next. */
+	let isFailing = false
+	const noteSaved = () => {
+		if (!isFailing) return
+		isFailing = false
+		logger.info('keys are saved again')
 	}
 
 	async function retryCommit<T>(
-		mutationCount: number,
-		commit: () => Promise<T>,
+		types: string[],
+		commit: (attempt: number) => Promise<T>,
 		allocation?: PreKeyAllocationHooks,
 		mutations?: SignalDataSet
 	): Promise<T | undefined> {
@@ -654,8 +671,11 @@ export const addTransactionCapability = (
 					}
 				}
 
-				const saved = await commit()
-				logger.trace({ mutationCount }, 'committed transaction')
+				const saved = await commit(attempt)
+				// an insert of members that gives nothing back has saved nothing, and neither has a save without records
+				if (isFailing && (mutations ? hasRecords(mutations) : saved)) noteSaved()
+
+				logger.trace({ mutationCount: types.length }, 'committed transaction')
 				return saved
 			} catch (error) {
 				// neither gets better with another try
@@ -664,7 +684,13 @@ export const addTransactionCapability = (
 				// The store belongs to another socket or process now, so trying again can only fail.
 				if (hasClaim && (error as Boom)?.output?.statusCode === DisconnectReason.connectionReplaced) throw error
 				const retriesLeft = commitAttempts - attempt - 1
-				logger.warn(`failed to commit mutations, retries left=${retriesLeft}`)
+				// a short failure is over at the next try, and nobody has to act on it
+				const level = isFailing || attempt > 0 ? 'error' : 'warn'
+				logger[level](
+					{ err: describeError(error), types },
+					`could not save keys, ${retriesLeft ? 'messages wait until it works' : 'giving up'}, retries left=${retriesLeft}`
+				)
+				isFailing = level === 'error' || retriesLeft === 0
 
 				if (retriesLeft === 0) {
 					throw error
@@ -760,17 +786,9 @@ export const addTransactionCapability = (
 					// every bucket is empty — no work to do, and writing
 					// `{ 'pre-key': {} }` is a wasteful no-op against the
 					// storage adapter.
-					let hasAny = false
-					for (const t of types) {
-						const bucket = data[t]
-						if (bucket && Object.keys(bucket).length > 0) {
-							hasAny = true
-							break
-						}
-					}
-
-					if (hasAny) {
+					if (hasRecords(data)) {
 						await watchStoreCall(logger, 'set', Object.keys(data), state.set(data))
+						noteSaved()
 					}
 				})
 				try {
@@ -855,7 +873,12 @@ export const addTransactionCapability = (
 				try {
 					const result = await txStorage.run(ctx, work)
 					ctx.sealed = true
-					ctx.saving = commitWithRetry(ctx.mutations, getAllocationHooks(work, ctx.mutations))
+					// Saved at once, not joined: without locks on its records, a later plain `set()` of one could get ahead.
+					ctx.saving = commitWithRetry(
+						ctx.mutations,
+						() => state.set(ctx.mutations),
+						getAllocationHooks(work, ctx.mutations)
+					)
 					await ctx.saving
 					if (ctx.onEnd) finishTransaction(ctx, true)
 					logger.trace({ dbQueries: ctx.dbQueries }, 'transaction completed')
@@ -916,7 +939,7 @@ export const addTransactionCapability = (
 				try {
 					const result = await txStorage.run(ctx, work)
 					ctx.sealed = true
-					ctx.saving = commitWithRetry(ctx.mutations)
+					ctx.saving = commitWithRetry(ctx.mutations, attempt => save(state, ctx.mutations, attempt > 0))
 					await ctx.saving
 					if (ctx.onEnd) finishTransaction(ctx, true)
 					logger.trace({ dbQueries: ctx.dbQueries }, 'transactWith completed')
@@ -984,7 +1007,7 @@ export const addTransactionCapability = (
 		if (isInTransaction()) return
 		return locks().withLock({ namespace: LEGACY_NAMESPACE, id: 'lid-mapping' }, async () => {
 			const insert = memberInsert(state)
-			if (insert) return retryCommit(1, () => insert(members))
+			if (insert) return retryCommit(['lid-mapping'], () => insert(members))
 		})
 	})
 }
@@ -1005,18 +1028,58 @@ export const assertMeId = (creds: AuthenticationCreds): string => {
 	return id
 }
 
+const generateKeyPairBatch = (
+	baileysCore as typeof baileysCore & { _generatePreKeyBatch?: (count: number) => Uint8Array }
+)._generatePreKeyBatch
+
 /**
  * Makes credentials for a bot that isn't linked to a phone yet.
  *
  * @returns the credentials
  */
 export const initAuthCreds = (): AuthenticationCreds => {
-	const identityKey = Curve.generateKeyPair()
+	let identityKey: { private: Uint8Array; public: Uint8Array }
+	let noiseKey: { private: Uint8Array; public: Uint8Array }
+	let pairingEphemeralKeyPair: { private: Uint8Array; public: Uint8Array }
+	let signedPreKey: ReturnType<typeof signedKeyPair>
+
+	// Use native X25519 keygen when available for the four credential keys,
+	// otherwise generate them in one WASM batch call.
+	if (typeof generateKeyPairBatch === 'function' && !hasNativeX25519KeyPair) {
+		const bytes = generateKeyPairBatch(4)
+		try {
+			const take = (index: number) => {
+				const start = index * 64
+				return {
+					private: Buffer.alloc(32).fill(bytes.subarray(start, start + 32)),
+					public: Buffer.alloc(32).fill(bytes.subarray(start + 32, start + 64))
+				}
+			}
+
+			identityKey = take(0)
+			noiseKey = take(1)
+			pairingEphemeralKeyPair = take(2)
+			const preKey = take(3)
+			signedPreKey = {
+				keyPair: preKey,
+				signature: Curve.sign(identityKey.private, generateSignalPubKey(preKey.public)),
+				keyId: 1
+			}
+		} finally {
+			bytes.fill(0)
+		}
+	} else {
+		identityKey = Curve.generateKeyPair()
+		noiseKey = Curve.generateKeyPair()
+		pairingEphemeralKeyPair = Curve.generateKeyPair()
+		signedPreKey = signedKeyPair(identityKey, 1)
+	}
+
 	return {
-		noiseKey: Curve.generateKeyPair(),
-		pairingEphemeralKeyPair: Curve.generateKeyPair(),
+		noiseKey,
+		pairingEphemeralKeyPair,
 		signedIdentityKey: identityKey,
-		signedPreKey: signedKeyPair(identityKey, 1),
+		signedPreKey,
 		registrationId: generateRegistrationId(),
 		advSecretKey: randomBytes(32).toString('base64'),
 		processedHistoryMessages: [],

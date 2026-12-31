@@ -13,6 +13,7 @@ const ev = Object.assign(new EventEmitter(), { createBufferedFunction: <T>(fn: T
 
 jest.unstable_mockModule('../../Socket/chats', () => ({
 	makeChatsSocket: () => ({
+		serverProps: {},
 		authState: { creds: { me: { id: '1:1@s.whatsapp.net' } } },
 		ev,
 		ws: new EventEmitter(),
@@ -26,7 +27,7 @@ jest.unstable_mockModule('../../Socket/chats', () => ({
 }))
 
 const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
-const { makeGroupsSocket } = await import('../../Socket/groups')
+const { getJoinRequestUsernames, getParticipantUsernames, makeGroupsSocket } = await import('../../Socket/groups')
 const { assertNodeErrorFree, getBinaryNodeChild, getBinaryNodeChildren } = await import('../../WABinary')
 
 const fullGroupNode = (id: string, subject: string): BinaryNode => ({
@@ -134,6 +135,67 @@ describe('group queries', () => {
 		expect(requestedJids(1)).toEqual(['120363000000000010@g.us'])
 		expect(requestedJids(2)).toEqual(['120363000000000011@g.us'])
 		expect(Object.keys(groups)).toEqual(['120363000000000010@g.us', '120363000000000011@g.us'])
+	})
+
+	it('learns the usernames in the list of join requests', async () => {
+		query.mockResolvedValueOnce({
+			tag: 'iq',
+			attrs: { type: 'result' },
+			content: [
+				{
+					tag: 'membership_approval_requests',
+					attrs: {},
+					content: [
+						{
+							tag: 'membership_approval_request',
+							attrs: {
+								jid: '200000000000001@lid',
+								username: 'john',
+								requestor: '200000000000002@lid',
+								requestor_username: 'jane'
+							}
+						}
+					]
+				}
+			]
+		})
+
+		await sock.groupRequestParticipantsList('120363000000000001@g.us')
+		expect(learnUsernames).toHaveBeenCalledWith([
+			{ id: '200000000000001@lid', username: 'john' },
+			{ id: '200000000000002@lid', username: 'jane' }
+		])
+	})
+
+	it('learns the usernames in the answers to join requests and participant changes', async () => {
+		const participant: BinaryNode = {
+			tag: 'participant',
+			attrs: { jid: '15550000001@s.whatsapp.net', lid: '200000000000001@lid', username: 'john' }
+		}
+		const learned = [{ id: '200000000000001@lid', username: 'john' }]
+
+		query.mockResolvedValueOnce({
+			tag: 'iq',
+			attrs: { type: 'result' },
+			content: [
+				{
+					tag: 'membership_requests_action',
+					attrs: {},
+					content: [{ tag: 'approve', attrs: {}, content: [participant] }]
+				}
+			]
+		})
+		await sock.groupRequestParticipantsUpdate('120363000000000001@g.us', ['15550000001@s.whatsapp.net'], 'approve')
+		expect(learnUsernames).toHaveBeenLastCalledWith(learned)
+		learnUsernames.mockReset()
+
+		query.mockResolvedValueOnce({
+			tag: 'iq',
+			attrs: { type: 'result' },
+			content: [{ tag: 'add', attrs: {}, content: [participant] }]
+		})
+		await sock.groupParticipantsUpdate('120363000000000001@g.us', ['15550000001@s.whatsapp.net'], 'add')
+		expect(learnUsernames).toHaveBeenLastCalledWith(learned)
 	})
 
 	it('groupAcceptInvite returns group jid from <membership_approval_request> when approval is required', async () => {
@@ -556,5 +618,17 @@ describe('group queries', () => {
 
 		const ok = await sock.groupRevokeInviteV4('120363000000000001@g.us', '200000000000001@lid')
 		expect(ok).toBe(false)
+	})
+
+	it('skips entries without usernames in participant and join-request lists', () => {
+		const plain: BinaryNode[] = [{ tag: 'participant', attrs: { jid: '1@lid' } }]
+		expect(getParticipantUsernames(plain)).toBe(getJoinRequestUsernames(plain))
+		expect(getParticipantUsernames(plain)).toEqual([])
+		expect(
+			getJoinRequestUsernames([
+				...plain,
+				{ tag: 'membership_approval_request', attrs: { jid: '2@lid', username: 'alice', requestor: '3@lid' } }
+			])
+		).toEqual([{ id: '2@lid', username: 'alice' }])
 	})
 })
