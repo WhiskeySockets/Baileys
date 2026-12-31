@@ -21,6 +21,7 @@ const skipDirs = [
 	'libsignal-reference',
 	'node_modules',
 	'pt-BR',
+	'id',
 	'migration',
 	'release-notes'
 ]

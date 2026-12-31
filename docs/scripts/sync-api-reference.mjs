@@ -269,6 +269,7 @@ function referenceGroups([main, ...others]) {
 function docsJson(results) {
   const docs = JSON.parse(readFileSync(DOCS_JSON, 'utf8'))
   for (const { language, products } of docs.navigation.languages) {
+    if (!TAB[language]) continue
     for (const product of new Set(SECTIONS.map((section) => section.product))) {
       const [current, notes] = products?.find((entry) => entry.product === product)?.versions || []
       if (!current) fail(`docs.json has no ${product} product with a version for "${language}"`)
