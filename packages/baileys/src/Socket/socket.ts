@@ -1812,7 +1812,10 @@ export const makeSocket = (config: SocketConfig) => {
 		ev.destroy()
 	}
 
-	/** The close waits for its connection-end handlers, so a call from one of them waits only for the key saves. */
+	/**
+	 * The close waits for its connection-end handlers, so a call from one of them can't wait for the close.
+	 * There, `end()` and `destroy()` wait only for key saves, and `disconnect()` returns right away.
+	 */
 	const callableFromHandler =
 		(close: (error: Error | undefined) => Promise<void>) =>
 		(error?: Error): Promise<void> => {
