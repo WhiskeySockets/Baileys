@@ -259,9 +259,9 @@ Depois de `logout`, as credenciais não funcionam mais. Apague o estado de auten
 
 Se uma mensagem ainda estiver sendo processada quando a conexão terminar, ela chega aos seus listeners antes de `connection: 'close'`. O fechamento espera por ela no máximo 2 segundos, mas não pelo histórico de conversas nem por mensagens que não puderam ser decifradas. Com `autoConnect: false`, essas mensagens, e uma mensagem que precisa de mais do que os 2 segundos, podem chegar depois do fechamento. Uma mensagem que ainda aguarda a sua vez, ou uma resposta de bot que não pôde ser confirmada, é enviada de novo pelo servidor na próxima conexão. Depois de um logout, o servidor não envia nada de novo; por isso, com `autoConnect: false`, essa mensagem ainda pode chegar depois do fechamento.
 
-Antes de criar o próximo socket para a mesma conta, espere por `connection: 'close'`. Se você mesmo encerrar o socket, `await sock.end(undefined)` é suficiente. Não espere por nenhum dos dois dentro de um handler de fim de conexão: o fechamento espera o handler, então nunca terminaria. Crie o próximo socket no seu listener de `connection.update`.
+Antes de criar o próximo socket para a mesma conta, espere por `connection: 'close'`. Se você mesmo encerrar o socket, `await sock.end(undefined)` é suficiente. Dentro de um handler de fim de conexão, nenhum dos dois funciona: `end()` pode retornar antes do fechamento, e esperar ali por `connection: 'close'` nunca termina, porque o fechamento espera o handler. Crie o próximo socket no seu listener de `connection.update`.
 
-O fechamento não espera os seus próprios listeners, como o que salva as credenciais. Antes de o processo terminar ou de fechar o banco de dados, feche o socket e chame `saveCreds()` mais uma vez. [Sessões](/pt-BR/authentication/session-management) mostra a ordem.
+O fechamento não espera os seus próprios listeners, como o que salva as credenciais. Antes de o processo terminar ou de fechar o banco de dados, feche o socket e chame `saveCreds()` mais uma vez. [Sessões](/pt-BR/authentication/session-management) mostra a ordem. Se você escreveu o seu próprio armazenamento, espere antes os salvamentos anteriores, para que um mais antigo não termine por último.
 
 ## Relacionado
 
