@@ -1546,8 +1546,20 @@ export const generateWAMessageContent = async (
 		}
 	} else if (hasNonNullishProperty(message, 'chatTheme')) {
 		m.protocolMessage = await prepareChatThemeMessage(message.chatTheme, options)
-	} else if (hasNonNullishProperty(message, 'stickerPack')) {
-		m.stickerPackMessage = await prepareStickerPackMessage(message.stickerPack, options)
+	} else if (hasNonNullishProperty(message, 'stickerPack') || hasNonNullishProperty(message, 'audioStickerPack')) {
+		const stickerPack = hasNonNullishProperty(message, 'audioStickerPack')
+			? message.audioStickerPack
+			: message.stickerPack
+		if (hasNonNullishProperty(message, 'audioStickerPack') && !stickerPack.stickers?.some(sticker => sticker.audio)) {
+			throw new Boom('audioStickerPack needs at least one sticker with audio', { statusCode: 400 })
+		}
+
+		const stickerPackMessage = await prepareStickerPackMessage(stickerPack, options)
+		if (stickerPack.stickers?.some(sticker => sticker.audio)) {
+			m.audioStickerPackMessage = { message: { stickerPackMessage } }
+		} else {
+			m.stickerPackMessage = stickerPackMessage
+		}
 	} else if (hasNonNullishProperty(message, 'sticker') && message.sound) {
 		const { sound, ...sticker } = message
 		if (!canCarryStickerSound(options.jid)) {

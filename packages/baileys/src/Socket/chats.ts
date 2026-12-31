@@ -8,6 +8,7 @@ import {
 	PROCESSABLE_HISTORY_TYPES
 } from '../Defaults'
 import type {
+	AuthenticationCreds,
 	BotListInfo,
 	BusinessAgent,
 	CacheStore,
@@ -18,7 +19,9 @@ import type {
 	MessageUpsertType,
 	PresenceData,
 	PrivacyExceptions,
+	ServerProps,
 	SocketConfig,
+	TcTokenLifetime,
 	WABusinessHoursConfig,
 	WABusinessProfile,
 	WAMediaUpload,
@@ -93,7 +96,7 @@ import {
 } from '../Utils/privacy-exceptions'
 import processMessage from '../Utils/process-message'
 import { makeSmallNodeCache } from '../Utils/small-node-cache'
-import { buildTcTokenFromJid, readTcToken } from '../Utils/tc-token-utils'
+import { buildTcTokenFromJid, DEFAULT_TC_TOKEN_LIFETIME, readTcToken } from '../Utils/tc-token-utils'
 import { normalizeUserJid } from '../Utils/user-jid'
 import { USERNAME_MAX_LENGTH } from '../Utils/username'
 import {
@@ -139,18 +142,27 @@ export const buildProfilePictureQueryContent = (
 	return [picture]
 }
 
-const SERVER_PROP_KEYS = new Set([
-	'10518',
-	'privacy_token_sending_on_all_1_on_1_messages',
-	'9666',
-	'profile_scraping_privacy_token_in_photo_iq',
-	'14303',
-	'lid_trusted_token_issue_to_lid',
-	'3639',
-	'placeholder_message_resend_maximum_days_limit',
-	'4746',
-	'username_contact_display'
+/** The numbers of the server settings Baileys uses. Some servers send their names instead. */
+const SERVER_PROP_CODES = new Map([
+	['privacy_token_sending_on_all_1_on_1_messages', '10518'],
+	['profile_scraping_privacy_token_in_photo_iq', '9666'],
+	['lid_trusted_token_issue_to_lid', '14303'],
+	['placeholder_message_resend_maximum_days_limit', '3639'],
+	['username_contact_display', '4746'],
+	['tctoken_duration', '865'],
+	['tctoken_num_buckets', '909'],
+	['tctoken_duration_sender', '996'],
+	['tctoken_num_buckets_sender', '997']
 ])
+for (const code of [...SERVER_PROP_CODES.values()]) SERVER_PROP_CODES.set(code, code)
+
+type SavedServerProps = NonNullable<AuthenticationCreds['serverProps']>
+
+/** The saved settings, unless another version of Baileys saved fewer of them or got newer ones without saving them. */
+const savedServerProps = ({ serverProps: saved, lastPropHash }: AuthenticationCreds): SavedServerProps | undefined =>
+	saved?.values && saved.hash === lastPropHash && [...SERVER_PROP_CODES.values()].every(code => code in saved.values)
+		? saved
+		: undefined
 
 /** `history` is set if the app was asked about a history notification: its chunk, or `false` if the app doesn't want it */
 type InboundUpsert = [msg: WAMessage, type: MessageUpsertType, history?: HistoryChunk | false]
@@ -230,7 +242,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	}
 
 	/** Server-assigned AB props for protocol behavior. */
-	const serverProps = {
+	const serverProps: ServerProps = {
 		/** AB prop 10518: gate tctoken on 1:1 messages. Default true (safe: avoids 463). */
 		privacyTokenOn1to1: true,
 		/** AB prop 9666: gate tctoken on profile picture IQs. WA Web default: true. */
@@ -241,6 +253,43 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		placeholderMessageResendMaxDays: PLACEHOLDER_MAX_AGE_SECONDS / (24 * 60 * 60),
 		/** AB prop 4746: gate username display and peer_recipient_username (WAWebUsernameGatingUtils). WA Web default: true. */
 		usernameContactDisplay: true
+	}
+
+	const applyServerProps = (values: SavedServerProps['values']) => {
+		const flag = (code: string, current: boolean) => {
+			const value = values[code]
+			return typeof value === 'string' ? value === 'true' || value === '1' : current
+		}
+
+		const lifetime = (duration: string, buckets: string): TcTokenLifetime => {
+			const positive = (code: string, fallback: number) => {
+				const value = Number(values[code])
+				return Number.isInteger(value) && value > 0 ? value : fallback
+			}
+
+			return {
+				duration: positive(duration, DEFAULT_TC_TOKEN_LIFETIME.duration),
+				buckets: positive(buckets, DEFAULT_TC_TOKEN_LIFETIME.buckets)
+			}
+		}
+
+		serverProps.privacyTokenOn1to1 = flag('10518', serverProps.privacyTokenOn1to1)
+		serverProps.profilePicPrivacyToken = flag('9666', serverProps.profilePicPrivacyToken)
+		serverProps.lidTrustedTokenIssueToLid = flag('14303', serverProps.lidTrustedTokenIssueToLid)
+		serverProps.usernameContactDisplay = flag('4746', serverProps.usernameContactDisplay)
+		serverProps.tcTokenLifetime = lifetime('865', '909')
+		serverProps.tcTokenSentLifetime = lifetime('996', '997')
+
+		const days = values['3639'] ? Number(values['3639']) : NaN
+		if (Number.isFinite(days) && days >= 0) {
+			serverProps.placeholderMessageResendMaxDays = days
+		}
+	}
+
+	// the server doesn't send them again while they are unchanged
+	const serverPropsAtStart = savedServerProps(authState.creds)
+	if (serverPropsAtStart) {
+		applyServerProps(serverPropsAtStart.values)
 	}
 
 	let syncState: SyncState = SyncState.Connecting
@@ -325,7 +374,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		() => authState.creds.me?.id,
 		logger,
 		signalRepository.lidMapping,
-		persistAllMessageSecrets
+		persistAllMessageSecrets,
+		() => ws.isOpen
 	)
 
 	/** helper function to fetch the given app state sync key */
@@ -586,7 +636,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		const input = await Promise.all(
 			jids.map(async jid => {
 				// tokens come from chats, whose LID is known already, so don't look up the others one by one
-				const token = await readTcToken({ authState, signalRepository }, jid, logger, { useUSync: false })
+				const token = await readTcToken({ authState, signalRepository, serverProps }, jid, logger, { useUSync: false })
 				return { jid, ...(token ? { privacy_token: { tctoken: Buffer.from(token).toString('base64') } } : {}) }
 			})
 		)
@@ -1634,7 +1684,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			tcTokenContent = await buildTcTokenFromJid({
 				authState,
 				jid: normalizedJid,
-				getLIDForPN
+				getLIDForPN,
+				lifetime: serverProps.tcTokenLifetime
 			})
 		}
 
@@ -1730,13 +1781,25 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		const normalizedToJid = jidNormalizedUser(toJid)
 		const isUserJid = isPnUser(normalizedToJid) || isLidUser(normalizedToJid)
 		const tcTokenContent = isUserJid
-			? await buildTcTokenFromJid({ authState, jid: normalizedToJid, getLIDForPN })
+			? await buildTcTokenFromJid({
+					authState,
+					jid: normalizedToJid,
+					getLIDForPN,
+					lifetime: serverProps.tcTokenLifetime
+				})
+			: undefined
+		// The server doesn't answer a subscription to a phone number. WA Web (WAWebSendPresenceSubscriptionJob)
+		// always subscribes to the LID.
+		const lid = isPnUser(normalizedToJid)
+			? await getLIDForPN(normalizedToJid).catch(err => {
+					logger.warn({ err: describeError(err) }, 'failed to look up the LID for a presence subscription')
+				})
 			: undefined
 
 		return sendNode({
 			tag: 'presence',
 			attrs: {
-				to: toJid,
+				to: lid ? jidNormalizedUser(lid) : isUserJid ? normalizedToJid : toJid,
 				id: generateMessageTag(),
 				type: 'subscribe'
 			},
@@ -1756,8 +1819,10 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		if (tag === 'presence') {
 			presence = {
 				lastKnownPresence: attrs.type === 'unavailable' ? 'unavailable' : 'available',
-				lastSeen: attrs.last && attrs.last !== 'deny' ? +attrs.last : undefined,
-				groupOnlineCount: attrs.count ? +attrs.count : undefined
+				// besides a time, `last` can be deny, none or error (WASmaxPresenceServerUpdateRPC)
+				lastSeen: /^\d+$/.test(attrs.last ?? '') ? +attrs.last! : undefined,
+				// a group with nobody online comes as unavailable, without a count
+				groupOnlineCount: attrs.count ? +attrs.count : isJidGroup(jid) && attrs.type === 'unavailable' ? 0 : undefined
 			}
 		} else if (Array.isArray(content) && content[0]) {
 			const [firstChild] = content
@@ -1909,8 +1974,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 	const appPatch = (patchCreate: WAPatchCreate) => sendAppPatch(patchCreate)
 
-	const pickServerProps = (propsNode: BinaryNode): { [_: string]: string } => {
-		const picked: { [_: string]: string } = {}
+	const pickServerProps = (propsNode: BinaryNode): { [code: string]: string } => {
+		const picked: { [code: string]: string } = {}
 		const { content } = propsNode
 		if (!Array.isArray(content)) {
 			return picked
@@ -1924,8 +1989,10 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 			const { attrs } = child
 			const key = typeof attrs.name === 'string' ? attrs.name : attrs.config_code
-			if (key !== undefined && SERVER_PROP_KEYS.has(key)) {
-				picked[key] = attrs.value! || attrs.config_value!
+			const code = key === undefined ? undefined : SERVER_PROP_CODES.get(key)
+			const value = attrs.value || attrs.config_value
+			if (code !== undefined && value !== undefined) {
+				picked[code] = value
 			}
 		}
 
@@ -1934,6 +2001,9 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 	/** fetch AB props */
 	const fetchProps = async () => {
+		const { creds } = authState
+		// With a hash, the server only sends what changed since. That needs the values which came with it.
+		const saved = savedServerProps(creds)
 		const resultNode = await query({
 			tag: 'iq',
 			attrs: {
@@ -1946,57 +2016,38 @@ export const makeChatsSocket = (config: SocketConfig) => {
 					tag: 'props',
 					attrs: {
 						protocol: '1',
-						...(authState?.creds?.lastPropHash ? { hash: authState.creds.lastPropHash } : {})
+						...(saved ? { hash: saved.hash } : {})
 					}
 				}
 			]
 		})
 
 		const propsNode = getBinaryNodeChild(resultNode, 'props')
+		if (!propsNode) {
+			return
+		}
 
-		let props: { [_: string]: string } = {}
-		if (propsNode) {
-			if (propsNode.attrs?.hash && propsNode.attrs.hash !== authState.creds.lastPropHash) {
-				// on some clients, the hash is returning as undefined
-				authState.creds.lastPropHash = propsNode.attrs.hash
-				ev.emit('creds.update', authState.creds)
+		const values: SavedServerProps['values'] = saved ? { ...saved.values } : {}
+		if (!saved) {
+			for (const code of SERVER_PROP_CODES.values()) values[code] = null
+		}
+
+		Object.assign(values, pickServerProps(propsNode))
+		applyServerProps(values)
+
+		// on some clients, the hash is returning as undefined
+		const { hash } = propsNode.attrs
+		if (hash && hash !== saved?.hash) {
+			const update: Partial<AuthenticationCreds> = { serverProps: { hash, values } }
+			if (hash !== creds.lastPropHash) {
+				update.lastPropHash = hash
 			}
 
-			props = pickServerProps(propsNode)
-		}
-
-		// Extract protocol-relevant AB props (only the ones we need)
-		const privacyTokenProp = props['10518'] ?? props['privacy_token_sending_on_all_1_on_1_messages']
-		if (privacyTokenProp !== undefined) {
-			serverProps.privacyTokenOn1to1 = privacyTokenProp === 'true' || privacyTokenProp === '1'
-		}
-
-		const profilePicProp = props['9666'] ?? props['profile_scraping_privacy_token_in_photo_iq']
-		if (profilePicProp !== undefined) {
-			serverProps.profilePicPrivacyToken = profilePicProp === 'true' || profilePicProp === '1'
-		}
-
-		const lidIssueProp = props['14303'] ?? props['lid_trusted_token_issue_to_lid']
-		if (lidIssueProp !== undefined) {
-			serverProps.lidTrustedTokenIssueToLid = lidIssueProp === 'true' || lidIssueProp === '1'
-		}
-
-		const placeholderMaxDaysProp = props['3639'] ?? props['placeholder_message_resend_maximum_days_limit']
-		if (placeholderMaxDaysProp !== undefined) {
-			const days = Number(placeholderMaxDaysProp)
-			if (Number.isFinite(days) && days >= 0) {
-				serverProps.placeholderMessageResendMaxDays = days
-			}
-		}
-
-		const usernameDisplayProp = props['4746'] ?? props['username_contact_display']
-		if (usernameDisplayProp !== undefined) {
-			serverProps.usernameContactDisplay = usernameDisplayProp === 'true' || usernameDisplayProp === '1'
+			Object.assign(creds, update)
+			ev.emit('creds.update', update)
 		}
 
 		logger.debug({ serverProps }, 'fetched props')
-
-		return props
 	}
 
 	/**

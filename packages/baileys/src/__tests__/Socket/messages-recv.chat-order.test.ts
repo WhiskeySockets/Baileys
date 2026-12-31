@@ -404,7 +404,7 @@ describe('messages of one chat', () => {
 		['five waiting offline messages', 5, true]
 	])('wait about a second in total behind %s', async (_, count, isOffline) => {
 		const stuck = new Promise<void>(() => {})
-		holdMove = () => stuck
+		holdMove = pn => (pn === pnOf(KNOWN) ? undefined : stuck)
 		const earlier = Array.from({ length: count }, (_, i) => inGroup(`earlier-${i}`, isOffline ? KNOWN : i + 1))
 		// the queue of offline messages stands still behind another chat
 		if (isOffline) arrive(offline(inGroup('stuck', 1, 1)), ...earlier.map(offline))

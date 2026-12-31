@@ -161,6 +161,13 @@ export type AuthenticationCreds = SignalCreds & {
 	pairingCode: string | undefined
 	/** The hash of the server settings this device already has. */
 	lastPropHash: string | undefined
+	/** The server settings Baileys uses. WhatsApp sends them again only if they changed. */
+	serverProps?: {
+		/** The hash they came with. */
+		hash: string
+		/** The value of each setting by its number, or `null` if the server didn't send it. */
+		values: { [code: string]: string | null }
+	}
 	/** Tells WhatsApp which server to connect this device to. */
 	routingInfo: Buffer | undefined
 	/** A place for your own data. Baileys doesn't read it. */
