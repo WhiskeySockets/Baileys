@@ -106,7 +106,7 @@ describe('Batched key generation', () => {
 	})
 })
 
-it('keeps private and public halves in separate small blocks', async () => {
+it('keeps private and public halves in separate blocks', async () => {
 	const { generateOrGetPreKeys } = await loadSignalFresh('buffers')
 	reachBatchPath(generateOrGetPreKeys)
 	batch.mockClear()
@@ -116,8 +116,10 @@ it('keeps private and public halves in separate small blocks', async () => {
 	const pairs = Object.values(newPreKeys)
 	const privates = new Set(pairs.map(pair => pair.private.buffer))
 	const publics = new Set(pairs.map(pair => pair.public.buffer))
-	expect([privates.size, publics.size]).toEqual([3, 3])
-	expect(new Set([...privates, ...publics]).size).toBe(6)
+	// Node shares small blocks, Bun gives each half its own
+	const blocks = process.versions.bun ? 300 : 3
+	expect([privates.size, publics.size]).toEqual([blocks, blocks])
+	expect(new Set([...privates, ...publics]).size).toBe(2 * blocks)
 	for (const block of [...privates, ...publics]) expect(block.byteLength).toBeLessThanOrEqual(4096)
 	const base = Buffer.alloc(32)
 	base[0] = 9

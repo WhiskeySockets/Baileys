@@ -78,7 +78,7 @@ const SIMD_BATCH_MIN_KEYS = 28
 const SIMD_BATCH_START_AFTER_NATIVE = 8
 let nativeLargeBatchesSeen = 0
 
-// Keys share small blocks of memory, as a block of its own for each half takes more than twice the memory.
+// On Node, keys share small blocks of memory, as a block of its own for each half takes more than twice the memory.
 // Private and public halves are never in the same one.
 const KEYS_PER_BLOCK = 128
 let batchScratch: Uint8Array | undefined
@@ -104,6 +104,19 @@ const fillBatchPreKeys = (
 		bytes = scratch ? batch(count, scratch) : batch(count)
 		if (bytes.byteLength !== needed) {
 			throw new Error('Unexpected pre-key batch size')
+		}
+
+		// On Bun, shared blocks take more memory than separate ones
+		if (process.versions.bun) {
+			for (let i = 0; i < count; i++) {
+				const from = i * 64
+				const pair = { private: Buffer.allocUnsafeSlow(32), public: Buffer.allocUnsafeSlow(32) }
+				pair.private.set(bytes.subarray(from, from + 32))
+				pair.public.set(bytes.subarray(from + 32, from + 64))
+				out[startId + i] = pair
+			}
+
+			return
 		}
 
 		for (let first = 0; first < count; first += KEYS_PER_BLOCK) {
