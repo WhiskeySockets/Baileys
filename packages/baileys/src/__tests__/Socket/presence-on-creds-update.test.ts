@@ -31,12 +31,13 @@ const { decodeBinaryNode } = await import('../../WABinary')
 
 const ME = '100000000001:1@s.whatsapp.net'
 
-const makeSocket = (name: string) => {
+const makeSocket = (name: string, markOnlineOnConnect = false) => {
 	const sock = makeWASocket({
 		...DEFAULT_CONNECTION_CONFIG,
 		auth: { creds: { ...initAuthCreds(), me: { id: ME, name } }, keys: { get: async () => ({}), set: async () => {} } },
 		logger: P({ level: 'silent' }),
-		markOnlineOnConnect: false
+		fireInitQueries: false,
+		markOnlineOnConnect
 	})
 	const ws = sock.ws as unknown as SyntheticSocket
 	ws.sent = []
@@ -93,6 +94,67 @@ describe('presence on creds.update', () => {
 		const node = await decodeFrame(ws.sent[0]!)
 		expect(node.tag).toBe('presence')
 		expect(node.attrs.name).toBe('New Name')
+		await sock.end(undefined)
+	})
+
+	// a presence without a type counts as available, so the name change alone put the account online
+	it.each([
+		{ markOnlineOnConnect: false, type: 'unavailable' },
+		{ markOnlineOnConnect: true, type: 'available' }
+	])('keeps the account $type when the name changes', async ({ markOnlineOnConnect, type }) => {
+		const { sock, ws } = makeSocket('Old Name', markOnlineOnConnect)
+
+		sock.ev.emit('creds.update', { me: { id: ME, name: 'New@Name' } })
+		await settle()
+
+		expect(ws.sent).toHaveLength(1)
+		expect((await decodeFrame(ws.sent[0]!)).attrs).toEqual({ type, name: 'NewName' })
+		await sock.end(undefined)
+	})
+
+	it.each([
+		{ markOnlineOnConnect: true, type: 'unavailable' as const },
+		{ markOnlineOnConnect: false, type: 'available' as const }
+	])('repeats $type when the app chose it after connecting', async ({ markOnlineOnConnect, type }) => {
+		const { sock, ws } = makeSocket('Old Name', markOnlineOnConnect)
+
+		await sock.sendPresenceUpdate(type)
+		await settle()
+		ws.sent = []
+		sock.ev.emit('creds.update', { me: { id: ME, name: 'New Name' } })
+		await settle()
+
+		expect(ws.sent).toHaveLength(1)
+		expect((await decodeFrame(ws.sent[0]!)).attrs).toEqual({ type, name: 'New Name' })
+		await sock.end(undefined)
+	})
+})
+
+describe('chat state', () => {
+	it.each([
+		{ type: 'composing' as const, tag: 'composing', attrs: {} },
+		{ type: 'recording' as const, tag: 'composing', attrs: { media: 'audio' } },
+		{ type: 'paused' as const, tag: 'paused', attrs: {} }
+	])('sends $type with only the chat, as WhatsApp Web does', async ({ type, tag, attrs }) => {
+		for (const to of ['100000000002@s.whatsapp.net', '200000000002@lid', '300000000002@g.us']) {
+			const { sock, ws } = makeSocket('Synthetic')
+
+			await sock.sendPresenceUpdate(type, to)
+
+			expect(ws.sent).toHaveLength(1)
+			const node = await decodeFrame(ws.sent[0]!)
+			expect(node).toMatchObject({ tag: 'chatstate', content: [{ tag, attrs }] })
+			expect(node.attrs).toEqual({ to })
+			await sock.end(undefined)
+		}
+	})
+
+	it('rejects without a chat', async () => {
+		const { sock, ws } = makeSocket('Synthetic')
+
+		await expect(sock.sendPresenceUpdate('composing')).rejects.toThrow('needs the JID of a chat')
+
+		expect(ws.sent).toHaveLength(0)
 		await sock.end(undefined)
 	})
 })
