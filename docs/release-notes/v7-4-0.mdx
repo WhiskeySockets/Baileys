@@ -70,9 +70,9 @@ Most projects need no changes. Check these if they apply to you:
 With 250 connections in one process, an idle bot needs less than half the memory it did in 7.3.0. Direct messages take about half the time on Node and 39% less on Bun.
 
 {/* chart */}
-<Frame caption="7.4.0 and 7.3.0 with 250 accounts on Bun">
-  <img className="block dark:hidden" src="/images/release-notes/v7-4-0/en-light.webp" alt="Bar chart: Baileys 7.4.0 compared with 7.3.0, with 250 WhatsApp accounts on Bun. Direct messages take 1.25 instead of 2.50 ms, and peak memory is 648 instead of 1,603 MB, 60% less." width="1080" height="786" />
-  <img className="hidden dark:block" src="/images/release-notes/v7-4-0/en-dark.webp" alt="Bar chart: Baileys 7.4.0 compared with 7.3.0, with 250 WhatsApp accounts on Bun. Direct messages take 1.25 instead of 2.50 ms, and peak memory is 648 instead of 1,603 MB, 60% less." width="1080" height="786" />
+<Frame caption="7.4.0, 7.3.0 and 7.0.0-rc14 with 250 accounts on Bun">
+  <img className="block dark:hidden" src="/images/release-notes/v7-4-0/en-light.webp" alt="Bar chart: Baileys 7.4.0 compared with 7.3.0 and 7.0.0-rc14, with 250 WhatsApp accounts on Bun. Direct messages take 1.25 instead of 2.50 ms, and peak memory is 648 instead of 1,603 MB, 60% less than 7.3.0. A group message takes 10 instead of the 144 ms of rc14." width="1080" height="948" />
+  <img className="hidden dark:block" src="/images/release-notes/v7-4-0/en-dark.webp" alt="Bar chart: Baileys 7.4.0 compared with 7.3.0 and 7.0.0-rc14, with 250 WhatsApp accounts on Bun. Direct messages take 1.25 instead of 2.50 ms, and peak memory is 648 instead of 1,603 MB, 60% less than 7.3.0. A group message takes 10 instead of the 144 ms of rc14." width="1080" height="948" />
 </Frame>
 {/* end of chart */}
 
@@ -188,6 +188,7 @@ Two new options, both without effect until you set them: `dropNonAdminMessages` 
 
 ## Groups and communities
 
+- **Voice chats:** `baileys-voip` 0.1.4 can start a voice chat in a group without ringing anyone, join one that is open, and wave to a member or to everyone. This part is experimental. See [Group calls](/calls/group-calls). ([#3538](https://github.com/WhiskeySockets/Baileys/pull/3538))
 - **Joining:** list, approve and withdraw join requests, preview an invite before you join, and see whether you are in or waiting for an admin. ([#3395](https://github.com/WhiskeySockets/Baileys/pull/3395))
 - **Settings:** choose who can share the invite link, limit forwarded messages, and create a group with its description, permissions and timer in one step. ([#3395](https://github.com/WhiskeySockets/Baileys/pull/3395))
 - **Many groups at once:** `groupMetadataBatch` reads them together and tells you which ones failed. ([#3395](https://github.com/WhiskeySockets/Baileys/pull/3395))
@@ -317,6 +318,7 @@ Thank you to everyone who sent a change for this release:
 - [@pedrohenriquedev01](https://github.com/pedrohenriquedev01): the first patch for payment buttons, and pages inside WhatsApp ([#3431](https://github.com/WhiskeySockets/Baileys/pull/3431), [#3470](https://github.com/WhiskeySockets/Baileys/pull/3470)).
 - [@digaovaa](https://github.com/digaovaa): how payment messages are named, first worked out in [zapo](https://github.com/vinikjkkj/zapo).
 - [@alessandropcostabr](https://github.com/alessandropcostabr) and [@leonardoyonamine](https://github.com/leonardoyonamine): the groundwork and the report behind voice note conversion ([#3396](https://github.com/WhiskeySockets/Baileys/pull/3396)).
+- [@manjisama1](https://github.com/manjisama1): the first voice chats for groups of 3 to 32 people ([#3281](https://github.com/WhiskeySockets/Baileys/pull/3281), [#3538](https://github.com/WhiskeySockets/Baileys/pull/3538)).
 - [EliteProTech](https://github.com/EliteProTech): asked for quizzes in channels ([#3329](https://github.com/WhiskeySockets/Baileys/pull/3329)).
 - [Xez0](https://github.com/Xez0): a guide to forms that showed what was missing ([#3469](https://github.com/WhiskeySockets/Baileys/pull/3469)).
 
