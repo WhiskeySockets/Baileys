@@ -72,7 +72,7 @@
     "protococktail": "workspace:^",
     "baileys-core": "workspace:^",
     "libsignal": "workspace:^",
-    "ws": "^8.21.0"
+    "ws": "^8.23.4"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.3.1",
