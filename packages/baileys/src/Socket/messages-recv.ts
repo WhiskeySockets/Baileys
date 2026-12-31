@@ -9,7 +9,7 @@ import {
 	PLACEHOLDER_MAX_AGE_SECONDS,
 	STATUS_EXPIRY_SECONDS
 } from '../Defaults'
-import { lookUpSession } from '../Signal/libsignal'
+import { lookUpSession, onSessionWrite } from '../Signal/libsignal'
 import type {
 	AuthenticationCreds,
 	CallStanzaHandler,
@@ -334,6 +334,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const sentMessageRecipients = new OnDemandLRU<string, Set<string>>(1024)
 	/** Direct messages that were sent again to devices they missed */
 	const sentToMissedDevices = new OnDemandLRU<string, true>(1024)
+	/** Sender devices (`pnUser:device` -> `lidUser`) whose PN→LID move already ran on this connection. */
+	const migratedSenders = new OnDemandLRU<string, string>(4096)
+	let sessionWriteEpoch = 0
+	/** goes up with each move that found a session */
+	let sessionMoveCount = 0
 	const messagesSocket = makeMessagesSocket(
 		config,
 		pendingMessageAcks,
@@ -386,6 +391,13 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		generateMessageTag
 	} = sock
 	const isBlockedNonAdminMessage = makeNonAdminMessageCheck(config, signalRepository.lidMapping, logger)
+
+	const hasSessionWriteHook = onSessionWrite(signalRepository, id => {
+		sessionWriteEpoch++
+		// `user.device` or `user_domain.device`, with a suffix for statuses
+		const [, user, device] = /^([^._]+)(?:_\d+)?\.(\d+)/.exec(id) ?? []
+		migratedSenders.delete(`${user}:${device}`)
+	})
 
 	/** bundles being imported or imported by this socket, so a redelivered bundle is not imported twice automatically */
 	const importedGroupHistoryBundles = new OnDemandLRU<string, symbol>(256)
@@ -3912,7 +3924,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		known: boolean,
 		inbound: InboundDecryption,
 		connection: number
-	) => {
+	): Promise<boolean> => {
 		// The server sends the message again on the next connection, which may learn a newer LID meanwhile.
 		const move: InboundDecryption = {
 			isLeftToNextSocket: () =>
@@ -3924,20 +3936,24 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			const migrate: (pn: string, lid: string, inbound: InboundDecryption) => Promise<unknown> =
 				signalRepository.migrateSession
 			try {
-				if (inboundMigrations.has(migrate)) await migrate(pn, lid, move)
-				else await signalRepository.migrateSession(pn, lid)
+				const res = inboundMigrations.has(migrate)
+					? await migrate(pn, lid, move)
+					: await signalRepository.migrateSession(pn, lid)
+				if ((res as { migrated?: number } | undefined)?.migrated) sessionMoveCount++
 			} catch (err) {
 				if (move.isStopped || !known) throw err
 				logger.warn({ err: describeError(err) }, 'failed to move sessions of a known sender')
-				return
+				return false
 			}
 
 			// the pair may be out of date by now, or when the save has its lock
 			checkConnection()
 			await signalRepository.lidMapping.storeLIDPNMappings([{ lid, pn }], { checkConnection })
+			return !move.isStopped
 		} catch (err) {
 			if (!move.isStopped) throw err
 			inbound.isStopped = true
+			return false
 		}
 	}
 
@@ -4005,6 +4021,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			}
 
 			// store new mappings we didn't have before
+			let skippedMove: { key: string; pn: string; lid: string } | undefined
 			if (!!alt) {
 				// Serialize the look-up → store → migrate sequence per
 				// alt-jid. Concurrent inbound messages from the same participant
@@ -4012,26 +4029,38 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				// migration.
 				await migrationLocks.withLock({ namespace: 'lid-migration', id: alt }, async () => {
 					const primaryJid = msg.key.participant || msg.key.remoteJid!
-					// Skip the store + migrate ONLY when the existing mapping
-					// already matches the incoming `primaryJid`. A bare
-					// existence check would freeze a stale mapping forever:
-					// if a PN previously mapped to one LID and a new message
-					// arrives announcing a different LID, we must reconcile
-					// rather than silently ignore the update. Equality with
-					// the incoming side is the correct idempotency guard.
-					// Store after migrating: a mapping stored first would make
-					// a redelivery skip a migration that was interrupted.
-					if (isLidUser(alt) || isHostedLidUser(alt)) {
-						const existingPn = await signalRepository.lidMapping.getPNForLID(alt)
-						if (existingPn !== primaryJid) {
-							await moveSender(primaryJid, alt, sameAddress(existingPn ?? undefined, primaryJid), inbound, connection)
-						}
-					} else {
-						// a USync lookup would store the mapping itself, and the session would never move
-						const existingLid = await signalRepository.lidMapping.getLIDForPN(alt, { useUSync: false })
-						if (existingLid !== primaryJid) {
-							await moveSender(alt, primaryJid, sameAddress(existingLid ?? undefined, primaryJid), inbound, connection)
-						}
+					const isAltLid = isLidUser(alt) || isHostedLidUser(alt)
+					const pn = isAltLid ? primaryJid : alt
+					const lid = isAltLid ? alt : primaryJid
+					const existing = isAltLid
+						? await signalRepository.lidMapping.getPNForLID(alt)
+						: // a USync lookup would store the mapping itself, and the session would never move
+							await signalRepository.lidMapping.getLIDForPN(alt, { useUSync: false })
+					// A pair that differs from the message is out of date, so it is replaced, after its sessions have moved.
+					const known = sameAddress(existing ?? undefined, primaryJid)
+					const pnDecoded = jidDecode(pn)
+					const lidDecoded = jidDecode(lid)
+					const dev = lidDecoded?.device ?? pnDecoded?.device ?? 0
+					const senderKey = pnDecoded && lidDecoded ? `${pnDecoded.user}:${dev}` : undefined
+					// Nothing tells about the sessions another repository saves, so a move can't be remembered for it.
+					if (!hasSessionWriteHook && existing === primaryJid) return
+					if (known && senderKey && migratedSenders.get(senderKey) === lidDecoded!.user) {
+						skippedMove = { key: senderKey, pn, lid }
+						return
+					}
+
+					if (senderKey) migratedSenders.delete(senderKey)
+					const epoch = sessionWriteEpoch
+					const isMoveDone = await moveSender(pn, lid, known, inbound, connection)
+					if (
+						isMoveDone &&
+						hasSessionWriteHook &&
+						senderKey &&
+						epoch === sessionWriteEpoch &&
+						!isConnectionOver &&
+						connection === endedConnections
+					) {
+						migratedSenders.set(senderKey, lidDecoded!.user)
 					}
 				})
 				if (inbound.isStopped) return
@@ -4048,7 +4077,36 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			// and signal-layer state stay consistent.
 			const turn = processMessageInTurn(node, msg.key?.remoteJid, arrival, inbound, async release => {
 				let isWantedHistory: boolean | undefined
+				const movesBefore = sessionMoveCount
 				await decrypt()
+
+				// A shared store can gain a PN session from another process after our first move.
+				if (
+					skippedMove &&
+					msg.messageStubType === proto.WebMessageInfo.StubType.CIPHERTEXT &&
+					msg.category !== 'peer'
+				) {
+					migratedSenders.delete(skippedMove.key)
+					const { pn, lid } = skippedMove
+					const reason = msg.messageStubParameters?.[0]
+					// A part that was read has used up its key, so it can't be read a second time.
+					if (
+						!inbound.hasUsedKey &&
+						reason !== NO_MESSAGE_FOUND_ERROR_TEXT &&
+						reason !== MISSING_KEYS_ERROR_TEXT &&
+						reason !== UNSUPPORTED_STATUS_SESSION_ERROR_TEXT
+					) {
+						await migrationLocks.withLock({ namespace: 'lid-migration', id: alt! }, () =>
+							moveSender(pn, lid, true, inbound, connection)
+						)
+						if (inbound.isStopped) return
+						// A message in another chat may have moved the session meanwhile, and then this move finds nothing.
+						if (sessionMoveCount !== movesBefore) {
+							msg.messageStubType = msg.messageStubParameters = undefined
+							await decrypt()
+						}
+					}
+				}
 
 				if (
 					msg.messageStubType === proto.WebMessageInfo.StubType.CIPHERTEXT &&
@@ -4808,6 +4866,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		fallbackBaseKeys.clear()
 		firstRetryReplacements.clear()
 		sentMessageRecipients.clear()
+		migratedSenders.clear()
 
 		// a cache passed in by the caller can outlive this socket, so don't leave entries that block later requests
 		for (const [msgId, token] of pendingPlaceholderResends) {
@@ -4839,6 +4898,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		isConnectionOver = true
 		chatOrder.releaseAll()
 		lidMigrationLocks = makeLockManager()
+		migratedSenders.clear()
 		for (const finish of pendingReceipts) finish()
 		reportOfflineEnd = undefined
 		clearTimeout(offlineEndTimer)
