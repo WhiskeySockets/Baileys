@@ -580,7 +580,7 @@ if (postgres) {
 			const links: { isSilent: boolean }[] = []
 			const { port, hostname } = new URL(database.address)
 			const proxy = createServer(socket => {
-				const server = connectSocket(Number(port), hostname)
+				const server = connectSocket(Number(port), hostname.replace(/^\[|\]$/g, ''))
 				const link = { isSilent: false }
 				links.push(link)
 				socket.on('data', data => link.isSilent || server.write(data))
@@ -672,6 +672,28 @@ if (postgres) {
 			await waitsFor(store.account('alice'), 'COMMIT')
 			await lock()
 			await waitsFor(store.deleteAccount('alice'), 'COMMIT')
+		})
+
+		it('of credentials that failed before are done by `close()`, which waits for another process then', async () => {
+			const store = await openImpatient(await makePool(), 100)
+			const { state, saveCreds, close } = await openPaired(store)
+			await database.query(
+				"CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RAISE EXCEPTION ''refused''; END'"
+			)
+			await database.query(
+				'CREATE TRIGGER refuse BEFORE UPDATE ON baileys_sql_accounts FOR EACH ROW EXECUTE FUNCTION refuse()'
+			)
+			state.creds.accountSyncCounter = 7
+			await expect(saveCreds()).rejects.toThrow('Postgres refused a statement')
+			await database.query('DROP TRIGGER refuse ON baileys_sql_accounts')
+			const blocker = await connect()
+			await blocker.query('BEGIN')
+			await blocker.query('LOCK TABLE baileys_sql_accounts')
+			const closing = close()
+			await Promise.race([closing.catch(() => {}), delay(500)])
+			await blocker.query('COMMIT')
+			await closing
+			expect((await store.account('alice')).state.creds.accountSyncCounter).toBe(7)
 		})
 
 		it('of new LIDs cannot change anything when their statement arrives after a later save', async () => {

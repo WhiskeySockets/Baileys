@@ -935,12 +935,13 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 		}
 	}
 
-	const saveCredsOnce = async (handle: Handle, account: SavedCreds) => {
+	const saveCredsOnce = async (handle: Handle, account: SavedCreds, isLong?: boolean) => {
 		const jid = account.device?.jid
 		// the phone links it only once, so a power cut must not lose it
 		const isNewDevice = !!jid && jid !== handle.jid
 		await change(handle, (sql, row) => saveAccount(sql, row.id, row.next_pre_key_id, account), {
-			isDurable: isNewDevice
+			isDurable: isNewDevice,
+			isLong
 		})
 		if (jid !== handle.jid) handle.owner = jid ? ownerOf(jid, handle.creds, handle.layout) : undefined
 		handle.jid = jid
@@ -978,7 +979,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 			if (unsaved) {
 				try {
 					// The app has heard of the error, but whoever opens the account next would go on with older credentials.
-					await saveCredsOnce(handle, unsaved)
+					await saveCredsOnce(handle, unsaved, true)
 				} catch (error) {
 					if (error === claim.error) return
 					throw error
