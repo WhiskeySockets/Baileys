@@ -1,13 +1,19 @@
-import { describe, expect, it, jest } from '@jest/globals'
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals'
 import { EventEmitter } from 'node:events'
+import * as timers from 'node:timers/promises'
 import { deflateSync } from 'node:zlib'
 import P from 'pino'
 import { proto } from 'protococktail'
-import { LIDMappingStore } from '../../Signal/lid-mapping'
 import type { AuthenticationCreds, BaileysEventEmitter, BaileysEventMap, LIDMapping, WAMessage } from '../../Types'
-import { initAuthCreds } from '../../Utils/auth-utils'
-import { makeEventBuffer } from '../../Utils/event-buffer'
-import processMessage from '../../Utils/process-message'
+
+// Jest's fake timers don't replace these
+const { setTimeout: realWait } = timers
+const wait = jest.fn<(ms?: number, value?: unknown, options?: { signal?: AbortSignal }) => Promise<unknown>>()
+jest.unstable_mockModule('node:timers/promises', () => ({ ...timers, setTimeout: wait }))
+const { LIDMappingStore } = await import('../../Signal/lid-mapping')
+const { initAuthCreds } = await import('../../Utils/auth-utils')
+const { makeEventBuffer } = await import('../../Utils/event-buffer')
+const { default: processMessage } = await import('../../Utils/process-message')
 
 const logger = P({ level: 'silent' })
 
@@ -49,6 +55,14 @@ const makeHistoryNotificationMsg = (
 }
 
 describe('processMessage history sync isLatest (#2005)', () => {
+	beforeEach(() => {
+		wait.mockReset().mockImplementation(realWait)
+	})
+	// also after a test that ran out of time, which would restore `fetch` too late by itself
+	afterEach(() => {
+		jest.restoreAllMocks()
+	})
+
 	const makeCtx = () => {
 		const ev = new EventEmitter() as unknown as BaileysEventEmitter
 		const creds: AuthenticationCreds = {
@@ -317,17 +331,13 @@ describe('processMessage history sync isLatest (#2005)', () => {
 			setImmediate(() => controller.abort())
 			throw error
 		})
-		try {
-			await expect(processMessage(remoteHistory(), { ...ctx, options: { signal: controller.signal } })).rejects.toBe(
-				error
-			)
-			expect(fetchMock).toHaveBeenCalledTimes(1)
-			expect(errors).toEqual([
-				{ syncType: proto.Message.HistorySyncType.INITIAL_BOOTSTRAP, chunkOrder: 2, retriable: false, attempts: 1 }
-			])
-		} finally {
-			fetchMock.mockRestore()
-		}
+		await expect(processMessage(remoteHistory(), { ...ctx, options: { signal: controller.signal } })).rejects.toBe(
+			error
+		)
+		expect(fetchMock).toHaveBeenCalledTimes(1)
+		expect(errors).toEqual([
+			{ syncType: proto.Message.HistorySyncType.INITIAL_BOOTSTRAP, chunkOrder: 2, retriable: false, attempts: 1 }
+		])
 	})
 
 	it.each(['ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT'])(
@@ -338,12 +348,8 @@ describe('processMessage history sync isLatest (#2005)', () => {
 				cause: Object.assign(new Error('timeout'), { code })
 			})
 			const fetchMock = jest.spyOn(globalThis, 'fetch').mockRejectedValue(error)
-			try {
-				await expect(processMessage(remoteHistory(), ctx)).rejects.toBe(error)
-				expect(fetchMock).toHaveBeenCalledTimes(1)
-			} finally {
-				fetchMock.mockRestore()
-			}
+			await expect(processMessage(remoteHistory(), ctx)).rejects.toBe(error)
+			expect(fetchMock).toHaveBeenCalledTimes(1)
 		}
 	)
 
@@ -362,17 +368,15 @@ describe('processMessage history sync isLatest (#2005)', () => {
 				cause: Object.assign(new Error('connection reset'), { code: 'ECONNRESET' })
 			})
 			const fetchMock = jest.spyOn(globalThis, 'fetch').mockRejectedValue(error)
-			try {
-				await expect(processMessage(msg, ctx)).rejects.toThrow('fetch failed')
-				expect(fetchMock).toHaveBeenCalledTimes(attempts)
-				expect(errors).toEqual([
-					{ syncType, chunkOrder: 2, peerDataRequestSessionId: 'request-1', retriable: true, attempts }
-				])
-				expect(historyEvents).toEqual([])
-				expect(creds.processedHistoryMessages).toEqual([])
-			} finally {
-				fetchMock.mockRestore()
-			}
+			wait.mockResolvedValue(undefined)
+			await expect(processMessage(msg, ctx)).rejects.toThrow('fetch failed')
+			expect(wait.mock.calls.map(([ms]) => ms)).toEqual([500, 1000].slice(0, attempts - 1))
+			expect(fetchMock).toHaveBeenCalledTimes(attempts)
+			expect(errors).toEqual([
+				{ syncType, chunkOrder: 2, peerDataRequestSessionId: 'request-1', retriable: true, attempts }
+			])
+			expect(historyEvents).toEqual([])
+			expect(creds.processedHistoryMessages).toEqual([])
 		}
 	)
 	it('gives the flag to one chunk when two are processed at the same time', async () => {
