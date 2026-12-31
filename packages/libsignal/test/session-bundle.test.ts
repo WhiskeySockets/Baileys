@@ -466,12 +466,20 @@ describe('session bundle setup on node:crypto', () => {
 		}
 	})
 
+	/** `bundle(undefined)` falls back to key 1, so a bundle without a one-time key has to drop it. */
+	const bundleWith = (party: Party, preKeyId: number | undefined): PreKeyBundle => {
+		const bundle = party.bundle(preKeyId)
+		if (preKeyId === undefined) bundle.preKey = undefined
+		expect(bundle.preKey?.keyId).toBe(preKeyId)
+		return bundle
+	}
+
 	it('interoperates with the core directly in both formats, with and without a one-time key', async () => {
 		for (const sessionFormat of ['legacy', 'native'] as const) {
 			for (const preKeyId of [1, undefined] as const) {
 				const alice = new Party('alice')
 				const bob = new Party('bob')
-				await processPreKeyBundle(alice.store(), bobAddr, bob.bundle(preKeyId), { sessionFormat })
+				await processPreKeyBundle(alice.store(), bobAddr, bundleWith(bob, preKeyId), { sessionFormat })
 
 				const stored = alice.sessions.get(addressToString(bobAddr))!
 				expect(stored instanceof Uint8Array).toBe(sessionFormat === 'native')
@@ -530,7 +538,7 @@ describe('session bundle setup on node:crypto', () => {
 			// Case 1: 7.x sets up session -> 6.x loads the stored row to encrypt the opener -> 7.x Bob decrypts and both ratchet.
 			const alice = new Party('alice')
 			const bob = new Party('bob')
-			await processPreKeyBundle(alice.store(), bobAddr, bob.bundle(preKeyId), {
+			await processPreKeyBundle(alice.store(), bobAddr, bundleWith(bob, preKeyId), {
 				sessionFormat: 'legacy'
 			})
 
@@ -567,7 +575,7 @@ describe('session bundle setup on node:crypto', () => {
 			// Case 2: 7.x Alice sets up session and talks directly to 6.x Bob.
 			const a2 = new Party('alice2')
 			const b2 = new Party('bob2')
-			await processPreKeyBundle(a2.store(), bobAddr, b2.bundle(preKeyId), {
+			await processPreKeyBundle(a2.store(), bobAddr, bundleWith(b2, preKeyId), {
 				sessionFormat: 'legacy'
 			})
 			const b2Cipher6 = new v6.SessionCipher(b2.storage6(), addr6(aliceAddr))
