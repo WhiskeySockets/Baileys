@@ -453,6 +453,14 @@ describe('phone requests for messages with the same ID', () => {
 		expect(second!.cacheKey).not.toBe(first!.cacheKey)
 	})
 
+	it('uses no key that is made of the ID and the addresses alone', () => {
+		const { cache } = makeMapCache()
+		addPlaceholderRequest(cache, keyOf(ANNA))
+		const { key, cacheKey } = addPlaceholderRequest(cache, keyOf(BEN))
+		const other = { ...key, id: `${key.id}:${key.remoteJid}:${key.participant}` }
+		expect(addPlaceholderRequest(cache, other).cacheKey).not.toBe(cacheKey)
+	})
+
 	it('leaves the entry of another sender that was saved before a restart', async () => {
 		const client = start()
 		const { data, cache } = makeMapCache()

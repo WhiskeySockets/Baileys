@@ -1,3 +1,4 @@
+import { randomBytes } from 'crypto'
 import type { CacheStore, WAMessageKey } from '../Types'
 import {
 	areJidsSameUser,
@@ -12,6 +13,9 @@ import {
 import { OnDemandLRU } from './bounded-lru'
 
 type PlaceholderRequest = { key: WAMessageKey; cacheKey: string; requestId?: string }
+
+/** Part of the keys made here, so that no message ID can be the same as one of them */
+const OWN_KEY = randomBytes(8).toString('hex')
 
 /** The messages the phone was asked for, by ID. Shared by the sockets that use the same cache, like its entries. */
 const requestsByCache = new WeakMap<CacheStore, OnDemandLRU<string, PlaceholderRequest[]>>()
@@ -52,7 +56,7 @@ export const getPlaceholderCacheKey = (cache: CacheStore, key: WAMessageKey): st
 	const requests = requestsByCache.get(cache)?.get(key.id!)
 	if (!requests) return key.id!
 	const request = requests.find(request => isSameMessage(request.key, key))
-	return request?.cacheKey ?? `${key.id}:${key.remoteJid}:${key.fromMe ? 'me' : key.participant || ''}`
+	return request?.cacheKey ?? `${key.id}:${key.remoteJid}:${key.fromMe ? 'me' : key.participant || ''}:${OWN_KEY}`
 }
 
 /** Remembers that the phone is asked for a message. `cacheKey` is where its cache entry goes. */
