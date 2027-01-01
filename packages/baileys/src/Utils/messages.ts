@@ -90,6 +90,7 @@ import { getSentUploads, type SentUpload } from './sent-uploads'
 import { getStatusAudienceMetadata } from './status-audience'
 import { prepareStickerPackMessage } from './sticker-pack'
 import { canCarryStickerSound, readStickerSound, wrapSoundSticker } from './sticker-sound'
+import { getUploadFromMemory, takeUploadMemory } from './upload-memory'
 import { prepareVoiceNote } from './voice-note'
 
 type ExtractByKey<T, K extends PropertyKey> = T extends Record<K, any> ? T : never
@@ -681,6 +682,7 @@ export const prepareWAMessageMedia = async (
 	const encryptionMediaType = options.mediaTypeOverride || mediaType
 	// some overrides, like `ptt`, only change the encryption keys and have no upload path of their own
 	const uploadMediaType = MEDIA_PATH_MAP[encryptionMediaType] ? encryptionMediaType : mediaType
+	const uploadFromMemory = mediaIsBuffer && !needsOriginalFileOnDisk ? getUploadFromMemory(options.upload) : undefined
 
 	let finishUpload: ((sent?: SentUpload<MediaDetails>) => void) | undefined
 	/** The upload of the same file for an earlier message. If there is none, this one is announced as such. */
@@ -709,12 +711,17 @@ export const prepareWAMessageMedia = async (
 
 	let previewUpload: ReturnType<typeof startDocumentPreview> | undefined
 	const encryptAndUpload = async (knownHash?: Buffer<ArrayBuffer>): Promise<SentUpload<MediaDetails>> => {
+		const returnMemory = uploadFromMemory && takeUploadMemory((uploadData.media as Buffer).length)
 		const encrypted = await encryptedStream(mediaCopy ?? uploadData.media, encryptionMediaType, {
 			logger,
 			isPrivateCopy: !!mediaCopy,
 			fileSha256: knownHash,
 			saveOriginalFileIfRequired: needsOriginalFileOnDisk,
-			opts: options.options
+			opts: options.options,
+			inMemory: !!returnMemory
+		}).catch(error => {
+			returnMemory?.()
+			throw error
 		})
 		const { mediaKey, encFilePath, originalFilePath, fileEncSha256, fileSha256, fileLength } = encrypted
 		let details: Promise<MediaDetails> | undefined
@@ -729,11 +736,14 @@ export const prepareWAMessageMedia = async (
 			const detailsSource = originalFilePath ?? mediaCopy
 			details = detailsSource ? readMediaDetails(detailsSource) : Promise.resolve({})
 			previewUpload = documentPreview && startDocumentPreview(documentPreview, mediaKey, options)
-			const { mediaUrl, directPath } = await options.upload(encFilePath, {
+			const uploadOptions = {
 				fileEncSha256B64: fileEncSha256.toString('base64'),
 				mediaType: uploadMediaType,
 				timeoutMs: options.mediaUploadTimeoutMs
-			})
+			}
+			const { mediaUrl, directPath } = await (encrypted.encrypted
+				? uploadFromMemory!(encrypted.encrypted, uploadOptions)
+				: options.upload(encFilePath, uploadOptions))
 			logger?.debug({ mediaType: uploadMediaType }, 'uploaded media')
 			const { streamingSidecar, firstFrameSidecar, firstFrameLength, scansSidecar, scanLengths } = encrypted
 			const file = {
@@ -753,6 +763,7 @@ export const prepareWAMessageMedia = async (
 			previewUpload?.cancel()
 			throw error
 		} finally {
+			returnMemory?.()
 			// readMediaDetails never rejects; let it finish reading the original before it is removed
 			await details
 			// each on its own, so a failure doesn't leave the other file behind
