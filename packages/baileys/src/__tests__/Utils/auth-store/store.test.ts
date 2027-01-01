@@ -2075,18 +2075,23 @@ describe.each(DATABASES)('a failure in %s', (_, makeDatabase) => {
 	it('of a connection only delays the credentials', async () => {
 		if (current.database.dialect === 'sqlite') return
 		let failures = 0
+		let commits = 0
 		const store = await openWithHook((sql, when) => {
+			if (when === 'after' && sql === 'COMMIT') commits++
 			if (!failures || when !== 'before' || !sql.startsWith('UPDATE baileys_sql_accounts')) return
 			failures--
 			throw new Error('Connection terminated unexpectedly')
 		})
 		const { state, saveCreds } = await store.account(FIXTURE.jid)
 		failures = 1
+		commits = 0
 		state.creds.accountSyncCounter = 6
 		const saved = saveCreds()
 		state.creds.accountSyncCounter = 7
 		await Promise.all([saved, saveCreds()])
 		expect(failures).toBe(0)
+		// the second call has saved them, so the first one doesn't have to
+		expect(commits).toBe(1)
 		const copy = await store.account(FIXTURE.jid, { readOnly: true })
 		expect(copy.state.creds.accountSyncCounter).toBe(7)
 	})

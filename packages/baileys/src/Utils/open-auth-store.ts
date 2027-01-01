@@ -1,6 +1,7 @@
 import type { AuthenticationState } from '../Types'
 import type { PostgresClient, PostgresPool, SqlDatabase } from './auth-store/database'
 import defaultLogger, { type ILogger } from './logger'
+import { runWithSqliteBusyRetry, SQLITE_BUSY_WAIT_MS } from './sqlite-errors'
 import { assertFilePath, enableWal, openSqlite, type SqliteAuthStateDriver } from './use-sqlite-auth-state'
 
 export type { PostgresClient, PostgresPool }
@@ -173,35 +174,41 @@ export async function openSqliteAuthStore(opts: SqliteAuthStoreOptions): Promise
 	return openStore(async () => {
 		// loaded here, so that those who use another store don't pay for this one
 		const { openSqliteDatabase } = await import('./auth-store/database')
-		const db = await openSqlite(dbPath, driver)
+		// Short synchronous busy timeout (10 ms) lets SQLite's own busy handler catch brief write locks from another
+		// process without starving, while capping any single event-loop stall and letting JS retry asynchronously up to 5 s.
+		const db = await openSqlite(dbPath, driver, 10)
 		try {
 			// whatsmeow relies on it when it deletes a device, and so does this store
 			db.exec('PRAGMA foreign_keys = ON')
-			const { count } = db.prepare('SELECT count(*) AS count FROM sqlite_master').get() as { count: number }
+			const { count } = await runWithSqliteBusyRetry(
+				() => db.prepare('SELECT count(*) AS count FROM sqlite_master').get() as { count: number }
+			)
 			// how an existing file is written is the choice of whoever made it
 			if (count === 0) await enableWal(db)
-			const { journal_mode: mode } = db.prepare('PRAGMA journal_mode').get() as { journal_mode: string }
-			if (synchronous === 'full') {
-				db.exec('PRAGMA synchronous = FULL')
-				// without it, macOS leaves the data in the cache of the disk, where a power cut loses it
-				db.exec('PRAGMA fullfsync = ON')
-			} else if (mode === 'wal') {
-				// in other modes it could damage the file
-				db.exec('PRAGMA synchronous = NORMAL')
-			}
+			await runWithSqliteBusyRetry(() => {
+				const { journal_mode: mode } = db.prepare('PRAGMA journal_mode').get() as { journal_mode: string }
+				if (synchronous === 'full') {
+					db.exec('PRAGMA synchronous = FULL')
+					// without it, macOS leaves the data in the cache of the disk, where a power cut loses it
+					db.exec('PRAGMA fullfsync = ON')
+				} else if (mode === 'wal') {
+					// in other modes it could damage the file
+					db.exec('PRAGMA synchronous = NORMAL')
+				}
 
-			if (mode === 'wal' && dbPath !== ':memory:') {
-				// Apple's SQLite, which Bun uses on macOS, cuts the write-ahead log to 32 KB after each checkpoint. The next
-				// commits then wait while it grows again. Let it keep the size it reaches between two checkpoints.
-				const pragma = (name: string) =>
-					Number((db.prepare(`PRAGMA ${name}`).get() as Record<string, number> | undefined)?.[name])
-				const limit = pragma('journal_size_limit')
-				// The log starts with a header of 32 bytes, and each page in it has one of 24 bytes
-				const size = 32 + pragma('wal_autocheckpoint') * (24 + pragma('page_size'))
-				if (limit > 0 && limit < size) db.exec(`PRAGMA journal_size_limit = ${size}`)
-			}
+				if (mode === 'wal' && dbPath !== ':memory:') {
+					// Apple's SQLite, which Bun uses on macOS, cuts the write-ahead log to 32 KB after each checkpoint. The next
+					// commits then wait while it grows again. Let it keep the size it reaches between two checkpoints.
+					const pragma = (name: string) =>
+						Number((db.prepare(`PRAGMA ${name}`).get() as Record<string, number> | undefined)?.[name])
+					const limit = pragma('journal_size_limit')
+					// The log starts with a header of 32 bytes, and each page in it has one of 24 bytes
+					const size = 32 + pragma('wal_autocheckpoint') * (24 + pragma('page_size'))
+					if (limit > 0 && limit < size) db.exec(`PRAGMA journal_size_limit = ${size}`)
+				}
+			})
 
-			return openSqliteDatabase(db)
+			return openSqliteDatabase(db, { busyWaitMs: SQLITE_BUSY_WAIT_MS })
 		} catch (error) {
 			db.close()
 			throw error

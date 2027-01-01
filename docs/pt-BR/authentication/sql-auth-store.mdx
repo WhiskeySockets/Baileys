@@ -119,7 +119,7 @@ O primeiro processo mantém a conexão até tentar salvar algo. Pare-o antes de 
 - **Abra-o uma vez por processo** e compartilhe o store.
 - **Use o mesmo driver em todo lugar.** Se a sua aplicação ou uma worker thread também abre o arquivo, passe o mesmo `driver` lá e carregue uma só cópia do `better-sqlite3`. Dois drivers em um processo não veem os bloqueios um do outro, então alterações já salvas podem se perder.
 - **Não mova, substitua nem copie o arquivo enquanto ele estiver aberto.** As últimas alterações ficam no arquivo `-wal` ao lado dele.
-- **Não deixe outros programas bloqueá-lo.** O SQLite roda na thread do JavaScript, então uma alteração que espera por um bloqueio segura todas as contas do seu processo. Depois de 5 segundos ela falha com "database is locked".
+- **Não deixe outros programas bloqueá-lo.** Enquanto uma alteração espera por um bloqueio, todas as outras leituras e alterações dos seus stores SQLite também esperam. Depois de 5 segundos ela falha com "database is locked". O `saveCreds()` tenta até quatro vezes antes de falhar.
 - **Dê a cada conta um cache próprio.** Chame `makeCacheableSignalKeyStore()` de novo a cada chamada de `store.account()`.
 
 ## Mover uma conta para o store
