@@ -891,7 +891,9 @@ type GroupParticipant = Contact & {
 </ResponseField>
 
 <ResponseField name="reason" type="string">
-  Reason for the addition or removal, when supplied.
+  How this member joined, or why they were removed, if WhatsApp says so. Joins: `'invite'` (invite link), `'accept'`
+  (accepted a private invite), `'linked_group_join'` (through the community), and `'auto_add'`, `'invite_auto_add'`,
+  `'general_chat_auto_add'`, `'default_sub_group_admin_add'` or `'default_sub_group_promote'` (added by WhatsApp).
 </ResponseField>
 
 <div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L6)</div>
@@ -904,7 +906,7 @@ What happened to members of a group. `'modify'` means someone changed their numb
 type ParticipantAction = 'add' | 'remove' | 'promote' | 'demote' | 'modify'
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L26)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L30)</div>
 
 ### GroupMemberShareHistoryMode
 
@@ -918,7 +920,7 @@ type GroupMemberShareHistoryMode =
   | 'all_member_share_toggle_on'
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L32)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L36)</div>
 
 ### RequestJoinAction
 
@@ -928,7 +930,7 @@ What happened to a request to join a group.
 type RequestJoinAction = 'created' | 'revoked' | 'rejected'
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L35)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L39)</div>
 
 ### RequestJoinMethod
 
@@ -942,7 +944,7 @@ type RequestJoinMethod =
   | undefined
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L38)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L42)</div>
 
 ### GroupMetadata
 
@@ -1164,7 +1166,7 @@ Everything about a group: its name, settings and members.
   The username of `author`.
 </ResponseField>
 
-<div className="ref-links">[Groups](/features/groups) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L45)</div>
+<div className="ref-links">[Groups](/features/groups) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L49)</div>
 
 ### GroupAdminReport
 
@@ -1188,7 +1190,7 @@ A message reported to group admins, with the members who reported it.
   </Expandable>
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L163)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L167)</div>
 
 ### MemberLabelOptions
 
@@ -1199,7 +1201,7 @@ Settings sent along with your own label in a group.
   so leaving it out turns the badge off. WhatsApp Web ignores it.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L176)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L180)</div>
 
 ### GroupCreateOptions
 
@@ -1238,7 +1240,7 @@ Settings for a new group.
   WA Web always sends it and defaults to `all_member_share`; Baileys only sends it when set.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L185)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L189)</div>
 
 ### WAGroupCreateResponse
 
@@ -1256,7 +1258,7 @@ WhatsApp's old answer to creating a group. Baileys doesn't use it: `groupCreate(
   The result for each member.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L211)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L215)</div>
 
 ### GroupModificationResponse
 
@@ -1270,7 +1272,7 @@ WhatsApp's old answer to changing a group. Baileys doesn't use it.
   The result for each member.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L221)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L225)</div>
 
 ### GroupJoinResult
 
@@ -1284,7 +1286,7 @@ Whether WhatsApp admitted this account or sent a request to the admins.
   Pending requests still need approval.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L229)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L233)</div>
 
 ### GroupMembershipRequest
 
@@ -1326,7 +1328,7 @@ A pending application and the person who submitted it.
   When the request was made, in Unix seconds.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L237)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L241)</div>
 
 ### GroupBatchMetadataResult
 
@@ -1368,7 +1370,7 @@ Results of one group metadata query, separated by what WhatsApp returned.
   Requested JIDs missing from the response.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L259)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L263)</div>
 
 ### GroupMemberLinkMode
 
@@ -1378,7 +1380,7 @@ Who can share a group's invite link.
 type GroupMemberLinkMode = 'all_member_link' | 'admin_link'
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L281)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L285)</div>
 
 ### GroupInvitePictureSource
 
@@ -1406,7 +1408,7 @@ type GroupInvitePictureSource =
   JID of the person who sent the invitation.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L284)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L288)</div>
 
 ### JoinRequestResult
 

@@ -384,7 +384,7 @@
             "icon": "key",
             "versions": [
               {
-                "version": "v7.0.1",
+                "version": "v7.1.0",
                 "tag": "Latest",
                 "default": true,
                 "tabs": [
@@ -702,7 +702,7 @@
             "icon": "key",
             "versions": [
               {
-                "version": "v7.0.1",
+                "version": "v7.1.0",
                 "tag": "Mais recente",
                 "default": true,
                 "tabs": [

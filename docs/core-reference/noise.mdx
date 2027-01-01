@@ -102,6 +102,22 @@ Ends the handshake and switches to the transport keys. Call it after you sent th
 .finishInit(): void
 ```
 
+#### NoiseSession.finishInitWithKeys
+
+Ends the handshake like `finishInit`, but gives the transport keys to the caller,
+who then encrypts and decrypts the frames. The session keeps no keys, so it can
+never use a nonce again.
+
+Returns the write key (32 bytes), the read key (32 bytes) and the connection
+header, which is empty when it was already sent.
+
+Fails while the session holds received bytes, because it could never decrypt
+them afterwards. The handshake can then still be ended with `finishInit`.
+
+```ts
+.finishInitWithKeys(): Uint8Array
+```
+
 #### NoiseSession.getHash
 
 The handshake hash, empty after the handshake.

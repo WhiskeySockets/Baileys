@@ -56,7 +56,7 @@ function makeLtHashGenerator(state: Pick<LTHashState, 'hash' | 'indexValueMap'>)
 
 **Returns** `mix()` to add a change, and `finish()` to get the new hash and index
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L134)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L120)</div>
 
 ### newLTHashState()
 
@@ -68,7 +68,7 @@ function newLTHashState(): LTHashState
 
 **Returns** the state, at version 0
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L195)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L181)</div>
 
 ### ensureLTHashStateVersion()
 
@@ -84,7 +84,7 @@ function ensureLTHashStateVersion(state: LTHashState): LTHashState
 
 **Returns** the same state
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L203)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L189)</div>
 
 ### isMissingKeyError()
 
@@ -102,7 +102,7 @@ function isMissingKeyError(error: any): boolean
 
 **Returns** whether a key is missing
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L222)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L208)</div>
 
 ### isAppStateSyncIrrecoverable()
 
@@ -124,7 +124,7 @@ function isAppStateSyncIrrecoverable(error: any, attempts: number): boolean
 
 **Returns** whether to give up
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L235)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L221)</div>
 
 ### encodeSyncdPatch()
 
@@ -159,7 +159,7 @@ function encodeSyncdPatch(
 
 **Throws** `Boom` if the key is missing. See [`isMissingKeyError`](/api-reference/internals/app-state#ismissingkeyerror)
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L249)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L235)</div>
 
 ### decodeSyncdMutations()
 
@@ -202,7 +202,7 @@ function decodeSyncdMutations(
 
 **Returns** the new hash and index
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L337)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L339)</div>
 
 ### decodeSyncdPatch()
 
@@ -265,7 +265,7 @@ function decodeSyncdPatch(
 
 **Throws** `Boom` if a key is missing or the signature is wrong
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L456)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L458)</div>
 
 ### extractSyncdPatches()
 
@@ -320,7 +320,7 @@ function extractSyncdPatches(
 
 **Returns** the patches of each collection, whether there are more, and the snapshot, if it has one
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L499)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L501)</div>
 
 ### downloadExternalBlob()
 
@@ -348,7 +348,7 @@ function downloadExternalBlob(
 
 **Returns** the bytes
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L559)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L561)</div>
 
 ### downloadExternalPatch()
 
@@ -376,7 +376,7 @@ function downloadExternalPatch(
 
 **Returns** the changes, still encrypted
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L577)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L579)</div>
 
 ### decodeSyncdSnapshot()
 
@@ -434,7 +434,7 @@ function decodeSyncdSnapshot(
 
 **Throws** `Boom` if a key is missing
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L599)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L601)</div>
 
 ### decodePatches()
 
@@ -507,7 +507,7 @@ function decodePatches(
 
 **Throws** [`LTHashMismatchError`](/api-reference/internals/app-state#lthashmismatcherror) if the hash is wrong, or `Boom` if a key is missing
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L671)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L673)</div>
 
 ### chatModificationToAppPatch()
 
@@ -529,7 +529,7 @@ function chatModificationToAppPatch(mod: ChatModification, jid: string): WAPatch
 
 **Throws** `Boom` if the change isn't supported
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L769)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L771)</div>
 
 ### processSyncAction()
 
@@ -570,7 +570,7 @@ function processSyncAction(
   Alternate identities known for status posters in this batch
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L1114)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L1116)</div>
 
 ## Classes
 
@@ -587,7 +587,7 @@ Extends `Error`.
 new LTHashMismatchError(patchName: string, version: number): LTHashMismatchError
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L17)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L16)</div>
 
 <ResponseField name="patchName" type="string">
   The collection that differs.
@@ -607,7 +607,7 @@ The changes in a collection, by the index of each one as JSON.
 type ChatMutationMap = { [index: string]: ChatMutation }
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L79)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L78)</div>
 
 ### WAPatchName
 

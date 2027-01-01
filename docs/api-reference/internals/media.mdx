@@ -111,7 +111,7 @@ function hkdfInfoKey(
 
 **Returns** the text, for example `'WhatsApp Image Keys'`
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L70)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L75)</div>
 
 ### getRawMediaUploadData()
 
@@ -188,7 +188,7 @@ function getRawMediaUploadData(
 
 **Returns** the path, hash and size. Delete the file when you are done
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L88)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L93)</div>
 
 ### getMediaKeys()
 
@@ -262,7 +262,7 @@ function getMediaKeys(
 
 **Throws** `Boom` if there is no media key
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L137)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L142)</div>
 
 ### isAnimatedWebp()
 
@@ -278,7 +278,7 @@ function isAnimatedWebp(buffer: Buffer): boolean
 
 **Returns** whether it is an animated WebP
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L212)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L217)</div>
 
 ### isAnimatedWebpFile()
 
@@ -294,7 +294,7 @@ function isAnimatedWebpFile(filePath: string): Promise<boolean>
 
 **Returns** whether it is an animated WebP
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L225)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L230)</div>
 
 ### extractImageThumb()
 
@@ -315,9 +315,9 @@ function extractImageThumb(
   Its new width, in pixels
 </ResponseField>
 
-**Returns** the JPEG, and the size of the original
+**Returns** the JPEG, and the size of the original as it is seen, so after turning it as its EXIF orientation says
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L243)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L248)</div>
 
 ### encodeBase64EncodedStringForUpload()
 
@@ -333,7 +333,7 @@ function encodeBase64EncodedStringForUpload(b64: string): string
 
 **Returns** the text for the link
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L287)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L291)</div>
 
 ### generateProfilePicture()
 
@@ -366,7 +366,7 @@ function generateProfilePicture(
 
 **Returns** the JPEG
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L297)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L301)</div>
 
 ### mediaMessageSHA256B64()
 
@@ -382,7 +382,7 @@ function mediaMessageSHA256B64(message: proto.IMessage): string | undefined | nu
 
 **Returns** the hash as base64, or `undefined` if there is none
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L345)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L348)</div>
 
 ### getAudioMimetype()
 
@@ -400,7 +400,7 @@ function getAudioMimetype(
 
 **Returns** the MIME type, or `undefined` if WhatsApp doesn't take it as audio
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L372)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L375)</div>
 
 ### getAudioDuration()
 
@@ -421,7 +421,7 @@ function getAudioDuration(
 
 **Returns** the seconds, or `undefined`
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L394)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L397)</div>
 
 ### getAudioWaveform()
 
@@ -445,7 +445,7 @@ function getAudioWaveform(
 
 **Returns** 64 values from 0 to 100, or `undefined` if it failed
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L432)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L435)</div>
 
 ### toReadable()
 
@@ -461,7 +461,7 @@ function toReadable(buffer: Buffer): Readable
 
 **Returns** the stream
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L490)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L500)</div>
 
 ### toBuffer()
 
@@ -477,7 +477,7 @@ function toBuffer(stream: Readable): Promise<Buffer<ArrayBuffer>>
 
 **Returns** all of its bytes
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L503)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L513)</div>
 
 ### getStream()
 
@@ -505,7 +505,7 @@ function getStream(
 
 **Returns** the stream, and where it comes from in `type`
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L520)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L530)</div>
 
 ### generateThumbnail()
 
@@ -541,11 +541,12 @@ function generateThumbnail(
   </Expandable>
 </ResponseField>
 
-**Returns** the JPEG as base64, and the size of the original image. For a video that failed, without a thumbnail
+**Returns** the JPEG as base64, and the size of the original image as it is seen, so after turning it as its EXIF
+orientation says. For a video that failed, without a thumbnail
 
 **Throws** if the image can't be read
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L553)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L564)</div>
 
 ### getVideoMetadata()
 
@@ -565,7 +566,7 @@ function getVideoMetadata(
 
 **Returns** the seconds, width and height, or `undefined`
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L598)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L609)</div>
 
 ### getHttpStream()
 
@@ -622,7 +623,7 @@ function getHttpStream(
 
 **Throws** `Boom` with the status code if the server answers with an error
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L746)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L757)</div>
 
 ### encryptedStream()
 
@@ -660,7 +661,7 @@ function encryptedStream(
   encFilePath: string
   fileEncSha256: NonSharedBuffer
   fileLength: number
-  fileSha256: NonSharedBuffer
+  fileSha256: Buffer<ArrayBuffer>
   firstFrameLength: number | undefined
   firstFrameSidecar: Buffer<ArrayBufferLike> | undefined
   mac: Buffer<ArrayBuffer>
@@ -712,7 +713,7 @@ function encryptedStream(
 
 **Returns** the path of the encrypted file, its keys, hashes and size. Delete the file when you are done
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L822)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L835)</div>
 
 ### getUrlFromDirectPath()
 
@@ -732,7 +733,7 @@ function getUrlFromDirectPath(directPath: string, host?: string): string
 
 **Returns** the link
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1025)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1047)</div>
 
 ### isWhatsAppMediaHost()
 
@@ -748,7 +749,7 @@ function isWhatsAppMediaHost(host: string): boolean
 
 **Returns** whether it is WhatsApp's
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1060)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1082)</div>
 
 ### downloadEncryptedContent()
 
@@ -782,7 +783,7 @@ function downloadEncryptedContent(
 
 **Returns** the decrypted file as a stream
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1206)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1228)</div>
 
 ### extensionForMediaMessage()
 
@@ -799,7 +800,7 @@ function extensionForMediaMessage(message: proto.IMessage): string
 **Returns** the extension: `'.jpeg'` for locations and products, otherwise the end of the MIME type without a dot,
 for example `'mp4'`
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1335)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1378)</div>
 
 ### uploadWithNodeHttp()
 
@@ -822,7 +823,7 @@ function uploadWithNodeHttp(
 
 **Returns** WhatsApp's answer
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1392)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1445)</div>
 
 ### getWAUploadToServer()
 
@@ -845,7 +846,7 @@ function getWAUploadToServer(
 
 **Returns** the function
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1588)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1676)</div>
 
 ### encryptMediaRetryRequest()
 
@@ -873,7 +874,7 @@ function encryptMediaRetryRequest(
 
 **Returns** the stanza
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1696)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1775)</div>
 
 ### decodeMediaRetryNode()
 
@@ -893,7 +894,7 @@ function decodeMediaRetryNode(node: BinaryNode): {
 
 **Returns** the message, with the encrypted answer or an error
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1744)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1823)</div>
 
 ### decryptMediaRetryData()
 
@@ -931,7 +932,7 @@ function decryptMediaRetryData(
 
 **Returns** the answer, with the file's new path
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1785)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1864)</div>
 
 ### getStatusCodeForMediaRetry()
 
@@ -947,7 +948,7 @@ function getStatusCodeForMediaRetry(code: number): 200 | 404 | 412 | 418
 
 **Returns** the status code
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1801)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1880)</div>
 
 ## Types
 
@@ -975,7 +976,7 @@ What [`uploadWithNodeHttp`](/api-reference/internals/media#uploadwithnodehttp) u
   The proxy to use.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1367)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1410)</div>
 
 ## Constants
 

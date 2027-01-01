@@ -227,6 +227,12 @@ sock.registerSocketEndHandler(handler: SocketEndHandler): void
 ### registerConnectionEndHandler
 
 Runs a handler every time a connection ends, before `connection: 'close'` is emitted.
+Inside the handler, `end()`, `destroy()` and `disconnect()` can return before the connection has finished closing.
+
+With `autoConnect: false`, work that a finished handler left running, such as a timer, can call them while other
+connection-end handlers still run. These calls wait until the close is done, but for at most 10 seconds, and not if
+the socket is already being destroyed. An end handler can wait for that work, so the close may finish afterwards.
+The 10 seconds also apply to later calls from anything the handler started, such as a new connection.
 
 ```ts
 sock.registerConnectionEndHandler(handler: SocketEndHandler): void
@@ -236,7 +242,7 @@ sock.registerConnectionEndHandler(handler: SocketEndHandler): void
   The clean-up to run
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/connection.ts#L181)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/connection.ts#L187)</div>
 
 ### fetchAccountReachoutTimelock
 
@@ -256,7 +262,7 @@ if (lock.isActive) {
 }
 ```
 
-<div className="ref-links">[Check for a time lock](/features/account-limits#check-for-a-time-lock) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/connection.ts#L189)</div>
+<div className="ref-links">[Check for a time lock](/features/account-limits#check-for-a-time-lock) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/connection.ts#L195)</div>
 
 ### fetchNewChatMessageCap
 
@@ -272,7 +278,7 @@ sock.fetchNewChatMessageCap(): Promise<NewChatMessageCapInfo>
 const quota = getNewChatQuota(await sock.fetchNewChatMessageCap())
 ```
 
-<div className="ref-links">[Check the quota of new chats](/features/account-limits#check-the-quota-of-new-chats) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/connection.ts#L196)</div>
+<div className="ref-links">[Check the quota of new chats](/features/account-limits#check-the-quota-of-new-chats) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/connection.ts#L202)</div>
 
 ### fetchNewChatThreadCap
 
@@ -288,7 +294,7 @@ What WhatsApp leaves empty is missing
 
 **Throws** `Boom` 502 if the answer is empty
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/connection.ts#L206)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/connection.ts#L212)</div>
 
 ### onUnexpectedError
 
@@ -306,7 +312,7 @@ sock.onUnexpectedError(err: Error | Boom, msg: string): void
   What was being done
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/connection.ts#L214)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/connection.ts#L220)</div>
 
 ## Properties
 

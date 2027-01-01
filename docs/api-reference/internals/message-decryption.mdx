@@ -31,7 +31,7 @@ type MessageAddonKind =
   | 'botMessage'
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L33)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L34)</div>
 
 ### MessageAddonFailureReason
 
@@ -51,7 +51,7 @@ type MessageAddonFailureReason =
   | 'outside-edit-window'
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L45)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L46)</div>
 
 ### MessageAddonEnvelope
 
@@ -73,7 +73,7 @@ The encrypted part of an addon.
   The initialization vector.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L93)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L94)</div>
 
 ### StoredMessageSecret
 
@@ -92,7 +92,7 @@ type StoredMessageSecret =
   The bytes.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L164)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L165)</div>
 
 ### MessageAddonParent
 
@@ -106,7 +106,7 @@ What is needed from the message an addon belongs to.
   The parent's send time in seconds; enables the message-edit window check.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L201)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L202)</div>
 
 ### MessageAddonDeps
 
@@ -143,7 +143,7 @@ What [`decryptMessageAddon`](/api-reference/internals/message-decryption#decrypt
   Gets debug messages.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L209)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L210)</div>
 
 ### BotMessageInput
 
@@ -181,7 +181,7 @@ Parsed `<message>` children for a `<enc type="msmsg">` bot reply.
   `<bot edit>`: first, full, inner or last.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L244)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L245)</div>
 
 ### DecryptMessageAddonInput
 
@@ -203,7 +203,7 @@ An addon to decrypt.
   Set instead of `message` for a Meta AI `<enc type="msmsg">` reply.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L264)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L265)</div>
 
 ### DecryptedMessageAddon
 
@@ -253,7 +253,7 @@ type DecryptedMessageAddon =
   ```
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L276)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L277)</div>
 
 ### MessageAddonResult
 
@@ -310,7 +310,7 @@ type MessageAddonResult =
   Why it failed.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L300)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L301)</div>
 
 ### AddonJidForms
 
@@ -328,7 +328,7 @@ One user in every form we know: LID, PN and the form it was given in. All withou
   The phone number JID.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L328)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L329)</div>
 
 ### AddonUseCase
 
@@ -576,7 +576,7 @@ Which sent message it is.
   The message's ID.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L20)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L21)</div>
 
 ### RecentMessage
 
@@ -594,7 +594,11 @@ A sent message, kept so it can be sent again.
   The original send was flagged as a group status; unwrapped addons need it to resend the flag.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L28)</div>
+<ResponseField name="sendOverrides" type="MessageSendOverrides">
+  The per-send hook and stanza overrides to use when another device requests the message.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L29)</div>
 
 ### SessionRecreateHistory
 
@@ -604,27 +608,27 @@ When each device's session was last made anew, in milliseconds, by JID.
 type SessionRecreateHistory = { [jid: string]: number }
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L38)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L41)</div>
 
 ### RetryCounter
 
-How often each message was tried again, by message ID.
+How often each message was tried again, by `id:sender` for the ones you received.
 
 ```ts
 type RetryCounter = { [messageId: string]: number }
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L43)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L46)</div>
 
 ### PendingPhoneRequest
 
-The timers of requests to your phone, by message ID.
+The timers of requests to your phone, by `id:sender` of the message.
 
 ```ts
 type PendingPhoneRequest = Record<string, ReturnType<typeof setTimeout>>
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L48)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L51)</div>
 
 ### RetryStatistics
 
@@ -654,7 +658,7 @@ How many retries there were.
   How often your phone was asked for a message.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L51)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L54)</div>
 
 ### RetryReason
 
@@ -677,7 +681,7 @@ Why a device asks for a message again. The codes are WhatsApp Web's.
 | `AdvFailure` | `12` | The linked device's identity couldn't be checked. |
 | `StatusRevokeDelay` | `13` | WhatsApp Web's code for a delayed status deletion. |
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L68)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L71)</div>
 
 ## Functions
 
@@ -734,7 +738,7 @@ function getMessageAddonEnvelope(
 
 **Returns** the encrypted part, or `undefined` if there is no addon or its type is unknown
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L110)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L111)</div>
 
 ### getMessageAddonKind()
 
@@ -761,7 +765,7 @@ function getMessageAddonKind(
 
 **Returns** the kind, or `undefined` if it isn't one
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L160)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L161)</div>
 
 ### toMessageSecretBytes()
 
@@ -777,7 +781,7 @@ function toMessageSecretBytes(secret: StoredMessageSecret): Uint8Array | undefin
 
 **Returns** the bytes, or `undefined` if there are none
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L181)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L182)</div>
 
 ### getMessageSecret()
 
@@ -795,7 +799,7 @@ function getMessageSecret(
 
 **Returns** the secret, or `undefined` if it has none
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L195)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L196)</div>
 
 ### makeAddonParentLookup()
 
@@ -813,7 +817,7 @@ function makeAddonParentLookup(
 
 **Returns** the function
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L236)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L237)</div>
 
 ### buildAddonJidCandidates()
 
@@ -839,7 +843,7 @@ function buildAddonJidCandidates(
 
 **Returns** the pairs, without duplicates
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L347)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L348)</div>
 
 ### decryptMessageAddon()
 
@@ -866,7 +870,7 @@ function decryptMessageAddon(
 
 **Returns** the decrypted addon, or the reason it failed
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L540)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L541)</div>
 
 ### getDecryptionJid()
 
@@ -889,7 +893,7 @@ function getDecryptionJid(
 
 **Returns** the LID, or the JID you passed
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/decode-wa-message.ts#L35)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/decode-wa-message.ts#L40)</div>
 
 ### extractAddressingContext()
 
@@ -909,7 +913,7 @@ function extractAddressingContext(stanza: BinaryNode): {
 
 **Returns** `addressingMode`, and the other JIDs if the stanza has them
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/decode-wa-message.ts#L129)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/decode-wa-message.ts#L137)</div>
 
 ### unwrapDeviceSentMessage()
 
@@ -926,7 +930,7 @@ function unwrapDeviceSentMessage(msg: proto.IMessage): proto.IMessage
 
 **Returns** the message inside, or the same content if it has no wrapper
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/decode-wa-message.ts#L172)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/decode-wa-message.ts#L180)</div>
 
 ### decodeMessageNode()
 
@@ -956,7 +960,7 @@ function decodeMessageNode(
 
 **Throws** `Boom` if the stanza isn't a valid message
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/decode-wa-message.ts#L209)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/decode-wa-message.ts#L226)</div>
 
 ### decryptMessageNode()
 
@@ -969,7 +973,8 @@ function decryptMessageNode(
   meLid: string,
   repository: SignalRepositoryWithLIDStore,
   logger: ILogger,
-  statusSessionMode?: 0 | 1 | 2 | 3
+  statusSessionMode?: 0 | 1 | 2 | 3,
+  inbound?: InboundDecryption
 ): {
   author: string
   category: string | undefined
@@ -1003,10 +1008,14 @@ function decryptMessageNode(
   The `statusSessionMode` of the config
 </ResponseField>
 
+<ResponseField name="inbound" type="InboundDecryption">
+  Lets the decryption stop when the socket is destroyed; `decrypt()` then throws
+</ResponseField>
+
 **Returns** the message, and `decrypt()`, which fills in its content. If that fails, the message gets the stub type
 `CIPHERTEXT` instead
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/decode-wa-message.ts#L412)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/decode-wa-message.ts#L414)</div>
 
 ### getStatusSessionScope()
 
@@ -1029,7 +1038,7 @@ function getStatusSessionScope(
 
 **Returns** `'status'` if it does, otherwise `undefined`
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/decode-wa-message.ts#L585)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/decode-wa-message.ts#L621)</div>
 
 ### cleanMessage()
 
@@ -1052,7 +1061,7 @@ function cleanMessage(message: WAMessage, meId: string, meLid: string): void
   Your own LID
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/process-message.ts#L189)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/process-message.ts#L210)</div>
 
 ### shouldIncrementChatUnread()
 
@@ -1068,7 +1077,7 @@ function shouldIncrementChatUnread(message: WAMessage): boolean
 
 **Returns** `true` for other people's messages, except notices such as "joined the group"
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/process-message.ts#L283)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/process-message.ts#L304)</div>
 
 ### decryptPollVote()
 
@@ -1093,7 +1102,7 @@ function decryptPollVote(
 
 Votes are decrypted on receive now; `decryptMessageAddon` also tries every LID/PN form
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/process-message.ts#L342)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/process-message.ts#L363)</div>
 
 ### decryptEventResponse()
 
@@ -1118,7 +1127,7 @@ function decryptEventResponse(
 
 Answers are decrypted on receive now; `decryptMessageAddon` also tries every LID/PN form
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/process-message.ts#L365)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/process-message.ts#L386)</div>
 
 ### getEphemeralExpiration()
 
@@ -1136,7 +1145,7 @@ function getEphemeralExpiration(
 
 **Returns** the seconds, or `undefined` if the message carries no timer. A status carries none, though it ends too
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-store.ts#L76)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-store.ts#L84)</div>
 
 ### getMessageSecretKeyId()
 
@@ -1164,7 +1173,7 @@ function getMessageSecretKeyId(
 
 **Returns** the ID, or `undefined`
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-store.ts#L106)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-store.ts#L114)</div>
 
 ### parseScheduledMessageMeta()
 
@@ -1430,7 +1439,9 @@ new MessageSecretStore(
   keys: SignalKeyStore,
   getMeId: () => string | undefined,
   logger?: ILogger,
-  lidMapping?: Pick<LIDMappingStore, 'getLIDForPN' | 'getPNForLID'>
+  lidMapping?: Pick<LIDMappingStore, 'getLIDForPN' | 'getPNForLID'>,
+  keepsAll?: boolean,
+  mayPause?: () => boolean
 ): MessageSecretStore
 ```
 
@@ -1438,7 +1449,15 @@ new MessageSecretStore(
   Resolves LID/PN alternates, so deletes also reach records stored under the other form
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-store.ts#L133)</div>
+<ResponseField name="keepsAll" type="boolean">
+  Keep the secret of every message, or only of polls, events and prompts for a bot
+</ResponseField>
+
+<ResponseField name="mayPause" type="() => boolean">
+  Whether writes may be spread over several turns of the event loop, as nothing waits for them
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-store.ts#L174)</div>
 
 #### MessageSecretStore.remember
 
@@ -1453,7 +1472,7 @@ Store the secret of one message, if it carries one. Never throws.
 ): void
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-store.ts#L163)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-store.ts#L210)</div>
 
 #### MessageSecretStore.rememberMessages
 
@@ -1463,7 +1482,7 @@ Store the secrets of received or synced messages. Never throws.
 .rememberMessages(messages: Iterable<WAMessage>): void
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-store.ts#L198)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-store.ts#L246)</div>
 
 #### MessageSecretStore.get
 
@@ -1473,7 +1492,7 @@ The stored parent for a message key, from memory or the key store. Never throws.
 .get(key: WAMessageKey): Promise<MessageAddonParent | undefined>
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-store.ts#L206)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-store.ts#L254)</div>
 
 #### MessageSecretStore.flush
 
@@ -1485,7 +1504,38 @@ growing delay while anything is left. Never throws
 .flush(): Promise<void>
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-store.ts#L245)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-store.ts#L300)</div>
+
+#### MessageSecretStore.finish
+
+Writes what is queued when the connection ends, before the app may close its key store. A synchronous key store
+gets everything; a slower one goes on in the background
+
+```ts
+.finish(): Promise<void>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-store.ts#L326)</div>
+
+#### MessageSecretStore.whenSaved
+
+Waits until the secrets queued so far are in the key store or deleted, however long the store fails.
+
+```ts
+.whenSaved(): Promise<void> | undefined
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-store.ts#L332)</div>
+
+#### MessageSecretStore.reopen
+
+A reusable socket can retry failed writes again once it reconnects.
+
+```ts
+.reopen(): void
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-store.ts#L422)</div>
 
 #### MessageSecretStore.close
 
@@ -1495,7 +1545,7 @@ Stop retrying failed writes, e.g. when the socket ends. Queued writes still go o
 .close(): void
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-store.ts#L303)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-store.ts#L429)</div>
 
 #### MessageSecretStore.forget
 
@@ -1509,7 +1559,7 @@ Never throws
 .forget(keys: WAMessageKey[]): Promise<void>
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-store.ts#L316)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-store.ts#L442)</div>
 
 #### MessageSecretStore.forgetChat
 
@@ -1523,7 +1573,7 @@ are no longer in memory. Never throws
 .forgetChat(jid: string, untilS?: number): Promise<void>
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-store.ts#L340)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-store.ts#L466)</div>
 
 #### MessageSecretStore.applySyncAction
 
@@ -1534,7 +1584,7 @@ me, clear chat and delete chat. Other mutations are ignored. Never throws
 .applySyncAction(options: ChatMutation): Promise<void>
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-store.ts#L364)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-store.ts#L493)</div>
 
 ### MessageRetryManager
 
@@ -1549,7 +1599,7 @@ new MessageRetryManager(
 ): MessageRetryManager
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L166)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L169)</div>
 
 #### MessageRetryManager.addRecentMessage
 
@@ -1560,31 +1610,11 @@ Add a recent message to the cache for retry handling
   to: string,
   id: string,
   message: proto.IMessage,
-  options?: { groupStatus?: boolean }
+  options?: Pick<RecentMessage, 'groupStatus' | 'sendOverrides'>
 ): void
 ```
 
-<ResponseField name="to" type="string" required>
-
-</ResponseField>
-
-<ResponseField name="id" type="string" required>
-
-</ResponseField>
-
-<ResponseField name="message" type="proto.IMessage" required>
-
-</ResponseField>
-
-<ResponseField name="options" type="object">
-  <Expandable title="fields">
-    <ResponseField name="groupStatus" type="boolean">
-
-    </ResponseField>
-  </Expandable>
-</ResponseField>
-
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L239)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L242)</div>
 
 #### MessageRetryManager.deleteRecentMessage
 
@@ -1595,7 +1625,7 @@ receipt cannot resend its content
 .deleteRecentMessage(to: string, id: string): void
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L275)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L284)</div>
 
 #### MessageRetryManager.getRecentMessage
 
@@ -1605,7 +1635,7 @@ Get a recent message from the cache
 .getRecentMessage(to: string, id: string): RecentMessage | undefined
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L291)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L300)</div>
 
 #### MessageRetryManager.isGroupStatusMessage
 
@@ -1615,7 +1645,7 @@ True when the message was sent as a group status, even after its cache entry was
 .isGroupStatusMessage(to: string, id: string): boolean
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L301)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L310)</div>
 
 #### MessageRetryManager.shouldRecreateSession
 
@@ -1630,7 +1660,7 @@ MAC errors (codes 4 and 7) trigger immediate session recreation regardless of ti
 ): { reason: string; recreate: boolean }
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L314)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L323)</div>
 
 #### MessageRetryManager.parseRetryErrorCode
 
@@ -1641,7 +1671,7 @@ Returns undefined if no error code is present.
 .parseRetryErrorCode(errorAttr: string | undefined): RetryReason | undefined
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L363)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L373)</div>
 
 #### MessageRetryManager.isMacError
 
@@ -1651,7 +1681,7 @@ Check if an error code indicates a MAC failure
 .isMacError(errorCode: RetryReason | undefined): boolean
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L384)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L394)</div>
 
 #### MessageRetryManager.incrementRetryCount
 
@@ -1661,7 +1691,7 @@ Increment retry counter for a message
 .incrementRetryCount(messageId: string): number
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L391)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L401)</div>
 
 #### MessageRetryManager.getRetryCount
 
@@ -1671,7 +1701,7 @@ Get retry count for a message
 .getRetryCount(messageId: string): number
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L400)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L410)</div>
 
 #### MessageRetryManager.restoreRetryCount
 
@@ -1681,7 +1711,7 @@ Restore a persisted retry count, without lowering the in-memory one.
 .restoreRetryCount(messageId: string, retryCount: number): void
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L405)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L415)</div>
 
 #### MessageRetryManager.hasExceededMaxRetries
 
@@ -1691,7 +1721,7 @@ Check if message has exceeded maximum retry attempts
 .hasExceededMaxRetries(messageId: string): boolean
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L414)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L424)</div>
 
 #### MessageRetryManager.tryIncrement
 
@@ -1707,17 +1737,17 @@ by `incrementRetryCount` separately.
 .tryIncrement(messageId: string): { count: number; proceed: boolean }
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L427)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L437)</div>
 
 #### MessageRetryManager.markRetrySuccess
 
-Mark retry as successful
+Mark retry as successful. `keep` leaves the message in the cache for the other devices of a direct chat.
 
 ```ts
-.markRetrySuccess(messageId: string, destination?: string): void
+.markRetrySuccess(messageId: string, destination?: string, keep?: boolean): void
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L442)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L452)</div>
 
 #### MessageRetryManager.markRetryFailed
 
@@ -1729,7 +1759,7 @@ can still have a message its sender no longer resends.
 .markRetryFailed(messageId: string): void
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L457)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L467)</div>
 
 #### MessageRetryManager.schedulePhoneRequest
 
@@ -1743,7 +1773,7 @@ Schedule a phone request with delay
 ): void
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L465)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L475)</div>
 
 #### MessageRetryManager.cancelPendingPhoneRequest
 
@@ -1753,7 +1783,7 @@ Cancel pending phone request
 .cancelPendingPhoneRequest(messageId: string): void
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L481)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L491)</div>
 
 #### MessageRetryManager.clear
 
@@ -1764,7 +1794,7 @@ through `groupReconnectScope` stay for the next socket.
 .clear(): void
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L494)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L504)</div>
 
 #### MessageRetryManager.saveBaseKey
 
@@ -1786,7 +1816,7 @@ Remembers the key of a device's session when it asks for a message again.
   The session's base key
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L523)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L533)</div>
 
 #### MessageRetryManager.hasSameBaseKey
 
@@ -1810,7 +1840,7 @@ Tells whether a device still has the session it had when it last asked for the m
 
 **Returns** whether it is the same
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L535)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L545)</div>
 
 #### MessageRetryManager.deleteBaseKey
 
@@ -1828,7 +1858,7 @@ Forgets the key saved with `saveBaseKey()`.
   The message's ID
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L554)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L564)</div>
 
 ## Constants
 
@@ -1839,7 +1869,6 @@ Forgets the key saved with `saveBaseKey()`.
 | `MISSING_KEYS_ERROR_TEXT` | `'Key used already or never filled'` | Why a message has no content: its key was used already or never arrived. |
 | `ACCOUNT_RESTRICTED_TEXT` | `'Your account has been restricted'` | Why a message failed: WhatsApp restricted your account. |
 | `UNSUPPORTED_STATUS_SESSION_ERROR_TEXT` | `'Signal repository does not support status sessions'` | The error when your Signal repository can't keep separate sessions for statuses. |
-| `messageSecretCrypto` | `wasmMessageSecretCrypto ?? nodeMessageSecretCrypto` | The implementation in use: the one in Rust, or the one for Node.js if the installed `baileys-core` doesn't have it. |
 | `SCHEDULED_MESSAGE_RETENTION_SECONDS` | `30 * 24 * 60 * 60` | WAWebScheduledMsgConstants.SCHEDULED_MSG_REVEAL_KEY_RETENTION_DAYS, in seconds |
 | `SCHEDULED_MESSAGE_LIMIT_NACK_CODE` | `419` | WA Web's NACK code when a chat already has as many scheduled messages as the server allows |
 | `DEFAULT_RECENT_MESSAGE_CACHE_SIZE` | `256` | Default number of sent messages kept in memory for retry receipts. Matches whatsmeow's `recentMessagesSize` ring. |
@@ -1858,7 +1887,7 @@ const SECRET_ENC_TYPE = {
 }
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L66)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L67)</div>
 
 ### DECRYPTION_RETRY_CONFIG
 
@@ -1872,7 +1901,7 @@ const DECRYPTION_RETRY_CONFIG = {
 }
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/decode-wa-message.ts#L74)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/decode-wa-message.ts#L82)</div>
 
 ### NACK_REASONS
 
@@ -1897,7 +1926,7 @@ const NACK_REASONS = {
 }
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/decode-wa-message.ts#L81)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/decode-wa-message.ts#L89)</div>
 
 ### SERVER_ERROR_CODES
 
@@ -1918,7 +1947,7 @@ const SERVER_ERROR_CODES = {
 }
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/decode-wa-message.ts#L103)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/decode-wa-message.ts#L111)</div>
 
 ### nodeMessageSecretCrypto
 
@@ -2034,3 +2063,18 @@ const wasmMessageSecretCrypto = hasBridgeMessageSecret(bridgeExports)
 ```
 
 <div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-crypto.ts#L335)</div>
+
+### messageSecretCrypto
+
+The implementation in use: `node:crypto` on Bun for ordinary inputs (otherwise
+Rust), and Rust on other runtimes (or `node:crypto` if the installed
+`baileys-core` doesn't have it).
+
+```ts
+const messageSecretCrypto =
+  process.versions.bun && wasmMessageSecretCrypto
+    ? makeBunMessageSecretCrypto(wasmMessageSecretCrypto)
+    : (wasmMessageSecretCrypto ?? nodeMessageSecretCrypto)
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-crypto.ts#L405)</div>

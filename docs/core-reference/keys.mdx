@@ -37,7 +37,7 @@ function generateKeyPair(): KeyPair
 const alice = generateKeyPair()
 ```
 
-<div className="ref-links">[Keys](/core/usage#keys) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/curve.rs#L25)</div>
+<div className="ref-links">[Keys](/core/usage#keys) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/curve.rs#L27)</div>
 
 ### generateIdentityKeyPair()
 
@@ -51,7 +51,7 @@ function generateIdentityKeyPair(): KeyPair
 const identityKeyPair = generateIdentityKeyPair()
 ```
 
-<div className="ref-links">[The keys Bob publishes](/libsignal/overview#the-keys-bob-publishes) [A full example](/libsignal/store#a-full-example) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/key_helper.rs#L47)</div>
+<div className="ref-links">[The keys Bob publishes](/libsignal/overview#the-keys-bob-publishes) [A full example](/libsignal/store#a-full-example) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/key_helper.rs#L53)</div>
 
 ### generatePreKey()
 
@@ -65,7 +65,7 @@ function generatePreKey(keyId: number): PreKey
 const preKey = generatePreKey(1)
 ```
 
-<div className="ref-links">[The keys Bob publishes](/libsignal/overview#the-keys-bob-publishes) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/key_helper.rs#L87)</div>
+<div className="ref-links">[The keys Bob publishes](/libsignal/overview#the-keys-bob-publishes) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/key_helper.rs#L222)</div>
 
 ### generateSignedPreKey()
 
@@ -82,7 +82,7 @@ function generateSignedPreKey(
 const signedPreKey = generateSignedPreKey(identityKeyPair, 1)
 ```
 
-<div className="ref-links">[The keys Bob publishes](/libsignal/overview#the-keys-bob-publishes) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/key_helper.rs#L59)</div>
+<div className="ref-links">[The keys Bob publishes](/libsignal/overview#the-keys-bob-publishes) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/key_helper.rs#L65)</div>
 
 ### generateRegistrationId()
 
@@ -96,7 +96,7 @@ function generateRegistrationId(): number
 const registrationId = generateRegistrationId()
 ```
 
-<div className="ref-links">[The keys Bob publishes](/libsignal/overview#the-keys-bob-publishes) [A full example](/libsignal/store#a-full-example) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/key_helper.rs#L52)</div>
+<div className="ref-links">[The keys Bob publishes](/libsignal/overview#the-keys-bob-publishes) [A full example](/libsignal/store#a-full-example) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/key_helper.rs#L58)</div>
 
 ### getPublicFromPrivateKey()
 
@@ -106,7 +106,7 @@ Derives a public key on the Ed25519 curve. It is not the `pubKey` that `generate
 function getPublicFromPrivateKey(privateKeyBytes: Uint8Array): Uint8Array
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/curve.rs#L142)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/curve.rs#L910)</div>
 
 ### calculateAgreement()
 
@@ -123,7 +123,7 @@ function calculateAgreement(
 const secret = calculateAgreement(bob.pubKey, alice.privKey)
 ```
 
-<div className="ref-links">[Keys](/core/usage#keys) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/curve.rs#L67)</div>
+<div className="ref-links">[Keys](/core/usage#keys) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/curve.rs#L69)</div>
 
 ### calculateSignature()
 
@@ -140,7 +140,7 @@ function calculateSignature(
 const signature = calculateSignature(alice.privKey, text)
 ```
 
-<div className="ref-links">[Keys](/core/usage#keys) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/curve.rs#L89)</div>
+<div className="ref-links">[Keys](/core/usage#keys) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/curve.rs#L91)</div>
 
 ### verifySignature()
 
@@ -158,7 +158,7 @@ function verifySignature(
 verifySignature(alice.pubKey, text, signature)
 ```
 
-<div className="ref-links">[Keys](/core/usage#keys) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/curve.rs#L112)</div>
+<div className="ref-links">[Keys](/core/usage#keys) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/curve.rs#L114)</div>
 
 ### hkdf()
 
@@ -194,7 +194,7 @@ A cryptographic key pair containing public and private keys
 type KeyPair = { pubKey: Uint8Array; privKey: Uint8Array }
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/curve.rs#L16)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/curve.rs#L18)</div>
 
 ### PreKey
 
@@ -204,7 +204,7 @@ A one-time pre-key.
 type PreKey = { keyId: number; keyPair: KeyPair }
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/key_helper.rs#L27)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/key_helper.rs#L33)</div>
 
 ### SignedPreKey
 
@@ -214,7 +214,7 @@ A pre-key with a signature made by the identity key.
 type SignedPreKey = { keyId: number; keyPair: KeyPair; signature: Uint8Array }
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/key_helper.rs#L16)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/key_helper.rs#L22)</div>
 
 ### HkdfInfo
 

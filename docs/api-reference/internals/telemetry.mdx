@@ -90,7 +90,7 @@ An event WhatsApp Web can report.
   The ID that replaces yours in private statistics.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAM/constants.ts#L22872)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAM/constants.ts#L384)</div>
 
 ### Global
 
@@ -116,7 +116,7 @@ A value for all events.
   Which kinds of statistics it is for.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAM/constants.ts#L22888)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAM/constants.ts#L400)</div>
 
 ### EventInputType
 
@@ -131,7 +131,7 @@ type EventInputType = {
 } & {}
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAM/constants.ts#L22904)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAM/constants.ts#L416)</div>
 
 ### Value
 
@@ -141,16 +141,74 @@ A value in the statistics.
 type Value = number | string | null
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAM/constants.ts#L22915)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAM/constants.ts#L427)</div>
 
 ## Constants
 
 | Name | Value | Meaning |
 | --- | --- | --- |
 | `WEB_EVENTS` | `Event[]` | Every event WhatsApp Web can report. |
-| `WEB_GLOBALS` | `Global[]` | Every value WhatsApp Web can add to all events. |
 | `FLAG_BYTE` | `8` | The ID takes two bytes. |
 | `FLAG_GLOBAL` | `0` | A value for all events follows. |
 | `FLAG_EVENT` | `1` | An event follows. |
 | `FLAG_FIELD` | `2` | A value of an event follows. |
 | `FLAG_EXTENDED` | `4` | It is the last value of the event. |
+
+### WEB_GLOBALS
+
+Every value WhatsApp Web can add to all events.
+
+```ts expandable
+const WEB_GLOBALS = JSON.parse(`[
+{"name":"abKey2","id":4473,"type":"string","channels":["regular"]},
+{"name":"appBuild","id":1657,"type":{"DEBUG":1,"ALPHA":2,"BETA":3,"RELEASE":4},"channels":["regular","private"]},
+{"name":"appIsBetaRelease","id":21,"type":"boolean","channels":["regular","private"]},
+{"name":"appVersion","id":17,"type":"string","channels":["regular","private"]},
+{"name":"beaconSessionId","id":18529,"type":"integer","channels":["regular"]},
+{"name":"browser","id":779,"type":"string","channels":["regular"]},
+{"name":"browserVersion","id":295,"type":"string","channels":["regular"]},
+{"name":"datacenter","id":2795,"type":"string","channels":["regular"]},
+{"name":"deviceClassification","id":14507,"type":{"MOBILE":0,"TABLET":1,"WEARABLES":2,"VR":3,"DESKTOP":4,"FOLDABLE":5,"AR_GLASS":6,"UNDEFINED":100},"channels":["regular"]},
+{"name":"deviceName","id":13,"type":"string","channels":["regular","private"]},
+{"name":"deviceVersion","id":4505,"type":"string","channels":["regular"]},
+{"name":"expoKey","id":5029,"type":"string","channels":["regular","private"]},
+{"name":"isInCohort","id":19129,"type":"boolean","channels":["regular"]},
+{"name":"mcc","id":5,"type":"integer","channels":["regular","private"]},
+{"name":"memClass","id":655,"type":"integer","channels":["regular","private"]},
+{"name":"mnc","id":3,"type":"integer","channels":["regular","private"]},
+{"name":"networkIsWifi","id":23,"type":"boolean","channels":["regular"]},
+{"name":"numCpu","id":10317,"type":"integer","channels":["regular"]},
+{"name":"ocVersion","id":6251,"type":"integer","channels":["regular","private"]},
+{"name":"osVersion","id":15,"type":"string","channels":["regular","private"]},
+{"name":"platform","id":11,"type":{"IPHONE":1,"ANDROID":2,"BB":3,"BBX":7,"S40":4,"SYMBIAN":5,"WP":6,"WEBCLIENT":8,"OSMETA":11,"ENT":12,"SMBA":13,"KAIOS":14,"SMBI":15,"WINDOWS":16,"WEB":17,"PORTAL":18,"BLOKS":19,"BLUEA":20,"BLUEI":21,"FBLITEA":22,"GREENA":23,"GREENI":24,"IGDA":25,"IGDI":26,"IGLITEA":27,"MLITEA":28,"MSGRA":29,"MSGRI":30,"MSGRP":31,"MSGRW":32,"IGDW":33,"PAGE":34,"MSGRDM":35,"MSGRDW":36,"MSGROM":37,"MSGROC":38,"MSGRM":43,"IGDM":44,"WEARM":45,"CAPI":46,"XR":47,"MACOS":48,"WAMETA_REPL":49,"ARDEV":50,"WEAROS":51,"MSGRVR":52,"BLUEW":53,"IPHONEWAMETATEST":54,"MSGRAR":57,"IPAD":58,"WAVOIP_CLI":59,"MSGRT":60,"IGDT":61,"ANDROIDWAMETATEST":62,"MSGRSG":63,"IGDSG":64,"INTEROP":65,"INTEROP_MSGR":66,"IGDVR":67,"WASG":68,"BLUEVR":69,"TEST":9,"UNKNOWN":10},"channels":["regular","private"]},
+{"name":"psCountryCode","id":6833,"type":"string","channels":["private"]},
+{"name":"psId","id":6005,"type":"string","channels":["private"]},
+{"name":"serviceImprovementOptOut","id":13293,"type":"boolean","channels":["regular","private"]},
+{"name":"streamId","id":3543,"type":"integer","channels":["regular","private"]},
+{"name":"wametaLoggerTestFilter","id":15881,"type":"string","channels":["regular","private"]},
+{"name":"webcBucket","id":875,"type":"string","channels":["regular"]},
+{"name":"webcEnv","id":633,"type":{"PROD":0,"INTERN":1,"DEV":2,"E2E":3},"channels":["regular"]},
+{"name":"webcNativeAutolaunch","id":1009,"type":"boolean","channels":["regular"]},
+{"name":"webcNativeBetaUpdates","id":1007,"type":"boolean","channels":["regular"]},
+{"name":"webcPhoneAppVersion","id":1005,"type":"string","channels":["regular"]},
+{"name":"webcPhoneCharging","id":783,"type":"boolean","channels":["regular"]},
+{"name":"webcPhoneDeviceManufacturer","id":829,"type":"string","channels":["regular"]},
+{"name":"webcPhoneDeviceModel","id":831,"type":"string","channels":["regular"]},
+{"name":"webcPhoneOsBuildNumber","id":833,"type":"string","channels":["regular"]},
+{"name":"webcPhoneOsVersion","id":835,"type":"string","channels":["regular"]},
+{"name":"webcPhonePlatform","id":707,"type":{"IPHONE":1,"ANDROID":2,"BB":3,"BBX":7,"S40":4,"SYMBIAN":5,"WP":6,"WEBCLIENT":8,"OSMETA":11,"ENT":12,"SMBA":13,"KAIOS":14,"SMBI":15,"WINDOWS":16,"WEB":17,"PORTAL":18,"BLOKS":19,"BLUEA":20,"BLUEI":21,"FBLITEA":22,"GREENA":23,"GREENI":24,"IGDA":25,"IGDI":26,"IGLITEA":27,"MLITEA":28,"MSGRA":29,"MSGRI":30,"MSGRP":31,"MSGRW":32,"IGDW":33,"PAGE":34,"MSGRDM":35,"MSGRDW":36,"MSGROM":37,"MSGROC":38,"MSGRM":43,"IGDM":44,"WEARM":45,"CAPI":46,"XR":47,"MACOS":48,"WAMETA_REPL":49,"ARDEV":50,"WEAROS":51,"MSGRVR":52,"BLUEW":53,"IPHONEWAMETATEST":54,"MSGRAR":57,"IPAD":58,"WAVOIP_CLI":59,"MSGRT":60,"IGDT":61,"ANDROIDWAMETATEST":62,"MSGRSG":63,"IGDSG":64,"INTEROP":65,"INTEROP_MSGR":66,"IGDVR":67,"WASG":68,"BLUEVR":69,"TEST":9,"UNKNOWN":10},"channels":["regular"]},
+{"name":"webcRevision","id":18491,"type":"integer","channels":["regular"]},
+{"name":"webcTabId","id":3727,"type":"string","channels":["regular"]},
+{"name":"webcWebArch","id":6605,"type":"string","channels":["regular"]},
+{"name":"webcWebDeviceManufacturer","id":6599,"type":"string","channels":["regular"]},
+{"name":"webcWebDeviceModel","id":6601,"type":"string","channels":["regular"]},
+{"name":"webcWebOsReleaseNumber","id":6603,"type":"string","channels":["regular"]},
+{"name":"webcWebPlatform","id":899,"type":{"WEB":1,"WIN32":2,"DARWIN":3,"IOS_TABLET":4,"ANDROID_TABLET":5,"WINSTORE":6,"MACSTORE":7,"DARWIN_BETA":8,"WIN32_BETA":9,"PWA":10,"WIN_HYBRID":11},"channels":["regular","private"]},
+{"name":"yearClass","id":689,"type":"integer","channels":["regular","private"]},
+{"name":"yearClass2016","id":2617,"type":"integer","channels":["regular","private"]},
+{"name":"commitTime","id":47,"type":"integer","channels":["regular","private"]},
+{"name":"sequenceNumber","id":3433,"type":"integer","channels":["regular","private"]}
+]`)
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAM/constants.ts#L321)</div>

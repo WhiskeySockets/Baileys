@@ -13,6 +13,7 @@ Everything `sendMessage()` can send. Use one form at a time.
 
 ```ts
 type AnyMessageContent =
+  | { raw: RawMessage }
   | AnyRegularMessageContent
   | ({ force?: boolean; forward: WAMessage } & AssociableMessage)
   | { delete: WAMessageKey }
@@ -28,6 +29,10 @@ type AnyMessageContent =
   | { limitSharing: boolean }
   | { chatTheme: ChatThemeOptions | false }
 ```
+
+<ResponseField name="raw" type="RawMessage">
+  Send a protobuf message. Add `upload` to any media that still needs uploading.
+</ResponseField>
 
 <ResponseField name="force" type="boolean">
   Shows it as forwarded even if you wrote it.
@@ -116,7 +121,7 @@ type AnyMessageContent =
   See [Chat themes](/messaging/chat-themes).
 </ResponseField>
 
-<div className="ref-links">[Send messages](/messaging/sending-messages) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L820)</div>
+<div className="ref-links">[Send messages](/messaging/sending-messages) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L895)</div>
 
 ### AnyRegularMessageContent
 
@@ -129,6 +134,7 @@ type AnyRegularMessageContent = (
       Editable)
   | AnyMediaMessageContent
   | { stickerPack: StickerPackOptions }
+  | { audioStickerPack: StickerPackOptions }
   | { event: EventMessageOptions }
   | ({ poll: PollMessageOptions } & Mentionable & Contextable & Editable)
   | ({ album: AlbumMessageOptions } & Contextable & Mentionable)
@@ -190,6 +196,10 @@ type AnyRegularMessageContent = (
 
 <ResponseField name="stickerPack" type="StickerPackOptions">
   A sticker pack.
+</ResponseField>
+
+<ResponseField name="audioStickerPack" type="StickerPackOptions">
+  A sticker pack with sound, in the same shape as `stickerPack`; at least one sticker needs `audio`.
 </ResponseField>
 
 <ResponseField name="event" type="EventMessageOptions">
@@ -299,7 +309,7 @@ type AnyRegularMessageContent = (
   ```
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L663)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L734)</div>
 
 ### AnyMediaMessageContent
 
@@ -307,11 +317,20 @@ An image, video, audio, sticker or file.
 
 ```ts expandable
 type AnyMediaMessageContent = (
-  | ({ caption?: string; image: WAMediaUpload; jpegThumbnail?: string } & Mentionable &
+  | ({
+      annotations?: proto.IInteractiveAnnotation[]
+      caption?: string
+      image: WAMediaUpload
+      jpegThumbnail?: string
+      qrUrl?: string
+    } & Mentionable &
       Contextable &
       WithDimensions)
   | ({
+      accessibilityLabel?: string
+      annotations?: proto.IInteractiveAnnotation[]
       caption?: string
+      gifAttribution?: proto.Message.VideoMessage.Attribution
       gifPlayback?: boolean
       jpegThumbnail?: string
       ptv?: boolean
@@ -328,12 +347,17 @@ type AnyMediaMessageContent = (
       waveform?: Uint8Array
     }
   | ({
+      emojis?: string
+      isAiSticker?: boolean
       isAnimated?: boolean
+      isLottie?: boolean
+      premium?: number
       sound?: WAMediaUpload
       sticker: WAMediaUpload
     } & WithDimensions)
   | ({
       caption?: string
+      contactVcard?: boolean
       document: WAMediaUpload
       fileName?: string
       jpegThumbnail?: string | Uint8Array
@@ -347,6 +371,10 @@ type AnyMediaMessageContent = (
   AssociableMessage & { albumParentKey?: WAMessageKey }
 ```
 
+<ResponseField name="annotations" type="proto.IInteractiveAnnotation[]">
+  Interactive overlays (links, locations, stickers) placed over the image.
+</ResponseField>
+
 <ResponseField name="caption" type="string">
   Text under the image.
 </ResponseField>
@@ -357,6 +385,10 @@ type AnyMediaMessageContent = (
 
 <ResponseField name="jpegThumbnail" type="string | Uint8Array">
   A small JPEG as base64. Made from the image when missing, if `sharp` or `jimp` is installed.
+</ResponseField>
+
+<ResponseField name="qrUrl" type="string">
+  URL encoded in a QR code overlaid on the image.
 </ResponseField>
 
 <ResponseField name="mentions" type="string[]">
@@ -382,6 +414,14 @@ type AnyMediaMessageContent = (
 
 <ResponseField name="height" type="number">
   The height in pixels. Read from the file when missing, except for stickers and images with a `jpegThumbnail`.
+</ResponseField>
+
+<ResponseField name="accessibilityLabel" type="string">
+  Description of the video for accessibility, as set by GIF providers.
+</ResponseField>
+
+<ResponseField name="gifAttribution" type="proto.Message.VideoMessage.Attribution">
+  Source of a GIF sent with `gifPlayback`; defaults to `NONE` (0) for GIFs.
 </ResponseField>
 
 <ResponseField name="gifPlayback" type="boolean">
@@ -418,16 +458,36 @@ type AnyMediaMessageContent = (
   The bars of a voice note: 64 values from 0 to 100. Made from the audio when missing, if `audio-decode` is installed.
 </ResponseField>
 
+<ResponseField name="emojis" type="string">
+  Emojis the sticker stands for, space-separated.
+</ResponseField>
+
+<ResponseField name="isAiSticker" type="boolean">
+  Whether the sticker was generated by AI.
+</ResponseField>
+
 <ResponseField name="isAnimated" type="boolean">
   Whether the sticker moves.
 </ResponseField>
 
+<ResponseField name="isLottie" type="boolean">
+  Whether the sticker is a Lottie animation.
+</ResponseField>
+
+<ResponseField name="premium" type="number">
+  Premium status of the sticker pack it came from.
+</ResponseField>
+
 <ResponseField name="sound" type="WAMediaUpload">
-  Sound to play with the sticker: Ogg Opus or MP4/M4A, at most 1 MB and 30 seconds.
+  Sound to play with the sticker, at most 1 MB and 30 seconds. Other audio, such as MP3, is converted to Ogg Opus with `ffmpeg`.
 </ResponseField>
 
 <ResponseField name="sticker" type="WAMediaUpload">
   The sticker, as WebP.
+</ResponseField>
+
+<ResponseField name="contactVcard" type="boolean">
+  Whether the document is a contact card sent over MMS.
 </ResponseField>
 
 <ResponseField name="document" type="WAMediaUpload">
@@ -474,7 +534,38 @@ type AnyMediaMessageContent = (
   Deprecated: Use `association: { type: 'MEDIA_ALBUM', parent: albumParentKey }` instead.
 </ResponseField>
 
-<div className="ref-links">[Send media](/messaging/media-messages) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L450)</div>
+<div className="ref-links">[Send media](/messaging/media-messages) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L496)</div>
+
+### RawMessage
+
+A WhatsApp message in protobuf or JSON form. Media can include an `upload` at any depth.
+
+```ts
+type RawMessage = RawField<proto.IMessage>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L178)</div>
+
+### RawMediaUpload
+
+A file to upload in place of the media references on a raw message.
+
+<ResponseField name="upload" type="WAMediaUpload">
+  The file. Baileys replaces the URL, keys, hashes and size with those of this upload.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L143)</div>
+
+### RawThumbnailUpload
+
+An image that Baileys turns into the `jpegThumbnail` of a raw message. Needs `sharp` or `jimp`.
+
+<ResponseField name="upload" type="WAMediaUpload">
+  The image, up to 16 MB. A document and a link preview also get a larger version, which is uploaded; for a link
+  preview, that is the image itself, of any size. If it fails, the message is sent without the thumbnail.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L149)</div>
 
 ### WAMediaUpload
 
@@ -484,7 +575,7 @@ A file to send: its bytes, its path or link, or a stream.
 type WAMediaUpload = Buffer | WAMediaPayloadStream | WAMediaPayloadURL
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L133)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L141)</div>
 
 ### WAMediaPayloadURL
 
@@ -494,7 +585,7 @@ A file by its path or link.
   A local path, or an `http(s)` or `data:` link.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L123)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L131)</div>
 
 ### WAMediaPayloadStream
 
@@ -504,7 +595,7 @@ A file as a stream. It is read once.
   The stream.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L128)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L136)</div>
 
 ### AlbumMessageOptions
 
@@ -518,7 +609,7 @@ An album. Send this first, then each image and video with an `association` to it
   Number of videos expected in the album.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L395)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L441)</div>
 
 ### StickerPackOptions
 
@@ -554,12 +645,12 @@ await sock.sendMessage(jid, {
     name: 'Cats',
     publisher: 'Me',
     cover: { url: './cover.png' },
-    stickers: [{ data: { url: './cat-1.webp' }, emojis: ['😺'] }]
+    stickers: [{ data: { url: './cat-1.webp' }, emojis: ['😺'], audio: { url: './meow.opus' } }]
   }
 })
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L623)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L694)</div>
 
 ### StickerPackSticker
 
@@ -577,7 +668,12 @@ One sticker of a [`StickerPackOptions`](/api-reference/message-content#stickerpa
   What the sticker shows, for screen readers.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L599)</div>
+<ResponseField name="audio" type="WAMediaUpload">
+  Audio to play when the sticker is tapped, at most 256 KB and 10 seconds. Other audio, such as MP3,
+  is converted to Ogg Opus with `ffmpeg`. Stickers with and without audio can be mixed in one pack.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L665)</div>
 
 ### StickerReactionContent
 
@@ -611,7 +707,7 @@ type StickerReactionContent = {
   The height in pixels. Read from the file when missing, except for stickers and images with a `jpegThumbnail`.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L408)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L454)</div>
 
 ### CaptionEditOptions
 
@@ -629,7 +725,7 @@ A new caption for a photo, video or file you sent. The file itself is not sent a
   The new caption. It can't be empty, because WhatsApp ignores an edit without one.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L792)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L867)</div>
 
 ### CommentOptions
 
@@ -648,7 +744,7 @@ A comment on a post in the announcement group of a community.
   it has seen and from `getMessage`.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L779)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L854)</div>
 
 ### GroupInviteInfo
 
@@ -682,7 +778,7 @@ An invitation to a group, sent as a message.
   Defaults to a regular group; pass `PARENT` for a community.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L639)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L710)</div>
 
 ### GroupMention
 
@@ -696,7 +792,7 @@ A group that is mentioned in a text.
   The name of the group.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L240)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L286)</div>
 
 ### ButtonReplyInfo
 
@@ -718,7 +814,7 @@ Your answer to a message with buttons.
   Index of the carousel card whose button was pressed (template replies only).
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L538)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L604)</div>
 
 ### WASendableProduct
 
@@ -735,7 +831,7 @@ type WASendableProduct = Omit<
   The product's image.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L657)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L728)</div>
 
 ### WALocationMessage
 
@@ -745,7 +841,7 @@ A location.
 type WALocationMessage = proto.Message.ILocationMessage
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L109)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L117)</div>
 
 ### WAUrlInfo
 
@@ -779,4 +875,4 @@ A link preview.
   The link of the page's image.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L222)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L268)</div>

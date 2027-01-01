@@ -33,7 +33,7 @@ import { senderKeyId } from 'libsignal'
 await deleteSenderKeyRow(senderKeyId(groupId, alice))
 ```
 
-<div className="ref-links">[When someone leaves](/libsignal/groups#when-someone-leaves) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/group.ts#L39)</div>
+<div className="ref-links">[When someone leaves](/libsignal/groups#when-someone-leaves) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/group.ts#L42)</div>
 
 ### createSenderKeyDistribution()
 
@@ -49,7 +49,7 @@ function createSenderKeyDistribution(
 ): Promise<Uint8Array>
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/group.ts#L94)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/group.ts#L180)</div>
 
 ### processSenderKeyDistribution()
 
@@ -69,7 +69,7 @@ function processSenderKeyDistribution(
 await processSenderKeyDistribution(bobStore, groupId, alice, senderKeyDistributionMessage)
 ```
 
-<div className="ref-links">[Send and receive](/libsignal/groups#send-and-receive) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/group.ts#L102)</div>
+<div className="ref-links">[Send and receive](/libsignal/groups#send-and-receive) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/group.ts#L188)</div>
 
 ### groupEncrypt()
 
@@ -95,7 +95,7 @@ const { ciphertext, senderKeyDistributionMessage } = await groupEncrypt(
 )
 ```
 
-<div className="ref-links">[Send and receive](/libsignal/groups#send-and-receive) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/group.ts#L121)</div>
+<div className="ref-links">[Send and receive](/libsignal/groups#send-and-receive) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/group.ts#L207)</div>
 
 ### groupDecrypt()
 
@@ -115,4 +115,4 @@ function groupDecrypt(
 const plaintext = await groupDecrypt(bobStore, groupId, alice, ciphertext)
 ```
 
-<div className="ref-links">[Send and receive](/libsignal/groups#send-and-receive) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/group.ts#L137)</div>
+<div className="ref-links">[Send and receive](/libsignal/groups#send-and-receive) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/group.ts#L223)</div>

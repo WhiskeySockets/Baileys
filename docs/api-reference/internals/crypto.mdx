@@ -14,6 +14,7 @@ boost: 0.3
 
 | Function | What it does |
 | --- | --- |
+| [`hkdf()`](#hkdf) | Derives a key with HKDF-SHA256. |
 | [`generateSignalPubKey()`](#generatesignalpubkey) | Puts the version byte in front of a public key, which Signal needs. |
 | [`signedKeyPair()`](#signedkeypair) | Makes a key pair and signs its public key. |
 | [`aesEncryptGCM()`](#aesencryptgcm) | Encrypts with AES-256-GCM. |
@@ -27,10 +28,33 @@ boost: 0.3
 | [`hmacSign()`](#hmacsign) | Signs data with HMAC. |
 | [`sha256()`](#sha256) | Hashes data with SHA-256. |
 | [`derivePairingCodeKey()`](#derivepairingcodekey) | Turns a pairing code into an encryption key. |
-| [`hkdf()`](#hkdf) | Derives `expandedLength` bytes from `buffer` with HKDF-SHA256. |
 | [`md5()`](#md5) | The MD5 hash of `buffer`, 16 bytes. |
 
 </div>
+
+### hkdf()
+
+Derives a key with HKDF-SHA256.
+
+```ts
+function hkdf(buffer: Uint8Array, expandedLength: number, info: HkdfInfo): Uint8Array
+```
+
+<ResponseField name="buffer" type="Uint8Array" required>
+  The key to start from
+</ResponseField>
+
+<ResponseField name="expandedLength" type="number">
+  How many bytes to derive, up to 8160
+</ResponseField>
+
+<ResponseField name="info" type="HkdfInfo" required>
+  The salt and the context text, both optional
+</ResponseField>
+
+**Returns** the derived bytes
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L48)</div>
 
 ### generateSignalPubKey()
 
@@ -48,7 +72,7 @@ function generateSignalPubKey(
 
 **Returns** the key with the version byte
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L16)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L59)</div>
 
 ### signedKeyPair()
 
@@ -71,7 +95,7 @@ function signedKeyPair(
 
 **Returns** the signed key pair
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L52)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L102)</div>
 
 ### aesEncryptGCM()
 
@@ -104,7 +128,7 @@ function aesEncryptGCM(
 
 **Returns** the encrypted data, followed by the authentication tag
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L72)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L122)</div>
 
 ### aesDecryptGCM()
 
@@ -139,7 +163,7 @@ function aesDecryptGCM(
 
 **Throws** `Error` if the data was changed or the key is wrong
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L88)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L138)</div>
 
 ### aesEncryptCTR()
 
@@ -167,7 +191,7 @@ function aesEncryptCTR(
 
 **Returns** the encrypted data
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L112)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L162)</div>
 
 ### aesDecryptCTR()
 
@@ -195,7 +219,7 @@ function aesDecryptCTR(
 
 **Returns** the data
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L125)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L175)</div>
 
 ### aesDecrypt()
 
@@ -215,7 +239,7 @@ function aesDecrypt(buffer: Uint8Array, key: Uint8Array): Buffer<ArrayBuffer>
 
 **Returns** the data
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L137)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L187)</div>
 
 ### aesDecryptWithIV()
 
@@ -243,7 +267,7 @@ function aesDecryptWithIV(
 
 **Returns** the data
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L149)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L199)</div>
 
 ### aesEncrypt()
 
@@ -263,7 +287,7 @@ function aesEncrypt(buffer: Uint8Array, key: Uint8Array): Buffer<ArrayBuffer>
 
 **Returns** the initialization vector and the encrypted data
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L162)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L212)</div>
 
 ### aesEncrypWithIV()
 
@@ -287,7 +311,7 @@ function aesEncrypWithIV(buffer: Buffer, key: Buffer, IV: Buffer): Buffer<ArrayB
 
 **Returns** the encrypted data, without the initialization vector
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L177)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L227)</div>
 
 ### hmacSign()
 
@@ -315,7 +339,7 @@ function hmacSign(
 
 **Returns** the signature
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L191)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L241)</div>
 
 ### sha256()
 
@@ -331,7 +355,7 @@ function sha256(buffer: Buffer): NonSharedBuffer
 
 **Returns** the hash
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L205)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L255)</div>
 
 ### derivePairingCodeKey()
 
@@ -354,17 +378,7 @@ function derivePairingCodeKey(
 
 **Returns** the 32-byte key
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L216)</div>
-
-### hkdf()
-
-Derives `expandedLength` bytes from `buffer` with HKDF-SHA256.
-
-```ts
-function hkdf(buffer: Uint8Array, expandedLength: number, info: HkdfInfo): Uint8Array
-```
-
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/crypto.rs#L28)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L266)</div>
 
 ### md5()
 
@@ -384,18 +398,8 @@ Curve25519: makes key pairs and shared keys, and signs and checks data.
 
 ```ts
 const Curve = {
-  generateKeyPair: (): KeyPair => {
-    const { pubKey, privKey } = generateKeyPair()
-    return {
-      private: Buffer.from(privKey),
-      // remove version byte
-      public: Buffer.from(pubKey.slice(1))
-    }
-  },
-  sharedKey: (privateKey: Uint8Array, publicKey: Uint8Array) => {
-    const shared = calculateAgreement(generateSignalPubKey(publicKey), privateKey)
-    return Buffer.from(shared)
-  },
+  generateKeyPair: process.versions.bun ? bunGenerateKeyPair : coreGenerateKeyPair,
+  sharedKey: process.versions.bun ? bunSharedKey : coreSharedKey,
   sign: (privateKey: Uint8Array, buf: Uint8Array) =>
     Buffer.from(calculateSignature(privateKey, buf)),
   verify: (pubKey: Uint8Array, message: Uint8Array, signature: Uint8Array) => {
@@ -410,4 +414,4 @@ const Curve = {
 }
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L20)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L80)</div>

@@ -13,6 +13,8 @@ Options for `sendMessage()`.
 
 ```ts
 type MiscMessageGenerationOptions = MinimalRelayOptions & {
+  additionalAttributes?: BinaryNode['attrs']
+  additionalNodes?: BinaryNode[]
   backgroundColor?: string | number
   broadcast?: boolean
   disappearingMode?: proto.IDisappearingMode
@@ -21,6 +23,7 @@ type MiscMessageGenerationOptions = MinimalRelayOptions & {
   font?: number
   groupStatus?: boolean
   mediaUploadTimeoutMs?: number
+  patchMessageBeforeSending?: SocketConfig['patchMessageBeforeSending']
   quoted?: WAMessage
   scheduledTimestamp?: Date | number
   statusAudience?: StatusAudience
@@ -40,6 +43,17 @@ type MiscMessageGenerationOptions = MinimalRelayOptions & {
 
 <ResponseField name="newsletterSubscriberOnly" type="boolean">
   Mark a newsletter post as subscriber-only. Omit for ordinary posts.
+</ResponseField>
+
+<ResponseField name="additionalAttributes" type="BinaryNode['attrs']">
+  Escape hatch for extra stanza attributes. Your values override derived ones such as `edit` and `type`.
+  Set the ID with `messageId` and the destination with the chat JID. Baileys refuses these and the other
+  attributes that pick the recipient or describe the encryption, such as `participant` and `recipient`.
+</ResponseField>
+
+<ResponseField name="additionalNodes" type="BinaryNode[]">
+  Escape hatch for extra stanza children. A `biz` or `bot` replaces the generated node. Your `meta` attributes
+  override generated ones. Baileys reserves transport nodes such as `enc` and `participants`.
 </ResponseField>
 
 <ResponseField name="backgroundColor" type="string | number">
@@ -77,6 +91,12 @@ type MiscMessageGenerationOptions = MinimalRelayOptions & {
   (default 60 seconds, 0 turns it off). On other runtimes it is the total time allowed (no default).
 </ResponseField>
 
+<ResponseField name="patchMessageBeforeSending" type="SocketConfig['patchMessageBeforeSending']">
+  Changes this message after the socket's hook. Each recipient chosen by the socket hook gets its own call.
+  A retry from the recent message cache runs both hooks again. After eviction or a restart, `getMessage`
+  supplies only the content. Use the socket-wide hook for changes that must survive a restart.
+</ResponseField>
+
 <ResponseField name="quoted" type="WAMessage">
   The message to reply to: its `key`, and its content in `message`. Without content there is nothing to
   quote, so the message goes out without the quote and the `logger`, if there is one, gets a warning.
@@ -106,7 +126,20 @@ type MiscMessageGenerationOptions = MinimalRelayOptions & {
   The time of the message. Defaults to now.
 </ResponseField>
 
-<div className="ref-links">[Send messages](/messaging/sending-messages) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L989)</div>
+<div className="ref-links">[Send messages](/messaging/sending-messages) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L1074)</div>
+
+### MessageSendOverrides
+
+Changes to the outgoing stanza or payload, kept for retries while the message is in the recent message cache.
+
+```ts
+type MessageSendOverrides = Pick<
+  MiscMessageGenerationOptions,
+  'additionalAttributes' | 'additionalNodes' | 'patchMessageBeforeSending'
+>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L1064)</div>
 
 ### StatusAudience
 
@@ -120,7 +153,7 @@ The list a status was shared with, as its viewers see it. A list from `customLis
   The list's emoji. Viewers see a star without one.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L977)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L1056)</div>
 
 ### MessageRelayOptions
 
@@ -183,7 +216,7 @@ type MessageRelayOptions = MinimalRelayOptions & {
   Use the cached device lists of the recipients. `false` asks WhatsApp for them. Defaults to `true`.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L905)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L984)</div>
 
 ### MinimalMessage
 
@@ -193,4 +226,4 @@ The parts of a message that place it in a chat: its key and time.
 type MinimalMessage = Pick<WAMessage, 'key' | 'messageTimestamp'>
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L1156)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L1258)</div>

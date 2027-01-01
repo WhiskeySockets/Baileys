@@ -22,7 +22,7 @@ const calls = createCallManager(sock)
 calls.on('error', error => console.error('call handling failed', error))
 ```
 
-<div className="ref-links">[Answer and place calls](/calls/answering-and-placing) [A first call](/calls/overview#a-first-call) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L434)</div>
+<div className="ref-links">[Answer and place calls](/calls/answering-and-placing) [A first call](/calls/overview#a-first-call) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L784)</div>
 
 ## Classes
 
@@ -37,11 +37,13 @@ Events:
 - `endedElsewhere(callId, outcome, info)` when another of your devices answered (`accepted`)
   or declined (`rejected`) it
 - `groupCallNotice(notice: GroupCallNotice)` when a group call started in one of your groups
+- `voiceChat(chat: VoiceChat)` when a voice chat is open in one of your groups. Join directly
+  with `joinVoiceChat(chat)` or wait for someone to ring you with `acceptVoiceChatRing(groupJid)`
 - `error(error)`
 
 Extends `EventEmitter`.
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L161)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L229)</div>
 
 <ResponseField name="active" type="ReadonlyMap<string, Call>">
   Calls currently set up or in progress, by call id.
@@ -59,7 +61,7 @@ The call with this ID, if it is set up or in progress.
 .get(callId: string): Call | undefined
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L234)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L312)</div>
 
 #### CallManager.place
 
@@ -70,7 +72,7 @@ Calls `jid` (a PN or LID user jid). Resolves once the offer was sent, with the c
 .place(jid: string, options?: CallMediaOptions): Promise<Call>
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L242)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L320)</div>
 
 #### CallManager.placeGroupCall
 
@@ -84,7 +86,86 @@ Starts a group call. `targets` is either a list of user jids (two or more, or on
 ): Promise<Call>
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L251)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L329)</div>
+
+#### CallManager.startVoiceChat
+
+Starts a lightweight, audio-only voice chat in `groupJid`.
+
+Pass `targets` to offer the call to specific members, or omit `targets` to compute `phashV1`
+over the whole group without listing every device.
+
+Resolves with the call in `Offering` once the offer is sent. With `options.timeoutMs` or
+`options.signal` it instead waits until someone joins (`CallStatus.Active`), and hangs up and
+rejects if nobody joins in time or the signal aborts.
+
+```ts
+.startVoiceChat(
+  groupJid: string,
+  targetsOrOptions?: string[] | StartVoiceChatOptions,
+  maybeOptions?: StartVoiceChatOptions
+): Promise<Call>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L363)</div>
+
+#### CallManager.joinVoiceChat
+
+Join without a ring using a `VoiceChat` event or `(callId, creator)`.
+
+```ts
+.joinVoiceChat(chat: VoiceChat): Promise<Call>
+```
+
+```ts
+.joinVoiceChat(callId: string, creator: string): Promise<Call>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L418)</div>
+
+#### CallManager.queryLobby
+
+Queries the roster without joining the call.
+
+```ts
+.queryLobby(callId: string, creator: string): Promise<GroupCallRoster | null>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L466)</div>
+
+#### CallManager.acceptVoiceChatRing
+
+Joins the voice chat of a group once someone in the chat rings this device (or takes a ring
+that already came). Do not also `accept()` the same ring from an `incoming` listener.
+
+```ts
+.acceptVoiceChatRing(
+  groupJid: string,
+  options?: VoiceChatRingOptions
+): Promise<Call>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L476)</div>
+
+#### CallManager.getVoiceChat
+
+The voice chat this device started or joined in `groupJid`, while it lasts.
+
+```ts
+.getVoiceChat(groupJid: string): Call | undefined
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L487)</div>
+
+#### CallManager.leaveVoiceChat
+
+Leaves the voice chat of a group. Resolves `false` when this device is not in one.
+
+```ts
+.leaveVoiceChat(groupJid: string): Promise<boolean>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L492)</div>
 
 #### CallManager.joinCallLink
 
@@ -95,7 +176,7 @@ once WhatsApp accepted the join, in `Waiting` while an admin has to admit you, t
 .joinCallLink(link: string, options?: JoinCallLinkOptions): Promise<Call>
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L265)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L503)</div>
 
 #### CallManager.createCallLink
 
@@ -105,7 +186,7 @@ Creates a reusable call link.
 .createCallLink(media?: CallMedia): Promise<CallLink>
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L272)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L510)</div>
 
 #### CallManager.previewCallLink
 
@@ -115,7 +196,7 @@ Looks a call link up without joining it: who made it and whether it has a waitin
 .previewCallLink(link: string, media?: CallMedia): Promise<CallLinkPreview>
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L278)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L516)</div>
 
 #### CallManager.destroy
 
@@ -125,13 +206,17 @@ Hangs up every call and stops listening to the socket.
 .destroy(): Promise<void>
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L328)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L569)</div>
 
 ### IncomingCall
 
 A call ringing on this device. Answer it with `accept()` or decline it with `reject()`.
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L53)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L102)</div>
+
+<ResponseField name="isVoiceChat" type="boolean">
+  True when this rings you into a voice chat. `accept()` joins it.
+</ResponseField>
 
 <ResponseField name="id" type="string">
   The call's ID
@@ -161,6 +246,18 @@ A call ringing on this device. Answer it with `accept()` or decline it with `rej
   True for a group call or an invitation into one.
 </ResponseField>
 
+<ResponseField name="isLightweight" type="boolean">
+  True for a lightweight voice chat (`lightweight="1"`).
+</ResponseField>
+
+<ResponseField name="isJoinable" type="boolean">
+  True when the offer carries `joinable="1"` and can be answered directly with `accept()`.
+</ResponseField>
+
+<ResponseField name="silenceReason" type="string | undefined">
+  Optional `<silence reason="..."/>` on silenced/voice-chat/wave offers.
+</ResponseField>
+
 <ResponseField name="groupJid" type="string | undefined">
   The WhatsApp group the call belongs to, if any.
 </ResponseField>
@@ -178,7 +275,7 @@ call is answered with video; it fails for a voice call.
 .accept(options?: CallMediaOptions): Promise<Call>
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L108)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L174)</div>
 
 #### IncomingCall.reject
 
@@ -188,7 +285,7 @@ Declines the call on every device.
 .reject(): Promise<void>
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L113)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L179)</div>
 
 ## Types
 
@@ -217,6 +314,11 @@ Has everything in [`CallMediaOptions`](/voip-reference/call-manager#callmediaopt
   `targets`. To ring every member, pass the group jid itself as the target instead.
 </ResponseField>
 
+<ResponseField name="lightweight" type="boolean">
+  Start as a lightweight voice chat (`offer.attrs.lightweight = '1'`).
+  Voice chats are audio-only and require a bound group JID (either as `targets` or `group`).
+</ResponseField>
+
 <div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L27)</div>
 
 ### JoinCallLinkOptions
@@ -230,7 +332,62 @@ Has everything in [`CallMediaOptions`](/voip-reference/call-manager#callmediaopt
   `video` is set, otherwise `audio`.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L35)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L40)</div>
+
+### VoiceChatRingOptions
+
+<ResponseField name="timeoutMs" type="number">
+  How long to wait for someone to ring you from the voice chat. Defaults to 60 seconds.
+</ResponseField>
+
+<ResponseField name="signal" type="AbortSignal">
+  Stops waiting when aborted; the promise rejects with the signal's reason.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L62)</div>
+
+### StartVoiceChatOptions
+
+<ResponseField name="timeoutMs" type="number">
+  Milliseconds from the start of engine setup until the call becomes `Active`, including
+  sending the offer. Without `timeoutMs` or `signal`, the call resolves in `Offering`.
+</ResponseField>
+
+<ResponseField name="signal" type="AbortSignal">
+  Hangs up and rejects with the signal's reason when aborted before anyone joined.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L69)</div>
+
+### VoiceChat
+
+A voice chat that is open in one of your groups.
+
+<ResponseField name="callId" type="string" required>
+
+</ResponseField>
+
+<ResponseField name="creator" type="string" required>
+  Who started it.
+</ResponseField>
+
+<ResponseField name="from" type="string" required>
+
+</ResponseField>
+
+<ResponseField name="groupJid" type="string | undefined" required>
+
+</ResponseField>
+
+<ResponseField name="participants" type="GroupCallParticipant[]" required>
+  Who was in it when it was announced.
+</ResponseField>
+
+<ResponseField name="silenceReason" type="string">
+  Optional `<silence reason="..."/>` (e.g. `vc_init`, `vc_wave_all`).
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L80)</div>
 
 ### MissedCallReason
 
@@ -240,7 +397,7 @@ Why a call stopped ringing here without being answered.
 type MissedCallReason = 'offline' | 'remote' | 'unknown' | (string & {})
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L44)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L93)</div>
 
 ### MissedCallInfo
 
@@ -254,7 +411,7 @@ Who called, and when. The third argument of the `missed` event.
   Seconds since the epoch, when WhatsApp sent one.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L46)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L95)</div>
 
 ### GroupCallNotice
 
@@ -270,7 +427,7 @@ type GroupCallNotice = {
 }
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L119)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L185)</div>
 
 ### CallManagerOptions
 
@@ -281,4 +438,4 @@ Options of `createCallManager()`.
   `npm i node-datachannel`); in a browser pass `createBrowserDatachannelDialer()`.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L127)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L193)</div>
