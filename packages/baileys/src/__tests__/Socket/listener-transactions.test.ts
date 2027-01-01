@@ -178,6 +178,7 @@ const setup = async (makeStore: (dir: string) => Promise<Store>) => {
 	const peer = makePeer()
 	await sock.signalRepository.injectE2ESession({ jid: PEER, session: peer.bundle })
 	const sent: BinaryNode[] = []
+	const saves: unknown[] = []
 	;(sock.ws as unknown as FakeSocketClient).onNode = node => {
 		if (node.tag === 'message') sent.push(...encryptedParts(node))
 	}
@@ -188,7 +189,7 @@ const setup = async (makeStore: (dir: string) => Promise<Store>) => {
 		backing: store.state.keys,
 		creds,
 		warnings,
-		saveCreds: store.saveCreds,
+		saveCreds: () => void saves.push(store.saveCreds()),
 		/** Baileys saves new pre-keys in a transaction, and reports them from in there with `creds.update` */
 		makePreKey: {
 			'a retry receipt': (id = `RETRY-${Math.random()}`) =>
@@ -206,6 +207,8 @@ const setup = async (makeStore: (dir: string) => Promise<Store>) => {
 		teardown: async () => {
 			await sock.end(undefined)
 			await pause(20)
+			// a save that is still writing needs the folder
+			await Promise.all(saves)
 			await store.close?.()
 			await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 		}
@@ -274,7 +277,7 @@ describe.each(Object.keys(stores))('work that a listener starts, with the %s sto
 		async (how, source) => {
 			const { sock } = bot
 			const queue = makeQueue()
-			sock.ev.on('creds.update', () => void bot.saveCreds())
+			sock.ev.on('creds.update', () => bot.saveCreds())
 			listen[how]!(bot, 'creds.update', once(queue.run))
 			try {
 				await bot.makePreKey[source]()
