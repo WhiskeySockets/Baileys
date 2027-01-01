@@ -36,6 +36,87 @@ export const getAppStateSyncKeyVersionIds = (keyId: string) => {
 const sameBytes = (a: Uint8Array | null | undefined, b: Uint8Array | null | undefined) =>
 	!!a?.length && !!b?.length && Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0
 
+export type AppStateSyncKeyEntry = {
+	keyId: string
+	keyData: proto.Message.IAppStateSyncKeyData
+}
+
+/**
+ * Stores shared app-state sync keys without losing different keys stored
+ * earlier under the same id. Reads existing plain keys in one batch (and only
+ * reads `.1`..`.3` history slots for ids whose key data changed), then writes
+ * all updates in one `set` call. Returns the key ids (in arrival order) that
+ * replaced a different key.
+ */
+export const storeAppStateSyncKeys = async (
+	keyStore: SignalKeyStore,
+	entries: readonly AppStateSyncKeyEntry[]
+): Promise<string[]> => {
+	if (!entries.length) return []
+
+	const uniqueIds = [...new Set(entries.map(({ keyId }) => keyId))]
+	const state: Record<string, proto.Message.IAppStateSyncKeyData | null | undefined> = {
+		...(await keyStore.get('app-state-sync-key', uniqueIds))
+	}
+
+	// Only ids that will replace an earlier non-empty key need their `.1`..`.3` slots loaded.
+	const needsHistory = new Set<string>()
+	const seenBytes = new Map<string, Uint8Array>()
+	for (const { keyId, keyData } of entries) {
+		const stored = state[keyId]
+		if (stored?.keyData?.length && !sameBytes(stored.keyData, keyData.keyData)) {
+			needsHistory.add(keyId)
+			continue
+		}
+
+		const prev = seenBytes.get(keyId)
+		if (prev && !sameBytes(prev, keyData.keyData)) {
+			needsHistory.add(keyId)
+		} else if (keyData.keyData?.length) {
+			seenBytes.set(keyId, keyData.keyData)
+		}
+	}
+
+	if (needsHistory.size) {
+		const versionIds = [...needsHistory].flatMap(id => getAppStateSyncKeyVersionIds(id).slice(1))
+		Object.assign(state, await keyStore.get('app-state-sync-key', versionIds))
+	}
+
+	const write: Record<string, proto.Message.IAppStateSyncKeyData | null> = {}
+	const replaced: string[] = []
+	for (const { keyId, keyData } of entries) {
+		const ids = getAppStateSyncKeyVersionIds(keyId)
+		const current = state[keyId]
+		const keep = !!current?.keyData?.length && !sameBytes(current.keyData, keyData.keyData)
+		state[keyId] = write[keyId] = keyData
+		if (keep) {
+			replaced.push(keyId)
+			const earlier = [current]
+			for (const id of ids.slice(1)) {
+				const data = state[id]
+				if (
+					data?.keyData?.length &&
+					!sameBytes(data.keyData, keyData.keyData) &&
+					!earlier.some(key => sameBytes(key.keyData, data.keyData))
+				) {
+					earlier.push(data)
+				}
+			}
+
+			ids.slice(1).forEach((id, i) => {
+				if (earlier[i] || state[id]) {
+					const next = earlier[i] ?? null
+					state[id] = next
+					write[id] = next
+				}
+			})
+		}
+	}
+
+	await keyStore.set({ 'app-state-sync-key': write })
+	return replaced
+}
+
 /**
  * Stores a shared app-state sync key without losing a different key that was
  * stored earlier under the same id. Earlier keys go to `${id}.1` (replaced
@@ -46,33 +127,7 @@ export const storeAppStateSyncKey = async (
 	keyStore: SignalKeyStore,
 	keyId: string,
 	keyData: proto.Message.IAppStateSyncKeyData
-) => {
-	const ids = getAppStateSyncKeyVersionIds(keyId)
-	const stored = await keyStore.get('app-state-sync-key', ids)
-	const current = stored[keyId]
-	const write: Record<string, proto.Message.IAppStateSyncKeyData | null> = { [keyId]: keyData }
-	const keep = !!current?.keyData?.length && !sameBytes(current.keyData, keyData.keyData)
-	if (keep) {
-		const earlier = [current]
-		for (const id of ids.slice(1)) {
-			const data = stored[id]
-			if (
-				data?.keyData?.length &&
-				!sameBytes(data.keyData, keyData.keyData) &&
-				!earlier.some(key => sameBytes(key.keyData, data.keyData))
-			) {
-				earlier.push(data)
-			}
-		}
-
-		ids.slice(1).forEach((id, i) => {
-			if (earlier[i] || stored[id]) write[id] = earlier[i] ?? null
-		})
-	}
-
-	await keyStore.set({ 'app-state-sync-key': write })
-	return keep
-}
+) => (await storeAppStateSyncKeys(keyStore, [{ keyId, keyData }])).length > 0
 
 /**
  * The key to encrypt new changes with: the one with the highest epoch, and the lowest device id
