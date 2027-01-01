@@ -3284,7 +3284,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			Math.min(config.defaultQueryTimeoutMs || Infinity, REPLACEMENT_KEYS_TIMEOUT_MS)
 		)
 		assertWsOpen(ws)
-		await parseAndInjectE2ESessions(result, signalRepository)
+		await parseAndInjectE2ESessions(result, signalRepository, undefined, undefined, async () => {})
 	}
 
 	const sendMessagesAgain = async (

@@ -112,6 +112,7 @@ import {
 	selectOutOfWindowPinnedMessages,
 	toGroupHistoryWebMessageInfo
 } from '../Utils/group-history'
+import { endHandshakeTurns, type Handshakes, takeHandshakeTurn, takeKeysTurn } from '../Utils/handshake-turns'
 import { withoutPrivateHeaders } from '../Utils/headers'
 import { getBizNodeForMessage, patchInteractiveMessageForDevice } from '../Utils/interactive-messages'
 import { joinSaves } from '../Utils/joined-saves'
@@ -311,6 +312,10 @@ const isViewOnceMedia = (message: proto.IMessage) => {
 
 /** Guards the recursive unwrap below against a maliciously deep message */
 const MAX_ENC_MEDIA_TYPE_DEPTH = 10
+/** A direct message doesn't wait longer for the ones before it, as their store or the server may never answer. */
+const MAX_WAIT_FOR_EARLIER_MS = 5_000
+/** The most devices a direct message can go to: five of the contact and four others of our own */
+const MAX_DIRECT_DEVICES = 9
 
 /** a `scheduledTimestamp` option in unix seconds, or 0 when it is not a valid time */
 const toScheduledSeconds = (value: Date | number) => {
@@ -909,6 +914,7 @@ export const makeMessagesSocket = (
 
 						if (lidsToRefresh.length) await assertSessions(lidsToRefresh, true)
 					} catch (err) {
+						if (isConnectionClosed(err)) throw err
 						logger.warn(
 							{ err: describeError(err), count: newLids.length },
 							'failed to assert sessions for newly mapped LIDs'
@@ -923,6 +929,7 @@ export const makeMessagesSocket = (
 					try {
 						await assertSessions(knownLids)
 					} catch (err) {
+						if (isConnectionClosed(err)) throw err
 						logger.warn(
 							{ err: describeError(err), count: knownLids.length },
 							'failed to assert sessions for known LIDs'
@@ -1063,6 +1070,98 @@ export const makeMessagesSocket = (
 			]
 		})
 
+	let endedConnections = 0
+	/** what waits for a handshake of this connection waits under this */
+	const connection = {}
+	registerConnectionEndHandler(() => {
+		endedConnections++
+		endHandshakeTurns(connection)
+	})
+
+	/**
+	 * Setting up sessions pauses in between, and the app can close or clear its key store when the connection ends. The
+	 * check this returns throws from then on, also when there is a new connection already.
+	 */
+	const watchConnection = () => {
+		const ended = endedConnections
+		return (mode: 'open' | 'unchanged' = 'open') => {
+			if (endedConnections === ended && (mode === 'unchanged' || ws.isOpen)) return
+			throw new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
+		}
+	}
+
+	/**
+	 * The turns of one message. They throw before and after waiting when the connection has ended. A few sessions are no
+	 * long calculation, so a direct message never waits here.
+	 */
+	const makeTurns = (checkConnection: () => void) => {
+		const handshakes: Handshakes = { connection }
+		let hasFew = false
+		const wait = (take: typeof takeKeysTurn) => async (count: number) => {
+			checkConnection()
+			if (hasFew) return
+			await take(count, handshakes)
+			checkConnection()
+		}
+
+		const beforeKeys = wait(takeKeysTurn)
+		return {
+			beforeKeys: (count: number) => {
+				hasFew = count <= MAX_DIRECT_DEVICES
+				return beforeKeys(count)
+			},
+			beforeHandshake: wait(takeHandshakeTurn)
+		}
+	}
+
+	type Turns = ReturnType<typeof makeTurns>
+
+	/** The latest message of each direct chat that isn't ready to be encrypted yet */
+	const directSetups = new Map<string, Promise<void>>()
+	/** Ends the waiting of each message that waits for an earlier one */
+	const directWaits = new Set<() => void>()
+	// a message of the next connection doesn't wait for one that can't go out any more
+	registerConnectionEndHandler(() => {
+		directSetups.clear()
+		for (const stop of directWaits) stop()
+	})
+
+	/**
+	 * Direct chats have no queue, so a message that finds the sessions ready could overtake those that still wait for
+	 * them. All prepare at the same time, but each one is encrypted only when the earlier ones are ready or have failed,
+	 * or after `MAX_WAIT_FOR_EARLIER_MS`.
+	 */
+	const startDirectSetup = (jid: string) => {
+		const checkConnection = watchConnection()
+		let earlier = directSetups.get(jid)
+		let resolve!: (earlier?: Promise<void>) => void
+		const setup = new Promise<void>(done => (resolve = done))
+		directSetups.set(jid, setup)
+		void setup.then(() => {
+			if (directSetups.get(jid) === setup) directSetups.delete(jid)
+		})
+		return {
+			// an earlier message can need a lock that the app's transaction holds
+			waitForEarlier:
+				earlier && !authState.keys.isInTransaction()
+					? async () => {
+							checkConnection()
+							let stop!: () => void
+							const stopped = new Promise<void>(done => (stop = done))
+							directWaits.add(stop)
+							const timer = setTimeout(stop, MAX_WAIT_FOR_EARLIER_MS)
+							await Promise.race([earlier, stopped])
+							clearTimeout(timer)
+							directWaits.delete(stop)
+							earlier = undefined
+							checkConnection()
+						}
+					: undefined,
+			// when this one hasn't waited, as it failed, the next one still waits for those before
+			finish: () => resolve(earlier)
+		}
+	}
+
 	/** Lets the next send refresh the rosters of refused companions in its normal batched USync query. */
 	const forgetRefusedRosters = async (wireJids: string[], mapped: LIDMapping[], response?: BinaryNode) => {
 		const keys = refusedCompanionRosters(wireJids, mapped, response)
@@ -1083,6 +1182,7 @@ export const makeMessagesSocket = (
 		mapped: LIDMapping[],
 		withoutKeys: string[],
 		missing: Set<string>,
+		turns: Turns,
 		refusal?: Boom
 	) => {
 		const companions = refusal ? wireJids.filter(jid => !!jidDecode(jid)?.device) : []
@@ -1092,11 +1192,13 @@ export const makeMessagesSocket = (
 		if (!mainJids.length) return
 		logger.warn({ err: refusal, count: mainJids.length }, 'asking once more for the keys of the main devices')
 		try {
+			await turns.beforeKeys(mainJids.length)
 			const result = await fetchSessions(mainJids)
 			// the main devices were answered, so the refusal was about the companions
 			if (refusal?.data === 406) await forgetRefusedRosters(companions, mapped)
-			await parseAndInjectE2ESessions(result, signalRepository, true, missing)
+			await parseAndInjectE2ESessions(result, signalRepository, true, missing, turns.beforeHandshake)
 		} catch (err) {
+			if (isConnectionClosed(err)) throw err
 			logger.warn({ err: describeError(err), count: mainJids.length }, 'could not fetch every main device session')
 			return err
 		}
@@ -1113,6 +1215,7 @@ export const makeMessagesSocket = (
 	 */
 	const ensureSessions = async (jids: string[], force?: boolean, joinedLids?: JoinedLids, ready?: Set<string>) => {
 		let didFetchNewSession = false
+		const assertConnection = watchConnection()
 		const uniqueJids = [...new Set(jids)]
 		const jidsRequiringFetch: string[] = []
 
@@ -1121,10 +1224,7 @@ export const makeMessagesSocket = (
 		// an app may check sessions before it connects
 		const wasOpen = ws.isOpen
 		const checkConnection = authState.keys.lidLayout
-			? () => {
-					if (!wasOpen || ws.isOpen) return
-					throw new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
-				}
+			? () => assertConnection(wasOpen ? 'open' : 'unchanged')
 			: undefined
 
 		for (const jid of uniqueJids) {
@@ -1132,6 +1232,9 @@ export const makeMessagesSocket = (
 				const sessionValidation = checkConnection
 					? await lookUpSession(signalRepository, 'validateSession', jid, checkConnection)
 					: await signalRepository.validateSession(jid)
+				// Cached sessions can be checked offline, but the store may close during a read.
+				assertConnection('unchanged')
+
 				// what a send encrypts after this could not go out any more
 				checkConnection?.()
 				if (sessionValidation.exists) {
@@ -1144,6 +1247,7 @@ export const makeMessagesSocket = (
 		}
 
 		if (jidsRequiringFetch.length) {
+			const turns = makeTurns(assertConnection)
 			// LID if mapped, otherwise original
 			const pns = jidsRequiringFetch.filter(jid => !!isPnUser(jid) || !!isHostedPnUser(jid))
 			const deviceOf = (jid: string) => {
@@ -1164,10 +1268,12 @@ export const makeMessagesSocket = (
 			let result: BinaryNode | undefined
 			let error: unknown
 			try {
+				await turns.beforeKeys(wireJids.length)
 				result = await fetchSessions(wireJids, force)
 				// another send can have asked for the same device and set up its session first
-				await parseAndInjectE2ESessions(result, signalRepository, !force, missing)
+				await parseAndInjectE2ESessions(result, signalRepository, !force, missing, turns.beforeHandshake)
 			} catch (err) {
+				if (isConnectionClosed(err)) throw err
 				error = err
 				if (!force && (result || (err instanceof Boom && err.data === 406))) {
 					await forgetRefusedRosters(wireJids, mapped, result)
@@ -1180,11 +1286,13 @@ export const makeMessagesSocket = (
 			const refusal = !result && error instanceof Boom && typeof error.data === 'number' ? error : undefined
 			if (joinedLids && (result || refusal)) {
 				const withoutKeys = [...missing].filter(jid => joinedLids.has(jid) && (isLidUser(jid) || isHostedLidUser(jid)))
-				const again = await fetchMainDeviceSessions(wireJids, mapped, withoutKeys, missing, refusal)
+				const again = await fetchMainDeviceSessions(wireJids, mapped, withoutKeys, missing, turns, refusal)
 				hasStoreFailed ||= !!again && !missing.size
 				error ??= again
 			}
 
+			// The last session write can finish on a later connection, with no next turn to check it.
+			assertConnection()
 			if (ready && !hasStoreFailed) {
 				for (const [jid, wireJid] of wireJidOf) if (!missing.has(wireJid)) ready.add(jid)
 			}
@@ -1208,8 +1316,8 @@ export const makeMessagesSocket = (
 	 * some devices (a removed companion still in the device cache gets an <error> in its <user>). Like
 	 * WAWebSendMsgCreateFanoutStanza, which logs a failed ensureE2ESessions and goes on, devices left without a
 	 * session fail to encrypt and are dropped from the fan-out. Returns the fetch error, so a send that then
-	 * reaches no device fails with it. With `lidLayout`, encrypting can move a session, so a send whose connection has
-	 * ended fails right away. `ready` gets the devices that have a session, for the encryption.
+	 * reaches no device fails with it. When the connection has ended, the send can't go out and fails right away.
+	 * `ready` gets the devices that have a session, for the encryption.
 	 */
 	const assertSessionsForSend = async (jids: string[], joinedLids: JoinedLids = new Map(), ready?: Set<string>) => {
 		try {
@@ -1217,7 +1325,7 @@ export const makeMessagesSocket = (
 			await ensureSessions(jids, false, joinedLids, ready)
 			return undefined
 		} catch (err) {
-			if (authState.keys.lidLayout && (isConnectionClosed(err) || !ws.isOpen)) throw err
+			if (isConnectionClosed(err) || (authState.keys.lidLayout && !ws.isOpen)) throw err
 			logger.warn(
 				{ err: describeError(err), count: jids.length },
 				'could not fetch every session, sending to the devices that have one'
@@ -1747,6 +1855,7 @@ export const makeMessagesSocket = (
 					}
 				})
 			} catch (err) {
+				if (isConnectionClosed(err)) throw err
 				logger.warn(
 					{ botJid, err: describeError(err) },
 					'Failed to encrypt inline bot copy; sending to chat without <bot>'
@@ -1757,6 +1866,7 @@ export const makeMessagesSocket = (
 
 		const extraAttrs: BinaryNodeAttributes = {}
 		let newKeyHolders: BinaryNode[] = []
+		let directSetup: ReturnType<typeof startDirectSetup> | undefined
 		let recipientUsersForRetry: Set<string> | undefined
 		const addRetryRecipient = (recipientJid: string | undefined | null) => {
 			if (!recipientJid || !sentMessageRecipients || participant) return
@@ -2417,6 +2527,7 @@ export const makeMessagesSocket = (
 							undefined,
 							ready
 						).catch((err: unknown) => {
+							if (isConnectionClosed(err)) throw err
 							// with no device able to decrypt the skmsg, the send has failed
 							if (!anyDeviceHasKey) {
 								throw sessionError ?? err
@@ -2504,6 +2615,8 @@ export const makeMessagesSocket = (
 						// In the chat with ourselves they are the same user, and each device gets one copy
 						// (WAWebDBDeviceListFanout).
 						const users = user === ownUser ? [senderIdentity] : [senderIdentity, jid]
+
+						directSetup = startDirectSetup(jid)
 						const sessionDevices = await lookUpDevices(users, true, false, joinedLids)
 						devices.push(...sessionDevices)
 						if (trackParentAck && !isBot) {
@@ -2557,6 +2670,8 @@ export const makeMessagesSocket = (
 				}
 
 				const sessionError = await assertSessionsForSend(allRecipients, joinedLids, ready)
+				if (directSetup?.waitForEarlier) await directSetup.waitForEarlier()
+				directSetup?.finish()
 
 				const isPeerCategory = additionalAttributes?.['category'] === 'peer'
 				const [
@@ -3023,6 +3138,7 @@ export const makeMessagesSocket = (
 				sentMessageRecipients?.delete(`${destinationJid}\u0000${revokedKey.id}`)
 			}
 		}).catch(err => {
+			directSetup?.finish()
 			if (revokedKey?.id) revokedMessages.delete(revokedKey.id)
 			throw err
 		})
@@ -3110,7 +3226,11 @@ export const makeMessagesSocket = (
 	const relayInOrder = (...[jid, message, options]: Parameters<typeof relayMessageInternal>) => {
 		if (isJidGroup(jid) || isJidStatusBroadcast(jid)) {
 			// Keep sender-key chain order and sender-key memory updates in wire order per group.
-			return groupRelayMutex.mutex(jid, () => relayMessageInternal(jid, message, options))
+			const checkConnection = watchConnection()
+			return groupRelayMutex.mutex(jid, () => {
+				checkConnection('unchanged')
+				return relayMessageInternal(jid, message, options)
+			})
 		}
 
 		return relayMessageInternal(jid, message, options)
