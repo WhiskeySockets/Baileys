@@ -271,15 +271,21 @@ function docsJson(results) {
   for (const { language, products } of docs.navigation.languages) {
     for (const product of new Set(SECTIONS.map((section) => section.product))) {
       const [current, notes] = products?.find((entry) => entry.product === product)?.versions || []
-      if (!current) fail(`docs.json has no ${product} product with a version for "${language}"`)
+      if (!current) {
+        // A language without a reference tab may not carry every product yet.
+        if (!TAB[language]) continue
+        fail(`docs.json has no ${product} product with a version for "${language}"`)
+      }
+      const own = results.filter(({ section }) => section.product === product)
+      if (own.length) current.version = `v${own[0].version}`
+      // Languages without a reference tab still get their version label updated above.
+      if (!TAB[language]) continue
       // The version menu's "Release notes" lists the same pages as the sidebar. Mintlify ignores a href there.
       const releases = (current.tabs?.[0].groups || []).filter((group) => group.pages.some((page) => /release-notes\/overview$/.test(page)))
       if (notes && releases.length) notes.groups = releases
       current.tabs = (current.tabs || []).filter((tab) => tab.tab !== TAB[language])
 
-      const own = results.filter(({ section }) => section.product === product)
       if (!own.length) continue
-      current.version = `v${own[0].version}`
       current.tabs.push(
         language === 'en'
           ? { tab: TAB.en, groups: referenceGroups(own) }

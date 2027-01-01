@@ -1,0 +1,150 @@
+---
+title: "Mulai cepat"
+description: "Bangun bot yang membalas pesan pertamamu, dalam satu berkas."
+---
+
+Dalam beberapa menit kamu punya bot di akun WhatsApp-mu sendiri yang membalas "ping" dengan "pong". Kamu butuh Node.js 20 atau lebih baru dan ponsel dengan WhatsApp.
+
+## Bangun botnya
+
+<Steps>
+  <Step title="Pasang Baileys">
+    Di folder kosong, pasang Baileys dan `qrcode-terminal`, yang menggambar kode QR-nya:
+
+    <CodeGroup>
+
+    ```bash npm
+    npm install baileys qrcode-terminal
+    ```
+
+    ```bash yarn
+    yarn add baileys qrcode-terminal
+    ```
+
+    ```bash pnpm
+    pnpm add baileys qrcode-terminal
+    ```
+
+    ```bash bun
+    bun add baileys qrcode-terminal
+    ```
+
+    </CodeGroup>
+
+    Botnya menyimpan sesi di SQLite, yang sudah disertakan Bun dan Node.js 22.13 atau lebih baru (di Node.js 23, sejak 23.4). Di versi lain, pasang juga [`better-sqlite3`](/id/installation#sesi-sqlite).
+  </Step>
+  <Step title="Tulis botnya">
+    Simpan ini sebagai `bot.mts`:
+
+    ```typescript bot.mts
+    import makeWASocket, { isLidUser, isPnUser, normalizeMessageContent, useSqliteAuthState } from 'baileys'
+    import qrcode from 'qrcode-terminal'
+
+    const { state, saveCreds } = await useSqliteAuthState({ dbPath: './session.db' })
+    const sock = makeWASocket({ auth: state, autoConnect: false })
+
+    sock.ev.on('creds.update', saveCreds)
+
+    sock.ev.on('connection.update', ({ qr }) => {
+        if (qr) qrcode.generate(qr, { small: true })
+    })
+
+    sock.ev.on('messages.upsert', async ({ messages, type }) => {
+        if (type !== 'notify') return
+
+        for (const message of messages) {
+            const jid = message.key.remoteJid!
+            const isDirectChat = isPnUser(jid) || isLidUser(jid)
+            if (!isDirectChat || message.key.fromMe) continue
+
+            const content = normalizeMessageContent(message.message)
+            const text = content?.conversation ?? content?.extendedTextMessage?.text
+            if (text?.toLowerCase() !== 'ping') continue
+
+            await sock.sendMessage(jid, { text: 'pong' }).catch(console.error)
+        }
+    })
+
+    await sock.connect()
+    console.log('Connected as', sock.user?.id)
+    ```
+  </Step>
+  <Step title="Jalankan dan tautkan ponselmu">
+    ```bash
+    npx tsx bot.mts
+    ```
+
+    Kode QR akan muncul. Di ponselmu, buka WhatsApp, masuk ke **Pengaturan → Perangkat tertaut → Tautkan perangkat** dan pindai kodenya. Terminal akan menampilkan `Connected as` dan ID-mu.
+  </Step>
+  <Step title="Katakan ping">
+    Kirim "ping" ke akun ini dari ponsel lain. Botnya membalas "pong".
+  </Step>
+</Steps>
+
+Hentikan bot dengan `Ctrl+C` dan jalankan lagi: ia terhubung tanpa kode QR baru.
+
+<Warning>
+  Berkas `session.db` sekarang memegang sesimu. Siapa pun yang memilikinya bisa membaca dan mengirim pesan sebagai dirimu. Tambahkan `session.db*` ke `.gitignore`, karena SQLite menyimpan perubahan terbaru di berkas di sebelahnya, dan jangan pernah membagikannya.
+</Warning>
+
+## Yang dilakukan kodenya
+
+**Ia menyimpan sesi.** `useSqliteAuthState` menyimpan kredensial dan kunci di `session.db`. Ia menyimpan kuncinya sendiri. Kredensialnya juga berubah, jadi `saveCreds` berjalan pada setiap `creds.update`. Lihat [Pengelolaan sesi](/authentication/session-management).
+
+**Ia menjaga satu socket.** Dengan `autoConnect: false`, tidak ada yang terjadi sampai `sock.connect()`, jadi listener-mu siap sebelum event pertama. `connect()` selesai saat kamu sudah masuk, juga saat kamu harus memindai kode lebih dulu. Sesudah itu, socket terhubung lagi dengan sendirinya. Ia berhenti hanya saat itu tidak bisa membantu, misalnya karena kamu menghapus perangkat tertaut di ponsel. Kalau begitu, hapus `session.db` dan berkas di sebelahnya, lalu tautkan lagi. Lihat [Siklus hidup koneksi](/concepts/connection).
+
+**Ia memilih pesan yang dibalas.** `messages.upsert` membawa semua yang masuk, jadi botnya melewatkan:
+
+| Pemeriksaan | Melewatkan |
+|---|---|
+| `type !== 'notify'` | Pesan lama, dan yang dikirim socket ini |
+| `isDirectChat` | Grup, Status, dan saluran |
+| `message.key.fromMe` | Pesanmu sendiri, supaya bot tidak pernah membalas dirinya |
+| `text` | Semua yang bukan teks |
+
+`normalizeMessageContent` menghapus pembungkus, seperti yang ada di chat dengan pesan menghilang. [Terima pesan](/messaging/receiving-messages) menjelaskan sisanya.
+
+**Ia bertahan dari kiriman yang gagal.** Tanpa `.catch()`, satu kiriman gagal akan mengakhiri prosesnya. Lihat [Tangani error di listener](/concepts/events#handle-errors-in-listeners).
+
+## Ubah balasannya
+
+Ganti baris `pong`-nya, atau tambahkan:
+
+```typescript
+// answer as a reply to the message
+await sock.sendMessage(jid, { text: 'pong' }, { quoted: message })
+
+// react to it
+await sock.sendMessage(jid, { react: { text: '🏓', key: message.key } })
+
+// show "typing…" first
+await sock.sendPresenceUpdate('composing', jid)
+
+// send a photo
+await sock.sendMessage(jid, { image: { url: './table.jpg' }, caption: 'pong' })
+```
+
+[Contoh di repositori](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/Example/example.ts) melangkah lebih jauh. Ia punya perintah, kode pairing, kebijakan reconnect sendiri, dan penghentian yang bersih.
+
+## Langkah berikutnya
+
+<CardGroup cols={2}>
+  <Card title="Kirim pesan" icon="message" href="/messaging/sending-messages">
+    Teks, balasan, mention, media, polling, dan lainnya.
+  </Card>
+  <Card title="Cara kerja Baileys" icon="circle-nodes" href="/concepts/how-it-works">
+    Perangkat tertaut, kunci, ID, dan event, dijelaskan sekali.
+  </Card>
+  <Card title="Kode pairing" icon="key" href="/authentication/pairing-code">
+    Tautkan dengan kode 8 karakter, bukan kode QR.
+  </Card>
+  <Card title="Jalankan Baileys di produksi" icon="server" href="/production">
+    Yang harus diubah sebelum pengguna sungguhan bergantung pada botmu.
+  </Card>
+  <Card title="Panggilan suara dan video" icon="phone" href="/calls/overview">
+    Jawab dan lakukan panggilan dari socket yang sama.
+  </Card>
+  <Card title="Referensi API" icon="book" href="/api-reference/overview">
+    Setiap metode, opsi, dan event.
+  </Card>
+</CardGroup>

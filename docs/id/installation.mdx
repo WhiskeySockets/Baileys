@@ -1,0 +1,134 @@
+---
+title: "Instalasi Baileys"
+description: "Pasang Baileys dari npm, dan tambahkan paket opsional untuk thumbnail, pratinjau tautan, dan sesi SQLite."
+---
+
+Baileys tersedia di npm sebagai `baileys`:
+
+<CodeGroup>
+
+```bash npm
+npm install baileys
+```
+
+```bash yarn
+yarn add baileys
+```
+
+```bash pnpm
+pnpm add baileys
+```
+
+```bash bun
+bun add baileys
+```
+
+</CodeGroup>
+
+Kamu butuh **Node.js 20 atau lebih baru**, atau **Bun 1.4.4 atau lebih baru** (lihat [Pakai Baileys di Bun](#pakai-baileys-di-bun)). Di Node.js yang lebih lama, instalasinya berhenti dengan error. Periksa versimu dengan `node --version`.
+
+<Note>
+  Setiap rilis juga diterbitkan sebagai `@whiskeysockets/baileys`, dengan kode dan versi yang sama. Proyek yang sudah memakai nama itu boleh tetap memakainya. Pasang salah satu saja. Contoh di dokumentasi ini mengimpor dari `baileys`, jadi ubah impornya kalau kamu memasang yang satunya.
+</Note>
+
+## Impor Baileys
+
+`makeWASocket` adalah ekspor bawaan. Sisanya adalah ekspor bernama:
+
+```typescript
+import makeWASocket, { DisconnectReason, useSqliteAuthState } from 'baileys'
+```
+
+Baileys adalah modul ES. Atur `"type": "module"` di `package.json`-mu, atau [muat dari CommonJS](/migration/v7#esm-only) dengan `await import('baileys')`.
+
+## Paket opsional
+
+Baileys bekerja tanpa paket-paket ini. Pasang yang kamu butuhkan:
+
+| Paket | Yang ditambahkan |
+|---|---|
+| `sharp` atau `jimp` | Thumbnail gambar, gambar pratinjau tautan besar, dan pembaruan foto profil serta saluran |
+| `link-preview-js` | [Pratinjau tautan](/messaging/sending-messages#link-previews) di pesan teks |
+| `better-sqlite3` | [Sesi SQLite](#sesi-sqlite) di Node.js tanpa `node:sqlite` |
+| `pg` | [Sesi di Postgres](/authentication/sql-auth-store#postgres) |
+| `audio-decode` | Bentuk gelombang catatan suara yang kamu kirim |
+| `ffmpeg` | Thumbnail untuk video, dan [catatan suara](/messaging/media-messages#voice-note) yang dikirim dengan `convertAudio`. Ini program di sistemmu, bukan paket npm. |
+
+### Thumbnail gambar
+
+`sharp` umumnya lebih cepat. `jimp` ditulis hanya dengan JavaScript, jadi lebih mudah dipasang di lingkungan terbatas. Paket `jimp` bawaan tidak bisa membaca WebP, jadi pakai `sharp` kalau kamu punya gambar WebP.
+
+Kamu butuh salah satu dari keduanya untuk `updateProfilePicture` dan `newsletterUpdatePicture`. Tanpa keduanya, pratinjau tautan dikirim tanpa gambar.
+
+### Sesi SQLite
+
+`useSqliteAuthState` disertakan bersama Baileys dan menyimpan sesi dalam satu berkas SQLite. Ia berjalan di salah satu dari ini:
+
+- **`better-sqlite3`**: pasang dengan `npm install better-sqlite3`. Baileys memakainya bila terpasang. Ia tidak berjalan di Bun.
+- **`node:sqlite` bawaan Node**: tidak ada yang perlu dipasang. Ia bekerja tanpa flag di Node 22.13+ dan 23.4+. Node 22 mencetak `ExperimentalWarning` saat memuatnya. Baileys memakainya bila `better-sqlite3` tidak bisa dimuat.
+- **`bun:sqlite` bawaan Bun**: tidak ada yang perlu dipasang. Di Bun, Baileys memakainya secara bawaan.
+
+Untuk memilih sendiri, berikan `driver: 'better-sqlite3'`, `driver: 'node:sqlite'`, atau `driver: 'bun:sqlite'`. Ketiganya menulis format basis data yang sama, jadi kamu bisa berganti nanti tanpa migrasi.
+
+<Note>
+  Di Termux (Android), `better-sqlite3` biasanya gagal dibangun. Lewati saja dan pakai `node:sqlite` di Node.js terbaru.
+</Note>
+
+Lihat [Simpan dan pulihkan sesi](/authentication/session-management#sqlite-sessions) untuk cara memakainya.
+
+### ffmpeg
+
+Pasang dengan pengelola paket sistemmu:
+
+<CodeGroup>
+
+```bash macOS
+brew install ffmpeg
+```
+
+```bash Ubuntu/Debian
+sudo apt-get install ffmpeg
+```
+
+```bash Windows
+winget install ffmpeg
+```
+
+</CodeGroup>
+
+## Pakai Baileys di Bun
+
+Baileys berjalan di Bun 1.4.4 atau lebih baru sejak 7.3.0. Tes unitnya berjalan di Bun untuk setiap perubahan, dan paket terbitnya dipasang serta dimuat di sana.
+
+Pasang dengan `bun add baileys` dan jalankan berkas TypeScript-mu langsung:
+
+```bash
+bun run index.ts
+```
+
+Tiga hal berbeda dari Node.js:
+
+- **Proxy.** Berikan agen Node seperti `HttpsProxyAgent` atau `SocksProxyAgent` sebagai `agent` dan `fetchAgent`. Bun mengganti paket `undici` dengan versinya sendiri, yang mengabaikan proxy, jadi Baileys melempar error kalau kamu memberikan `ProxyAgent` darinya. Lihat [`agent` dan `fetchAgent`](/concepts/socket-config#agent-and-fetchagent).
+- **Sesi SQLite.** `useSqliteAuthState` memakai `bun:sqlite` bawaan Bun. `better-sqlite3` tidak berjalan di Bun.
+- **Versi lama.** Sebelum 1.4.4, Bun mengabaikan sebagian agen WebSocket dan akan terhubung tanpa proxy-mu. Baileys menolak terhubung dengan `agent` di sana.
+
+## Coba perubahan yang belum dirilis
+
+Jangan pasang Baileys dari URL GitHub. Repositorinya adalah monorepo sejak 7.1.0, dan akar repositorinya bukan paket `baileys`. Untuk mencoba perbaikan sebelum dirilis, bangun dari sumbernya:
+
+```bash
+git clone https://github.com/WhiskeySockets/Baileys
+cd Baileys
+corepack enable
+pnpm install
+pnpm build
+```
+
+Lalu jalankan skripmu terhadap `packages/baileys` di checkout itu. Hanya repositorinya yang butuh pnpm, proyekmu sendiri boleh memakai pengelola paket apa pun.
+
+Branch `master` tidak membawa jaminan kestabilan. Pakai versi rilis di produksi.
+
+## Terkait
+
+- [Mulai cepat](/id/quickstart): hubungkan dan kirim pesan pertamamu
+- [Jalankan Baileys di produksi](/production)

@@ -4,7 +4,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { slug } from './render.mjs'
 
-const SKIP = new Set(['pt-BR', 'api-reference', 'voip-reference', 'core-reference', 'libsignal-reference', 'release-notes', 'migration', 'contribute', 'community', 'images', 'scripts', 'node_modules'])
+const SKIP = new Set(['pt-BR', 'id', 'api-reference', 'voip-reference', 'core-reference', 'libsignal-reference', 'release-notes', 'migration', 'contribute', 'community', 'images', 'scripts', 'node_modules'])
 const MAX_LINES = 14
 
 function* mdxFiles(dir) {
