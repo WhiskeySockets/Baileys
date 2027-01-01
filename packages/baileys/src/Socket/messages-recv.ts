@@ -107,6 +107,7 @@ import { LiveMap } from '../Utils/live-map'
 import { makeLockManager } from '../Utils/lock-manager'
 import { makeKeyedMutex } from '../Utils/make-mutex'
 import { nextTurn } from '../Utils/map-yielding'
+import { stringifyMessageIdentity } from '../Utils/message-identity'
 import type { RetryReason } from '../Utils/message-retry-manager'
 import { makeOfflineNodeProcessor, type MessageType } from '../Utils/offline-node-processor'
 import { PendingHistory } from '../Utils/pending-history'
@@ -628,16 +629,16 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	}
 
 	/**
-	 * Per-(msgId,participant) keyed lock for `msgRetryCache` read-modify-write.
+	 * Per-message-identity keyed lock for `msgRetryCache` read-modify-write.
 	 * The cache is mutated by two call paths — `sendRetryRequest` and
 	 * `updateSendMessageAgainCount` (under `receiptMutex`). Without a shared
 	 * lock chain, the classic `await get → +1 → await set` sequence loses
 	 * increments. The lock below makes the increment atomic across paths.
 	 */
 	const retryLocks = makeLockManager()
-	const retryLockRef = (msgId: string, participant: string) => ({
+	const retryLockRef = (identity: string) => ({
 		namespace: 'msg-retry',
-		id: `${msgId}:${participant}`
+		id: identity
 	})
 	/**
 	 * Single-flight guard for `requestPlaceholderResend`. The cache-
@@ -697,9 +698,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 	}
 
-	const incrementRetryAndGet = async (msgId: string, participant: string, minCount: number) => {
-		return retryLocks.withLock(retryLockRef(msgId, participant), async () => {
-			const key = `${msgId}:${participant}`
+	const incrementRetryAndGet = async (identity: string, minCount: number) => {
+		return retryLocks.withLock(retryLockRef(identity), async () => {
+			const key = identity
 			const stored = await readRetryCount(key)
 			const next = Math.max(stored, minCount) + 1
 			await saveRetryCount(key, next)
@@ -1898,12 +1899,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		const { key: msgKey } = fullMessage
 		const msgId = msgKey.id!
 
-		// `String(undefined)` would yield the literal `'undefined'`, collapsing every
-		// participant-less stanza into one cache + lock bucket and breaking the
-		// per-(msgId, participant) isolation the retry counter relies on. Fall back to
-		// remoteJid, then to the stanza-level `from` attribute, which are always present.
-		const retryParticipant = msgKey?.participant ?? msgKey?.remoteJid ?? node.attrs.from!
-		const key = `${msgId}:${retryParticipant}`
+		// the full identity: the same sender-chosen ID in another chat, or from another participant, is another message.
+		// A participant-less stanza is told apart by its chat, so nothing collapses into one bucket.
+		const retryIdentity = { ...msgKey, id: msgId, participant: msgKey?.participant }
+		const key = stringifyMessageIdentity(retryIdentity)
 
 		const assertConnected = () => {
 			if (!ws.isOpen || connection !== endedConnections) {
@@ -1925,7 +1924,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				// Use new retry manager for phone requests if available
 				if (messageRetryManager) {
 					// Schedule phone request with delay (like whatsmeow)
-					messageRetryManager.schedulePhoneRequest(msgId, async () => {
+					messageRetryManager.schedulePhoneRequest(retryIdentity, async () => {
 						// an unavailable copy of the message may have asked for it in the meantime
 						if (requestedPlaceholderResends.has(msgId)) {
 							return
@@ -1966,12 +1965,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		// a count from the message says nothing about whether this socket asked the phone for it
 		let isFirstLocalAttempt: boolean
 		if (messageRetryManager) {
-			const attempt = await retryLocks.withLock(retryLockRef(msgId, retryParticipant), async () => {
+			const attempt = await retryLocks.withLock(retryLockRef(key), async () => {
 				// the durable count outlives the in-memory one, e.g. across a reconnect
 				const stored = await readRetryCount(key)
-				const isFirst = !stored && !messageRetryManager.getRetryCount(msgId)
-				messageRetryManager.restoreRetryCount(msgId, Math.max(stored, incomingEncRetryCount))
-				const result = { ...messageRetryManager.tryIncrement(msgId), isFirst }
+				const isFirst = !stored && !messageRetryManager.getRetryCount(retryIdentity)
+				messageRetryManager.restoreRetryCount(retryIdentity, Math.max(stored, incomingEncRetryCount))
+				const result = { ...messageRetryManager.tryIncrement(retryIdentity), isFirst }
 				if (result.proceed) {
 					await saveRetryCount(key, result.count)
 				}
@@ -1980,7 +1979,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			})
 			if (!attempt.proceed) {
 				logger.debug({ msgId, count: attempt.count }, 'reached retry limit with new retry manager')
-				messageRetryManager.markRetryFailed(msgId)
+				messageRetryManager.markRetryFailed(retryIdentity)
 				await requestFromPhoneOnFirstAttempt(attempt.isFirst)
 				return false
 			}
@@ -1991,7 +1990,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			// Fallback to old system — atomic increment via the shared lock so
 			// `sendRetryRequest` and `updateSendMessageAgainCount` (which both
 			// touch `msgRetryCache`) cannot lose increments to each other.
-			const { next, isFirst } = await incrementRetryAndGet(msgId, retryParticipant, incomingEncRetryCount)
+			const { next, isFirst } = await incrementRetryAndGet(key, incomingEncRetryCount)
 			if (next > maxMsgRetryCount) {
 				logger.debug({ retryCount: next, msgId }, 'reached retry limit')
 				await requestFromPhoneOnFirstAttempt(isFirst)
@@ -3103,18 +3102,18 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		return data instanceof Buffer ? data : Buffer.from(data)
 	}
 
-	const willSendMessageAgain = async (id: string, participant: string) => {
-		const key = `${id}:${participant}`
+	const willSendMessageAgain = async (identity: string) => {
+		const key = identity
 		const retryCount = (await msgRetryCache.get<number>(key)) ?? 0
 		return retryCount < maxMsgRetryCount
 	}
 
-	const updateSendMessageAgainCount = async (id: string, participant: string) => {
+	const updateSendMessageAgainCount = async (identity: string) => {
 		// Route through the shared retryLocks so this increment cannot
 		// race against the `sendRetryRequest` path's update to the same key.
 		// Unlike there, nothing is sent again if the count can't be saved, so the limit always holds.
-		await retryLocks.withLock(retryLockRef(id, participant), async () => {
-			const key = `${id}:${participant}`
+		await retryLocks.withLock(retryLockRef(identity), async () => {
+			const key = identity
 			const count = (await msgRetryCache.get<number>(key)) ?? 0
 			await msgRetryCache.set(key, count + 1)
 		})
@@ -3126,15 +3125,23 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	 * The count in the receipt still applies when our own count was lost, e.g. after a restart
 	 * (WAWebHandleRetryRequest). A device counts requests we never saw too, so a low `maxMsgRetryCount` does not lower it.
 	 */
-	const acceptRetryIds = async (ids: string[], participant: string, retryNode: BinaryNode, receiptId?: string) => {
+	const acceptRetryIds = async (
+		ids: string[],
+		chat: string | undefined,
+		participant: string,
+		retryNode: BinaryNode,
+		receiptId?: string
+	) => {
 		const isExhausted = Number(retryNode.attrs.count) >= MAX_WIRE_RETRY_COUNT
 		// the count is about this id only
 		const retryId = retryNode.attrs.id || receiptId
 		const accepted: string[] = []
 		for (const id of ids) {
 			if (!id || (isExhausted && id === retryId)) continue
-			if (await willSendMessageAgain(id, participant)) {
-				await updateSendMessageAgainCount(id, participant)
+			// a message you sent, asked for again by this participant in this chat
+			const identity = stringifyMessageIdentity({ remoteJid: chat, id, fromMe: true, participant })
+			if (await willSendMessageAgain(identity)) {
+				await updateSendMessageAgainCount(identity)
 				accepted.push(id)
 			}
 		}
@@ -3346,7 +3353,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			} else if (msg && messageRetryManager && !isJidBroadcast(remoteJid)) {
 				// Keep cached payloads for other devices (linked devices of the contact or ours) and for per-send overrides;
 				// the cache is bounded by maxMessages/ttlMs and cleared on revoke and socket end.
-				messageRetryManager.markRetrySuccess(id, remoteJid, true)
+				messageRetryManager.markRetrySuccess({ remoteJid, id, fromMe: true }, remoteJid, true)
 			}
 
 			if (msg && sendOverrides) (overrides ??= new Map()).set(msgs.length, sendOverrides)
@@ -3629,7 +3636,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 							logger.info({ attrs, key }, 'recv retry for not fromMe message')
 						} else if (key.participant) {
 							try {
-								const acceptedIds = await acceptRetryIds(ids, key.participant, retryNode, attrs.id)
+								const acceptedIds = await acceptRetryIds(ids, key.remoteJid, key.participant, retryNode, attrs.id)
 								if (acceptedIds.length) {
 									logger.debug({ attrs, key, ids: acceptedIds }, 'recv retry request')
 									await sendMessagesAgain(key, acceptedIds, retryNode, node)
@@ -4337,7 +4344,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					}
 				} else {
 					if (msg.key.id && category !== 'peer') {
-						messageRetryManager?.cancelPendingPhoneRequest(msg.key.id)
+						messageRetryManager?.cancelPendingPhoneRequest({ ...msg.key, id: msg.key.id })
 						// A duplicate may be checking the cache while the first request waits for the phone.
 						const pending = pendingPlaceholderResends.get(msg.key.id)
 						if (pending) cancelPlaceholderResend(msg.key.id, pending)
