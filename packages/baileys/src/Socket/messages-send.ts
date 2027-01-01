@@ -1406,7 +1406,8 @@ export const makeMessagesSocket = (
 
 							if (isOwnDevice(jid) && !isExactSenderDevice) {
 								msgToEncrypt = dsmMessage
-								logger.debug({ device: jidDecode(jid)?.device ?? 0 }, 'Using DSM for own device')
+								const own = jidDecode(jid)
+								logger.debug({ msgId, device: own?.device ?? 0, server: own?.server }, 'Using DSM for own device')
 							}
 						}
 

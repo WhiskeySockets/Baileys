@@ -3368,7 +3368,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						groupStatusIds.add(id)
 					}
 
-					logger.debug({ id }, 'found message in retry cache')
+					logger.debug({ msgId: id }, 'found message in retry cache')
 				}
 			}
 
@@ -3376,7 +3376,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			if (!msg) {
 				msg = await getMessage({ ...key, id })
 				if (msg) {
-					logger.debug({ id }, 'found message via getMessage')
+					logger.debug({ msgId: id }, 'found message via getMessage')
 				}
 			}
 
@@ -3386,7 +3386,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 			if (msg && !(await isAllowedRetryRequester(remoteJid, id, msg, participant))) {
 				logger.warn(
-					{ id, server: jidDecode(remoteJid)?.server, device: jidDecode(participant)?.device ?? 0 },
+					{ msgId: id, server: jidDecode(remoteJid)?.server, device: jidDecode(participant)?.device ?? 0 },
 					'ignoring retry request from a non-recipient'
 				)
 				msg = undefined
@@ -3593,7 +3593,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 					await relayMessage(key.remoteJid!, msg, msgRelayOpts)
 				} else {
-					logger.debug({ id: ids[i] }, 'recv retry request, but message not available')
+					logger.debug({ msgId: ids[i] }, 'recv retry request, but message not available')
 				}
 			}
 		} finally {
@@ -3694,24 +3694,24 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						if (key.remoteJid) key.remoteJid = normalizeRetryChatJid(key.remoteJid)
 						const retryNode = getBinaryNodeChild(node, 'retry')
 						if (!retryNode) {
-							logger.warn({ msgId: key.id, type: attrs.type }, 'recv retry receipt missing <retry> node')
+							logger.warn({ msgId: attrs.id, type: attrs.type }, 'recv retry receipt missing <retry> node')
 						} else if (!key.fromMe) {
-							logger.info({ msgId: key.id, type: attrs.type }, 'recv retry for not fromMe message')
+							logger.info({ msgId: attrs.id, type: attrs.type }, 'recv retry for not fromMe message')
 						} else if (key.participant) {
 							try {
 								const acceptedIds = await acceptRetryIds(ids, key.participant, retryNode, attrs.id)
 								if (acceptedIds.length) {
-									logger.debug({ id: attrs.id, type: attrs.type, ids: acceptedIds }, 'recv retry request')
+									logger.debug({ msgId: attrs.id, type: attrs.type, ids: acceptedIds }, 'recv retry request')
 									await sendMessagesAgain(key, acceptedIds, retryNode, node)
 								} else {
 									logger.info(
-										{ msgId: key.id, type: attrs.type },
+										{ msgId: attrs.id, type: attrs.type },
 										'will not send message again, as sent too many times'
 									)
 								}
 							} catch (error: unknown) {
 								logger.error(
-									{ msgId: key.id, ids, trace: error instanceof Error ? error.stack : 'Unknown error' },
+									{ msgId: attrs.id, ids, trace: error instanceof Error ? error.stack : 'Unknown error' },
 									'error in sending message again'
 								)
 							}

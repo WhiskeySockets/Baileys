@@ -263,9 +263,14 @@ const createSocket = (logger: ILogger, opts: { failNextDecrypt?: { dm: boolean; 
 }
 
 const waitForUpsertId = (sock: ReturnType<typeof makeWASocket>, targetId: string) =>
-	new Promise<void>(resolve => {
+	new Promise<void>((resolve, reject) => {
+		const deadline = setTimeout(() => {
+			sock.ev.off('messages.upsert', h)
+			reject(new Error(`timed out waiting for ${targetId}`))
+		}, 3_000)
 		const h = ({ messages }: { messages: Array<{ key: { id?: string | null } }> }) => {
 			if (messages.some(m => m.key.id === targetId)) {
+				clearTimeout(deadline)
 				sock.ev.off('messages.upsert', h)
 				resolve()
 			}
@@ -333,6 +338,13 @@ describe('socket hot-path logging', () => {
 
 			const preparedRetry = entries.find(e => e.msg === 'prepared session for retry resend')
 			expect(preparedRetry?.msgId).toBe(sentDm!.key.id)
+			expect(entries.find(e => e.msg === 'recv retry request')?.msgId).toBe(sentDm!.key.id)
+
+			// A retry receipt without its <retry> node still names the message
+			sock.ws.emit('CB:receipt', {
+				tag: 'receipt',
+				attrs: { from: PEER_LID_DEVICE, id: 'NO-RETRY-NODE', type: 'retry', t: '1700000002' }
+			})
 
 			// 6. Failed decryptions (DM and group)
 			failNextDecrypt.dm = true
@@ -370,6 +382,10 @@ describe('socket hot-path logging', () => {
 
 			const decryptErrors = defaultLines.filter(e => e.msg === 'failed to decrypt message')
 			expect(decryptErrors.map(e => e.msgId)).toEqual(expect.arrayContaining(['IN-FAIL-DM', 'IN-FAIL-GRP']))
+
+			expect(decryptErrors.find(e => e.msgId === 'IN-FAIL-GRP')).toMatchObject({ server: 'lid', device: 0 })
+			const noRetryNode = defaultLines.find(e => e.msg === 'recv retry receipt missing <retry> node')
+			expect(noRetryNode?.msgId).toBe('NO-RETRY-NODE')
 
 			const sentAck = debugLines.find(e => e.msg === 'sent ack')
 			expect(sentAck).toBeDefined()

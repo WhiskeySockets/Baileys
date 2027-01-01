@@ -895,6 +895,7 @@ const processMessage = async (
 					{
 						msgId: message.key.id,
 						type: protocolMsg.type,
+						device: message.key.device,
 						server: jidDecode(message.key.participant || message.key.remoteJid || undefined)?.server
 					},
 					'dropping spoofed self-only protocolMessage from non-self origin'

@@ -1099,7 +1099,7 @@ export class LIDMappingStore {
 					;(successfulPairs ??= {})[pn] = pair
 				} else if (useUSync && !this.conflicts?.get(pnUser)) {
 					const device = decoded.device || 0
-					this.logger.trace({ device }, 'no cached LID mapping for PN; fetching via USync')
+					this.logger.trace({ device, server: decoded.server }, 'no cached LID mapping for PN; fetching via USync')
 					let normalizedPn = jidNormalizedUser(pn)
 					if (isHostedPnUser(normalizedPn)) {
 						normalizedPn = `${pnUser}@s.whatsapp.net`
@@ -1143,7 +1143,10 @@ export class LIDMappingStore {
 						for (const device of usyncFetch[pair.pn]!) {
 							const deviceSpecificLid = `${lidUser}${!!device ? `:${device}` : ``}@${device === WADeviceId.COEXISTENCE ? 'hosted.lid' : 'lid'}`
 
-							this.logger.trace({ device }, 'resolved LID for PN via USync')
+							this.logger.trace(
+								{ device, server: device === WADeviceId.COEXISTENCE ? 'hosted' : 's.whatsapp.net' },
+								'resolved LID for PN via USync'
+							)
 
 							const deviceSpecificPn = `${pnUser}${!!device ? `:${device}` : ``}@${device === WADeviceId.COEXISTENCE ? 'hosted' : 's.whatsapp.net'}`
 
@@ -1195,7 +1198,7 @@ export class LIDMappingStore {
 			decoded.domainType === WAJIDDomains.HOSTED_LID ? 'hosted' : 's.whatsapp.net'
 		}`
 
-		this.logger.trace({ device: lidDevice }, 'resolved reverse PN mapping for LID')
+		this.logger.trace({ device: lidDevice, server: decoded.server }, 'resolved reverse PN mapping for LID')
 		return { lid, pn: pnJid }
 	}
 
