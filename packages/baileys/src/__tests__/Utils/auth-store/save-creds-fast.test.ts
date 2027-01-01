@@ -171,7 +171,7 @@ describe.each(ALL_DATABASES)('one-statement saveCreds when device is unchanged i
 		expect(statements).toHaveLength(1)
 	})
 
-	it('produces credentials readable by 7.3.0 stores via migrateAuthState', async () => {
+	it('keeps the saved credentials when migrateAuthState copies them to a single-account store', async () => {
 		const store = track(await database.openStore())
 		const alice = await store.account('alice')
 		pair(alice.state.creds, '15550005555:1@s.whatsapp.net', '90000005555:1@lid')
@@ -184,17 +184,17 @@ describe.each(ALL_DATABASES)('one-statement saveCreds when device is unchanged i
 		await alice.saveCreds()
 		await alice.close()
 
-		const dir = mkdtempSync(join(tmpdir(), 'save-creds-730-'))
+		const dir = mkdtempSync(join(tmpdir(), 'save-creds-migrate-'))
 		tempDirs.push(dir)
 		const from = await store.account('alice', { readOnly: true })
-		const legacy = await useSqliteAuthState({ dbPath: join(dir, 'legacy.db') })
+		const single = await useSqliteAuthState({ dbPath: join(dir, 'single.db') })
 		try {
-			const { verified } = await migrateAuthState({ from: from.state, to: legacy.state })
+			const { verified } = await migrateAuthState({ from: from.state, to: single.state })
 			expect(verified).toBe(true)
-			await legacy.saveCreds()
-			await legacy.close()
+			await single.saveCreds()
+			await single.close()
 
-			const reopened = await useSqliteAuthState({ dbPath: join(dir, 'legacy.db') })
+			const reopened = await useSqliteAuthState({ dbPath: join(dir, 'single.db') })
 			try {
 				expect(reopened.state.creds.me?.id).toBe('15550005555:1@s.whatsapp.net')
 				expect(reopened.state.creds.accountSyncCounter).toBe(11)
