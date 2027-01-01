@@ -157,7 +157,8 @@ import {
 	jidDecode,
 	jidEncode,
 	jidNormalizedUser,
-	S_WHATSAPP_NET
+	S_WHATSAPP_NET,
+	transferDevice
 } from '../WABinary'
 import { contactHash, deviceCacheKey, matchesDeviceRoster } from './device-cache'
 import {
@@ -1925,7 +1926,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				// Use new retry manager for phone requests if available
 				if (messageRetryManager) {
 					// Schedule phone request with delay (like whatsmeow)
-					messageRetryManager.schedulePhoneRequest(msgId, async () => {
+					messageRetryManager.schedulePhoneRequest(key, async () => {
 						// an unavailable copy of the message may have asked for it in the meantime
 						if (requestedPlaceholderResends.has(msgId)) {
 							return
@@ -1969,9 +1970,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			const attempt = await retryLocks.withLock(retryLockRef(msgId, retryParticipant), async () => {
 				// the durable count outlives the in-memory one, e.g. across a reconnect
 				const stored = await readRetryCount(key)
-				const isFirst = !stored && !messageRetryManager.getRetryCount(msgId)
-				messageRetryManager.restoreRetryCount(msgId, Math.max(stored, incomingEncRetryCount))
-				const result = { ...messageRetryManager.tryIncrement(msgId), isFirst }
+				const isFirst = !stored && !messageRetryManager.getRetryCount(key)
+				messageRetryManager.restoreRetryCount(key, Math.max(stored, incomingEncRetryCount))
+				const result = { ...messageRetryManager.tryIncrement(key), isFirst }
 				if (result.proceed) {
 					await saveRetryCount(key, result.count)
 				}
@@ -1980,7 +1981,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			})
 			if (!attempt.proceed) {
 				logger.debug({ msgId, count: attempt.count }, 'reached retry limit with new retry manager')
-				messageRetryManager.markRetryFailed(msgId)
+				// by the key and not the ID alone, which a message we sent can have too
+				messageRetryManager.markRetryFailed(key)
 				await requestFromPhoneOnFirstAttempt(attempt.isFirst)
 				return false
 			}
@@ -4337,7 +4339,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					}
 				} else {
 					if (msg.key.id && category !== 'peer') {
-						messageRetryManager?.cancelPendingPhoneRequest(msg.key.id)
+						const sender = msg.key.participant ?? msg.key.remoteJid!
+						messageRetryManager?.cancelPendingPhoneRequest(`${msg.key.id}:${sender}`)
+						// the copy that could be read may come from the sender's other address, which is given without a device
+						if (alt) messageRetryManager?.cancelPendingPhoneRequest(`${msg.key.id}:${transferDevice(sender, alt)}`)
+
 						// A duplicate may be checking the cache while the first request waits for the phone.
 						const pending = pendingPlaceholderResends.get(msg.key.id)
 						if (pending) cancelPlaceholderResend(msg.key.id, pending)

@@ -37,7 +37,7 @@ const { DEFAULT_CONNECTION_CONFIG, PLACEHOLDER_MAX_AGE_SECONDS } = await import(
 const { default: makeWASocket } = await import('../../Socket')
 const { initAuthCreds } = await import('../../Utils/auth-utils')
 const { encodeWAMessage, unixTimestampSeconds } = await import('../../Utils/generics')
-const { decodeBinaryNode } = await import('../../WABinary')
+const { decodeBinaryNode, jidNormalizedUser } = await import('../../WABinary')
 
 const ME_PN = '15550000001:4@s.whatsapp.net'
 const ME_LID = '100000000000001:4@lid'
@@ -790,6 +790,128 @@ describe('placeholder resend guards (#2591)', () => {
 			client.placeholderData.delete('msg-scheduled')
 			await jest.advanceTimersByTimeAsync(6_000)
 			expect(await client.peerMessages()).toHaveLength(1)
+		} finally {
+			await client.end()
+		}
+	})
+})
+
+describe('messages of two senders with the same ID', () => {
+	const GROUP = '120363000000000001@g.us'
+	const ANNA = '200000000000011:1@lid'
+	const ANNA_PN = '15550000011:1@s.whatsapp.net'
+	const BEN = '200000000000012:1@lid'
+	const CARA = '200000000000013:1@lid'
+
+	const groupMessage = (id: string, participant: string, attrs: Record<string, string> = {}): BinaryNode => ({
+		...encryptedMessage(id),
+		attrs: { ...encryptedMessage(id).attrs, from: GROUP, participant, ...attrs }
+	})
+
+	beforeEach(() => {
+		jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })
+	})
+	afterEach(() => {
+		jest.useRealTimers()
+	})
+
+	const askedCounts = async (client: ReturnType<typeof setup>) =>
+		(await client.retryReceipts()).map(({ attrs, content }) => [
+			attrs.participant,
+			(content as BinaryNode[])[0]!.attrs.count
+		])
+
+	it('have their own retry count and limit', async () => {
+		const { data, cache } = makeMapCache()
+		const client = setup({ msgRetryCounterCache: cache, enableAutoPlaceholderResend: false })
+		try {
+			await client.sock.sendRetryRequest(groupMessage('same-id', ANNA))
+			await client.sock.sendRetryRequest(groupMessage('same-id', BEN))
+			for (let i = 0; i < 6; i++) await client.sock.sendRetryRequest(groupMessage('same-id', ANNA))
+			await client.sock.sendRetryRequest(groupMessage('same-id', CARA))
+
+			expect(await askedCounts(client)).toEqual([
+				[ANNA, '1'],
+				[BEN, '1'],
+				[ANNA, '2'],
+				[ANNA, '3'],
+				[ANNA, '4'],
+				[ANNA, '5'],
+				[CARA, '1']
+			])
+			expect([...data]).toEqual([
+				[`same-id:${ANNA}`, 5],
+				[`same-id:${BEN}`, 1],
+				[`same-id:${CARA}`, 1]
+			])
+		} finally {
+			await client.end()
+		}
+	})
+
+	it('keeps to a limit that the retry cache already has', async () => {
+		const { data, cache } = makeMapCache()
+		data.set(`same-id:${ANNA}`, 5)
+		const client = setup({ msgRetryCounterCache: cache, enableAutoPlaceholderResend: false })
+		try {
+			await client.sock.sendRetryRequest(groupMessage('same-id', ANNA))
+			await client.sock.sendRetryRequest(groupMessage('same-id', BEN))
+			expect(await askedCounts(client)).toEqual([[BEN, '1']])
+		} finally {
+			await client.end()
+		}
+	})
+
+	it('keeps a message we sent when one we received reaches its limit', async () => {
+		const client = setup({ enableAutoPlaceholderResend: false })
+		const manager = client.sock.messageRetryManager!
+		try {
+			manager.addRecentMessage(GROUP, 'same-id', { conversation: 'sent by us' })
+			for (let i = 0; i < 6; i++) await client.sock.sendRetryRequest(groupMessage('same-id', ANNA))
+			expect(await client.retryReceipts()).toHaveLength(5)
+			expect(manager.getRecentMessage(GROUP, 'same-id')?.message).toEqual({ conversation: 'sent by us' })
+		} finally {
+			await client.end()
+		}
+	})
+
+	const directMessage = (from: string, attrs: Record<string, string> = {}): BinaryNode => {
+		const node = encryptedMessage('same-id')
+		return { ...node, attrs: { ...node.attrs, from, ...attrs } }
+	}
+
+	// a stanza gives the other address of its sender without the device
+	it.each([
+		['still asks', 'another sender', groupMessage('same-id', ANNA), groupMessage('same-id', BEN), 1],
+		['does not ask', 'the same address', groupMessage('same-id', ANNA), groupMessage('same-id', ANNA), 0],
+		[
+			'does not ask',
+			'the phone number of a LID',
+			groupMessage('same-id', ANNA),
+			groupMessage('same-id', ANNA_PN, { participant_lid: jidNormalizedUser(ANNA) }),
+			0
+		],
+		[
+			'does not ask',
+			'the LID of a phone number',
+			groupMessage('same-id', ANNA_PN),
+			groupMessage('same-id', ANNA, { participant_pn: jidNormalizedUser(ANNA_PN) }),
+			0
+		],
+		[
+			'does not ask',
+			'the phone number of a LID in a direct chat',
+			directMessage(ANNA),
+			directMessage(ANNA_PN, { sender_lid: jidNormalizedUser(ANNA) }),
+			0
+		]
+	])('%s the phone when a readable copy arrives from %s', async (_, __, unreadable, copy, asked) => {
+		const client = setup({ decryptMessage: async () => encodeWAMessage({ conversation: 'arrived' }) })
+		try {
+			await client.sock.sendRetryRequest(unreadable)
+			await client.handleMessage(copy)
+			await jest.advanceTimersByTimeAsync(6_000)
+			expect(await client.peerMessages()).toHaveLength(asked)
 		} finally {
 			await client.end()
 		}

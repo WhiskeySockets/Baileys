@@ -42,12 +42,12 @@ export interface SessionRecreateHistory {
 	[jid: string]: number // timestamp
 }
 
-/** How often each message was tried again, by message ID. */
+/** How often each message was tried again, by `id:sender` for the ones you received. */
 export interface RetryCounter {
 	[messageId: string]: number
 }
 
-/** The timers of requests to your phone, by message ID. */
+/** The timers of requests to your phone, by `id:sender` of the message. */
 export type PendingPhoneRequest = Record<string, ReturnType<typeof setTimeout>>
 
 /** How many retries there were. */
