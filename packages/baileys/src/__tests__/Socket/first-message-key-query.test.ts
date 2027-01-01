@@ -1,7 +1,13 @@
 import { jest } from '@jest/globals'
 import P from 'pino'
 import { AbstractSocketClient } from '../../Socket/Client/types'
-import type { MessageRelayOptions, SignalKeyStore, SocketConfig, WAMessageContent } from '../../Types'
+import type {
+	AuthenticationCreds,
+	MessageRelayOptions,
+	SignalKeyStore,
+	SocketConfig,
+	WAMessageContent
+} from '../../Types'
 import type { BinaryNode } from '../../WABinary'
 
 /** In-memory socket client: never connects, hands every outgoing frame to `onSend` */
@@ -38,8 +44,8 @@ const { default: makeWASocket } = await import('../../Socket')
 const { makeLibSignalRepository } = await import('../../Signal/libsignal')
 const { proto } = await import('protococktail')
 const { addTransactionCapability, initAuthCreds } = await import('../../Utils/auth-utils')
-const { Curve } = await import('../../Utils/crypto')
-const { encodeBigEndian, unpadRandomMax16 } = await import('../../Utils/generics')
+const { Curve, generateSignalPubKey } = await import('../../Utils/crypto')
+const { encodeBigEndian, unpadRandomMax16, writeRandomPadMax16 } = await import('../../Utils/generics')
 const { decodeBinaryNode, getBinaryNodeChild, getBinaryNodeChildren, S_WHATSAPP_NET } = await import('../../WABinary')
 const { WAMessageAddressingMode } = await import('../../Types')
 
@@ -128,6 +134,37 @@ const makeRecipient = () => {
 						]
 					}
 				]
+			}
+		},
+		/** starts a session with us and writes a message in it */
+		write: async (me: AuthenticationCreds, from: string, offline?: boolean): Promise<BinaryNode> => {
+			const { registrationId, signedIdentityKey, signedPreKey } = me
+			await repository.injectE2ESession({
+				jid: device(ME_LID, 4),
+				session: {
+					registrationId,
+					identityKey: generateSignalPubKey(signedIdentityKey.public),
+					signedPreKey: {
+						keyId: signedPreKey.keyId,
+						publicKey: generateSignalPubKey(signedPreKey.keyPair.public),
+						signature: signedPreKey.signature
+					}
+				}
+			})
+			const { type, ciphertext } = await repository.encryptMessage({
+				jid: device(ME_LID, 4),
+				data: writeRandomPadMax16(proto.Message.encode({ conversation: 'hi' }).finish())
+			})
+			return {
+				tag: 'message',
+				attrs: {
+					id: 'FROM_CONTACT',
+					from,
+					type: 'text',
+					t: String(Math.floor(Date.now() / 1000)),
+					...(offline ? { offline: '0' } : {})
+				},
+				content: [{ tag: 'enc', attrs: { v: '2', type }, content: ciphertext }]
 			}
 		},
 		/** one-time pre-keys that were handed out, and those that a session was started with */
@@ -661,6 +698,42 @@ describe('key query of the first message to a contact', () => {
 			await sock.end(undefined)
 		}
 	})
+
+	it.each([
+		['now', NEW_LID, false],
+		['now', GROUP, false],
+		['while we were offline', NEW_LID, true]
+	])(
+		'uses the newest keys when a contact who registered again wrote %s, before the answer (%s)',
+		async (_, to, isOffline) => {
+			const { sock, messages, hooks, recipient, send } = makeHarness()
+			const registeredAgain = makeRecipient()
+			try {
+				// the answer has the keys of `recipient`. A message in the offline queue is older than those
+				hooks.beforeKeys = async () => {
+					const { creds } = sock.authState
+					// this account was connected before, so it doesn't wait for its history
+					if (isOffline) creds.accountSyncCounter = 1
+					const node = await registeredAgain.write(creds, NEW_LID, isOffline)
+					const isRead = new Promise<string | null | undefined>(resolve =>
+						sock.ev.on('messages.upsert', upsert => resolve(upsert.messages[0]?.message?.conversation))
+					)
+					sock.ws.emit('CB:message', node)
+					// the server has sent the whole offline queue, and until then its events are held
+					if (isOffline) sock.ws.emit('CB:ib,,offline', { tag: 'ib', attrs: {}, content: [] })
+					expect(await isRead).toBe('hi')
+				}
+
+				await send(to)
+				const reader = isOffline ? recipient(NEW_LID) : registeredAgain
+				const message = await reader.decrypt(messages.get('MSG_1')!, NEW_LID)
+				if (to === GROUP) expect(message.senderKeyDistributionMessage?.groupId).toBe(GROUP)
+				else expect(message.conversation).toBe('hello')
+			} finally {
+				await sock.end(undefined)
+			}
+		}
+	)
 })
 
 describe('a session that is gone when the message is encrypted', () => {

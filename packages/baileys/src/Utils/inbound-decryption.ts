@@ -1,12 +1,15 @@
 import type { SignalStore } from 'libsignal'
 import type { SocketEventEmitter } from '../Types'
 import { flushEvents } from './flush-events'
+import { undatedIdentities } from './key-requests'
 import type { ILogger } from './logger'
 
 /** The decryption of one received message. All its parts share it. */
 export type InboundDecryption = {
 	/** Whether the socket is destroyed and the server sends the message to the next one. */
 	isLeftToNextSocket: () => boolean
+	/** It was sent while we were offline, so its session can be older than keys we ask for now. */
+	isOffline?: boolean
 	/** A message key was used up, so the message can't be left any more. */
 	hasUsedKey?: boolean
 	/** It was left before any message key was used up. */
@@ -281,6 +284,10 @@ class DestroyGuardedSignalStore implements SignalStore {
 	commit(writes: Parameters<SignalStore['commit']>[0]) {
 		stopIfLeft(this.inbound)
 		this.inbound.hasUsedKey = true
+		if (this.inbound.isOffline && writes.identities) {
+			for (const id in writes.identities) undatedIdentities.add(writes.identities[id]!)
+		}
+
 		return this.base.commit(writes)
 	}
 }

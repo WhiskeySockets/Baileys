@@ -62,6 +62,7 @@ import {
 	stopIfLeft,
 	stopWhenDestroyed
 } from '../Utils/inbound-decryption'
+import { isNewerThan, keyRequests, seeIdentity, undatedIdentities } from '../Utils/key-requests'
 import type { ILogger } from '../Utils/logger'
 import { sessionMoves } from '../Utils/member-pairs'
 import { bytesField, readFields, varintField } from '../Utils/proto-wire'
@@ -580,18 +581,8 @@ function makeStandardRepository(
 			return decodeSessionInfo(await loadSession(addressId(jid)), jid, logger)
 		},
 
-		async injectE2ESession({ jid, session, onlyIfMissing }) {
-			return injectSessionAt(
-				store,
-				await wireAddress(jid),
-				jid,
-				session,
-				onlyIfMissing,
-				options,
-				readableRows,
-				auth.creds,
-				logger
-			)
+		async injectE2ESession(bundle) {
+			return injectSessionAt(store, await wireAddress(bundle.jid), bundle, options, readableRows, auth.creds, logger)
 		},
 
 		jidToSignalProtocolAddress(jid) {
@@ -1070,9 +1061,9 @@ function makeLidLayoutRepository(
 
 		getSessionInfo: jid => getSessionInfo(jid),
 
-		injectE2ESession: ({ jid, session, onlyIfMissing }) =>
-			withSession(jid, address =>
-				injectSessionAt(store, address, jid, session, onlyIfMissing, options, readableRows, auth.creds, logger)
+		injectE2ESession: bundle =>
+			withSession(bundle.jid, address =>
+				injectSessionAt(store, address, bundle, options, readableRows, auth.creds, logger)
 			),
 
 		jidToSignalProtocolAddress(jid) {
@@ -1181,14 +1172,14 @@ function decodeSessionInfo(serialized: Uint8Array | null, jid: string, logger: I
 async function injectSessionAt(
 	store: SignalStore,
 	address: SignalAddress,
-	jid: string,
-	session: Parameters<SignalRepositoryWithLIDStore['injectE2ESession']>[0]['session'],
-	onlyIfMissing: boolean | undefined,
+	bundle: Parameters<SignalRepositoryWithLIDStore['injectE2ESession']>[0],
 	options: SignalOptions,
 	readableRows: WeakSet<object>,
 	creds: SignalAuthState['creds'],
 	logger: ILogger
 ) {
+	const { jid, session, onlyIfMissing } = bundle
+	const request = keyRequests.get(bundle)
 	const setUp = (sessionStore: SignalStore = store) => {
 		logger.trace({ jid }, 'injecting E2EE session')
 		return processPreKeyBundle(
@@ -1208,7 +1199,7 @@ async function injectSessionAt(
 		)
 	}
 
-	if (!onlyIfMissing) return setUp()
+	if (!onlyIfMissing && !request) return setUp()
 
 	// checked under the locks the setup takes, so two answers can't both set up a session
 	const id = addressToString(address)
@@ -1218,11 +1209,14 @@ async function injectSessionAt(
 			{ type: 'identity', id }
 		],
 		async () => {
+			if (request) seeIdentity(creds, session.identityKey, request)
 			const row = await store.loadSession(id)
 			if (hasUsableSessionRow(row, readableRows, creds)) {
 				const identity = await store.loadIdentity(id)
-				// an answer from before an identity change can have set up a session with the old identity
-				if (!identity || sameBytes(withoutKeyType(identity), withoutKeyType(session.identityKey))) {
+				const isSame = !identity || sameBytes(withoutKeyType(identity), withoutKeyType(session.identityKey))
+				// an answer from before an identity change can have set up a session with the old identity, and after the
+				// change this answer can be the old one
+				if (isSame ? onlyIfMissing : request && isNewerThan(request, identity)) {
 					logger.debug({ jid }, 'session was set up in the meantime, keeping it')
 					return
 				}
@@ -1231,7 +1225,11 @@ async function injectSessionAt(
 			// The key store does not cache misses. This read belongs to this setup alone, under the same locks.
 			await setUp(
 				Object.assign(Object.create(store) as SignalStore, {
-					loadSession: (key: string) => (key === id ? row : store.loadSession(key))
+					loadSession: (key: string) => (key === id ? row : store.loadSession(key)),
+					commit: (writes: SignalWrites) => {
+						for (const key in writes.identities) undatedIdentities.add(writes.identities[key]!)
+						return store.commit(writes)
+					}
 				})
 			)
 		}
@@ -1515,7 +1513,11 @@ function signalStore(
 				}
 			}
 
-			if (writes.identities) update['identity-key'] = writes.identities
+			if (writes.identities) {
+				update['identity-key'] = writes.identities
+				for (const id in writes.identities) seeIdentity(creds, writes.identities[id]!)
+			}
+
 			if (writes.preKeys) update['pre-key'] = writes.preKeys
 			if (writes.senderKeys) update['sender-key'] = writes.senderKeys
 			return keys.set(update)

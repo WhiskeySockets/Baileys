@@ -103,6 +103,7 @@ import {
 	stopIfLeft
 } from '../Utils/inbound-decryption'
 import { getBizNodeForMessage } from '../Utils/interactive-messages'
+import { askForKeys } from '../Utils/key-requests'
 import { LiveMap } from '../Utils/live-map'
 import { makeLockManager } from '../Utils/lock-manager'
 import { makeKeyedMutex } from '../Utils/make-mutex'
@@ -3276,16 +3277,19 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				? await signalRepository.lidMapping.getLIDForPN(jid, { useUSync: false })
 				: undefined
 		// without reason="identity", which the server refuses here with a 406
-		const result = await query(
-			{
-				tag: 'iq',
-				attrs: { xmlns: 'encrypt', type: 'get', to: S_WHATSAPP_NET },
-				content: [{ tag: 'key', attrs: {}, content: [{ tag: 'user', attrs: { jid: lid || jid } }] }]
-			},
-			// the resend and the other receipts of the chat wait for this. No timeout is `undefined` or 0
-			Math.min(config.defaultQueryTimeoutMs || Infinity, REPLACEMENT_KEYS_TIMEOUT_MS)
-		)
-		assertWsOpen(ws)
+		const result = await askForKeys(authState.creds, async () => {
+			const answer: BinaryNode = await query(
+				{
+					tag: 'iq',
+					attrs: { xmlns: 'encrypt', type: 'get', to: S_WHATSAPP_NET },
+					content: [{ tag: 'key', attrs: {}, content: [{ tag: 'user', attrs: { jid: lid || jid } }] }]
+				},
+				// the resend and the other receipts of the chat wait for this. No timeout is `undefined` or 0
+				Math.min(config.defaultQueryTimeoutMs || Infinity, REPLACEMENT_KEYS_TIMEOUT_MS)
+			)
+			assertWsOpen(ws)
+			return answer
+		})
 		await parseAndInjectE2ESessions(result, signalRepository)
 	}
 
@@ -4074,7 +4078,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		// a retry receipt, or the ack in its place, belongs to the connection that delivered the message
 		const connection = slot?.connection ?? endedConnections
 		const inbound: InboundDecryption = {
-			isLeftToNextSocket: () => openMessages.isDestroyed && !loggedOutConnections.has(connection)
+			isLeftToNextSocket: () => openMessages.isDestroyed && !loggedOutConnections.has(connection),
+			isOffline: !!node.attrs.offline
 		}
 		const handled = handledMessages.get(connection) ?? { open: 0, stopped: 0 }
 		handledMessages.set(connection, handled)
