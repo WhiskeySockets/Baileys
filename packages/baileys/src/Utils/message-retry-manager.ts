@@ -5,6 +5,7 @@ import type { RecentMessageCacheOptions } from '../Types/Socket'
 import { isJidGroup } from '../WABinary'
 import { makeBoundedLRU, OnDemandLRU } from './bounded-lru'
 import type { ILogger } from './logger'
+import { stringifyMessageIdentity } from './message-identity'
 
 /**
  * Default number of sent messages kept in memory for retry receipts. Matches
@@ -42,12 +43,30 @@ export interface SessionRecreateHistory {
 	[jid: string]: number // timestamp
 }
 
-/** How often each message was tried again, by message ID. */
-export interface RetryCounter {
-	[messageId: string]: number
+/**
+ * Which message a retry count or phone request is about. IDs are chosen by the sender, so the same ID
+ * from another author or in another chat is a different message and needs its own count.
+ */
+export interface RetryMessageKey {
+	/** The chat. */
+	remoteJid?: string | null
+	/** The message's ID. */
+	id: string
+	/** Whether you sent it. */
+	fromMe?: boolean | null
+	/** The sender in a group or broadcast. */
+	participant?: string | null
 }
 
-/** The timers of requests to your phone, by message ID. */
+/** A message named by its full identity, or by ID alone as older callers did. A bare ID is its own bucket. */
+export type RetryMessageRef = string | RetryMessageKey
+
+/** How often each message was tried again, by message identity. */
+export interface RetryCounter {
+	[messageKey: string]: number
+}
+
+/** The timers of requests to your phone, by message identity. */
 export type PendingPhoneRequest = Record<string, ReturnType<typeof setTimeout>>
 
 /** How many retries there were. */
@@ -113,7 +132,7 @@ const groupScopeCaches = new WeakMap<object, GroupScopeCache>()
 const createRecentMessagesCache = (
 	max: number,
 	ttl: number | undefined,
-	keyIndex?: Map<string, string>
+	keyIndex?: Map<string, Set<string>>
 ): LRUCache<string, RecentMessage> =>
 	makeBoundedLRU<string, RecentMessage>(max, {
 		...(ttl ? { ttl, ttlAutopurge: true } : {}),
@@ -121,9 +140,9 @@ const createRecentMessagesCache = (
 			const separatorIndex = key.lastIndexOf(MESSAGE_KEY_SEPARATOR)
 			if (separatorIndex > -1) {
 				const messageId = key.slice(separatorIndex + MESSAGE_KEY_SEPARATOR.length)
-				if (keyIndex?.get(messageId) === key) {
-					keyIndex.delete(messageId)
-				}
+				const keys = keyIndex?.get(messageId)
+				keys?.delete(key)
+				if (keys && !keys.size) keyIndex?.delete(messageId)
 			}
 		}
 	})
@@ -170,7 +189,7 @@ export class MessageRetryManager {
 	private readonly groupCache?: GroupScopeCache
 	private cleared = false
 	private recentMessagesMap: LRUCache<string, RecentMessage>
-	private messageKeyIndex = new Map<string, string>()
+	private messageKeyIndex = new Map<string, Set<string>>()
 	private sessionRecreateHistory = new OnDemandLRU<string, number>(10_000, {
 		// Bound the cache. Without a limit, a server that targets us with a
 		// stream of unique-jid identity changes could grow this map without
@@ -269,7 +288,9 @@ export class MessageRetryManager {
 		}
 
 		this.recentMessagesMap.set(keyStr, entry)
-		this.messageKeyIndex.set(id, keyStr)
+		const keys = this.messageKeyIndex.get(id) ?? new Set<string>()
+		keys.add(keyStr)
+		this.messageKeyIndex.set(id, keys)
 		if (options?.groupStatus) {
 			this.groupStatusIds.set(keyStr, true)
 		}
@@ -291,7 +312,9 @@ export class MessageRetryManager {
 		}
 
 		this.recentMessagesMap.delete(keyStr)
-		if (this.messageKeyIndex.get(id) === keyStr) this.messageKeyIndex.delete(id)
+		const keys = this.messageKeyIndex.get(id)
+		keys?.delete(keyStr)
+		if (keys && !keys.size) this.messageKeyIndex.delete(id)
 	}
 
 	/**
@@ -397,31 +420,33 @@ export class MessageRetryManager {
 	/**
 	 * Increment retry counter for a message
 	 */
-	incrementRetryCount(messageId: string): number {
-		this.retryCounters.set(messageId, (this.retryCounters.get(messageId) || 0) + 1)
+	incrementRetryCount(message: RetryMessageRef): number {
+		const key = this.retryKey(message)
+		const next = (this.retryCounters.get(key) || 0) + 1
+		this.retryCounters.set(key, next)
 		this.statistics.totalRetries++
-		return this.retryCounters.get(messageId)!
+		return next
 	}
 
 	/**
 	 * Get retry count for a message
 	 */
-	getRetryCount(messageId: string): number {
-		return this.retryCounters.get(messageId) || 0
+	getRetryCount(message: RetryMessageRef): number {
+		return this.retryCounters.get(this.retryKey(message)) || 0
 	}
 
 	/** Restore a persisted retry count, without lowering the in-memory one. */
-	restoreRetryCount(messageId: string, retryCount: number): void {
-		if (retryCount > this.getRetryCount(messageId)) {
-			this.retryCounters.set(messageId, retryCount)
+	restoreRetryCount(message: RetryMessageRef, retryCount: number): void {
+		if (retryCount > this.getRetryCount(message)) {
+			this.retryCounters.set(this.retryKey(message), retryCount)
 		}
 	}
 
 	/**
 	 * Check if message has exceeded maximum retry attempts
 	 */
-	hasExceededMaxRetries(messageId: string): boolean {
-		return this.getRetryCount(messageId) >= this.maxMsgRetryCount
+	hasExceededMaxRetries(message: RetryMessageRef): boolean {
+		return this.getRetryCount(message) >= this.maxMsgRetryCount
 	}
 
 	/**
@@ -433,14 +458,14 @@ export class MessageRetryManager {
 	 * interleave. Prefer this over calling `hasExceededMaxRetries` followed
 	 * by `incrementRetryCount` separately.
 	 */
-	tryIncrement(messageId: string): { proceed: boolean; count: number } {
-		const current = this.getRetryCount(messageId)
+	tryIncrement(message: RetryMessageRef): { proceed: boolean; count: number } {
+		const current = this.getRetryCount(message)
 		if (current >= this.maxMsgRetryCount) {
 			return { proceed: false, count: current }
 		}
 
 		const next = current + 1
-		this.retryCounters.set(messageId, next)
+		this.retryCounters.set(this.retryKey(message), next)
 		this.statistics.totalRetries++
 		return { proceed: true, count: next }
 	}
@@ -448,14 +473,17 @@ export class MessageRetryManager {
 	/**
 	 * Mark retry as successful. `keep` leaves the message in the cache for the other devices of a direct chat.
 	 */
-	markRetrySuccess(messageId: string, destination?: string, keep = false): void {
+	markRetrySuccess(message: RetryMessageRef, destination?: string, keep = false): void {
 		this.statistics.successfulRetries++
 		// Clean up retry counter for successful message
-		this.retryCounters.delete(messageId)
-		this.cancelPendingPhoneRequest(messageId)
+		this.retryCounters.delete(this.retryKey(message))
+		this.cancelPendingPhoneRequest(message)
+		const messageId = typeof message === 'string' ? message : message.id
 		// Other devices in a group can request the same message independently.
-		if (destination === undefined) this.removeRecentMessage(messageId)
-		else if (!keep && !isJidGroup(destination)) this.deleteRecentMessage(destination, messageId)
+		if (destination === undefined) {
+			if (typeof message !== 'string' && message.remoteJid) this.deleteRecentMessage(message.remoteJid, messageId)
+			else this.removeRecentMessage(messageId)
+		} else if (!keep && !isJidGroup(destination)) this.deleteRecentMessage(destination, messageId)
 	}
 
 	/**
@@ -463,42 +491,62 @@ export class MessageRetryManager {
 	 * of the same message does not start over. A pending phone request stays too: the phone
 	 * can still have a message its sender no longer resends.
 	 */
-	markRetryFailed(messageId: string): void {
+	markRetryFailed(message: RetryMessageRef): void {
 		this.statistics.failedRetries++
-		this.removeRecentMessage(messageId)
+		// An incoming message that could not be read is not a sent message in the cache:
+		// the same ID there belongs to a message you sent, in this chat or another one.
+		if (typeof message !== 'string' && message.fromMe === false) return
+		if (typeof message !== 'string' && message.remoteJid) {
+			this.deleteRecentMessage(message.remoteJid, message.id)
+		} else {
+			this.removeRecentMessage(typeof message === 'string' ? message : message.id)
+		}
 	}
 
 	/**
 	 * Schedule a phone request with delay
 	 */
-	schedulePhoneRequest(messageId: string, callback: () => void, delay: number = PHONE_REQUEST_DELAY): void {
+	schedulePhoneRequest(message: RetryMessageRef, callback: () => void, delay: number = PHONE_REQUEST_DELAY): void {
 		// Cancel any existing request for this message
-		this.cancelPendingPhoneRequest(messageId)
+		this.cancelPendingPhoneRequest(message)
 
-		this.pendingPhoneRequests[messageId] = setTimeout(() => {
-			delete this.pendingPhoneRequests[messageId]
+		const key = this.retryKey(message)
+		this.pendingPhoneRequests[key] = setTimeout(() => {
+			delete this.pendingPhoneRequests[key]
 			this.statistics.phoneRequests++
 			callback()
 		}, delay)
 
-		this.logger.debug(`Scheduled phone request for message ${messageId} with ${delay}ms delay`)
+		this.logger.debug(
+			`Scheduled phone request for message ${typeof message === 'string' ? message : message.id} with ${delay}ms delay`
+		)
 	}
 
 	/**
 	 * Cancel pending phone request
 	 */
-	cancelPendingPhoneRequest(messageId: string): void {
-		const timeout = this.pendingPhoneRequests[messageId]
+	cancelPendingPhoneRequest(message: RetryMessageRef): void {
+		this.cancelPendingPhoneRequestByKey(this.retryKey(message))
+	}
+
+	private cancelPendingPhoneRequestByKey(key: string): void {
+		const timeout = this.pendingPhoneRequests[key]
 		if (timeout) {
 			clearTimeout(timeout)
-			delete this.pendingPhoneRequests[messageId]
-			this.logger.debug(`Cancelled pending phone request for message ${messageId}`)
+			delete this.pendingPhoneRequests[key]
+			this.logger.debug(`Cancelled pending phone request for message ${key}`)
 		}
+	}
+
+	private retryKey(message: RetryMessageRef): string {
+		return stringifyMessageIdentity(typeof message === 'string' ? { id: message } : message)
 	}
 
 	/**
 	 * Forgets this socket's messages and counters, and cancels waiting requests to the phone. Group messages shared
-	 * through `groupReconnectScope` stay for the next socket.
+	 * through `groupReconnectScope` stay for the next socket. This is the end of this manager: it no longer reads
+	 * the shared group cache back, so a socket that ended cannot resend from it, while a late send still adds to it
+	 * for the replacement socket. A new socket makes a new manager.
 	 */
 	clear(): void {
 		this.cleared = true
@@ -508,8 +556,8 @@ export class MessageRetryManager {
 		this.retryCounters.clear()
 		this.baseKeys.clear()
 		this.groupStatusIds.clear()
-		for (const messageId of Object.keys(this.pendingPhoneRequests)) {
-			this.cancelPendingPhoneRequest(messageId)
+		for (const key of Object.keys(this.pendingPhoneRequests)) {
+			this.cancelPendingPhoneRequestByKey(key)
 		}
 
 		this.statistics = {
@@ -530,7 +578,7 @@ export class MessageRetryManager {
 	 * @param baseKey - the session's base key
 	 */
 	saveBaseKey(addr: string, msgId: string, baseKey: Uint8Array): void {
-		this.baseKeys.set(`${addr}:${msgId}`, baseKey)
+		this.baseKeys.set(JSON.stringify([addr, msgId]), baseKey)
 	}
 
 	/**
@@ -542,7 +590,7 @@ export class MessageRetryManager {
 	 * @returns whether it is the same
 	 */
 	hasSameBaseKey(addr: string, msgId: string, baseKey: Uint8Array): boolean {
-		const stored = this.baseKeys.get(`${addr}:${msgId}`)
+		const stored = this.baseKeys.get(JSON.stringify([addr, msgId]))
 		if (stored?.length !== baseKey.length) {
 			return false
 		}
@@ -561,18 +609,22 @@ export class MessageRetryManager {
 	 * @param msgId - the message's ID
 	 */
 	deleteBaseKey(addr: string, msgId: string): void {
-		this.baseKeys.delete(`${addr}:${msgId}`)
+		this.baseKeys.delete(JSON.stringify([addr, msgId]))
 	}
 
 	private keyToString(key: RecentMessageKey): string {
 		return `${key.to}${MESSAGE_KEY_SEPARATOR}${key.id}`
 	}
 
-	/** Shared group messages are left alone: a bare ID does not say which chat or direction it belongs to */
+	/**
+	 * Shared group messages are left alone: a bare ID does not say which chat or direction it belongs to.
+	 * When the same ID was sent to more than one chat, a bare ID does not say which one either, so none is removed.
+	 */
 	private removeRecentMessage(messageId: string): void {
-		const keyStr = this.messageKeyIndex.get(messageId)
-		if (keyStr) {
-			this.recentMessagesMap.delete(keyStr)
+		const keys = this.messageKeyIndex.get(messageId)
+		if (keys?.size === 1) {
+			const [keyStr] = keys
+			this.recentMessagesMap.delete(keyStr!)
 			this.messageKeyIndex.delete(messageId)
 		}
 	}
