@@ -2188,9 +2188,12 @@ export const makeSocket = (config: SocketConfig) => {
 	)
 	ws.on(
 		'close',
-		() =>
+		(code: number, reason?: Buffer) =>
 			void onConnectionEnd(
-				new Boom('Connection Terminated', { statusCode: DisconnectReason.connectionClosed }),
+				new Boom('Connection Terminated', {
+					statusCode: DisconnectReason.connectionClosed,
+					data: { wsCode: code, wsReason: reason?.toString() || undefined }
+				}),
 				'transport'
 			)
 	)
