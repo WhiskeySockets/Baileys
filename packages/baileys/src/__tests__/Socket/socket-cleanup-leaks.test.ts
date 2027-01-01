@@ -8,6 +8,7 @@ import makeWASocket from '../../Socket'
 import { WebSocketClient } from '../../Socket/Client/websocket'
 import { DisconnectReason, type SignalKeyStore, type SocketConfig } from '../../Types'
 import { addTransactionCapability, initAuthCreds, makeCacheableSignalKeyStore } from '../../Utils/auth-utils'
+import { stringifyMessageIdentity } from '../../Utils/message-identity'
 import { readTcTokenIndex } from '../../Utils/tc-token-utils'
 import { TtlCache } from '../../Utils/ttl-cache'
 import type { BinaryNode } from '../../WABinary'
@@ -128,7 +129,7 @@ describe('socket cleanup and leak prevention', () => {
 			await jest.advanceTimersByTimeAsync(2_100)
 			const req1Id = await req1
 			expect(req1Id).toBeTruthy()
-			expect(sharedCache.get(key.id)).toBeTruthy()
+			expect(sharedCache.get(stringifyMessageIdentity(key))).toBeTruthy()
 
 			const timerIdx = setSpy.mock.calls.findIndex(([, delay]) => delay === 8_000)
 			expect(timerIdx).toBeGreaterThanOrEqual(0)
@@ -139,7 +140,7 @@ describe('socket cleanup and leak prevention', () => {
 
 			// Wait for the locked cache deletion microtasks to settle, then verify a replacement socket can resend.
 			await jest.advanceTimersByTimeAsync(0)
-			expect(sharedCache.get(key.id)).toBeUndefined()
+			expect(sharedCache.get(stringifyMessageIdentity(key))).toBeUndefined()
 
 			const second = createSocket()
 			try {

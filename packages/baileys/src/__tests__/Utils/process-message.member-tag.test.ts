@@ -10,6 +10,7 @@ import type {
 	WAMessage
 } from '../../Types'
 import { initAuthCreds } from '../../Utils/auth-utils'
+import { stringifyMessageIdentity } from '../../Utils/message-identity'
 import processMessage from '../../Utils/process-message'
 
 const groupJid = '120363000000000000@g.us'
@@ -117,7 +118,7 @@ describe('processMessage: member tags recovered from the primary phone', () => {
 		const emitted: [string, unknown][] = []
 		events.on('messages.upsert', event => emitted.push(['messages.upsert', event]))
 		events.on('group.member-tag.update', event => emitted.push(['group.member-tag.update', event]))
-		const placeholders = new Map<string, unknown>(cached ? [[recovered.key!.id!, cached]] : [])
+		const placeholders = new Map<string, unknown>(cached ? [[stringifyMessageIdentity(recovered.key!), cached]] : [])
 
 		await processMessage(
 			{

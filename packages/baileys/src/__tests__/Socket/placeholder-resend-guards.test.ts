@@ -65,6 +65,19 @@ const makeMapCache = () => {
 	return { data, cache }
 }
 
+// placeholder entries are keyed by the full message identity, not the bare ID
+const placeholderKeys = (data: Map<string, unknown>, id: string) =>
+	[...data.keys()].filter(key => {
+		try {
+			return (JSON.parse(key) as unknown[])[1] === id
+		} catch {
+			return false
+		}
+	})
+const hasPlaceholder = (data: Map<string, unknown>, id: string) => placeholderKeys(data, id).length > 0
+const deletePlaceholder = (data: Map<string, unknown>, id: string) =>
+	placeholderKeys(data, id).forEach(key => data.delete(key))
+
 const setup = ({
 	retryManager = true,
 	enableAutoPlaceholderResend,
@@ -199,7 +212,7 @@ describe('placeholder resend guards (#2591)', () => {
 
 				// Simulate the 8-second PDO timeout (or an earlier phone response) clearing placeholderResendCache
 				await jest.advanceTimersByTimeAsync(8_500)
-				expect(client.placeholderData.has('msg-once')).toBe(false)
+				expect(hasPlaceholder(client.placeholderData, 'msg-once')).toBe(false)
 
 				const second = client.sock.sendRetryRequest(node)
 				if (!retryManager) {
@@ -236,7 +249,7 @@ describe('placeholder resend guards (#2591)', () => {
 			await client.handleMessage(node)
 			// Advance past the 3s schedulePhoneRequest delay into requestPlaceholderResend's 2s delay
 			await jest.advanceTimersByTimeAsync(3_500)
-			expect(client.placeholderData.has('msg-arrived')).toBe(true)
+			expect(hasPlaceholder(client.placeholderData, 'msg-arrived')).toBe(true)
 			expect(await client.peerMessages()).toHaveLength(0)
 
 			// Sender's retry arrives and decrypts cleanly before the 2s delay finishes
@@ -265,7 +278,7 @@ describe('placeholder resend guards (#2591)', () => {
 			}
 			await client.handleMessage(unavailableNode)
 			await new Promise(resolve => setImmediate(resolve))
-			expect(client.placeholderData.has('msg-unavail-arrived')).toBe(true)
+			expect(hasPlaceholder(client.placeholderData, 'msg-unavail-arrived')).toBe(true)
 			expect(await client.peerMessages()).toHaveLength(0)
 
 			await client.handleMessage(encryptedMessage('msg-unavail-arrived'))
@@ -309,7 +322,7 @@ describe('placeholder resend guards (#2591)', () => {
 
 			expect(await client.retryReceipts()).toHaveLength(1)
 			expect(await client.peerMessages()).toHaveLength(0)
-			expect(client.placeholderData.has('msg-too-old')).toBe(false)
+			expect(hasPlaceholder(client.placeholderData, 'msg-too-old')).toBe(false)
 		} finally {
 			await client.end()
 		}
@@ -336,7 +349,7 @@ describe('placeholder resend guards (#2591)', () => {
 
 				expect(await client.retryReceipts()).toHaveLength(1)
 				expect(await client.peerMessages()).toHaveLength(0)
-				expect(client.placeholderData.has(`msg-excluded-${label}`)).toBe(false)
+				expect(hasPlaceholder(client.placeholderData, `msg-excluded-${label}`)).toBe(false)
 			} finally {
 				await client.end()
 			}
@@ -355,7 +368,7 @@ describe('placeholder resend guards (#2591)', () => {
 			await jest.advanceTimersByTimeAsync(500)
 			// request B starts while A is still in its delay
 			await client.handleMessage(unavailableMessage('msg-replaced'))
-			expect(client.placeholderData.has('msg-replaced')).toBe(true)
+			expect(hasPlaceholder(client.placeholderData, 'msg-replaced')).toBe(true)
 
 			// A's delay ends: it must neither send nor clear B's marker
 			await jest.advanceTimersByTimeAsync(1_100)
@@ -399,7 +412,7 @@ describe('placeholder resend guards (#2591)', () => {
 			await jest.advanceTimersByTimeAsync(3_000)
 
 			expect(await client.peerMessages()).toHaveLength(0)
-			expect(client.placeholderData.has('msg-slow-write')).toBe(false)
+			expect(hasPlaceholder(client.placeholderData, 'msg-slow-write')).toBe(false)
 		} finally {
 			await client.end()
 		}
@@ -454,12 +467,12 @@ describe('placeholder resend guards (#2591)', () => {
 		const client = setup({ retryManager: true })
 		await client.handleMessage(unavailableMessage('msg-closed'))
 		await new Promise(resolve => setImmediate(resolve))
-		expect(client.placeholderData.has('msg-closed')).toBe(true)
+		expect(hasPlaceholder(client.placeholderData, 'msg-closed')).toBe(true)
 
 		await client.end()
 		await jest.advanceTimersByTimeAsync(3_000)
 
-		expect(client.placeholderData.has('msg-closed')).toBe(false)
+		expect(hasPlaceholder(client.placeholderData, 'msg-closed')).toBe(false)
 		expect(await client.peerMessages()).toHaveLength(0)
 	})
 
@@ -493,7 +506,7 @@ describe('placeholder resend guards (#2591)', () => {
 			releaseFirstWrite!()
 			await Promise.all([firstRequest, secondRequest])
 			for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve))
-			expect(shared.data.has('msg-shared')).toBe(true)
+			expect(hasPlaceholder(shared.data, 'msg-shared')).toBe(true)
 
 			await jest.advanceTimersByTimeAsync(2_500)
 			expect(await second.peerMessages()).toHaveLength(1)
@@ -515,7 +528,7 @@ describe('placeholder resend guards (#2591)', () => {
 					const original = first.sock.requestPlaceholderResend(key)
 					await jest.advanceTimersByTimeAsync(2100)
 					expect(await original).toBeTruthy()
-					shared.data.delete(key.id)
+					deletePlaceholder(shared.data, key.id)
 				}
 
 				let release!: () => void
@@ -606,12 +619,12 @@ describe('placeholder resend guards (#2591)', () => {
 			await first.end()
 			await new Promise(resolve => setImmediate(resolve))
 			expect(deletes).toBe(2)
-			expect(shared.data.has(key.id)).toBe(false)
+			expect(hasPlaceholder(shared.data, key.id)).toBe(false)
 
 			const replacement = second.sock.requestPlaceholderResend(key)
 			await jest.advanceTimersByTimeAsync(8100)
 			expect(await replacement).toBeTruthy()
-			expect(shared.data.has(key.id)).toBe(true)
+			expect(hasPlaceholder(shared.data, key.id)).toBe(true)
 			expect(deletes).toBe(2)
 		} finally {
 			await first.end()
@@ -628,10 +641,10 @@ describe('placeholder resend guards (#2591)', () => {
 			const request = client.sock.requestPlaceholderResend(key)
 			await jest.advanceTimersByTimeAsync(2100)
 			expect(await request).toBeTruthy()
-			expect(client.placeholderData.has(key.id)).toBe(true)
+			expect(hasPlaceholder(client.placeholderData, key.id)).toBe(true)
 			await client.handleMessage(encryptedMessage(key.id))
 			await new Promise(resolve => setImmediate(resolve))
-			expect(client.placeholderData.has(key.id)).toBe(false)
+			expect(hasPlaceholder(client.placeholderData, key.id)).toBe(false)
 		} finally {
 			await client.end()
 		}
@@ -764,7 +777,7 @@ describe('placeholder resend guards (#2591)', () => {
 
 			// Let the 8s PDO timeout clear placeholderResendCache
 			await jest.advanceTimersByTimeAsync(8_500)
-			expect(client.placeholderData.has('msg-redelivered')).toBe(false)
+			expect(hasPlaceholder(client.placeholderData, 'msg-redelivered')).toBe(false)
 
 			// Redelivered unavailable stanza in the same session should not wake the phone again
 			await client.handleMessage(unavailableMessage('msg-redelivered'))
@@ -787,9 +800,36 @@ describe('placeholder resend guards (#2591)', () => {
 			expect(await client.peerMessages()).toHaveLength(1)
 
 			// the phone's answer clears the entry
-			client.placeholderData.delete('msg-scheduled')
+			deletePlaceholder(client.placeholderData, 'msg-scheduled')
 			await jest.advanceTimersByTimeAsync(6_000)
 			expect(await client.peerMessages()).toHaveLength(1)
+		} finally {
+			await client.end()
+		}
+	})
+
+	it('asks the phone for the same ID in two chats, and for two authors in one group', async () => {
+		jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })
+		const client = setup({ retryManager: true })
+		try {
+			const keys = [
+				{ remoteJid: '111@s.whatsapp.net', id: 'SAME-ID', fromMe: false },
+				{ remoteJid: '222@s.whatsapp.net', id: 'SAME-ID', fromMe: false },
+				{ remoteJid: '120363000000001@g.us', id: 'SAME-ID', fromMe: false, participant: '111@s.whatsapp.net' },
+				{ remoteJid: '120363000000001@g.us', id: 'SAME-ID', fromMe: false, participant: '222@s.whatsapp.net' }
+			]
+			const requests = keys.map(key => client.sock.requestPlaceholderResend(key))
+			await jest.advanceTimersByTimeAsync(2_100)
+			expect(await Promise.all(requests)).toEqual([
+				expect.any(String),
+				expect.any(String),
+				expect.any(String),
+				expect.any(String)
+			])
+			expect(await client.peerMessages()).toHaveLength(4)
+			// four requests, plus the author-less alias index for the two group authors
+			expect([...client.placeholderData.values()].filter(value => !Array.isArray(value))).toHaveLength(4)
+			expect(client.placeholderData.size).toBe(5)
 		} finally {
 			await client.end()
 		}

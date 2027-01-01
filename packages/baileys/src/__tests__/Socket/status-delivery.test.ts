@@ -1037,9 +1037,10 @@ it.each([
 				}
 			}
 
-			for (let attempt = 0; attempt < 50 && !rows.has(id); attempt++)
+			for (let attempt = 0; attempt < 50 && ![...rows.values()].some(value => typeof value === 'object'); attempt++)
 				await new Promise<void>(resolve => setImmediate(resolve))
-			const cached = rows.get(id) as Partial<WAMessage> | undefined
+			// placeholder entries are keyed by the full identity, with an author-less alias index beside them
+			const cached = [...rows.values()].find(value => typeof value === 'object') as Partial<WAMessage> | undefined
 			expect(cached).toBeDefined()
 			expect(cached?.statusKind).toBe(statusKind)
 			expect(cached?.key).toEqual(expected.key)
@@ -1087,7 +1088,7 @@ it.each([
 			expect(message?.statusKind).toBe(statusKind)
 			expect(message?.key).toEqual(expected.key)
 			expect(requestMetadata).toEqual(originalMetadata)
-			expect(rows.has(id)).toBe(false)
+			expect(rows.size).toBe(0)
 		} finally {
 			rows.clear()
 			try {

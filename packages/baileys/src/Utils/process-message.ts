@@ -46,6 +46,7 @@ import type { ILogger } from './logger'
 import { publishHistoryMemberLabels, publishMemberLabel, rememberMemberLabel } from './member-label'
 import { decryptMessageAddon, getMessageAddonKind, makeAddonParentLookup, SECRET_ENC_TYPE } from './message-addon'
 import { claimInboundMessage } from './message-claim'
+import { stringifyMessageIdentity } from './message-identity'
 import { messageSecretCrypto } from './message-secret-crypto'
 import type { MessageSecretStore } from './message-secret-store'
 import type { HistoryChunk } from './pending-history'
@@ -748,6 +749,19 @@ const readHistoryChunk = async (
 	}
 }
 
+/** Whether a cached placeholder entry really is the message the phone answered for. */
+const isCachedPlaceholderFor = (
+	cachedData: Partial<WAMessage> | true | undefined,
+	identity: string | undefined,
+	meId: string,
+	meLid: string
+) => {
+	if (!cachedData || typeof cachedData !== 'object' || !cachedData.key) return true
+	const cachedKey: WAMessageKey = { ...cachedData.key }
+	cleanMessage({ key: cachedKey }, meId, meLid)
+	return stringifyMessageIdentity(cachedKey) === identity
+}
+
 const processMessage = async (
 	message: WAMessage,
 	{
@@ -1060,17 +1074,64 @@ const processMessage = async (
 							try {
 								const webMessageInfo = proto.WebMessageInfo.decode(retryResponse.webMessageInfoBytes)
 								const msgId = webMessageInfo.key?.id
+								const phoneParticipant = webMessageInfo.key?.participant || webMessageInfo.participant
+								// The full identity, in the cleaned form the request was cached under: the same
+								// sender-chosen ID in another chat or from another author is a different message,
+								// and its cached metadata must never land on this one.
+								const responseKey: WAMessageKey = {
+									...webMessageInfo.key,
+									participant: phoneParticipant || undefined
+								}
+								cleanMessage({ key: responseKey }, meId, creds.me?.lid || '')
+								const identity = msgId ? stringifyMessageIdentity(responseKey) : undefined
 								// Retrieve cached original message data (preserves LID details,
 								// timestamps, etc. that the phone may omit in its PDO response)
-								const cachedData = msgId
-									? await placeholderResendCache?.get<Partial<WAMessage> | true>(msgId)
+								let cachedData = identity
+									? await placeholderResendCache?.get<Partial<WAMessage> | true>(identity)
 									: undefined
+								let cachedIdentity = identity
+								// The answer can omit the participant. Requests with one are indexed under
+								// the author-less identity; use that index only when a single candidate
+								// waits and no author-less request is waiting too, so metadata never swaps
+								// between two authors who chose the same ID in one chat.
 								//eslint-disable-next-line max-depth
-								if (msgId) {
-									await placeholderResendCache?.del(msgId)
+								if (identity && !phoneParticipant) {
+									const alias = `placeholder-alias:${identity}`
+									const candidates = await placeholderResendCache?.get<string[]>(alias)
+									//eslint-disable-next-line max-depth
+									if (Array.isArray(candidates) && candidates.length) {
+										//eslint-disable-next-line max-depth
+										if (!cachedData && candidates.length === 1) {
+											cachedIdentity = candidates[0]
+											cachedData = await placeholderResendCache?.get<Partial<WAMessage> | true>(cachedIdentity!)
+											await placeholderResendCache?.del(cachedIdentity!)
+											await placeholderResendCache?.del(alias)
+										} else {
+											logger?.warn(
+												{ msgId, responseKey },
+												'placeholder resend answer without participant matches several requests, ignoring cached metadata'
+											)
+											cachedData = undefined
+										}
+									}
 								}
 
-								const phoneParticipant = webMessageInfo.key?.participant || webMessageInfo.participant
+								//eslint-disable-next-line max-depth
+								if (identity && cachedIdentity === identity) {
+									await placeholderResendCache?.del(identity)
+								}
+
+								// A cache entry written for another identity (an older key format, a shared cache)
+								// is not this message's metadata, however the ID matches.
+								//eslint-disable-next-line max-depth
+								if (!isCachedPlaceholderFor(cachedData, cachedIdentity, meId, creds.me?.lid || '')) {
+									logger?.warn(
+										{ msgId, responseKey },
+										'placeholder resend answer does not match the cached message, ignoring its metadata'
+									)
+									cachedData = undefined
+								}
+
 								let finalMsg: WAMessage
 								//eslint-disable-next-line max-depth
 								if (cachedData && typeof cachedData === 'object') {
@@ -1106,6 +1167,15 @@ const processMessage = async (
 									})
 								) {
 									logger?.debug({ key: finalMsg.key }, 'dropped resent non-admin message in admin-only group')
+									continue
+								}
+
+								// The phone can answer twice, and the message can also have arrived on its own:
+								// claim it like any incoming message, so it is only delivered once.
+								const claim = await claimInboundMessage(finalMsg, processedMessageCache, meId, logger)
+								//eslint-disable-next-line max-depth
+								if (claim.duplicate) {
+									logger?.debug({ msgId }, 'placeholder resend answer already delivered, skipping')
 									continue
 								}
 

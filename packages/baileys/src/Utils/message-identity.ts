@@ -20,5 +20,29 @@ export type MessageIdentity = {
  * @param key - the message's key, or the parts of it that are known
  * @returns the identity as a string
  */
-export const stringifyMessageIdentity = (key: MessageIdentity): string =>
-	JSON.stringify([jidNormalizedUser(key.remoteJid ?? undefined), key.id ?? '', key.fromMe ? 1 : 0, jidNormalizedUser(key.participant ?? undefined)])
+export const stringifyMessageIdentity = (key: MessageIdentity): string => {
+	const remoteJid = jidNormalizedUser(key.remoteJid ?? undefined)
+	const participant = jidNormalizedUser(key.participant ?? undefined)
+	// Your own messages and direct chats are sometimes named with the author as participant and sometimes
+	// without: that author is already in `fromMe` or in the chat, so it must not split one message in two.
+	const author = key.fromMe || participant === remoteJid ? '' : participant
+	return JSON.stringify([remoteJid, key.id ?? '', key.fromMe ? 1 : 0, author])
+}
+
+/**
+ * The identity with the author left out, for answers that do not name one.
+ * The phone's placeholder resend answer can omit the participant, so the request
+ * is also indexed under this form; it only ever resolves when one candidate is waiting.
+ *
+ * @param identity - a string from `stringifyMessageIdentity`
+ * @returns the author-less identity, or undefined when it already has no author
+ */
+export const messageIdentityWithoutAuthor = (identity: string): string | undefined => {
+	try {
+		const [remoteJid, id, fromMe, author] = JSON.parse(identity) as [string, string, number, string]
+		// prefixed so the index never overwrites a request cached under the author-less identity itself
+		return author ? `placeholder-alias:${JSON.stringify([remoteJid, id, fromMe, ''])}` : undefined
+	} catch {
+		return undefined
+	}
+}
