@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals'
-import { spawn } from 'child_process'
+import { type ChildProcess, spawn } from 'child_process'
 import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -28,6 +28,14 @@ const makeDriverError = (driver: string, name: 'SQLITE_BUSY' | 'SQLITE_BUSY_SNAP
 	}
 
 	return err
+}
+
+/** Ends a helper process and waits until it is gone, so that it holds no lock or open file any more. */
+const stop = async (child: ChildProcess) => {
+	if (child.exitCode !== null || child.signalCode !== null) return
+	const exited = new Promise(resolve => child.once('exit', resolve))
+	child.kill()
+	await exited
 }
 
 const spawnLocker = async (
@@ -345,7 +353,7 @@ describe.each(DRIVERS)('non-blocking SQLite busy waits, with %s', (driver, make)
 			stores.push(store)
 			expect(maxGapMs).toBeLessThan(120)
 		} finally {
-			child.kill()
+			await stop(child)
 		}
 
 		const alice = await openPaired(store, 'alice', 1)
@@ -356,7 +364,7 @@ describe.each(DRIVERS)('non-blocking SQLite busy waits, with %s', (driver, make)
 			})
 			expect(maxGapMs).toBeLessThan(120)
 		} finally {
-			child2.kill()
+			await stop(child2)
 		}
 
 		expect(await alice.state.keys.get('device-list', ['k1'])).toEqual({ k1: ['v1'] })
@@ -383,7 +391,7 @@ describe.each(DRIVERS)('non-blocking SQLite busy waits, with %s', (driver, make)
 			stores.push(store2)
 			expect(maxGapMs).toBeLessThan(120)
 		} finally {
-			child3.kill()
+			await stop(child3)
 		}
 	}, 15_000)
 
@@ -407,7 +415,7 @@ describe.each(DRIVERS)('non-blocking SQLite busy waits, with %s', (driver, make)
 			})
 			expect(maxGapMs).toBeLessThan(120)
 		} finally {
-			child.kill()
+			await stop(child)
 		}
 
 		const reopened = await openSqliteAuthStore({
@@ -445,7 +453,7 @@ describe.each(DRIVERS)('non-blocking SQLite busy waits, with %s', (driver, make)
 			})
 			expect(maxGapMs).toBeLessThan(120)
 		} finally {
-			child.kill()
+			await stop(child)
 		}
 
 		const check = await connect()
@@ -605,7 +613,7 @@ describe.each(DRIVERS)('non-blocking SQLite busy waits, with %s', (driver, make)
 			})
 			expect(maxGapMs).toBeLessThan(80)
 		} finally {
-			child.kill()
+			await stop(child)
 		}
 	}, 15_000)
 })
