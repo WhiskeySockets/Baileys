@@ -1245,7 +1245,8 @@ export const makeMessagesSocket = (
 	}
 
 	const sendPeerDataOperationMessage = async (
-		pdoMessage: proto.Message.IPeerDataOperationRequestMessage
+		pdoMessage: proto.Message.IPeerDataOperationRequestMessage,
+		messageId?: string
 	): Promise<string> => {
 		//TODO: for later, abstract the logic to send a Peer Message instead of just PDO - useful for App State Key Resync with phone
 		if (!authState.creds.me?.id) {
@@ -1278,6 +1279,7 @@ export const makeMessagesSocket = (
 			requestType === PDOType.HISTORY_SYNC_ON_DEMAND || requestType === PDOType.RECENT_CONVERSATIONS_ON_DEMAND_REQUEST
 
 		const msgId = await relayMessage(meJid, protocolMessage, {
+			messageId,
 			additionalAttributes: {
 				category: 'peer',
 				push_priority: pushPriority,

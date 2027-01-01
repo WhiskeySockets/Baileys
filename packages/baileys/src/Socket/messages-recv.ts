@@ -46,6 +46,7 @@ import {
 	encodeSignedDeviceIdentity,
 	extractAddressingContext,
 	extractE2ESessionFromRetryReceipt,
+	generateMessageIDV2,
 	getCallStatusFromNode,
 	getChatId,
 	getGroupMetadataUsernames,
@@ -111,6 +112,7 @@ import { nextTurn } from '../Utils/map-yielding'
 import type { RetryReason } from '../Utils/message-retry-manager'
 import { makeOfflineNodeProcessor, type MessageType } from '../Utils/offline-node-processor'
 import { PendingHistory } from '../Utils/pending-history'
+import { addPlaceholderRequest, getPlaceholderCacheKey } from '../Utils/placeholder-requests'
 import { preKeyAllocation } from '../Utils/pre-key-manager'
 import { getPreKeyUploadWait } from '../Utils/prekey-digest'
 import {
@@ -868,7 +870,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			return
 		}
 
-		const resendId = messageKey.id
+		const request = addPlaceholderRequest(placeholderResendCache, {
+			participantAlt: msgData?.key?.participantAlt,
+			remoteJidAlt: msgData?.key?.remoteJidAlt,
+			...messageKey
+		})
+		const resendId = request.cacheKey
 		const attemptToken = Symbol(resendId)
 		// only release our own marker: a cancelled request must not clear or act on a newer one
 		const releaseAttempt = () => {
@@ -961,7 +968,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		// WA Web names the author by user, never by device, and leaves them out of our own messages
 		// (WAWebMsgProcessingApiUtils, WAWebProtobufMsgKeyUtils.msgKeyToProtobuf)
 		const { remoteJid, fromMe, participant } = messageKey
-		const phoneKey: WAMessageKey = { remoteJid, fromMe, id: resendId, participant }
+		const phoneKey: WAMessageKey = { remoteJid, fromMe, id: messageKey.id, participant }
 		cleanMessage({ key: phoneKey }, authState.creds.me.id, authState.creds.me.lid || '')
 		if (fromMe || !participant) delete phoneKey.participant
 
@@ -978,7 +985,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		clearTimeout(ownPlaceholderResendTimers.get(resendId)?.timer)
 		ownPlaceholderResendTimers.set(resendId, { timer, token: attemptToken })
 
-		const requestId = await sendPeerDataOperationMessage(pdoMessage).catch(skipIfClosed)
+		// set before the send, as the answer can come before the send is done
+		request.requestId = generateMessageIDV2(authState.creds.me.id)
+		const requestId = await sendPeerDataOperationMessage(pdoMessage, request.requestId).catch(skipIfClosed)
 		requestedPlaceholderResends.set(resendId, true)
 		return requestId
 	}
@@ -1915,21 +1924,22 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 		// The phone may still have the message when the sender has no retries left, so this
 		// also runs for a first copy that arrives with the retry limit already reached.
+		const getResendId = () => getPlaceholderCacheKey(placeholderResendCache, msgKey)
 		const requestFromPhoneOnFirstAttempt = async (isFirstAttempt: boolean) => {
 			if (
 				autoPlaceholderResendEnabled &&
-				(isFirstAttempt || skippedPlaceholderResends.has(msgId)) &&
-				!requestedPlaceholderResends.has(msgId) &&
+				(isFirstAttempt || skippedPlaceholderResends.has(getResendId())) &&
+				!requestedPlaceholderResends.has(getResendId()) &&
 				!isExcludedPlaceholderNode(node) &&
 				!isPlaceholderTooOld(fullMessage.messageTimestamp)
 			) {
-				skippedPlaceholderResends.delete(msgId)
+				skippedPlaceholderResends.delete(getResendId())
 				// Use new retry manager for phone requests if available
 				if (messageRetryManager) {
 					// Schedule phone request with delay (like whatsmeow)
 					messageRetryManager.schedulePhoneRequest(key, async () => {
 						// an unavailable copy of the message may have asked for it in the meantime
-						if (requestedPlaceholderResends.has(msgId)) {
+						if (requestedPlaceholderResends.has(getResendId())) {
 							return
 						}
 
@@ -4256,7 +4266,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						if (
 							autoPlaceholderResendEnabled &&
 							!isPlaceholderTooOld(msg.messageTimestamp) &&
-							(!msg.key.id || !requestedPlaceholderResends.has(msg.key.id))
+							(!msg.key.id || !requestedPlaceholderResends.has(getPlaceholderCacheKey(placeholderResendCache, msg.key)))
 						) {
 							const cleanKey: proto.IMessageKey = {
 								remoteJid: msg.key.remoteJid,
@@ -4350,10 +4360,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						if (alt) messageRetryManager?.cancelPendingPhoneRequest(`${msg.key.id}:${transferDevice(sender, alt)}`)
 
 						// A duplicate may be checking the cache while the first request waits for the phone.
-						const pending = pendingPlaceholderResends.get(msg.key.id)
-						if (pending) cancelPlaceholderResend(msg.key.id, pending)
-						const armed = ownPlaceholderResendTimers.get(msg.key.id)
-						if (armed) cancelPlaceholderResend(msg.key.id, armed.token)
+						const resendId = getPlaceholderCacheKey(placeholderResendCache, msg.key)
+						const pending = pendingPlaceholderResends.get(resendId)
+						if (pending) cancelPlaceholderResend(resendId, pending)
+						const armed = ownPlaceholderResendTimers.get(resendId)
+						if (armed) cancelPlaceholderResend(resendId, armed.token)
 					}
 
 					if (await isBlockedNonAdminMessage(msg)) {

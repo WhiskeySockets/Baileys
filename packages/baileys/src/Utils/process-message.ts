@@ -49,6 +49,7 @@ import { claimInboundMessage } from './message-claim'
 import { messageSecretCrypto } from './message-secret-crypto'
 import type { MessageSecretStore } from './message-secret-store'
 import type { HistoryChunk } from './pending-history'
+import { takePlaceholder } from './placeholder-requests'
 import { buildMergedTcTokenIndexWrite, resolveTcTokenJid } from './tc-token-utils'
 
 type ProcessMessageContext = {
@@ -1062,15 +1063,15 @@ const processMessage = async (
 								const msgId = webMessageInfo.key?.id
 								// Retrieve cached original message data (preserves LID details,
 								// timestamps, etc. that the phone may omit in its PDO response)
-								const cachedData = msgId
-									? await placeholderResendCache?.get<Partial<WAMessage> | true>(msgId)
-									: undefined
-								//eslint-disable-next-line max-depth
-								if (msgId) {
-									await placeholderResendCache?.del(msgId)
-								}
-
 								const phoneParticipant = webMessageInfo.key?.participant || webMessageInfo.participant
+								const cachedData =
+									msgId && placeholderResendCache
+										? await takePlaceholder<Partial<WAMessage>>(
+												placeholderResendCache,
+												{ ...webMessageInfo.key, participant: phoneParticipant },
+												response.stanzaId
+											)
+										: undefined
 								let finalMsg: WAMessage
 								//eslint-disable-next-line max-depth
 								if (cachedData && typeof cachedData === 'object') {

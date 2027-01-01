@@ -2,7 +2,7 @@ import { Boom } from '@hapi/boom'
 import { jest } from '@jest/globals'
 import P from 'pino'
 import { AbstractSocketClient } from '../../Socket/Client/types'
-import type { CacheStore, WAMessage } from '../../Types'
+import type { CacheStore, WAMessage, WAMessageKey } from '../../Types'
 import type { BinaryNode } from '../../WABinary'
 
 class FakeSocketClient extends AbstractSocketClient {
@@ -37,7 +37,10 @@ const { DEFAULT_CONNECTION_CONFIG, PLACEHOLDER_MAX_AGE_SECONDS } = await import(
 const { default: makeWASocket } = await import('../../Socket')
 const { initAuthCreds } = await import('../../Utils/auth-utils')
 const { encodeWAMessage, unixTimestampSeconds } = await import('../../Utils/generics')
+const { addPlaceholderRequest } = await import('../../Utils/placeholder-requests')
+const { default: processMessage } = await import('../../Utils/process-message')
 const { decodeBinaryNode, jidNormalizedUser } = await import('../../WABinary')
+const { proto } = await import('../../../WAProto/index.js')
 
 const ME_PN = '15550000001:4@s.whatsapp.net'
 const ME_LID = '100000000000001:4@lid'
@@ -173,6 +176,322 @@ const encryptedMessage = (id: string, { ageSeconds = 0, extraContent = [] as Bin
 		t: String(unixTimestampSeconds() - ageSeconds)
 	},
 	content: [{ tag: 'enc', attrs: { type: 'msg', v: '2' }, content: new Uint8Array([1, 2, 3]) }, ...extraContent]
+})
+
+describe('phone requests for messages with the same ID', () => {
+	const ID = 'same-id'
+	const GROUP = '120363000000000001@g.us'
+	const ANNA = '200000000000011@lid'
+	const ANNA_PN = '15550000011@s.whatsapp.net'
+	const BEN = '200000000000012@lid'
+	const BEN_PN = '15550000012@s.whatsapp.net'
+
+	const inGroup = (node: BinaryNode, participant: string, attrs: Record<string, string> = {}): BinaryNode => ({
+		...node,
+		attrs: { ...node.attrs, from: GROUP, participant, ...attrs }
+	})
+	const missing = (participant: string, attrs?: Record<string, string>) =>
+		inGroup(unavailableMessage(ID), participant, attrs)
+	const keyOf = (participant?: string): WAMessageKey => ({ remoteJid: GROUP, id: ID, fromMe: false, participant })
+
+	const start = (options?: Parameters<typeof setup>[0]) => {
+		jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })
+		const client = setup(options)
+		const received: WAMessage[] = []
+		client.sock.ev.on('messages.upsert', ({ messages }) => {
+			received.push(...messages.filter(({ message }) => message))
+		})
+		return {
+			...client,
+			/** author, name and text of each message that could be read */
+			received: () =>
+				received.map(({ key, pushName, message }) => [
+					key.participant || key.remoteJid,
+					pushName || undefined,
+					message?.conversation
+				]),
+			wait: (ms: number) => jest.advanceTimersByTimeAsync(ms),
+			answer: async (
+				key: WAMessageKey,
+				conversation: string,
+				{ cache = client.sock.placeholderResendCache, requestId = 'request' } = {}
+			) => {
+				await processMessage(
+					{
+						key: { remoteJid: ME_PN, fromMe: true, id: `answer-${conversation}` },
+						message: {
+							protocolMessage: {
+								type: proto.Message.ProtocolMessage.Type.PEER_DATA_OPERATION_REQUEST_RESPONSE_MESSAGE,
+								peerDataOperationRequestResponseMessage: {
+									stanzaId: requestId,
+									peerDataOperationResult: [
+										{
+											placeholderMessageResendResponse: {
+												webMessageInfoBytes: proto.WebMessageInfo.encode({ key, message: { conversation } }).finish()
+											}
+										}
+									]
+								}
+							}
+						}
+					},
+					{
+						shouldProcessHistoryMsg: false,
+						placeholderResendCache: cache,
+						ev: client.sock.ev,
+						creds: client.sock.authState.creds,
+						keyStore: client.sock.authState.keys,
+						signalRepository: client.sock.signalRepository,
+						logger: P({ level: 'silent' }),
+						options: {},
+						getMessage: async () => undefined
+					}
+				)
+				client.sock.ev.flush()
+			}
+		}
+	}
+
+	afterEach(() => {
+		jest.useRealTimers()
+	})
+
+	it('asks for the message of each sender and keeps the answers apart', async () => {
+		const client = start()
+		try {
+			await client.handleMessage(missing(ANNA, { notify: 'Anna' }))
+			await client.handleMessage(missing(BEN, { notify: 'Ben' }))
+			await client.wait(2_500)
+			expect(await client.peerMessages()).toHaveLength(2)
+			expect(client.placeholderData.get(ID)).toMatchObject({ key: { participant: ANNA }, pushName: 'Anna' })
+
+			await client.answer(keyOf(BEN), 'from Ben')
+			expect(client.placeholderData.has(ID)).toBe(true)
+			await client.answer(keyOf(ANNA), 'from Anna')
+			expect(client.received()).toEqual([
+				[BEN, 'Ben', 'from Ben'],
+				[ANNA, 'Anna', 'from Anna']
+			])
+			expect(client.placeholderData.size).toBe(0)
+		} finally {
+			await client.end()
+		}
+	})
+
+	it('asks for the message of each direct chat', async () => {
+		const client = start()
+		const direct = (from: string, notify: string): BinaryNode => {
+			const node = unavailableMessage(ID)
+			return { ...node, attrs: { ...node.attrs, from, notify } }
+		}
+
+		try {
+			await client.handleMessage(direct(ANNA, 'Anna'))
+			await client.handleMessage(direct(BEN, 'Ben'))
+			await client.wait(2_500)
+			expect(await client.peerMessages()).toHaveLength(2)
+			await client.answer({ remoteJid: BEN, id: ID, fromMe: false }, 'from Ben')
+			expect(client.received()).toEqual([[BEN, 'Ben', 'from Ben']])
+		} finally {
+			await client.end()
+		}
+	})
+
+	it.each([true, false])('asks once for each message that can not be read (retryManager=%s)', async retryManager => {
+		const client = start({ retryManager })
+		try {
+			for (const sender of [ANNA, BEN, ANNA]) {
+				const retry = client.sock.sendRetryRequest(inGroup(encryptedMessage(ID), sender))
+				await client.wait(6_000)
+				await retry
+			}
+
+			expect(await client.peerMessages()).toHaveLength(2)
+		} finally {
+			await client.end()
+		}
+	})
+
+	it.each([
+		{ label: 'its own copy', sender: ANNA, asked: 0 },
+		{ label: 'a message of another sender', sender: BEN, asked: 1 }
+	])('asks $asked times when $label arrives first', async ({ sender, asked }) => {
+		const client = start({ decryptMessage: async () => encodeWAMessage({ conversation: 'arrived' }) })
+		try {
+			await client.handleMessage(missing(ANNA))
+			await client.handleMessage(inGroup(encryptedMessage(ID), sender))
+			await client.wait(3_000)
+			expect(await client.peerMessages()).toHaveLength(asked)
+		} finally {
+			await client.end()
+		}
+	})
+
+	it.each([
+		{ label: 'the phone number that the message named too', attrs: { participant_pn: ANNA_PN }, author: ANNA_PN },
+		{ label: 'a phone number that the message did not name', attrs: {}, author: ANNA_PN },
+		{ label: 'no author', attrs: {}, author: undefined }
+	] as { label: string; attrs: Record<string, string>; author?: string }[])(
+		'keeps the saved details when the answer has $label',
+		async ({ attrs, author }) => {
+			const client = start()
+			try {
+				await client.handleMessage(missing(ANNA, { notify: 'Anna', ...attrs }))
+				await client.wait(2_500)
+				await client.answer(keyOf(author), 'from Anna')
+				expect(client.received()).toEqual([[ANNA, 'Anna', 'from Anna']])
+				expect(client.placeholderData.size).toBe(0)
+			} finally {
+				await client.end()
+			}
+		}
+	)
+
+	it('finds the sender by phone number among two requests', async () => {
+		const client = start()
+		try {
+			await client.handleMessage(missing(ANNA, { notify: 'Anna', participant_pn: ANNA_PN }))
+			await client.handleMessage(missing(BEN, { notify: 'Ben', participant_pn: BEN_PN }))
+			await client.wait(2_500)
+			await client.answer(keyOf(BEN_PN), 'from Ben')
+			expect(client.received()).toEqual([[BEN, 'Ben', 'from Ben']])
+		} finally {
+			await client.end()
+		}
+	})
+
+	it('uses no saved details when it can not tell which of two requests was answered', async () => {
+		const client = start()
+		try {
+			await client.handleMessage(missing(ANNA, { notify: 'Anna' }))
+			await client.handleMessage(missing(BEN, { notify: 'Ben' }))
+			await client.wait(2_500)
+			await client.answer(keyOf(BEN_PN), 'from Ben')
+			expect(client.received()).toEqual([[BEN_PN, undefined, 'from Ben']])
+		} finally {
+			await client.end()
+		}
+	})
+
+	it.each([
+		{ label: 'only phone numbers', anna: ANNA_PN, ben: BEN_PN },
+		{ label: 'no author', anna: undefined, ben: undefined }
+	])('finds each of two requests by its ID when the answers have $label', async ({ anna, ben }) => {
+		const client = start()
+		try {
+			await client.handleMessage(missing(ANNA, { notify: 'Anna' }))
+			await client.handleMessage(missing(BEN, { notify: 'Ben' }))
+			await client.wait(2_500)
+			const [first, second] = (await client.peerMessages()).map(({ attrs }) => attrs.id)
+			await client.answer(keyOf(ben), 'from Ben', { requestId: second })
+			await client.answer(keyOf(anna), 'from Anna', { requestId: first })
+			expect(client.received()).toEqual([
+				[BEN, 'Ben', 'from Ben'],
+				[ANNA, 'Anna', 'from Anna']
+			])
+			expect(client.placeholderData.size).toBe(0)
+		} finally {
+			await client.end()
+		}
+	})
+
+	it.each(['copy', 'answer'])('keeps the saved details after the %s of another message arrived', async arrived => {
+		const client = start({ decryptMessage: async () => encodeWAMessage({ conversation: 'from Anna' }) })
+		try {
+			await client.handleMessage(missing(ANNA, { notify: 'Anna' }))
+			if (arrived === 'copy') {
+				await client.handleMessage(inGroup(encryptedMessage(ID), ANNA, { notify: 'Anna' }))
+			}
+
+			await client.wait(2_500)
+			if (arrived === 'answer') await client.answer(keyOf(ANNA), 'from Anna')
+
+			const request = client.sock.requestPlaceholderResend(keyOf(BEN), { key: keyOf(BEN), pushName: 'Ben' })
+			await client.wait(2_500)
+			await client.answer(keyOf(BEN_PN), 'from Ben', { requestId: await request })
+			expect(client.received()).toEqual([
+				[ANNA, 'Anna', 'from Anna'],
+				[BEN, 'Ben', 'from Ben']
+			])
+			expect(client.placeholderData.size).toBe(0)
+		} finally {
+			await client.end()
+		}
+	})
+
+	it('finds an entry from before a restart after a message of another sender', async () => {
+		const client = start()
+		client.placeholderData.set(ID, { key: keyOf(ANNA), pushName: 'Anna' })
+		try {
+			await client.handleMessage(missing(BEN, { notify: 'Ben' }))
+			await client.wait(2_500)
+			await client.answer(keyOf(BEN), 'from Ben')
+			await client.answer(keyOf(ANNA), 'from Anna')
+			expect(client.received()).toEqual([
+				[BEN, undefined, 'from Ben'],
+				[ANNA, 'Anna', 'from Anna']
+			])
+			expect(client.placeholderData.size).toBe(0)
+		} finally {
+			await client.end()
+		}
+	})
+
+	it('remembers at most 64 requests for one ID', () => {
+		const { cache } = makeMapCache()
+		const first = addPlaceholderRequest(cache, keyOf('1@lid'))
+		for (let user = 2; user <= 64; user++) addPlaceholderRequest(cache, keyOf(`${user}@lid`))
+		expect(addPlaceholderRequest(cache, keyOf('1@lid'))).toBe(first)
+		addPlaceholderRequest(cache, keyOf('65@lid'))
+		expect(addPlaceholderRequest(cache, keyOf('1@lid'))).not.toBe(first)
+	})
+
+	it('keeps chats of different kinds apart', () => {
+		const { cache } = makeMapCache()
+		const keys = ['123@g.us', '123@broadcast'].map(remoteJid => ({ remoteJid, fromMe: true, id: ID }))
+		const [first, second] = keys.map(key => addPlaceholderRequest(cache, key))
+		expect(second!.cacheKey).not.toBe(first!.cacheKey)
+	})
+
+	it('uses no key that is made of the ID and the addresses alone', () => {
+		const { cache } = makeMapCache()
+		addPlaceholderRequest(cache, keyOf(ANNA))
+		const { key, cacheKey } = addPlaceholderRequest(cache, keyOf(BEN))
+		const other = { ...key, id: `${key.id}:${key.remoteJid}:${key.participant}` }
+		expect(addPlaceholderRequest(cache, other).cacheKey).not.toBe(cacheKey)
+	})
+
+	it('leaves the entry of another sender that was saved before a restart', async () => {
+		const client = start()
+		const { data, cache } = makeMapCache()
+		data.set(ID, { key: keyOf(ANNA), pushName: 'Anna' })
+		try {
+			await client.answer(keyOf(BEN), 'from Ben', { cache })
+			expect(data.has(ID)).toBe(true)
+			await client.answer(keyOf(ANNA), 'from Anna', { cache })
+			expect(data.has(ID)).toBe(false)
+			expect(client.received()).toEqual([
+				[BEN, undefined, 'from Ben'],
+				[ANNA, 'Anna', 'from Anna']
+			])
+		} finally {
+			await client.end()
+		}
+	})
+
+	it('delivers a message again when you ask for it again', async () => {
+		const client = start({ decryptMessage: async () => encodeWAMessage({ conversation: 'arrived' }) })
+		try {
+			await client.handleMessage(inGroup(encryptedMessage(ID), ANNA))
+			const request = client.sock.requestPlaceholderResend(keyOf(ANNA))
+			await client.wait(2_500)
+			expect(await request).toBeTruthy()
+			await client.answer(keyOf(ANNA), 'asked again')
+			expect(client.received().map(([, , text]) => text)).toEqual(['arrived', 'asked again'])
+		} finally {
+			await client.end()
+		}
+	})
 })
 
 describe('placeholder resend guards (#2591)', () => {
