@@ -533,7 +533,12 @@ it('uses the decryption-time status mode when retrying after the mode changes', 
 	await new Promise<void>(resolve => process.nextTick(resolve))
 	sock.ev.emit('connection.update', { receivedPendingNotifications: true })
 	const id = 'authored-mode-change'
-	sock.messageRetryManager!.incrementRetryCount(id)
+	sock.messageRetryManager!.incrementRetryCount({
+		remoteJid: 'status@broadcast',
+		id,
+		fromMe: false,
+		participant: '200000000002:2@lid'
+	})
 	try {
 		sock.ws.emit('CB:status', {
 			tag: 'status',
@@ -617,7 +622,12 @@ it('shares retry cooldown across phone and linked aliases while keeping scopes s
 			['authored-alias-lid', lid, true],
 			['authored-alias-chat', pn, false]
 		] as const) {
-			sock.messageRetryManager!.incrementRetryCount(id)
+			sock.messageRetryManager!.incrementRetryCount({
+				remoteJid: scoped ? 'status@broadcast' : participant,
+				id,
+				fromMe: false,
+				participant
+			})
 			await sock.sendRetryRequest({
 				tag: scoped ? 'status' : 'message',
 				attrs: {
@@ -714,7 +724,15 @@ it.each([
 	const sock = await retryTestSocket({})
 	const transport = sock.ws as unknown as SyntheticSocket
 	const id = 'authored-missing-sender-key'
-	if (limitReached) while (sock.messageRetryManager!.tryIncrement(id).proceed);
+	if (limitReached)
+		while (
+			sock.messageRetryManager!.tryIncrement({
+				remoteJid: '120363000000001@g.us',
+				id,
+				fromMe: false,
+				participant: '200000000002:2@lid'
+			}).proceed
+		);
 	const delivered: WAMessage[] = []
 	sock.ev.on('messages.upsert', ({ messages }) => delivered.push(...messages))
 	try {
@@ -915,7 +933,7 @@ it('shares the default retry cooldown across incoming and outgoing retries', asy
 		lid = '300000000003:2@lid'
 	await repository.lidMapping.storeLIDPNMappings([{ pn, lid }])
 	try {
-		sock.messageRetryManager!.incrementRetryCount('authored-incoming-chat')
+		sock.messageRetryManager!.incrementRetryCount({ remoteJid: pn, id: 'authored-incoming-chat', fromMe: false })
 		await sock.sendRetryRequest({
 			tag: 'message',
 			attrs: { id: 'authored-incoming-chat', from: pn, t: String(Math.floor(Date.now() / 1000)) },
@@ -1019,9 +1037,10 @@ it.each([
 				}
 			}
 
-			for (let attempt = 0; attempt < 50 && !rows.has(id); attempt++)
+			for (let attempt = 0; attempt < 50 && ![...rows.values()].some(value => typeof value === 'object'); attempt++)
 				await new Promise<void>(resolve => setImmediate(resolve))
-			const cached = rows.get(id) as Partial<WAMessage> | undefined
+			// placeholder entries are keyed by the full identity, with an author-less alias index beside them
+			const cached = [...rows.values()].find(value => typeof value === 'object') as Partial<WAMessage> | undefined
 			expect(cached).toBeDefined()
 			expect(cached?.statusKind).toBe(statusKind)
 			expect(cached?.key).toEqual(expected.key)
@@ -1069,7 +1088,7 @@ it.each([
 			expect(message?.statusKind).toBe(statusKind)
 			expect(message?.key).toEqual(expected.key)
 			expect(requestMetadata).toEqual(originalMetadata)
-			expect(rows.has(id)).toBe(false)
+			expect(rows.size).toBe(0)
 		} finally {
 			rows.clear()
 			try {

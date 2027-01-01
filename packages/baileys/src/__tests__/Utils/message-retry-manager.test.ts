@@ -457,3 +457,62 @@ it('keeps a group payload available to subsequent recipients while enforcing rev
 	m.deleteRecentMessage(group, 'two')
 	expect(m.getRecentMessage(group, 'two')).toBeUndefined()
 })
+
+describe('MessageRetryManager composite message identity', () => {
+	const group = '120363000000001@g.us'
+	const alice = { remoteJid: group, id: 'SAME-ID', fromMe: false, participant: '111@s.whatsapp.net' }
+	const bob = { remoteJid: group, id: 'SAME-ID', fromMe: false, participant: '222@s.whatsapp.net' }
+	const dm = { remoteJid: '333@s.whatsapp.net', id: 'SAME-ID', fromMe: false }
+
+	it('keeps retry counters apart for the same ID from different authors and chats', () => {
+		const m = new MessageRetryManager(silent, 2)
+		expect(m.tryIncrement(alice)).toEqual({ proceed: true, count: 1 })
+		expect(m.tryIncrement(alice)).toEqual({ proceed: true, count: 2 })
+		expect(m.tryIncrement(alice).proceed).toBe(false)
+		// bob and the direct chat have their own limits
+		expect(m.tryIncrement(bob)).toEqual({ proceed: true, count: 1 })
+		expect(m.tryIncrement(dm)).toEqual({ proceed: true, count: 1 })
+		expect(m.getRetryCount(alice)).toBe(2)
+		expect(m.getRetryCount(bob)).toBe(1)
+		m.restoreRetryCount(bob, 5)
+		expect(m.getRetryCount(bob)).toBe(5)
+		expect(m.getRetryCount(dm)).toBe(1)
+		expect(m.hasExceededMaxRetries(bob)).toBe(true)
+		expect(m.hasExceededMaxRetries(dm)).toBe(false)
+	})
+
+	it('cancels only the phone request of the same identity', () => {
+		jest.useFakeTimers()
+		try {
+			const m = new MessageRetryManager(silent, 5)
+			const calls: string[] = []
+			m.schedulePhoneRequest(alice, () => calls.push('alice'), 1000)
+			m.schedulePhoneRequest(bob, () => calls.push('bob'), 1000)
+			m.cancelPendingPhoneRequest(alice)
+			jest.advanceTimersByTime(1000)
+			expect(calls).toEqual(['bob'])
+		} finally {
+			jest.useRealTimers()
+		}
+	})
+
+	it('does not remove a sent message when an incoming message with the same ID fails', () => {
+		const m = new MessageRetryManager(silent, 5)
+		m.addRecentMessage('333@s.whatsapp.net', 'SAME-ID', { conversation: 'sent' })
+		m.addRecentMessage('444@s.whatsapp.net', 'SAME-ID', { conversation: 'sent elsewhere' })
+		m.markRetryFailed(dm)
+		expect(m.getRecentMessage('333@s.whatsapp.net', 'SAME-ID')?.message.conversation).toBe('sent')
+		expect(m.getRecentMessage('444@s.whatsapp.net', 'SAME-ID')?.message.conversation).toBe('sent elsewhere')
+	})
+
+	it('removes only the sent message of the chat that succeeded', () => {
+		const m = new MessageRetryManager(silent, 5)
+		m.addRecentMessage('333@s.whatsapp.net', 'SAME-ID', { conversation: 'one' })
+		m.addRecentMessage('444@s.whatsapp.net', 'SAME-ID', { conversation: 'two' })
+		m.incrementRetryCount({ remoteJid: '333@s.whatsapp.net', id: 'SAME-ID', fromMe: true })
+		m.markRetrySuccess({ remoteJid: '333@s.whatsapp.net', id: 'SAME-ID', fromMe: true }, '333@s.whatsapp.net')
+		expect(m.getRecentMessage('333@s.whatsapp.net', 'SAME-ID')).toBeUndefined()
+		expect(m.getRecentMessage('444@s.whatsapp.net', 'SAME-ID')?.message.conversation).toBe('two')
+		expect(m.getRetryCount({ remoteJid: '333@s.whatsapp.net', id: 'SAME-ID', fromMe: true })).toBe(0)
+	})
+})
