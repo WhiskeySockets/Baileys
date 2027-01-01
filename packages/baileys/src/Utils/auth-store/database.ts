@@ -1,5 +1,12 @@
+import { delay } from '../generics'
 import type { ILogger } from '../logger'
-import { hasSqliteCode } from '../sqlite-errors'
+import {
+	hasSqliteCode,
+	isSqliteBusy,
+	isSqliteBusySnapshot,
+	SQLITE_BUSY_INITIAL_DELAY_MS,
+	SQLITE_BUSY_MAX_DELAY_MS
+} from '../sqlite-errors'
 import { isInTransaction, type SqliteConnection, type SqliteStatement } from '../use-sqlite-auth-state'
 
 export type SqlValue = string | number | boolean | Uint8Array | null
@@ -84,8 +91,8 @@ const placeholders = (columns: readonly string[]) => `(${columns.map(() => '?').
 /**
  * Runs one piece of work at a time, on all SQLite databases of the process. The accounts of a store share a connection,
  * so nothing else may run while a transaction is open on it. A second store on the same file would wait for the first
- * one's transaction by blocking the thread, and the transaction could never end. The drivers do everything on that
- * thread, so nothing gets slower by this.
+ * one's transaction by blocking the thread, and the transaction could never end. Because this queue is shared across
+ * all SQLite files in the process, an async busy wait on one locked file also holds up saves and reads on other files.
  */
 let lastWork: Promise<unknown> = Promise.resolve()
 const inOrder = <T>(work: () => Promise<T>): Promise<T> => {
@@ -104,12 +111,32 @@ const isSqliteRefusal = (error: unknown) => {
 	return hasSqliteCode(error, SQLITE_REFUSALS)
 }
 
-export const openSqliteDatabase = (db: SqliteConnection): SqlDatabase => {
+/** Options for {@link openSqliteDatabase}. */
+export interface SqliteDatabaseOptions {
+	/** How long to retry `SQLITE_BUSY` asynchronously without blocking the event loop. Defaults to `0` (disabled). */
+	busyWaitMs?: number
+}
+
+export const openSqliteDatabase = (db: SqliteConnection, opts?: SqliteDatabaseOptions): SqlDatabase => {
+	const busyWaitMs = opts?.busyWaitMs ?? 0
+	let busyDeadline = 0
+	let busyPause = SQLITE_BUSY_INITIAL_DELAY_MS
 	const statements = new Map<string, SqliteStatement>()
 	const prepare = (text: string) => {
 		let statement = statements.get(text)
 		if (!statement) statements.set(text, (statement = db.prepare(text)))
 		return statement
+	}
+
+	const waitBusy = async (error: unknown): Promise<boolean> => {
+		if (busyWaitMs <= 0 || !isSqliteBusy(error)) return false
+		const now = performance.now()
+		if (!busyDeadline) busyDeadline = now + busyWaitMs
+		const remaining = busyDeadline - now
+		if (remaining <= 0) return false
+		await delay(Math.ceil(Math.min(busyPause, remaining)))
+		busyPause = Math.min(SQLITE_BUSY_MAX_DELAY_MS, busyPause * 2)
+		return true
 	}
 
 	// SQLite has no booleans, and the drivers refuse them
@@ -132,32 +159,41 @@ export const openSqliteDatabase = (db: SqliteConnection): SqlDatabase => {
 	const sql: Sql = {
 		dialect: 'sqlite',
 		all: async (text, params = []) => {
-			const stmt = prepare(text)
 			const bound = bind(params)
 			// node:sqlite's cached StatementSync.all() can keep an earlier column list for SELECT * after ALTER TABLE.
-			const useAll = stmt.all && (db.driver !== 'node:sqlite' || !text.includes('*'))
-			try {
-				return (useAll ? stmt.all!(...bound) : [...stmt.iterate(...bound)]) as SqlRow[]
-			} catch (error) {
-				// `node:sqlite` gives the error of a statement again when the statement is used the next time
-				statements.delete(text)
-				throw error
+			const useAll = db.driver !== 'node:sqlite' || !text.includes('*')
+			while (true) {
+				try {
+					const stmt = prepare(text)
+					return (useAll && stmt.all ? stmt.all(...bound) : [...stmt.iterate(...bound)]) as SqlRow[]
+				} catch (error) {
+					// `node:sqlite` gives the error of a statement again when the statement is used the next time
+					statements.delete(text)
+					if (isSqliteBusySnapshot(error) || !(await waitBusy(error))) throw error
+				}
 			}
 		},
 		run: async (text, params = []) => {
-			try {
-				prepare(text).run(...bind(params))
-			} catch (error) {
-				statements.delete(text)
-				throw error
+			const bound = bind(params)
+			while (true) {
+				try {
+					prepare(text).run(...bound)
+					return
+				} catch (error) {
+					statements.delete(text)
+					if (isSqliteBusySnapshot(error) || !(await waitBusy(error))) throw error
+				}
 			}
 		},
 		runChanges: async (text, params = []) => {
-			try {
-				return Number((prepare(text).run(...bind(params)) as { changes: number | bigint }).changes)
-			} catch (error) {
-				statements.delete(text)
-				throw error
+			const bound = bind(params)
+			while (true) {
+				try {
+					return Number((prepare(text).run(...bound) as { changes: number | bigint }).changes)
+				} catch (error) {
+					statements.delete(text)
+					if (isSqliteBusySnapshot(error) || !(await waitBusy(error))) throw error
+				}
 			}
 		},
 		insert: async (table, columns, rows, onConflict) => {
@@ -168,13 +204,16 @@ export const openSqliteDatabase = (db: SqliteConnection): SqlDatabase => {
 			for (let start = 0; start < rows.length; ) {
 				const size = 2 ** Math.floor(Math.log2(Math.min(rows.length - start, 999 / columns.length)))
 				const values = size === 1 ? row : Array(size).fill(row).join(', ')
-				const params = size === 1 ? rows[start]! : rows.slice(start, start + size).flat()
+				const params = bind(size === 1 ? rows[start]! : rows.slice(start, start + size).flat())
 				const text = `${prefix}${values} ${onConflict}`
-				try {
-					prepare(text).run(...bind(params))
-				} catch (error) {
-					statements.delete(text)
-					throw error
+				while (true) {
+					try {
+						prepare(text).run(...params)
+						break
+					} catch (error) {
+						statements.delete(text)
+						if (isSqliteBusySnapshot(error) || !(await waitBusy(error))) throw error
+					}
 				}
 
 				start += size
@@ -205,31 +244,60 @@ export const openSqliteDatabase = (db: SqliteConnection): SqlDatabase => {
 	const whileOpen = <T>(work: () => Promise<T>) =>
 		inOrder(async () => {
 			if (lost) throw lost
+			busyDeadline = 0
+			busyPause = SQLITE_BUSY_INITIAL_DELAY_MS
 			return work()
 		})
 
-	const runBetween = async <T>(begin: string, work: (sql: Sql) => Promise<T>) => {
-		db.exec(begin)
-		try {
-			const result = await work(sql)
-			db.exec('COMMIT')
-			return result
-		} catch (error) {
+	const waitExec = async (statement: string, firstError: unknown) => {
+		let error = firstError
+		while (true) {
+			if (isSqliteBusySnapshot(error) || !(await waitBusy(error))) throw error
 			try {
-				db.exec('ROLLBACK')
-			} catch {
-				// SQLite may have rolled back already
+				db.exec(statement)
+				return
+			} catch (next) {
+				error = next
+			}
+		}
+	}
+
+	const runBetween = async <T>(begin: string, work: (sql: Sql) => Promise<T>) => {
+		while (true) {
+			try {
+				db.exec(begin)
+			} catch (error) {
+				await waitExec(begin, error)
 			}
 
-			// If not, later changes would look saved without being so. Closing the connection undoes them all.
-			if (isInTransaction(db)) {
-				const message =
-					'SQLite could not undo a failed change, so its connection was closed. What was not saved is lost. Open a new store to go on'
-				lost = Object.assign(new Error(message), { cause: error })
-				close()
-			}
+			try {
+				const result = await work(sql)
+				try {
+					db.exec('COMMIT')
+				} catch (error) {
+					await waitExec('COMMIT', error)
+				}
 
-			throw error
+				return result
+			} catch (error) {
+				try {
+					db.exec('ROLLBACK')
+				} catch {
+					// SQLite may have rolled back already
+				}
+
+				// If not, later changes would look saved without being so. Closing the connection undoes them all.
+				if (isInTransaction(db)) {
+					const message =
+						'SQLite could not undo a failed change, so its connection was closed. What was not saved is lost. Open a new store to go on'
+					lost = Object.assign(new Error(message), { cause: error })
+					close()
+					throw error
+				}
+
+				if (isSqliteBusySnapshot(error) && (await waitBusy(error))) continue
+				throw error
+			}
 		}
 	}
 
@@ -267,6 +335,8 @@ export const openSqliteDatabase = (db: SqliteConnection): SqlDatabase => {
 				const run = () => runBetween('BEGIN IMMEDIATE', work)
 				return isDurable ? durably(run) : run()
 			}),
+		// someone else had the lock for too long, and nothing was saved
+		isTemporary: isSqliteBusy,
 		isRefusal: isSqliteRefusal,
 		lost: () => lost,
 		close: () => whileOpen(async () => close())

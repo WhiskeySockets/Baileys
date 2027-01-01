@@ -15,6 +15,12 @@ import { initAuthCreds } from './auth-utils'
 import { BufferJSON, delay } from './generics'
 import { canJoinSaves } from './joined-saves'
 import { type Member, withMemberInsert } from './member-pairs'
+import {
+	isSqliteBusySnapshot,
+	retrySqliteBusyAsync,
+	runWithSqliteBusyRetry,
+	SQLITE_BUSY_WAIT_MS
+} from './sqlite-errors'
 
 /** A live `better-sqlite3` database handle (the instance type, not the constructor). */
 type BetterSqliteDatabase = BetterSqlite3Module.Database
@@ -338,28 +344,24 @@ const withCause = (message: string, cause: unknown): Error => Object.assign(new 
 
 /** Short synchronous busy timeout so a locked file never stalls the event loop; async retries run up to 5 s. */
 const SYNC_BUSY_TIMEOUT_MS = 5
-const BUSY_MAX_WAIT_MS = 5_000
+const BUSY_MAX_WAIT_MS = SQLITE_BUSY_WAIT_MS
 const BUSY_RETRY_DELAY_MS = 5
 const WRITE_SLICE_MS = 5
 
 const SQLITE_BUSY_CODE = 5
 const SQLITE_LOCKED_CODE = 6
-// SQLITE_BUSY_SNAPSHOT (517) inside an external transaction cannot succeed on retry without rolling back.
-const SQLITE_BUSY_SNAPSHOT_CODE = 517
 
 const isSqliteBusyError = (err: unknown): boolean => {
-	if (!err || typeof err !== 'object') return false
+	if (!err || typeof err !== 'object' || isSqliteBusySnapshot(err)) return false
 	const { code, errcode, errno, message } = err as Record<'code' | 'errcode' | 'errno' | 'message', unknown>
 	// the text can come from a trigger or name a table, so it only counts without a code
 	if (typeof code === 'string' && code.startsWith('SQLITE_')) {
-		return code !== 'SQLITE_BUSY_SNAPSHOT' && /^SQLITE_(?:BUSY|LOCKED)(?:_|$)/.test(code)
+		return /^SQLITE_(?:BUSY|LOCKED)(?:_|$)/.test(code)
 	}
 
 	const num = typeof errcode === 'number' ? errcode : errno
 	if (typeof num === 'number') {
-		return (
-			num !== SQLITE_BUSY_SNAPSHOT_CODE && ((num & 0xff) === SQLITE_BUSY_CODE || (num & 0xff) === SQLITE_LOCKED_CODE)
-		)
+		return (num & 0xff) === SQLITE_BUSY_CODE || (num & 0xff) === SQLITE_LOCKED_CODE
 	}
 
 	return typeof message === 'string' && /database(?: table)? is locked|SQLITE_BUSY/i.test(message)
@@ -367,37 +369,29 @@ const isSqliteBusyError = (err: unknown): boolean => {
 
 const setBusyTimeout = (db: SqliteConnection, ms: number) => db.exec(`PRAGMA busy_timeout = ${ms}`)
 
-const retryBusyAsync = async <T>(
+const retryBusyAsync = <T>(
 	fn: () => T,
 	firstErr: unknown,
 	maxWaitMs: number,
 	assertStillOpen?: () => void
-): Promise<T> => {
-	const deadline = performance.now() + maxWaitMs
-	let lastErr = firstErr
-	while (true) {
-		const remaining = deadline - performance.now()
-		if (remaining <= 0) throw lastErr
-		await delay(Math.min(BUSY_RETRY_DELAY_MS, remaining))
-		assertStillOpen?.()
-		try {
-			return fn()
-		} catch (err) {
-			if (!isSqliteBusyError(err)) throw err
-			lastErr = err
-		}
-	}
-}
+): Promise<T> =>
+	retrySqliteBusyAsync(fn, firstErr, {
+		maxWaitMs,
+		initialDelayMs: BUSY_RETRY_DELAY_MS,
+		maxDelayMs: BUSY_RETRY_DELAY_MS,
+		isRetryable: isSqliteBusyError,
+		beforeRetry: assertStillOpen
+	})
 
 /** Runs `fn` synchronously on the uncontended path; retries asynchronously on `SQLITE_BUSY` when `maxWaitMs > 0`. */
-const runWithBusyRetry = <T>(fn: () => T, maxWaitMs: number, assertStillOpen?: () => void): T | Promise<T> => {
-	try {
-		return fn()
-	} catch (err) {
-		if (maxWaitMs <= 0 || !isSqliteBusyError(err)) throw err
-		return retryBusyAsync(fn, err, maxWaitMs, assertStillOpen)
-	}
-}
+const runWithBusyRetry = <T>(fn: () => T, maxWaitMs: number, assertStillOpen?: () => void): T | Promise<T> =>
+	runWithSqliteBusyRetry(fn, {
+		maxWaitMs,
+		initialDelayMs: BUSY_RETRY_DELAY_MS,
+		maxDelayMs: BUSY_RETRY_DELAY_MS,
+		isRetryable: isSqliteBusyError,
+		beforeRetry: assertStillOpen
+	})
 
 /** Identifies the file of a connection. Undefined for a database in memory, as that belongs to its connection alone. */
 const fileIdOf = (db: SqliteConnection): string | undefined => {

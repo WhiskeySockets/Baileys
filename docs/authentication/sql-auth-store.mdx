@@ -119,7 +119,7 @@ The first process keeps its connection until it tries to save something. Stop it
 - **Open it once per process** and share the store.
 - **Use the same driver everywhere.** If your app or a worker thread opens the file too, pass the same `driver` there, and load only one copy of `better-sqlite3`. Two drivers in one process don't see each other's locks, so saved changes can be lost.
 - **Don't move, replace or copy the file while it is open.** The latest changes are in the `-wal` file next to it.
-- **Don't let other programs lock it.** SQLite runs on the JavaScript thread, so a change that waits for a lock holds up every account in your process. After 5 seconds it fails with "database is locked".
+- **Don't let other programs lock it.** While a change waits for a lock, all other reads and changes of your SQLite stores wait too. After 5 seconds it fails with "database is locked". `saveCreds()` tries up to four times before it fails.
 - **Give each account a cache of its own.** Call `makeCacheableSignalKeyStore()` again for each `store.account()` call.
 
 ## Move an account into the store
