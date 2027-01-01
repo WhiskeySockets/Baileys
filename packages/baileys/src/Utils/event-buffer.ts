@@ -21,6 +21,7 @@ import { flushEvents } from './flush-events'
 import { getKeyAuthor, toNumber, trimUndefined, unixTimestampSeconds } from './generics'
 import type { ILogger } from './logger'
 import { hasContent } from './message-fields'
+import { stringifyMessageIdentity } from './message-identity'
 import {
 	updateMessageWithEventResponse,
 	updateMessageWithPollUpdate,
@@ -1486,4 +1487,4 @@ function concatChats<C extends Partial<Chat>>(a: C, b: Partial<Chat>) {
 	return Object.assign(a, b)
 }
 
-const stringifyMessageKey = (key: WAMessageKey) => `${key.remoteJid},${key.id},${key.fromMe ? '1' : '0'}`
+const stringifyMessageKey = (key: WAMessageKey) => stringifyMessageIdentity(key)
