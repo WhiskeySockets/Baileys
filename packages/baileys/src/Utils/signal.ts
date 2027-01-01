@@ -1,5 +1,5 @@
 import * as core from 'baileys-core'
-import { isSignalError } from 'libsignal'
+import { isSignalError, SignalError } from 'libsignal'
 import { INITIAL_PREKEY_COUNT, KEY_BUNDLE_TYPE } from '../Defaults'
 import type { SignalRepositoryWithLIDStore } from '../Types'
 import type {
@@ -218,6 +218,28 @@ export const xmppPreKey = (pair: KeyPair, id: number): BinaryNode => ({
 const isValidUInt = (n: number | undefined): n is number => typeof n === 'number' && Number.isInteger(n)
 
 /**
+ * Throws if the keys of a device can't be used. Checked here, so that the error counts for this device only and the
+ * others are still set up.
+ */
+const assertCompleteBundle = ({ jid, session }: Parameters<SignalRepositoryWithLIDStore['injectE2ESession']>[0]) => {
+	const { user, device, server } = jidDecode(jid) ?? {}
+	const isHosted = server === 'hosted' || server === 'hosted.lid'
+	if (!user || !server || Number.isNaN(device) || (device === WADeviceId.COEXISTENCE && !isHosted)) {
+		throw new SignalError('INVALID_BUNDLE', 'the keys are for a malformed JID')
+	}
+
+	const { registrationId, signedPreKey, preKey } = session as Partial<typeof session>
+	if (
+		!isValidUInt(registrationId) ||
+		!isValidUInt(signedPreKey?.keyId) ||
+		!signedPreKey?.signature ||
+		(preKey && !isValidUInt(preKey.keyId))
+	) {
+		throw new SignalError('INVALID_BUNDLE', 'the keys are incomplete')
+	}
+}
+
+/**
  * Reads the keys that a device puts in a retry receipt, to start a new session with it.
  *
  * @param receipt - the receipt
@@ -343,6 +365,7 @@ const injectBundles = async (
 						preKey: extractKey(getBinaryNodeChild(node, 'key')!)!
 					}
 				}
+				assertCompleteBundle(bundle)
 			} catch (err) {
 				firstError ??= err
 				continue
