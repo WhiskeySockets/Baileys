@@ -644,12 +644,15 @@ describe('key query of the first message to a contact', () => {
 	})
 
 	it('sends to the rest of a group, and the next message too, when the keys of a device are incomplete', async () => {
-		const { sock, incomplete, send } = makeHarness()
+		const { sock, incomplete, messages, send } = makeHarness()
 		try {
 			incomplete.add(NEW_LID)
 			const others = [device(NEW_LID, 2), ...devicesOf(KNOWN_LID), ...devicesOf(ME_LID)].sort()
-			const [first] = await Promise.all([send(GROUP), send(GROUP)])
+			const [first, second] = await Promise.all([send(GROUP), send(GROUP)])
 			expect(first).toEqual(others)
+			// it goes out with the group's key, which the others have from the first message
+			expect(second).toEqual([])
+			expect(getBinaryNodeChild(messages.get('MSG_2'), 'enc')?.attrs.type).toBe('skmsg')
 		} finally {
 			await sock.end(undefined)
 		}

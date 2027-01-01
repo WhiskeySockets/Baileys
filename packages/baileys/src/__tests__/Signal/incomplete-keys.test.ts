@@ -62,7 +62,11 @@ describe.each([
 		['an empty JID', withJid('')],
 		['a JID without user', withJid('@lid')],
 		['a JID without server', withJid('abc')],
-		['a hosted device with another server', withJid('200000000002:99@lid')]
+		['a hosted device with another server', withJid('200000000002:99@lid')],
+		['a JID with an empty server', withJid('200000000002@')],
+		['a device that is no number', withJid('200000000002:x@lid')],
+		['a negative device', withJid('200000000002:-1@lid')],
+		['a device number that is too large', withJid('200000000002:4294967297@lid')]
 	])('%s: fails for this device only', async (_, edit) => {
 		const { repository } = openInMemory(lidLayout)
 		const users = Array.from({ length: 5 }, (_, i) => makeUser(i))
@@ -89,6 +93,7 @@ describe.each([
 		const answer = { tag: 'iq', attrs: {}, content: [{ tag: 'list', attrs: {}, content: [makeUser(0), makeUser(1)] }] }
 		const withoutKeys = new Set([jidOf(0), jidOf(1)])
 		const error = await parseAndInjectE2ESessions(answer, repository, true, withoutKeys).catch((err: unknown) => err)
+		expect(error).toEqual(new Error('disk full'))
 		expect(isSignalError(error)).toBe(false)
 		expect(withoutKeys.size).toBe(0)
 	})

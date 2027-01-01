@@ -223,7 +223,7 @@ const isValidUInt = (n: number | undefined): n is number => typeof n === 'number
 const assertCompleteBundle = ({ jid, session }: Parameters<SignalRepositoryWithLIDStore['injectE2ESession']>[0]) => {
 	const { user, device, server } = jidDecode(jid) ?? {}
 	const isHosted = server === 'hosted' || server === 'hosted.lid'
-	if (!user || (device === WADeviceId.COEXISTENCE && !isHosted)) {
+	if (!user || !server || Number.isNaN(device) || (device === WADeviceId.COEXISTENCE && !isHosted)) {
 		throw new SignalError('INVALID_BUNDLE', 'the keys are for a malformed JID')
 	}
 
