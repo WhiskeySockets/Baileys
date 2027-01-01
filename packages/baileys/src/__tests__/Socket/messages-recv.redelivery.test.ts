@@ -407,3 +407,81 @@ describe('two messages in one chat', () => {
 		}
 	)
 })
+
+describe('group text recovered from the phone', () => {
+	it.each([
+		'phone first',
+		'delivery metadata',
+		'same mentions',
+		'changed mentions',
+		'direct first',
+		'different group',
+		'different sender',
+		'different text',
+		'empty response'
+	] as const)('%s', async scenario => {
+		const { sock, teardown } = await setup()
+		try {
+			const key = { id: 'TEXT1', remoteJid: GROUP, participant: SENDER, fromMe: false }
+			const extended = (jid: string) => ({
+				extendedTextMessage: { text: 'hello', contextInfo: { mentionedJid: [jid] } }
+			})
+			const original: WAMessage = {
+				key,
+				messageTimestamp: 1700000000,
+				message: scenario.endsWith('mentions') ? extended(SENDER) : { conversation: 'hello' }
+			}
+			const events: (string | undefined)[] = []
+			const updates: string[] = []
+			sock.ev.on('messages.upsert', ({ messages, requestId }) => {
+				for (const m of messages)
+					if (m.key.id === key.id && (m.message?.conversation || m.message?.extendedTextMessage?.text))
+						events.push(requestId)
+			})
+			sock.ev.on('chats.update', chats => {
+				for (const chat of chats) if (chat.id) updates.push(chat.id)
+			})
+			const deliver = async (msg: WAMessage) => {
+				await sock.upsertInboundMessage(msg, 'notify')
+				sock.ev.flush()
+			}
+
+			if (scenario === 'direct first') await deliver(original)
+			await sock.placeholderResendCache.set(key.id, { key: { ...key } })
+			const bytes = proto.WebMessageInfo.encode({
+				...original,
+				key: { ...key, participant: undefined },
+				message: scenario === 'empty response' ? undefined : original.message
+			}).finish()
+			await deliver({
+				key: { id: 'RESPONSE', remoteJid: '1234567890@s.whatsapp.net', fromMe: true },
+				messageTimestamp: 1700000001,
+				message: {
+					protocolMessage: {
+						type: proto.Message.ProtocolMessage.Type.PEER_DATA_OPERATION_REQUEST_RESPONSE_MESSAGE,
+						peerDataOperationRequestResponseMessage: {
+							stanzaId: 'REQUEST',
+							peerDataOperationResult: [{ placeholderMessageResendResponse: { webMessageInfoBytes: bytes } }]
+						}
+					}
+				}
+			})
+			const direct = structuredClone(original)
+			if (scenario === 'delivery metadata')
+				direct.message = { ...direct.message, senderKeyDistributionMessage: { groupId: GROUP } }
+			if (scenario === 'changed mentions') direct.message = extended('200000000000000@lid')
+			if (scenario === 'different group') direct.key.remoteJid = OTHER_GROUP
+			if (scenario === 'different sender') direct.key.participant = '200000000000000@lid'
+			if (scenario === 'different text') direct.message = { conversation: 'different' }
+			await deliver(direct)
+			if (scenario === 'phone first' || scenario === 'delivery metadata' || scenario === 'same mentions') {
+				expect(events).toStrictEqual(['REQUEST'])
+				expect(updates).toContain(GROUP)
+			} else if (scenario === 'direct first') expect(events).toStrictEqual([undefined, 'REQUEST'])
+			else if (scenario === 'empty response') expect(events).toStrictEqual([undefined])
+			else expect(events).toStrictEqual(['REQUEST', undefined])
+		} finally {
+			await teardown()
+		}
+	})
+})
