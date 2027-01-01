@@ -6,7 +6,8 @@ import {
 	isJidBroadcast,
 	isJidGroup,
 	isLidUser,
-	isPnUser
+	isPnUser,
+	jidDecode
 } from '../WABinary'
 import { OnDemandLRU } from './bounded-lru'
 
@@ -16,7 +17,7 @@ type PlaceholderRequest = { key: WAMessageKey; cacheKey: string; requestId?: str
 const requestsByCache = new WeakMap<CacheStore, OnDemandLRU<string, PlaceholderRequest[]>>()
 
 const addressKind = (jid: string) =>
-	isLidUser(jid) || isHostedLidUser(jid) ? 'lid' : isPnUser(jid) || isHostedPnUser(jid) ? 'pn' : 'other'
+	isLidUser(jid) || isHostedLidUser(jid) ? 'lid' : isPnUser(jid) || isHostedPnUser(jid) ? 'pn' : jidDecode(jid)?.server
 
 type Address = string | null | undefined
 

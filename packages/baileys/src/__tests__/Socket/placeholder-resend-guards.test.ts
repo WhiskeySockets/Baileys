@@ -446,6 +446,13 @@ describe('phone requests for messages with the same ID', () => {
 		expect(addPlaceholderRequest(cache, keyOf('1@lid'))).not.toBe(first)
 	})
 
+	it('keeps chats of different kinds apart', () => {
+		const { cache } = makeMapCache()
+		const keys = ['123@g.us', '123@broadcast'].map(remoteJid => ({ remoteJid, fromMe: true, id: ID }))
+		const [first, second] = keys.map(key => addPlaceholderRequest(cache, key))
+		expect(second!.cacheKey).not.toBe(first!.cacheKey)
+	})
+
 	it('leaves the entry of another sender that was saved before a restart', async () => {
 		const client = start()
 		const { data, cache } = makeMapCache()
