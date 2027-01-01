@@ -16,6 +16,7 @@ import type {
 import { WAMessageStatus } from '../Types'
 import { isJidBroadcast, isJidGroup } from '../WABinary'
 import { NO_MESSAGE_FOUND_ERROR_TEXT } from './decode-wa-message'
+import { describeError } from './describe-error'
 import { registerDueEvents } from './due-events'
 import { flushEvents } from './flush-events'
 import { getKeyAuthor, toNumber, trimUndefined, unixTimestampSeconds } from './generics'
@@ -201,7 +202,8 @@ export const makeEventBufferWith = (
 	logger: ILogger,
 	runListeners?: (run: () => boolean) => boolean
 ): BaileysBufferableEventEmitter => {
-	const ev = new EventEmitter()
+	// rejections are handled here, also in an app that turned on `EventEmitter.captureRejections`
+	const ev = new EventEmitter({ captureRejections: false })
 	const historyCache = new Set<string>()
 
 	let data = makeBufferData()
@@ -251,12 +253,34 @@ export const makeEventBufferWith = (
 	let errors: unknown[] | undefined
 	// the listeners set it during `emit`, which TypeScript doesn't see in `send`
 	const getErrors = () => errors
+	/**
+	 * Nobody waits for listeners, so the error of an async one would be an unhandled rejection, which ends the process.
+	 * As with `EventEmitter.captureRejections`, an app that listens to `error` gets it instead, and can throw it.
+	 */
+	const reportRejection = (error: unknown, events: string[]) =>
+		// outside of the promise, so what an `error` listener throws is an ordinary uncaught error
+		process.nextTick(() => {
+			if (ev.listenerCount('error')) {
+				ev.emit('error', error)
+				return
+			}
+
+			logger.error(
+				{ err: describeError(error), event: events.join() },
+				events.includes('creds.update')
+					? 'a listener of creds.update failed, the credentials may not be saved'
+					: 'an async listener failed'
+			)
+		})
+
 	/** `emit` calls the listeners as usual, but one that throws doesn't keep the event from the others. */
-	const protect = (listener: Listener, beforeCall?: () => boolean) => {
+	const protect = (name: string | symbol, listener: Listener, beforeCall?: () => boolean) => {
+		const onRejected = (error: unknown) => reportRejection(error, [String(name)])
 		function protectedListener(this: unknown, ...args: unknown[]) {
 			if (beforeCall && !beforeCall()) return
 			try {
-				return Reflect.apply(listener, this, args)
+				const result = Reflect.apply(listener, this, args) as PromiseLike<unknown> | undefined
+				if (typeof result?.then === 'function') result.then(undefined, onRejected)
 			} catch (error) {
 				if (!inSend) throw error
 				;(errors ??= []).push(error)
@@ -270,12 +294,12 @@ export const makeEventBufferWith = (
 	const { on, once } = ev
 	const isPlain = (name: string | symbol, listener: Listener) => name === 'error' || typeof listener !== 'function'
 	ev.on = ev.addListener = (name, listener: Listener) =>
-		on.call(ev, name, isPlain(name, listener) ? listener : protect(listener))
+		on.call(ev, name, isPlain(name, listener) ? listener : protect(name, listener))
 	// `on` returns the emitter, so apps can get here
 	ev.once = (name, listener: Listener) => {
 		if (isPlain(name, listener)) return once.call(ev, name, listener)
 		let isCalled = false
-		const protectedListener = protect(listener, () => {
+		const protectedListener = protect(name, listener, () => {
 			if (isCalled) return false
 			ev.off(name, protectedListener)
 			return (isCalled = true)
@@ -458,7 +482,13 @@ export const makeEventBufferWith = (
 	const emitter: BaileysBufferableEventEmitter = {
 		process(handler) {
 			const listener = async (map: BaileysEventData) => {
-				await handler(map)
+				// before the handler, which may change the map
+				const events = Object.keys(map)
+				try {
+					await handler(map)
+				} catch (error) {
+					reportRejection(error, events)
+				}
 			}
 
 			ev.on('event', listener)

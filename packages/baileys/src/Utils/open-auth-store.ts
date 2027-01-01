@@ -15,7 +15,7 @@ export interface AuthStoreState {
 	 * Saves the credentials. Call it on every `creds.update`. If Postgres can't be reached, it tries again for a few
 	 * seconds.
 	 *
-	 * @throws an error of the database. Handle it: an event listener that rejects ends the process
+	 * @throws an error of the database. Handle it: in an event listener it would only be logged
 	 */
 	saveCreds(): Promise<void>
 	/**

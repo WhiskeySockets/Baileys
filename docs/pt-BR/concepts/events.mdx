@@ -61,7 +61,7 @@ stop()
 
 ## Tratar erros nos listeners
 
-O Baileys não espera pelos seus listeners nem captura os erros deles. Quando um listener `async` lança um erro, o Node.js acusa uma rejeição não tratada e encerra o processo. Capture os erros dentro do listener, por mensagem, para que uma mensagem com problema não interrompa as outras:
+O Baileys não espera pelos seus listeners. Quando um listener `async` ou um handler de `process()` falha, o Baileys registra o erro com o nome do evento no nível `error`, e o seu app continua rodando. Nada executa o listener de novo, então o que ele não salvou continua sem ser salvo. Se o seu logger estiver silencioso, você não vê o erro. Capture os erros dentro do listener, por mensagem, para que uma mensagem com problema não interrompa as outras:
 
 ```typescript
 sock.ev.on('messages.upsert', async ({ messages, type }) => {
@@ -78,6 +78,17 @@ sock.ev.on('messages.upsert', async ({ messages, type }) => {
 ```
 
 Isso vale tanto para `ev.on` quanto para `ev.process`.
+
+Para receber esses erros você mesmo, por exemplo no seu monitoramento, escute `error`. O Baileys então os entrega ao seu listener e não os registra no log. Se o seu listener lançar o erro, o processo termina, e um supervisor pode reiniciá-lo. `error` não está nos tipos de eventos, então o TypeScript precisa de um cast:
+
+```typescript
+import type { EventEmitter } from 'node:events'
+
+const emitter = sock.ev as unknown as EventEmitter
+emitter.on('error', (error) => {
+  throw error
+})
+```
 
 ### Erros do socket
 
