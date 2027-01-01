@@ -234,12 +234,18 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 			try {
 				readGroups(await queryGroups(jids, 'get_participating_groups_paginated'), data, lidMappings, truncatedGroups)
 			} catch (err) {
-				config.logger.warn({ err, jids }, 'failed to fetch large participating groups')
+				config.logger.warn(
+					{ err: describeError(err), count: jids.length },
+					'failed to fetch large participating groups'
+				)
 			}
 		}
 
 		if (truncatedGroups.length) {
-			config.logger.warn({ groups: truncatedGroups }, 'large participating groups came back truncated again')
+			config.logger.warn(
+				{ count: truncatedGroups.length, sizes: truncatedGroups.map(g => g.size) },
+				'large participating groups came back truncated again'
+			)
 		}
 
 		await storeLidMappings(lidMappings)

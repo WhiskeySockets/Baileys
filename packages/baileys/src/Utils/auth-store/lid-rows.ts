@@ -1,6 +1,6 @@
 import { findOtherIdentities, listDevice, mergeSenderKeys, sessionIdentityOf } from '../../Signal/lid-layout'
 import type { LidLayout } from '../../Types'
-import { WADeviceId } from '../../WABinary'
+import { jidDecode, WADeviceId } from '../../WABinary'
 import type { ILogger } from '../logger'
 import type { Sql, SqlRow } from './database'
 import { senderKeyFromGo, senderKeyToGo, sessionFromGo } from './records'
@@ -92,7 +92,10 @@ const mergeRows = (byLid: SqlRow, byPn: SqlRow, logger: ILogger) => {
 		}
 	})
 	if (lidKey && pnKey) return senderKeyToGo(mergeSenderKeys(lidKey, pnKey))
-	logger.warn({ group: byLid.chat_id }, 'could not read one of two sender keys of a member, keeping the other one')
+	logger.warn(
+		{ server: jidDecode(String(byLid.chat_id))?.server },
+		'could not read one of two sender keys of a member, keeping the other one'
+	)
 	return pnKey ? byPn.sender_key : byLid.sender_key
 }
 

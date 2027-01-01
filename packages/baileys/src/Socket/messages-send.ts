@@ -643,7 +643,15 @@ export const makeMessagesSocket = (
 			]
 		}
 
-		logger.debug({ attrs: node.attrs, messageIds }, 'sending receipt for messages')
+		logger.debug(
+			{
+				type: node.attrs.type,
+				...(node.attrs.class ? { class: node.attrs.class } : {}),
+				count: messageIds.length,
+				messageIds
+			},
+			'sending receipt for messages'
+		)
 		await sendNode(node)
 	}
 
@@ -1120,7 +1128,7 @@ export const makeMessagesSocket = (
 		const uniqueJids = [...new Set(jids)]
 		const jidsRequiringFetch: string[] = []
 
-		logger.debug({ jids }, 'assertSessions call with jids')
+		logger.debug({ count: jids.length }, 'assertSessions call with jids')
 
 		// an app may check sessions before it connects
 		const wasOpen = ws.isOpen
@@ -1162,7 +1170,7 @@ export const makeMessagesSocket = (
 			for (const pn of pns) wireJidOf.set(pn, lidByPnDevice.get(deviceOf(pn)) ?? pn)
 			const wireJids = [...wireJidOf.values()]
 
-			logger.debug({ jidsRequiringFetch, wireJids }, 'fetching sessions')
+			logger.debug({ count: jidsRequiringFetch.length, wireCount: wireJids.length }, 'fetching sessions')
 			// those that get usable keys are taken out, and all of them when the store fails
 			const missing = new Set(wireJids)
 			let result: BinaryNode | undefined
@@ -1362,7 +1370,8 @@ export const makeMessagesSocket = (
 		 * which another process with this login can use by now
 		 */
 		isForPhone = false,
-		patch = socketPatch
+		patch = socketPatch,
+		msgId?: string
 	) => {
 		if (!recipientJids.length) {
 			return { nodes: [] as BinaryNode[], shouldIncludeDeviceIdentity: false }
@@ -1397,7 +1406,7 @@ export const makeMessagesSocket = (
 
 							if (isOwnDevice(jid) && !isExactSenderDevice) {
 								msgToEncrypt = dsmMessage
-								logger.debug({ jid }, 'Using DSM for own device')
+								logger.debug({ device: jidDecode(jid)?.device ?? 0 }, 'Using DSM for own device')
 							}
 						}
 
@@ -1439,7 +1448,11 @@ export const makeMessagesSocket = (
 					} catch (err) {
 						if (isForPhone && isBoom(err, DisconnectReason.connectionClosed)) throw err
 						failures.push({ jid, cause: err })
-						logger.error({ jid, err: describeError(err) }, 'Failed to encrypt for recipient')
+						const decoded = jidDecode(jid)
+						logger.error(
+							{ msgId, device: decoded?.device ?? 0, server: decoded?.server, err: describeError(err) },
+							'Failed to encrypt for recipient'
+						)
 						return null
 					}
 				}
@@ -1453,7 +1466,7 @@ export const makeMessagesSocket = (
 		)
 		let sessionError: unknown
 		if (lost.size) {
-			logger.warn({ jids: [...lost] }, 'setting up sessions that are gone')
+			logger.warn({ msgId, count: lost.size }, 'setting up sessions that are gone')
 			sessionError = await assertSessionsForSend([...lost])
 			const others = failures.filter(({ jid }) => !lost.has(jid))
 			failures.splice(0, failures.length, ...others)
@@ -1487,9 +1500,13 @@ export const makeMessagesSocket = (
 			// trawling individual "Failed to encrypt for recipient" lines.
 			logger.warn(
 				{
+					msgId,
 					succeededCount: nodes.length,
 					failedCount: failures.length,
-					failed: failures.map(f => ({ jid: f.jid, error: String(f.cause) }))
+					failed: failures.map(f => {
+						const decoded = jidDecode(f.jid)
+						return { device: decoded?.device ?? 0, server: decoded?.server, error: String(f.cause) }
+					})
 				},
 				'createParticipantNodes: partial encryption failure'
 			)
@@ -1529,7 +1546,7 @@ export const makeMessagesSocket = (
 		results.forEach((result, index) => {
 			if (result.status === 'rejected') {
 				logger.warn(
-					{ err: describeError(result.reason), target: targets[index], statusId: statusKey.id },
+					{ err: describeError(result.reason), server: jidDecode(targets[index])?.server, statusId: statusKey.id },
 					'failed to send status mention'
 				)
 			}
@@ -1569,7 +1586,7 @@ export const makeMessagesSocket = (
 			device => !sentTo.has(device.jid)
 		)
 		if (!missed.length || revokedMessages.has(id)) return
-		logger.debug({ jid, devices: missed.map(device => device.jid) }, 'sending the message to devices it missed')
+		logger.debug({ msgId: id, count: missed.length }, 'sending the message to devices it missed')
 		sentToMissedDevices?.set(messageAckKey(jid, id), true)
 		await resend(missed)
 	}
@@ -1754,7 +1771,7 @@ export const makeMessagesSocket = (
 				})
 			} catch (err) {
 				logger.warn(
-					{ botJid, err: describeError(err) },
+					{ msgId, server: jidDecode(botJid)?.server, err: describeError(err) },
 					'Failed to encrypt inline bot copy; sending to chat without <bot>'
 				)
 				return undefined
@@ -1857,7 +1874,7 @@ export const makeMessagesSocket = (
 							}
 						]
 					}
-					logger.debug({ msgId, serverId }, `sending newsletter reaction to ${jid}`)
+					logger.debug({ msgId, serverId }, 'sending newsletter reaction')
 					if (sendOverrides) applySendOverrides(stanza, sendOverrides)
 					await sendWithAckTracking(stanza, true, false)
 					// the server accepted it. The reaction keeps its own key: server_id belongs to the post.
@@ -1940,7 +1957,7 @@ export const makeMessagesSocket = (
 					},
 					content: binaryNodeContent
 				}
-				logger.debug({ msgId }, `sending newsletter message to ${jid}`)
+				logger.debug({ msgId }, 'sending newsletter message')
 				if (sendOverrides) applySendOverrides(stanza, sendOverrides)
 				const serverId = await sendWithAckTracking(stanza, !!newsletterMutation, trackParentAck)
 				if (serverId && newsletterMessage) {
@@ -2000,7 +2017,7 @@ export const makeMessagesSocket = (
 								? await cachedGroupMetadata(jid)
 								: undefined // todo: should we rely on the cache specially if the cache is outdated and the metadata has new fields?
 						if (groupData && Array.isArray(groupData?.participants)) {
-							logger.trace({ jid, participants: groupData.participants.length }, 'using cached group metadata')
+							logger.trace({ participants: groupData.participants.length }, 'using cached group metadata')
 						} else if (!isStatus) {
 							groupData = await groupMetadata(jid) // TODO: start storing group participant list + addr mode in Signal & stop relying on this
 						}
@@ -2119,7 +2136,10 @@ export const makeMessagesSocket = (
 							!!otherRecipients.length,
 							false,
 							undefined,
-							ready
+							ready,
+							false,
+							socketPatch,
+							msgId
 						),
 						createParticipantNodesInternal(
 							otherRecipients,
@@ -2129,7 +2149,10 @@ export const makeMessagesSocket = (
 							false,
 							false,
 							undefined,
-							ready
+							ready,
+							false,
+							socketPatch,
+							msgId
 						)
 					]).catch((err: unknown) => {
 						throw sessionError ?? err
@@ -2235,7 +2258,8 @@ export const makeMessagesSocket = (
 							undefined,
 							ready,
 							false,
-							patchMessageBeforeSending
+							patchMessageBeforeSending,
+							msgId
 						),
 						createParticipantNodesInternal(
 							otherRecipients,
@@ -2247,7 +2271,8 @@ export const makeMessagesSocket = (
 							undefined,
 							ready,
 							false,
-							patchMessageBeforeSending
+							patchMessageBeforeSending,
+							msgId
 						)
 					]).catch((err: unknown) => {
 						throw sessionError ?? err
@@ -2396,7 +2421,7 @@ export const makeMessagesSocket = (
 					}
 
 					if (senderKeyRecipients.length) {
-						logger.debug({ senderKeyJids: senderKeyRecipients }, 'sending new sender key')
+						logger.debug({ count: senderKeyRecipients.length }, 'sending new sender key')
 
 						const senderKeyMsg: proto.IMessage = {
 							senderKeyDistributionMessage: {
@@ -2421,7 +2446,10 @@ export const makeMessagesSocket = (
 							false,
 							false,
 							undefined,
-							ready
+							ready,
+							false,
+							socketPatch,
+							msgId
 						).catch((err: unknown) => {
 							// with no device able to decrypt the skmsg, the send has failed
 							if (!anyDeviceHasKey) {
@@ -2462,9 +2490,9 @@ export const makeMessagesSocket = (
 				const useLidIdentity = (isLid || isBot) && !!meLid
 				const ownId = useLidIdentity ? meLid : meId
 				if (useLidIdentity) {
-					logger.debug({ to: jid, ownId }, 'Using LID identity for @lid/@bot conversation')
+					logger.debug({ server: jidDecode(jid)?.server }, 'Using LID identity for @lid/@bot conversation')
 				} else {
-					logger.debug({ to: jid, ownId }, 'Using PN identity for @s.whatsapp.net conversation')
+					logger.debug({ server: jidDecode(jid)?.server }, 'Using PN identity for @s.whatsapp.net conversation')
 				}
 
 				const { user: ownUser } = jidDecode(ownId)!
@@ -2533,13 +2561,7 @@ export const makeMessagesSocket = (
 								)
 						}
 
-						logger.debug(
-							{
-								deviceCount: devices.length,
-								devices: devices.map(d => `${d.user}:${d.device}@${jidDecode(d.jid)?.server}`)
-							},
-							'Device enumeration complete with unified addressing'
-						)
+						logger.debug({ deviceCount: devices.length }, 'Device enumeration complete with unified addressing')
 					}
 				}
 
@@ -2549,7 +2571,7 @@ export const makeMessagesSocket = (
 				for (const { jid } of devices) {
 					const isExactSenderDevice = jid === meId || (meLid && jid === meLid)
 					if (isExactSenderDevice) {
-						logger.debug({ jid, meId, meLid }, 'Skipping exact sender device (whatsmeow pattern)')
+						logger.debug('Skipping exact sender device (whatsmeow pattern)')
 						continue
 					}
 
@@ -2581,7 +2603,8 @@ export const makeMessagesSocket = (
 						undefined,
 						ready,
 						isPeerCategory,
-						patchMessageBeforeSending
+						patchMessageBeforeSending,
+						msgId
 					),
 					createParticipantNodesInternal(
 						otherRecipients,
@@ -2593,7 +2616,8 @@ export const makeMessagesSocket = (
 						encodedProtoCache,
 						ready,
 						false,
-						patchMessageBeforeSending
+						patchMessageBeforeSending,
+						msgId
 					)
 				]).catch((err: unknown) => {
 					throw sessionError ?? err
@@ -2659,7 +2683,7 @@ export const makeMessagesSocket = (
 							}
 						} catch (err) {
 							logger.warn(
-								{ err: describeError(err), jid: destinationJid },
+								{ err: describeError(err), msgId, server: jidDecode(destinationJid)?.server },
 								'failed to build SKDM for retry, sending without it'
 							)
 						}
@@ -2815,7 +2839,7 @@ export const makeMessagesSocket = (
 					content: encodeSignedDeviceIdentity(authState.creds.account!, true)
 				})
 
-				logger.debug({ jid }, 'adding device identity')
+				logger.debug({ msgId }, 'adding device identity')
 			}
 
 			// WAWebReportingTokenUtils: there is nobody to report in the chat with yourself
@@ -2838,10 +2862,13 @@ export const makeMessagesSocket = (
 					const reportingNode = await getMessageReportingToken(encoded, reportingMessage, reportingKey)
 					if (reportingNode) {
 						;(stanza.content as BinaryNode[]).push(reportingNode)
-						logger.trace({ jid }, 'added reporting token to message')
+						logger.trace({ msgId }, 'added reporting token to message')
 					}
 				} catch (error: any) {
-					logger.warn({ jid, trace: error?.stack }, 'failed to attach reporting token')
+					logger.warn(
+						{ msgId, server: jidDecode(jid)?.server, trace: error?.stack },
+						'failed to attach reporting token'
+					)
 				}
 			}
 
@@ -2856,7 +2883,10 @@ export const makeMessagesSocket = (
 
 			// Treat expired tokens the same as missing
 			if (tcTokenBuffer?.length && isTcTokenExpired(existingTokenEntry?.timestamp, serverProps.tcTokenLifetime)) {
-				logger.debug({ jid: destinationJid, timestamp: existingTokenEntry?.timestamp }, 'tctoken expired')
+				logger.debug(
+					{ msgId, server: jidDecode(destinationJid)?.server, timestamp: existingTokenEntry?.timestamp },
+					'tctoken expired'
+				)
 				tcTokenBuffer = undefined
 			}
 
@@ -2872,7 +2902,10 @@ export const makeMessagesSocket = (
 				try {
 					await authState.keys.set({ tctoken: { [tcTokenJid]: cleared } })
 				} catch (err: any) {
-					logger.debug({ jid: destinationJid, err: err?.message }, 'failed to persist tctoken expiry cleanup')
+					logger.debug(
+						{ msgId, server: jidDecode(destinationJid)?.server, err: err?.message },
+						'failed to persist tctoken expiry cleanup'
+					)
 				}
 			}
 
@@ -2955,7 +2988,7 @@ export const makeMessagesSocket = (
 			}
 
 			if (sendOverrides) applySendOverrides(stanza, sendOverrides)
-			logger.debug({ msgId }, `sending message to ${participants.length} devices`)
+			logger.debug({ msgId, deviceCount: participants.length }, 'sending message')
 
 			if (trackParentAck) {
 				await sendWithAckTracking(stanza, !!awaitServerAck, true, distributionHash, onOtherDevices)
@@ -3060,7 +3093,7 @@ export const makeMessagesSocket = (
 			await scheduledMessageCache.set(pendingScheduledMessageCacheKey(scheduled.revealKeyId), pending)
 			await scheduledMessageCache.set(sentScheduledMessageCacheKey(key.remoteJid!, key.id!), scheduled.revealKeyId)
 		} catch (error) {
-			logger.warn({ error: describeError(error), key }, 'scheduled message could not be stored')
+			logger.warn({ error: describeError(error), msgId: key.id }, 'scheduled message could not be stored')
 		}
 	}
 
@@ -3147,7 +3180,11 @@ export const makeMessagesSocket = (
 		const alternate = await (
 			isLidJid(deviceJid) ? lidMapping.getPNForLID(deviceJid) : lidMapping.getLIDForPN(deviceJid, { useUSync: false })
 		).catch((err: unknown) => {
-			logger.warn({ err: describeError(err), deviceJid }, 'failed to map the device that needs the sender key')
+			const decoded = jidDecode(deviceJid)
+			logger.warn(
+				{ err: describeError(err), device: decoded?.device ?? 0, server: decoded?.server },
+				'failed to map the device that needs the sender key'
+			)
 			return null
 		})
 		const isDevice = (jid: string) =>
@@ -3721,10 +3758,7 @@ export const makeMessagesSocket = (
 			await relayMessage(groupJid, notice.message!, { messageId: notice.key.id! })
 		} catch (err) {
 			// the bundle is already delivered; report the notice failure without losing the result
-			logger.warn(
-				{ err: describeError(err), group: groupJid, bundle: bundle.key.id },
-				'failed to send the group history notice'
-			)
+			logger.warn({ err: describeError(err), bundle: bundle.key.id }, 'failed to send the group history notice')
 			result.noticeError = err instanceof Error ? err : new Error(String(err))
 			return result
 		}

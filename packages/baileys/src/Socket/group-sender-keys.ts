@@ -187,7 +187,8 @@ export const makeGroupSenderKeys = ({
 							: null
 				if (alternate) users.add(jidNormalizedUser(alternate))
 			} catch (err) {
-				logger.warn({ err: describeError(err), jid: user }, 'failed to map a group member')
+				logger.warn({ err: describeError(err), server: jidDecode(user)?.server }, 'failed to map a group member')
+				logger.debug({ jid: user }, 'group member mapping target')
 			}
 		}
 
@@ -351,7 +352,11 @@ export const makeGroupSenderKeys = ({
 				// With the answer of WhatsApp, later changes are clear again. Nothing waits for it.
 				if (isPn(user)) {
 					signalRepository.lidMapping.getLIDForPN(user).catch(err => {
-						logger.warn({ err: describeError(err), jid: user }, 'failed to look up the LID of a changed group member')
+						logger.warn(
+							{ err: describeError(err), server: jidDecode(user)?.server },
+							'failed to look up the LID of a changed group member'
+						)
+						logger.debug({ jid: user }, 'changed group member LID lookup target')
 					})
 				}
 			}
@@ -371,7 +376,8 @@ export const makeGroupSenderKeys = ({
 				const isPending = () => (checkedChanges.get(groupJid) ?? 0) < change
 				await rotateIf(groupJid, memory => isPending() && wasSentKey(memory, users, device), { jids, device })
 			} catch (err) {
-				logger.warn({ err: describeError(err), groupJid }, 'failed to replace our group sender key')
+				logger.warn({ err: describeError(err) }, 'failed to replace our group sender key')
+				logger.debug({ groupJid }, 'group sender key rotation target')
 			}
 		}
 	}

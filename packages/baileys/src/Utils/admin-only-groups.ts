@@ -1,6 +1,7 @@
 import { proto } from 'protococktail'
 import type { GroupMetadata, GroupParticipant, SignalRepositoryWithLIDStore, SocketConfig, WAMessage } from '../Types'
 import { isHostedLidUser, isHostedPnUser, isJidGroup, isLidUser, isPnUser, jidDecode } from '../WABinary'
+import { describeError } from './describe-error'
 import type { ILogger } from './logger'
 import { KEY_FIELDS } from './message-fields'
 
@@ -128,7 +129,10 @@ export const makeNonAdminMessageCheck = (
 
 			return admins.every(admin => canCompare(admin, sender) && !isSameUser(admin, sender))
 		} catch (error) {
-			logger.warn({ error, key: message.key }, 'failed to check the sender against the cached group admins')
+			logger.warn(
+				{ error: describeError(error), msgId: message.key.id },
+				'failed to check the sender against the cached group admins'
+			)
 			return false
 		}
 	}

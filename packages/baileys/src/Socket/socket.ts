@@ -1051,7 +1051,7 @@ export const makeSocket = (config: SocketConfig) => {
 		const result = await awaitNextMessage<Uint8Array>(init)
 		const handshake = proto.HandshakeMessage.decode(result)
 
-		logger.trace({ handshake }, 'handshake recv from WA')
+		logger.trace({ hasServerHello: !!handshake.serverHello }, 'handshake recv from WA')
 
 		const keyEnc = noise.processHandshake(handshake, creds.noiseKey)
 
@@ -2285,7 +2285,10 @@ export const makeSocket = (config: SocketConfig) => {
 	// The ref on screen has not expired, so it is shown again rather than spending the next one.
 	ws.on('CB:notification,type:companion_reg_refresh', (node: BinaryNode) => {
 		if (!getBinaryNodeChild(node, 'companion_reg_refresh') && !getBinaryNodeChild(node, 'pair-device-rotate-qr')) {
-			logger.warn({ attrs: node.attrs }, 'companion_reg_refresh without an expected child, ignoring')
+			logger.warn(
+				{ id: node.attrs.id, type: node.attrs.type },
+				'companion_reg_refresh without an expected child, ignoring'
+			)
 			return
 		}
 

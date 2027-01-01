@@ -556,7 +556,7 @@ async function processMessageAddon(
 		case 'pollEdit': {
 			const edit = result.message.protocolMessage
 			if (!edit?.editedMessage) {
-				logger?.warn({ key: message.key, kind: result.kind }, 'decrypted edit carries no edited message')
+				logger?.warn({ msgId: message.key.id, kind: result.kind }, 'decrypted edit carries no edited message')
 				break
 			}
 
@@ -586,7 +586,7 @@ async function processMessageAddon(
 		case 'pollAddOption': {
 			const pollAddOption = result.message.pollAddOptionMessage
 			if (!pollAddOption?.addOption?.optionName) {
-				logger?.warn({ key: message.key }, 'decrypted poll add-option carries no option')
+				logger?.warn({ msgId: message.key.id }, 'decrypted poll add-option carries no option')
 				break
 			}
 
@@ -599,7 +599,7 @@ async function processMessageAddon(
 				const creation = getPollCreationMessage(parent)
 				if (!creation) {
 					logger?.warn(
-						{ key: message.key, targetKey: result.targetKey },
+						{ msgId: message.key.id, targetMsgId: result.targetKey.id },
 						'dropping poll add-option: parent is not a poll'
 					)
 					break
@@ -615,7 +615,7 @@ async function processMessageAddon(
 					))
 				if (creation.allowAddOption !== true && !creatorAdded) {
 					logger?.warn(
-						{ key: message.key, targetKey: result.targetKey },
+						{ msgId: message.key.id, targetMsgId: result.targetKey.id },
 						'dropping poll add-option: parent poll does not allow additions'
 					)
 					break
@@ -892,7 +892,11 @@ const processMessage = async (
 				!message.key.fromMe
 			) {
 				logger?.warn(
-					{ msgId: message.key.id, type: protocolMsg.type, from: message.key.participant || message.key.remoteJid },
+					{
+						msgId: message.key.id,
+						type: protocolMsg.type,
+						server: jidDecode(message.key.participant || message.key.remoteJid || undefined)?.server
+					},
 					'dropping spoofed self-only protocolMessage from non-self origin'
 				)
 				return

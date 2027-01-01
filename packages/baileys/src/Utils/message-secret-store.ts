@@ -238,7 +238,7 @@ export class MessageSecretStore {
 			this.pending.set(id, record)
 			this.scheduleFlush()
 		} catch (err) {
-			this.logger?.warn({ err: describeError(err), key }, 'failed to queue message secret')
+			this.logger?.warn({ err: describeError(err), msgId: key.id }, 'failed to queue message secret')
 		}
 	}
 
@@ -287,7 +287,7 @@ export class MessageSecretStore {
 			const secret = toMessageSecretBytes(record.secret)
 			return secret?.length === 32 ? { messageSecret: secret, timestampS: record.timestampS } : undefined
 		} catch (err) {
-			this.logger?.warn({ err: describeError(err), key }, 'failed to read stored message secret')
+			this.logger?.warn({ err: describeError(err), msgId: key.id }, 'failed to read stored message secret')
 			return undefined
 		}
 	}
@@ -474,7 +474,10 @@ export class MessageSecretStore {
 					this.chatDeletes.set(prefix, whole ? undefined : Math.max(queued ?? 0, untilS))
 				}
 			} catch (err) {
-				this.logger?.warn({ err: describeError(err), jid }, 'failed to queue message secret delete of chat')
+				this.logger?.warn(
+					{ err: describeError(err), server: jidDecode(jid)?.server },
+					'failed to queue message secret delete of chat'
+				)
 			}
 
 			// one key store scan for every chat queued meanwhile, e.g. during an initial app state sync

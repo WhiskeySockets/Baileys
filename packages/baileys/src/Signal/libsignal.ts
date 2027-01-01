@@ -1181,7 +1181,7 @@ async function injectSessionAt(
 	const { jid, session, onlyIfMissing } = bundle
 	const request = keyRequests.get(bundle)
 	const setUp = (sessionStore: SignalStore = store) => {
-		logger.trace({ jid }, 'injecting E2EE session')
+		logger.trace({ device: address.deviceId, hasPreKey: !!session.preKey }, 'injecting E2EE session')
 		return processPreKeyBundle(
 			sessionStore,
 			address,

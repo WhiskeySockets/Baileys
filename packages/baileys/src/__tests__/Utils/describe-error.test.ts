@@ -116,12 +116,14 @@ describe('the log of keys that could not be saved', () => {
 		await decrypt()
 		expect(fullMessage.messageStubType).toBe(proto.WebMessageInfo.StubType.CIPHERTEXT)
 		expect(JSON.stringify(lines)).not.toContain(SAVED)
+		expect(JSON.stringify(lines)).not.toContain('9990001')
 		expect(lines).toContainEqual(
 			expect.objectContaining({
 				msg: 'failed to decrypt message',
 				err: expect.objectContaining(expected),
-				key: expect.objectContaining({ id: 'ONE' }),
-				author: ALICE
+				msgId: 'ONE',
+				server: 'lid',
+				device: 0
 			})
 		)
 	})
