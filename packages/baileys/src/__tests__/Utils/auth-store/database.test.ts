@@ -71,19 +71,24 @@ describe.each(drivers)('a SQLite connection (%s)', driver => {
 		const { store, commits } = await open()
 		const [alice, bob] = [await store.account('alice'), await store.account('bob')]
 		await alice.saveCreds()
-		expect(commits).toEqual([NORMAL, NORMAL, NORMAL])
+		expect(commits).toEqual([NORMAL, NORMAL])
+		expect(settings()).toEqual(NORMAL)
 		commits.length = 0
 
 		pair(alice.state.creds, JID, LID)
 		await alice.saveCreds()
 		await alice.saveCreds()
 		await alice.state.keys.set({ 'pre-key': { '1': Curve.generateKeyPair() } })
-		expect(commits).toEqual([FULL, NORMAL, NORMAL])
+		expect(commits).toEqual([FULL, NORMAL])
+		expect(settings()).toEqual(NORMAL)
 		commits.length = 0
 
 		// here the first keys save the device
 		pair(bob.state.creds, '555:5@s.whatsapp.net', '9555:5@lid')
 		await bob.state.keys.set({ 'pre-key': { '1': Curve.generateKeyPair() } })
+		await bob.saveCreds()
+		expect(commits).toEqual([FULL])
+		bob.state.creds.me!.name = 'Bob'
 		await bob.saveCreds()
 		expect(commits).toEqual([FULL, NORMAL])
 		expect(settings()).toEqual(NORMAL)
@@ -186,6 +191,7 @@ describe.each(drivers)('a SQLite connection (%s)', driver => {
 		const { state, saveCreds } = await store.account('alice')
 		await saveCreds()
 		isBroken = true
+		pair(state.creds, JID, LID)
 		state.creds.accountSyncCounter = 7
 		await expect(saveCreds()).rejects.toThrow('disk I/O error')
 		isBroken = false
@@ -205,6 +211,7 @@ describe.each(drivers)('a SQLite connection (%s)', driver => {
 		})
 		const { state, saveCreds, close } = await store.account('alice')
 		isBroken = true
+		pair(state.creds, JID, LID)
 		state.creds.accountSyncCounter = 7
 		await expect(saveCreds()).rejects.toThrow('disk I/O error')
 		isBroken = false

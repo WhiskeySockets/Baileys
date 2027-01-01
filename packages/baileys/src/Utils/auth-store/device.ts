@@ -205,6 +205,18 @@ export type SavedCreds = {
 	device?: DeviceRow
 }
 
+/** Whether two snapshots have the same `whatsmeow_device` key and column values. */
+export const sameDevice = (a: SavedCreds | undefined, b: SavedCreds): boolean => {
+	if (!a || a.device?.jid !== b.device?.jid) return false
+	const [da, db] = [a.device, b.device]
+	return (
+		!da ||
+		da.values.every((v, i) =>
+			v instanceof Uint8Array ? bytesOf(v).equals(bytesOf(db!.values[i])) : v === db!.values[i]
+		)
+	)
+}
+
 export const snapshotCreds = (creds: AuthenticationCreds): SavedCreds => ({
 	text: encodeCreds(creds),
 	nextPreKeyId: creds.nextPreKeyId,
