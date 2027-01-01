@@ -1050,10 +1050,17 @@ describe('event-buffer', () => {
 			expect(message.messageStubType).toBeUndefined()
 		})
 
-		it('gives way to the copy of another participant', () => {
-			const { give, finish } = start()
+		it('keeps both when the copy is from another participant', () => {
+			// IDs are chosen by the sender, so the same ID from another participant is another message:
+			// it neither replaces the readable one nor is dropped as its failed copy
+			const { ev, give, messages } = start()
 			give({ ...failed, key: { ...key, participant: '987654@lid' } })
-			expect(finish()).toMatchObject({ key: { participant: '987654@lid' }, messageStubType: CIPHERTEXT })
+			ev.flush()
+			ev.destroy()
+			const found = messages.filter(({ key }) => key.id === 'ONE')
+			expect(found).toHaveLength(2)
+			expect(found.find(m => m.key.participant === '123456@lid')?.message).toEqual({ conversation: 'first' })
+			expect(found.find(m => m.key.participant === '987654@lid')).toMatchObject({ messageStubType: CIPHERTEXT })
 		})
 
 		it('gives way to a view-once marker', () => {
@@ -1730,4 +1737,53 @@ it('keeps the next history request when a listener fails on the previous one', (
 	ev.flush()
 	expect(seen).toEqual(['first', 'second'])
 	ev.destroy()
+})
+
+describe('event-buffer composite message identity', () => {
+	it('keeps group messages with the same ID from different participants apart', () => {
+		const ev = makeEventBuffer(makeTestLogger())
+		const received: BaileysEventMap['messages.upsert'][] = []
+		ev.on('messages.upsert', data => received.push(data))
+		const group = '120363000000001@g.us'
+		const from = (participant: string, text: string) => ({
+			key: { remoteJid: group, id: 'SAME-ID', fromMe: false, participant },
+			message: { conversation: text }
+		})
+
+		ev.buffer()
+		ev.emit('messages.upsert', { messages: [from('111@s.whatsapp.net', 'first')], type: 'notify' })
+		ev.emit('messages.upsert', { messages: [from('222@s.whatsapp.net', 'second')], type: 'notify' })
+		// the same message again still merges into its own entry
+		ev.emit('messages.upsert', { messages: [from('111@s.whatsapp.net', 'first')], type: 'notify' })
+		ev.flush()
+
+		expect(received).toHaveLength(1)
+		expect(received[0]!.messages.map(m => m.message?.conversation).sort()).toEqual(['first', 'second'])
+		ev.destroy()
+	})
+
+	it('does not let a delete for one participant drop another participant message with the same ID', () => {
+		const ev = makeEventBuffer(makeTestLogger())
+		const received: BaileysEventMap['messages.upsert'][] = []
+		ev.on('messages.upsert', data => received.push(data))
+		const group = '120363000000001@g.us'
+
+		ev.buffer()
+		ev.emit('messages.upsert', {
+			messages: [
+				{
+					key: { remoteJid: group, id: 'SAME-ID', fromMe: false, participant: '111@s.whatsapp.net' },
+					message: { conversation: 'kept' }
+				}
+			],
+			type: 'notify'
+		})
+		ev.emit('messages.delete', {
+			keys: [{ remoteJid: group, id: 'SAME-ID', fromMe: false, participant: '222@s.whatsapp.net' }]
+		})
+		ev.flush()
+
+		expect(received[0]?.messages.map(m => m.message?.conversation)).toEqual(['kept'])
+		ev.destroy()
+	})
 })
