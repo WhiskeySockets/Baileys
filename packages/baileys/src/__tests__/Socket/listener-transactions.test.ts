@@ -208,9 +208,10 @@ const setup = async (makeStore: (dir: string) => Promise<Store>) => {
 			await sock.end(undefined)
 			await pause(20)
 			// a save that is still writing needs the folder
-			await Promise.all(saves)
+			const results = await Promise.allSettled(saves)
 			await store.close?.()
 			await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+			expect(results.filter(result => result.status === 'rejected')).toEqual([])
 		}
 	}
 }
