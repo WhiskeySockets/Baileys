@@ -97,7 +97,7 @@ export const resolveCachedDevices = async (
 			deviceResults.push({ ...device, jid: isKey ? key : jidEncode(device.user, device.server, device.device) })
 		}
 
-		if (logger.level === 'trace') logger.trace({ key }, 'using cache for devices')
+		if (logger.level === 'trace') logger.trace({ count: devices.length }, 'using cache for devices')
 	}
 
 	return { deviceResults, toFetch }

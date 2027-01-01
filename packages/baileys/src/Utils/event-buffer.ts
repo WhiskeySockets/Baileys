@@ -927,7 +927,7 @@ function append<E extends BufferableEvent>(
 				if (id && !upsert) {
 					upsert = data.historySets.chats[id]
 					if (upsert) {
-						logger.debug({ chatId: id }, 'absorbed chat upsert in chat set')
+						logger.debug('absorbed chat upsert in chat set')
 					}
 				}
 
@@ -1008,7 +1008,7 @@ function append<E extends BufferableEvent>(
 				if (!upsert) {
 					upsert = data.historySets.contacts[contact.id]
 					if (upsert) {
-						logger.debug({ contactId: contact.id }, 'absorbed contact upsert in contact set')
+						logger.debug('absorbed contact upsert in contact set')
 					}
 				}
 
@@ -1057,7 +1057,7 @@ function append<E extends BufferableEvent>(
 				if (!existing) {
 					existing = data.historySets.messages[key]
 					if (existing) {
-						logger.debug({ messageId: key }, 'absorbed message upsert in message set')
+						logger.debug({ msgId: message.key.id }, 'absorbed message upsert in message set')
 					}
 				}
 
@@ -1294,7 +1294,7 @@ function append<E extends BufferableEvent>(
 			typeof chat?.unreadCount === 'number' &&
 			chat.unreadCount > 0
 		) {
-			logger.debug({ chatId: chat.id }, 'decrementing chat counter')
+			logger.debug({ msgId: message.key.id }, 'decrementing chat counter')
 			chat.unreadCount -= 1
 			if (chat.unreadCount === 0 && !sinceRead) {
 				delete chat.unreadCount

@@ -1018,7 +1018,7 @@ export class LIDMappingStore {
 		const inflightMap = (this.inflightLIDLookups ??= new LiveMap())
 		const inflight = inflightMap.get(cacheKey)
 		if (inflight) {
-			this.logger.trace(`Coalescing getLIDsForPNs request for ${sortedPns.length} PNs`)
+			this.logger.trace({ count: sortedPns.length }, 'coalescing getLIDsForPNs request')
 			return inflight
 		}
 
@@ -1045,7 +1045,7 @@ export class LIDMappingStore {
 			decoded.server === 'hosted' ? 'hosted.lid' : 'lid'
 		}`
 
-		this.logger.trace(`getLIDForPN: ${pn} → ${deviceSpecificLid} (user mapping with device ${pnDevice})`)
+		this.logger.trace({ device: pnDevice, server: decoded.server }, 'resolved LID for PN')
 		return { lid: deviceSpecificLid, pn }
 	}
 
@@ -1098,8 +1098,8 @@ export class LIDMappingStore {
 					if (pns.length === 1) return [pair]
 					;(successfulPairs ??= {})[pn] = pair
 				} else if (useUSync && !this.conflicts?.get(pnUser)) {
-					this.logger.trace(`No LID mapping found for PN user ${pnUser}; batch getting from USync`)
 					const device = decoded.device || 0
+					this.logger.trace({ device, server: decoded.server }, 'no cached LID mapping for PN; fetching via USync')
 					let normalizedPn = jidNormalizedUser(pn)
 					if (isHostedPnUser(normalizedPn)) {
 						normalizedPn = `${pnUser}@s.whatsapp.net`
@@ -1144,7 +1144,8 @@ export class LIDMappingStore {
 							const deviceSpecificLid = `${lidUser}${!!device ? `:${device}` : ``}@${device === WADeviceId.COEXISTENCE ? 'hosted.lid' : 'lid'}`
 
 							this.logger.trace(
-								`getLIDForPN: USYNC success for ${pair.pn} → ${deviceSpecificLid} (user mapping with device ${device})`
+								{ device, server: device === WADeviceId.COEXISTENCE ? 'hosted' : 's.whatsapp.net' },
+								'resolved LID for PN via USync'
 							)
 
 							const deviceSpecificPn = `${pnUser}${!!device ? `:${device}` : ``}@${device === WADeviceId.COEXISTENCE ? 'hosted' : 's.whatsapp.net'}`
@@ -1177,7 +1178,7 @@ export class LIDMappingStore {
 		const inflightMap = (this.inflightPNLookups ??= new LiveMap())
 		const inflight = inflightMap.get(cacheKey)
 		if (inflight) {
-			this.logger.trace(`Coalescing getPNsForLIDs request for ${sortedLids.length} LIDs`)
+			this.logger.trace({ count: sortedLids.length }, 'coalescing getPNsForLIDs request')
 			return inflight
 		}
 
@@ -1197,7 +1198,7 @@ export class LIDMappingStore {
 			decoded.domainType === WAJIDDomains.HOSTED_LID ? 'hosted' : 's.whatsapp.net'
 		}`
 
-		this.logger.trace(`Found reverse mapping: ${lid} → ${pnJid}`)
+		this.logger.trace({ device: lidDevice, server: decoded.server }, 'resolved reverse PN mapping for LID')
 		return { lid, pn: pnJid }
 	}
 
@@ -1232,6 +1233,7 @@ export class LIDMappingStore {
 					: [...new Set(pending.map(item => `${item.lidUser}_reverse`))]
 			const stored = inTransaction ? await this.readRows(reverseKeys, true) : await this.readPairs(reverseKeys, true)
 
+			let missingCount = 0
 			for (const { lid, lidUser, decoded } of pending) {
 				const pnUser = (!inTransaction && this.mappingCache.getPn(lidUser)) || stored[`${lidUser}_reverse`]
 				if (pnUser && typeof pnUser === 'string') {
@@ -1239,8 +1241,12 @@ export class LIDMappingStore {
 					if (lids.length === 1) return [pair]
 					;(successfulPairs ??= {})[lid] = pair
 				} else {
-					this.logger.trace(`No reverse mapping found for LID user: ${lidUser}`)
+					missingCount++
 				}
+			}
+
+			if (missingCount) {
+				this.logger.trace({ count: missingCount, requested: lids.length }, 'no reverse PN mapping found for LID')
 			}
 		}
 

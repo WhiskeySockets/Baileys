@@ -53,6 +53,7 @@ import {
 import { prepareChatThemeMessage } from './chat-theme'
 import { validateEvent, validatePoll } from './content-checks'
 import { sha256 } from './crypto'
+import { describeError } from './describe-error'
 import { largeThumbnailFields, makeThumbnail, startDocumentPreview } from './document-preview'
 import { getFutureProofMessage, isViewOnceContent, wrapContent } from './future-proof-message'
 import { generateMessageIDV2, getKeyAuthor, toNumber, unixTimestampSeconds } from './generics'
@@ -1339,7 +1340,7 @@ export const generateWAMessageContent = async (
 				}
 			} catch (err) {
 				// the query fails for a group without a picture, or when we may not see it
-				options.logger?.warn({ err, groupJid: message.groupInvite.jid }, 'failed to fetch group invite thumbnail')
+				options.logger?.warn({ err: describeError(err) }, 'failed to fetch group invite thumbnail')
 			}
 		}
 	} else if (hasNonNullishProperty(message, 'pin')) {
@@ -2365,7 +2366,7 @@ export const downloadMediaMessage = async <Type extends 'buffer' | 'stream'>(
 		const status = error?.output?.statusCode ?? error?.status
 		// a re-upload request is encrypted with the media key, which channel media doesn't have
 		if (ctx && !isChannel && typeof status === 'number' && REUPLOAD_REQUIRED_STATUS.includes(status)) {
-			ctx.logger.info({ key: message.key }, 'sending reupload media request...')
+			ctx.logger.info({ msgId: message.key.id }, 'sending reupload media request...')
 			// request reupload
 			message = await ctx.reuploadRequest(message)
 			const result = await downloadMsg()

@@ -2,7 +2,7 @@ import type { LRUCache } from 'lru-cache'
 import type { proto } from 'protococktail'
 import type { MessageSendOverrides } from '../Types/Message'
 import type { RecentMessageCacheOptions } from '../Types/Socket'
-import { isJidGroup } from '../WABinary'
+import { isJidGroup, jidDecode } from '../WABinary'
 import { makeBoundedLRU, OnDemandLRU } from './bounded-lru'
 import type { ILogger } from './logger'
 
@@ -264,7 +264,7 @@ export class MessageRetryManager {
 				this.groupCache.status.set(keyStr, true)
 			}
 
-			this.logger.debug(`Added message to retry cache: ${to}/${id}`)
+			this.logger.debug({ msgId: id, group: true }, 'added message to retry cache')
 			return
 		}
 
@@ -274,7 +274,7 @@ export class MessageRetryManager {
 			this.groupStatusIds.set(keyStr, true)
 		}
 
-		this.logger.debug(`Added message to retry cache: ${to}/${id}`)
+		this.logger.debug({ msgId: id }, 'added message to retry cache')
 	}
 
 	/**
@@ -339,8 +339,9 @@ export class MessageRetryManager {
 		if (errorCode !== undefined && MAC_ERROR_CODES.has(errorCode)) {
 			this.sessionRecreateHistory.set(jid, Date.now())
 			this.statistics.sessionRecreations++
+			const decoded = jidDecode(jid)
 			this.logger.warn(
-				{ jid, errorCode: RetryReason[errorCode] },
+				{ server: decoded?.server, device: decoded?.device ?? 0, errorCode: RetryReason[errorCode] },
 				'MAC error detected, forcing immediate session recreation'
 			)
 			return {
@@ -481,7 +482,7 @@ export class MessageRetryManager {
 			callback()
 		}, delay)
 
-		this.logger.debug(`Scheduled phone request for message ${messageId} with ${delay}ms delay`)
+		this.logger.debug({ msgId: messageId, delayMs: delay }, 'scheduled phone request for message')
 	}
 
 	/**
@@ -492,7 +493,7 @@ export class MessageRetryManager {
 		if (timeout) {
 			clearTimeout(timeout)
 			delete this.pendingPhoneRequests[messageId]
-			this.logger.debug(`Cancelled pending phone request for message ${messageId}`)
+			this.logger.debug({ msgId: messageId }, 'cancelled pending phone request for message')
 		}
 	}
 

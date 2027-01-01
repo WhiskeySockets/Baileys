@@ -532,7 +532,7 @@ export const decryptMessageNode = (
 								})
 							} catch (err) {
 								logger.error(
-									{ key: fullMessage.key, err: describeError(err) },
+									{ msgId: fullMessage.key.id, err: describeError(err) },
 									'failed to process sender key distribution message'
 								)
 							}
@@ -549,12 +549,13 @@ export const decryptMessageNode = (
 						}
 					} catch (err: unknown) {
 						if (inbound?.isStopped) throw err
+						const decodedAuthor = jidDecode(author)
 						const errorContext = {
-							key: fullMessage.key,
+							msgId: fullMessage.key.id,
 							err: describeError(err),
 							messageType: tag === 'plaintext' ? 'plaintext' : attrs.type,
-							sender,
-							author,
+							server: decodedAuthor?.server,
+							device: decodedAuthor?.device ?? 0,
 							isSessionRecordError: isSessionRecordError(err)
 						}
 

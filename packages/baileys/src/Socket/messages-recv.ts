@@ -522,7 +522,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		const messages = processGroupHistoryBundle(message, history, { meId, meLid })
 		// imported messages skip processMessage, so their secrets (poll votes, edits, ...) are stored here
 		messageSecretStore.rememberMessages(messages)
-		logger.info({ bundle: message.key.id, group: groupJid, count: messages.length }, 'imported group history bundle')
+		logger.info({ bundle: message.key.id, count: messages.length }, 'imported group history bundle')
 		if (messages.length) {
 			ev.emit('messaging-history.set', { chats: [], contacts: [], messages })
 		}
@@ -684,29 +684,29 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	}
 
 	// A cache that fails must not stop the retry receipt: the message also says how often it was sent again.
-	const readRetryCount = async (key: string) => {
+	const readRetryCount = async (key: string, msgId: string) => {
 		try {
 			return (await msgRetryCache.get<number>(key)) ?? 0
 		} catch (error) {
-			logger.warn({ error: describeError(error), key }, 'failed to read the retry count')
+			logger.warn({ error: describeError(error), msgId }, 'failed to read the retry count')
 			return 0
 		}
 	}
 
-	const saveRetryCount = async (key: string, count: number) => {
+	const saveRetryCount = async (key: string, count: number, msgId: string) => {
 		try {
 			await msgRetryCache.set(key, count)
 		} catch (error) {
-			logger.warn({ error: describeError(error), key }, 'failed to save the retry count')
+			logger.warn({ error: describeError(error), msgId }, 'failed to save the retry count')
 		}
 	}
 
 	const incrementRetryAndGet = async (msgId: string, participant: string, minCount: number) => {
 		return retryLocks.withLock(retryLockRef(msgId, participant), async () => {
 			const key = `${msgId}:${participant}`
-			const stored = await readRetryCount(key)
+			const stored = await readRetryCount(key, msgId)
 			const next = Math.max(stored, minCount) + 1
-			await saveRetryCount(key, next)
+			await saveRetryCount(key, next, msgId)
 			return { next, isFirst: !stored }
 		})
 	}
@@ -866,7 +866,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		// would hit `undefined` as a key. Up the call stack `messageKey`
 		// is non-optional so the `id` check is the only real concern.
 		if (!messageKey.id) {
-			logger.warn({ messageKey }, 'requestPlaceholderResend called with undefined message id')
+			logger.warn(
+				{ fromMe: messageKey.fromMe, server: jidDecode(messageKey.remoteJid ?? undefined)?.server },
+				'requestPlaceholderResend called with undefined message id'
+			)
 			return
 		}
 
@@ -1309,7 +1312,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				storeOrRevealScheduledMessage(node, msg, scheduled, revealKeyId)
 			)
 		} catch (error) {
-			logger.warn({ error: describeError(error), key: msg.key }, 'failed to process scheduled message')
+			logger.warn({ error: describeError(error), msgId: msg.key.id }, 'failed to process scheduled message')
 		}
 	}
 
@@ -1332,7 +1335,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					logger.debug({ key: msg.key }, 'revealed scheduled message with a key that arrived first')
 					return
 				} catch (error) {
-					logger.warn({ error, key: msg.key }, 'failed to decrypt scheduled message with an early reveal key')
+					logger.warn(
+						{ error: describeError(error), msgId: msg.key.id },
+						'failed to decrypt scheduled message with an early reveal key'
+					)
 				}
 			}
 		}
@@ -1366,7 +1372,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			)
 		} catch (error) {
 			// WA Web drops a record it can't decrypt
-			logger.warn({ error, key: pending.key }, 'failed to decrypt scheduled message')
+			logger.warn({ error: describeError(error), msgId: pending.key.id }, 'failed to decrypt scheduled message')
 			await scheduledMessageCache.del(pendingScheduledMessageCacheKey(revealKeyId))
 			return
 		}
@@ -1436,7 +1442,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			}
 
 			if (!(await isSameScheduledMessageChat(notificationChat, pending.key.remoteJid ?? undefined))) {
-				logger.warn({ key: pending.key }, 'scheduled message reveal is for another chat, ignoring')
+				logger.warn({ msgId: pending.key.id }, 'scheduled message reveal is for another chat, ignoring')
 				return
 			}
 
@@ -1489,7 +1495,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 
 		if (status !== 'SUCCESS') {
-			logger.warn({ key: pending.key, status }, 'scheduled message failed to post')
+			logger.warn({ msgId: pending.key.id, status }, 'scheduled message failed to post')
 			ev.emit('messages.update', [{ key: pending.key, update: { status: WAMessageStatus.ERROR } }])
 			return
 		}
@@ -1850,7 +1856,15 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		// an unpaired companion has no creds.me yet but still acks notifications (companion_reg_refresh);
 		// only message acks carry our id
 		const stanza = buildAckStanza(node, errorCode, authState.creds.me?.id)
-		logger.debug({ recv: { tag: node.tag, attrs: node.attrs }, sent: stanza.attrs }, 'sent ack')
+		logger.debug(
+			{
+				tag: node.tag,
+				id: node.attrs.id,
+				type: node.attrs.type,
+				...(errorCode !== undefined ? { error: errorCode } : {})
+			},
+			'sent ack'
+		)
 		await sendNode(stanza)
 	}
 
@@ -1980,12 +1994,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		if (messageRetryManager) {
 			const attempt = await retryLocks.withLock(retryLockRef(msgId, retryParticipant), async () => {
 				// the durable count outlives the in-memory one, e.g. across a reconnect
-				const stored = await readRetryCount(key)
+				const stored = await readRetryCount(key, msgId)
 				const isFirst = !stored && !messageRetryManager.getRetryCount(key)
 				messageRetryManager.restoreRetryCount(key, Math.max(stored, incomingEncRetryCount))
 				const result = { ...messageRetryManager.tryIncrement(key), isFirst }
 				if (result.proceed) {
-					await saveRetryCount(key, result.count)
+					await saveRetryCount(key, result.count, msgId)
 				}
 
 				return result
@@ -2039,13 +2053,16 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				recreateReason = result.reason
 
 				if (shouldRecreateSession) {
-					logger.debug({ fromJid, retryCount, reason: recreateReason }, 'recreating session for retry')
+					logger.debug({ msgId, retryCount, reason: recreateReason }, 'recreating session for retry')
 					// Delete existing session to force recreation
 					await signalRepository.deleteSession([sessionJid], sessionScope ?? 'default')
 					forceIncludeKeys = true
 				}
 			} catch (error) {
-				logger.warn({ error, fromJid }, 'failed to check session recreation')
+				logger.warn(
+					{ error: describeError(error), msgId, server: jidDecode(fromJid)?.server },
+					'failed to check session recreation'
+				)
 			}
 		}
 
@@ -2671,7 +2688,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				}
 			}
 
-			logger.debug({ from }, 'device list updated, dropped the cached devices')
+			logger.debug({ count: changed.size, hasHash: !!hash }, 'device list updated, dropped the cached devices')
 			return
 		}
 
@@ -2734,19 +2751,22 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				}
 
 				deviceLookups.markChanged(byUser.keys())
-				for (const [user, entries] of byUser) {
-					if (tag === 'update') {
-						logger.debug({ user }, `${user}'s device list updated, dropping cached devices`)
+				if (tag === 'update') {
+					logger.debug({ count: byUser.size }, 'device list updated, dropping cached devices')
+					for (const user of byUser.keys()) {
 						await userDevicesCache?.del(user)
-						continue
 					}
 
+					return
+				}
+
+				for (const [user, entries] of byUser) {
 					const existingCache: FullJid[] = (await userDevicesCache?.get<FullJid[]>(user)) || []
 					if (!existingCache.length || !matchesDeviceRoster(user, existingCache)) {
 						// No baseline yet; skip applying the delta so getUSyncDevices can
 						// later fetch the full device list. Caching just the notification
 						// entries would make a partial list look authoritative.
-						logger.debug({ user, tag }, 'device list not cached, deferring to USync refresh')
+						logger.debug({ tag, server: jidDecode(user)?.server }, 'device list not cached, deferring to USync refresh')
 						continue
 					}
 
@@ -3094,7 +3114,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				: undefined
 		const fallbackJid = senderLid ?? (await resolveTcTokenJid(from, getLIDForPN))
 
-		logger.debug({ from, storageJid: fallbackJid }, 'processing privacy token notification')
+		logger.debug(
+			{ server: jidDecode(from)?.server, hasSenderLid: !!senderLid },
+			'processing privacy token notification'
+		)
 
 		await storeIncomingTcTokens(node, fallbackJid)
 	}
@@ -3172,7 +3195,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				candidates.push(jidNormalizedUser(alternate))
 			}
 		} catch (err) {
-			logger.warn({ err: describeError(err), requester }, 'failed to resolve alternate addressing for retry requester')
+			logger.warn(
+				{ err: describeError(err), server: jidDecode(requester)?.server },
+				'failed to resolve alternate addressing for retry requester'
+			)
 		}
 
 		return candidates
@@ -3196,7 +3222,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				: await signalRepository.lidMapping.getLIDForPN(user, { useUSync: false })
 			return isGroupHistoryReceiver(bundle.messageHistoryMetadata, [alternate])
 		} catch (err) {
-			logger.warn({ err: describeError(err), requester }, 'failed to map history bundle retry requester')
+			logger.warn(
+				{ err: describeError(err), server: jidDecode(requester)?.server },
+				'failed to map history bundle retry requester'
+			)
 			return false
 		}
 	}
@@ -3208,7 +3237,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		if (!lookup) {
 			lookup = groupMetadata(jid)
 				.catch(err => {
-					logger.warn({ err: describeError(err), jid }, 'could not check whether a retry requester is in the group')
+					logger.warn({ err: describeError(err) }, 'could not check whether a retry requester is in the group')
 					return undefined
 				})
 				.finally(() => groupLookups.delete(jid))
@@ -3339,7 +3368,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						groupStatusIds.add(id)
 					}
 
-					logger.debug({ jid: remoteJid, id }, 'found message in retry cache')
+					logger.debug({ msgId: id }, 'found message in retry cache')
 				}
 			}
 
@@ -3347,7 +3376,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			if (!msg) {
 				msg = await getMessage({ ...key, id })
 				if (msg) {
-					logger.debug({ jid: remoteJid, id }, 'found message via getMessage')
+					logger.debug({ msgId: id }, 'found message via getMessage')
 				}
 			}
 
@@ -3356,7 +3385,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			}
 
 			if (msg && !(await isAllowedRetryRequester(remoteJid, id, msg, participant))) {
-				logger.warn({ jid: remoteJid, id, participant }, 'ignoring retry request from a non-recipient')
+				const requester = jidDecode(participant)
+				logger.warn(
+					{ msgId: id, server: requester?.server, device: requester?.device ?? 0 },
+					'ignoring retry request from a non-recipient'
+				)
 				msg = undefined
 				deniedUnauthorized = true
 			} else if (msg && messageRetryManager && !isJidBroadcast(remoteJid)) {
@@ -3378,7 +3411,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		// with `lidLayout`, looking up a session can move it to the LID, which must not happen once the socket has ended
 		const hasLidLayout = !!authState.keys.lidLayout
 		if (hasLidLayout && !ws.isOpen) {
-			logger.debug({ jid: remoteJid, ids }, 'connection ended before the messages were sent again')
+			logger.debug({ ids }, 'connection ended before the messages were sent again')
 			return
 		}
 
@@ -3397,11 +3430,16 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					? await lookUpSession(signalRepository, 'getSessionInfo', participant, assertOpen)
 					: await signalRepository.getSessionInfo(participant)
 				if (!existingInfo) {
-					logger.debug({ participant, retryCount }, 'skipping offline retry key bundle without local session')
+					logger.debug({ msgId, retryCount }, 'skipping offline retry key bundle without local session')
 					allowInject = false
 				} else if (existingInfo.registrationId !== 0 && existingInfo.registrationId !== bundle.registrationId) {
 					logger.info(
-						{ participant, stored: existingInfo.registrationId, received: bundle.registrationId },
+						{
+							msgId,
+							device: jidDecode(participant)?.device ?? 0,
+							stored: existingInfo.registrationId,
+							received: bundle.registrationId
+						},
 						'reg id mismatch on offline retry bundle, deleting stale session instead of injecting'
 					)
 					await signalRepository.deleteSession([participant])
@@ -3413,9 +3451,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				try {
 					await signalRepository.injectE2ESession({ jid: participant, session: bundle })
 					injectedFromBundle = true
-					logger.debug({ participant, retryCount }, 'injected session from retry receipt key bundle')
+					logger.debug({ msgId, retryCount }, 'injected session from retry receipt key bundle')
 				} catch (error) {
-					logger.warn({ error: describeError(error), participant }, 'failed to inject session from retry receipt')
+					logger.warn(
+						{ error: describeError(error), msgId, device: jidDecode(participant)?.device ?? 0 },
+						'failed to inject session from retry receipt'
+					)
 				}
 			}
 		}
@@ -3428,7 +3469,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					: await signalRepository.getSessionInfo(participant)
 				if (info && info.registrationId !== 0 && info.registrationId !== receivedRegId) {
 					logger.info(
-						{ participant, stored: info.registrationId, received: receivedRegId },
+						{
+							msgId,
+							device: jidDecode(participant)?.device ?? 0,
+							stored: info.registrationId,
+							received: receivedRegId
+						},
 						'reg id mismatch on retry without bundle, deleting session'
 					)
 					await signalRepository.deleteSession([participant])
@@ -3447,7 +3493,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				saveRetryBaseKey(sessionId, msgId, sessionInfo.baseKey)
 			} else if (retryCount > BASE_KEY_CHECK_RETRY) {
 				if (hasSameRetryBaseKey(sessionId, msgId, sessionInfo.baseKey)) {
-					logger.warn({ participant, retryCount }, 'base key collision on retry, forcing fresh session')
+					logger.warn(
+						{ msgId, device: jidDecode(participant)?.device ?? 0, retryCount },
+						'base key collision on retry, forcing fresh session'
+					)
 					await signalRepository.deleteSession([participant], 'default')
 					deleteRetryBaseKey(sessionId, msgId)
 				}
@@ -3479,7 +3528,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			} catch (error) {
 				// nothing can be sent again on a connection that has ended
 				assertWsOpen(ws)
-				logger.warn({ error: describeError(error), participant }, 'failed to replace the session on a first retry')
+				logger.warn(
+					{ error: describeError(error), msgId, device: jidDecode(participant)?.device ?? 0 },
+					'failed to replace the session on a first retry'
+				)
 			}
 		}
 
@@ -3493,13 +3545,16 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				recreateReason = result.reason
 
 				if (shouldRecreateSession) {
-					logger.debug({ participant, retryCount, reason: recreateReason }, 'recreating session for outgoing retry')
+					logger.debug({ msgId, retryCount, reason: recreateReason }, 'recreating session for outgoing retry')
 					await signalRepository.deleteSession([participant], 'default')
 				}
 			} catch (error) {
 				// a lookup that stopped with the socket must not lead to a resend
 				assertOpen?.()
-				logger.warn({ error, participant }, 'failed to check session recreation for outgoing retry')
+				logger.warn(
+					{ error: describeError(error), msgId, device: jidDecode(participant)?.device ?? 0 },
+					'failed to check session recreation for outgoing retry'
+				)
 			}
 		}
 
@@ -3512,7 +3567,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 
 		logger.debug(
-			{ participant, shouldRecreateSession, recreateReason, injectedFromBundle },
+			{ msgId, shouldRecreateSession, recreateReason, injectedFromBundle },
 			'prepared session for retry resend'
 		)
 
@@ -3539,7 +3594,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 					await relayMessage(key.remoteJid!, msg, msgRelayOpts)
 				} else {
-					logger.debug({ jid: key.remoteJid, id: ids[i] }, 'recv retry request, but message not available')
+					logger.debug({ msgId: ids[i] }, 'recv retry request, but message not available')
 				}
 			}
 		} finally {
@@ -3640,21 +3695,24 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						if (key.remoteJid) key.remoteJid = normalizeRetryChatJid(key.remoteJid)
 						const retryNode = getBinaryNodeChild(node, 'retry')
 						if (!retryNode) {
-							logger.warn({ attrs, key }, 'recv retry receipt missing <retry> node')
+							logger.warn({ msgId: attrs.id, type: attrs.type }, 'recv retry receipt missing <retry> node')
 						} else if (!key.fromMe) {
-							logger.info({ attrs, key }, 'recv retry for not fromMe message')
+							logger.info({ msgId: attrs.id, type: attrs.type }, 'recv retry for not fromMe message')
 						} else if (key.participant) {
 							try {
 								const acceptedIds = await acceptRetryIds(ids, key.participant, retryNode, attrs.id)
 								if (acceptedIds.length) {
-									logger.debug({ attrs, key, ids: acceptedIds }, 'recv retry request')
+									logger.debug({ msgId: attrs.id, type: attrs.type, ids: acceptedIds }, 'recv retry request')
 									await sendMessagesAgain(key, acceptedIds, retryNode, node)
 								} else {
-									logger.info({ attrs, key }, 'will not send message again, as sent too many times')
+									logger.info(
+										{ msgId: attrs.id, type: attrs.type },
+										'will not send message again, as sent too many times'
+									)
 								}
 							} catch (error: unknown) {
 								logger.error(
-									{ key, ids, trace: error instanceof Error ? error.stack : 'Unknown error' },
+									{ msgId: attrs.id, ids, trace: error instanceof Error ? error.stack : 'Unknown error' },
 									'error in sending message again'
 								)
 							}
@@ -3673,7 +3731,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		const validationError = validatePasskeyPrologueRequest(node)
 		if (validationError) {
 			logger.warn(
-				{ msgId: node.attrs.id, from: node.attrs.from, reason: validationError },
+				{ msgId: node.attrs.id, server: jidDecode(node.attrs.from)?.server, reason: validationError },
 				'invalid passkey_prologue_request notification'
 			)
 			return NACK_REASONS.ParsingError
@@ -3762,7 +3820,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				await handleGroupNotification(node, child, append)
 			} catch (err) {
 				// A malformed action must not discard its siblings.
-				logger.warn({ err, tag: child.tag }, 'failed to process group action')
+				logger.warn({ err: describeError(err), tag: child.tag }, 'failed to process group action')
 			}
 		}
 	}

@@ -472,7 +472,7 @@ async function lookupParent(
 		try {
 			return await lookup(key)
 		} catch (err) {
-			deps.logger?.warn({ err, key }, 'addon: parent lookup failed')
+			deps.logger?.warn({ err: describeError(err), msgId: key.id }, 'addon: parent lookup failed')
 			return undefined
 		}
 	}

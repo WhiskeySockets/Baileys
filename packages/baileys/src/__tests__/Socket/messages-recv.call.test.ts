@@ -60,9 +60,7 @@ const setup = async () => {
 	const debug = jest.spyOn(sock.logger, 'debug')
 	/** Stanza ids Baileys sent its generic ack for. */
 	const acked = () =>
-		debug.mock.calls
-			.filter(([, msg]) => msg === 'sent ack')
-			.map(([obj]) => (obj as { recv: { attrs: BinaryNode['attrs'] } }).recv.attrs.id)
+		debug.mock.calls.filter(([, msg]) => msg === 'sent ack').map(([obj]) => (obj as { id: string }).id)
 	sock.ev.on('messages.upsert', ({ messages }) => upserts.push(...messages))
 
 	return {
