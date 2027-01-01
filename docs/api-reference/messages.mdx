@@ -70,7 +70,7 @@ await sock.sendMessage(jid, { text: 'A reply' }, { quoted: message })
 await sock.sendMessage(jid, { image: { url: './photo.jpg' }, caption: 'A photo' })
 ```
 
-<div className="ref-links">[Send messages](/messaging/sending-messages) [Send a disappearing message](/messaging/disappearing-messages#send-a-disappearing-message) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/messages.ts#L56)</div>
+<div className="ref-links">[Send messages](/messaging/sending-messages) [Send raw messages](/advanced/raw-messages) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/messages.ts#L56)</div>
 
 ### readMessages
 
@@ -638,7 +638,7 @@ Options for `sock.sendGroupHistory`.
   They go into the bundle's poll add-option lists.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L926)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L1005)</div>
 
 ### SendGroupHistoryResult
 
@@ -662,4 +662,4 @@ Result of `sock.sendGroupHistory`.
   comments, the theme and poll add-option messages are not listed.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L959)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L1038)</div>

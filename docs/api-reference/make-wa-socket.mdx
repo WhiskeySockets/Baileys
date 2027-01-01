@@ -23,7 +23,7 @@ function makeWASocket(config: UserFacingSocketConfig): WASocket
 **Returns** the socket
 
 ```ts Example
-const { state, saveCreds } = await useMultiFileAuthState('auth')
+const { state, saveCreds } = await useSqliteAuthState({ dbPath: './session.db' })
 const sock = makeWASocket({ auth: state })
 sock.ev.on('creds.update', saveCreds)
 ```
@@ -120,4 +120,4 @@ const DEFAULT_CONNECTION_CONFIG = {
 }
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Defaults/index.ts#L89)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Defaults/index.ts#L90)</div>

@@ -197,7 +197,7 @@ the operation is concerned.
   The signed pre-key that a pre-key message names
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/snapshot_api.rs#L110)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/snapshot_api.rs#L139)</div>
 
 ### SignalChanges
 
@@ -226,7 +226,7 @@ operation did not touch that record, so the caller must not rewrite it.
   session write, never before, see the core's `consumed_prekey_id` note.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/snapshot_api.rs#L137)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/snapshot_api.rs#L166)</div>
 
 ### EncryptOutput
 
@@ -244,7 +244,7 @@ What `encryptWithSnapshot()` returns.
   What to store
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/snapshot_api.rs#L179)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/snapshot_api.rs#L208)</div>
 
 ### DecryptOutput
 
@@ -254,7 +254,7 @@ The decrypted message, and what to store.
 type DecryptOutput = { plaintext: Uint8Array; changes: SignalChanges }
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/snapshot_api.rs#L171)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/snapshot_api.rs#L200)</div>
 
 ### BundleOutput
 
@@ -264,7 +264,7 @@ What to store after a session was built.
 type BundleOutput = { changes: SignalChanges }
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/snapshot_api.rs#L507)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/snapshot_api.rs#L594)</div>
 
 ### SnapshotBundle
 
@@ -279,7 +279,7 @@ type SnapshotBundle = {
 }
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/snapshot_api.rs#L494)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/snapshot_api.rs#L581)</div>
 
 ### SnapshotBundlePreKey
 
@@ -289,7 +289,7 @@ A peer's published bundle, as the server hands it over.
 type SnapshotBundlePreKey = { keyId: number; publicKey: Uint8Array }
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/snapshot_api.rs#L473)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/snapshot_api.rs#L560)</div>
 
 ### SnapshotBundleSignedPreKey
 
@@ -303,7 +303,7 @@ type SnapshotBundleSignedPreKey = {
 }
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/snapshot_api.rs#L482)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/snapshot_api.rs#L569)</div>
 
 ### SnapshotKeyPair
 
@@ -313,7 +313,7 @@ A key pair in a snapshot.
 type SnapshotKeyPair = { public: Uint8Array; private: Uint8Array }
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/snapshot_api.rs#L72)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/snapshot_api.rs#L101)</div>
 
 ### SnapshotPreKey
 
@@ -323,7 +323,7 @@ A one-time pre-key in a snapshot.
 type SnapshotPreKey = { id: number; keyPair: SnapshotKeyPair }
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/snapshot_api.rs#L91)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/snapshot_api.rs#L120)</div>
 
 ### SnapshotSignedPreKey
 
@@ -337,4 +337,4 @@ type SnapshotSignedPreKey = {
 }
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/snapshot_api.rs#L98)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/snapshot_api.rs#L127)</div>

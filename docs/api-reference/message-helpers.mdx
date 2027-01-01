@@ -50,7 +50,7 @@ function getContentType(content: proto.IMessage | undefined): keyof IMessage | u
 const type = getContentType(content)
 ```
 
-<div className="ref-links">[Reply to a message](/messaging/sending-messages#reply-to-a-message) [Download media](/messaging/downloading-media) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1623)</div>
+<div className="ref-links">[Reply to a message](/messaging/sending-messages#reply-to-a-message) [Download media](/messaging/downloading-media) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1940)</div>
 
 ### normalizeMessageContent()
 
@@ -72,7 +72,7 @@ function normalizeMessageContent(
 const content = normalizeMessageContent(msg.message)
 ```
 
-<div className="ref-links">[Receive messages](/messaging/receiving-messages) [Reply to a message](/messaging/sending-messages#reply-to-a-message) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1644)</div>
+<div className="ref-links">[Receive messages](/messaging/receiving-messages) [Reply to a message](/messaging/sending-messages#reply-to-a-message) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1961)</div>
 
 ### extractMessageContent()
 
@@ -95,7 +95,7 @@ function extractMessageContent(
 const image = extractMessageContent(quoted)?.imageMessage
 ```
 
-<div className="ref-links">[Download quoted media](/messaging/downloading-media#download-quoted-media) [Download media](/messaging/downloading-media) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1669)</div>
+<div className="ref-links">[Download quoted media](/messaging/downloading-media#download-quoted-media) [Download media](/messaging/downloading-media) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1986)</div>
 
 ### isRealMessage()
 
@@ -115,7 +115,7 @@ function isRealMessage(message: WAMessage): boolean
 if (!isRealMessage(msg)) continue
 ```
 
-<div className="ref-links">[Skip what isn't a chat message](/messaging/receiving-messages#skip-what-isnt-a-chat-message) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/process-message.ts#L262)</div>
+<div className="ref-links">[Skip what isn't a chat message](/messaging/receiving-messages#skip-what-isnt-a-chat-message) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/process-message.ts#L283)</div>
 
 ### getChatId()
 
@@ -137,7 +137,7 @@ function getChatId(key: WAMessageKey): string
 console.log(getChatId(msg.key), getPollCreationMessage(msg.message)?.name)
 ```
 
-<div className="ref-links">[Skip what isn't a chat message](/messaging/receiving-messages#skip-what-isnt-a-chat-message) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/process-message.ts#L292)</div>
+<div className="ref-links">[Skip what isn't a chat message](/messaging/receiving-messages#skip-what-isnt-a-chat-message) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/process-message.ts#L313)</div>
 
 ### getKeyAuthor()
 
@@ -161,7 +161,7 @@ function getKeyAuthor(key: WAMessageKey | undefined | null, meId?: string): stri
 const who = getKeyAuthor(reaction.key, sock.user?.id)
 ```
 
-<div className="ref-links">[Read reactions](/messaging/message-actions#read-reactions) [Read the answers](/messaging/polls-and-events#read-the-answers) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L71)</div>
+<div className="ref-links">[Read reactions](/messaging/message-actions#read-reactions) [Read the answers](/messaging/polls-and-events#read-the-answers) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L72)</div>
 
 ### getDevice()
 
@@ -177,7 +177,7 @@ function getDevice(id: string): 'web' | 'unknown' | 'android' | 'ios' | 'desktop
 
 **Returns** the app
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1726)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L2043)</div>
 
 ### applyMessageEdit()
 
@@ -236,7 +236,7 @@ function updateMessageWithReaction(
 if (existing) updateMessageWithReaction(existing, reaction)
 ```
 
-<div className="ref-links">[Keep chats and contacts too](/concepts/data-store#keep-chats-and-contacts-too) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1759)</div>
+<div className="ref-links">[Keep chats and contacts too](/concepts/data-store#keep-chats-and-contacts-too) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L2076)</div>
 
 ### updateMessageWithReceipt()
 
@@ -257,7 +257,7 @@ function updateMessageWithReceipt(
   The receipt
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1743)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L2060)</div>
 
 ### getPinUpdate()
 
@@ -345,7 +345,7 @@ function getStickerReaction(
 const reaction = getStickerReaction(msg.message)
 ```
 
-<div className="ref-links">[Read sticker reactions](/messaging/message-actions#read-sticker-reactions) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1397)</div>
+<div className="ref-links">[Read sticker reactions](/messaging/message-actions#read-sticker-reactions) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1714)</div>
 
 ### getForwardInfo()
 
@@ -370,7 +370,7 @@ function getForwardInfo(message: WAMessage, forceForward?: boolean): ForwardInfo
 const info = getForwardInfo(msg)
 ```
 
-<div className="ref-links">[Forward a message](/messaging/sending-messages#forward-a-message) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L758)</div>
+<div className="ref-links">[Forward a message](/messaging/sending-messages#forward-a-message) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L969)</div>
 
 ### getStatusMention()
 
@@ -448,7 +448,7 @@ const sent = await sock.sendMessage(
 )
 ```
 
-<div className="ref-links">[Send options](/messaging/sending-messages#send-options) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L329)</div>
+<div className="ref-links">[Send options](/messaging/sending-messages#send-options) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L348)</div>
 
 ### selectGroupHistoryMessages()
 
@@ -574,7 +574,7 @@ A sticker someone reacted with.
   The sticker. Download it with `downloadMediaMessage`.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L418)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L464)</div>
 
 ### ForwardInfo
 
@@ -600,7 +600,7 @@ What WhatsApp allows and shows when a message is forwarded. `getForwardInfo` ret
   The forwarding score of a copy you forward. `0` means the copy is not shown as forwarded.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L802)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L877)</div>
 
 ### ForwardBlockReason
 
@@ -622,7 +622,7 @@ type ForwardBlockReason =
   | 'kind'
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L776)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L851)</div>
 
 ### SelectGroupHistoryOptions
 

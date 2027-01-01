@@ -53,7 +53,7 @@ type WAMessage = proto.IWebMessageInfo & {
   even ones that quote or mention a status.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L48)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L49)</div>
 
 ### WAMessageKey
 
@@ -63,6 +63,7 @@ later.
 ```ts
 type WAMessageKey = proto.IMessageKey & {
   addressingMode?: string
+  device?: number
   isViewOnce?: boolean
   participantAlt?: string
   participantUsername?: string
@@ -74,6 +75,13 @@ type WAMessageKey = proto.IMessageKey & {
 
 <ResponseField name="addressingMode" type="string">
   Whether the chat uses phone numbers (`'pn'`) or LIDs (`'lid'`).
+</ResponseField>
+
+<ResponseField name="device" type="number">
+  The ID of the sender's device that sent the message. Compare it with `WADeviceId`: 0 is their phone, and linked
+  devices such as WhatsApp Web or this socket have a higher one. The JIDs of the key never include it. Missing for
+  channels and bots, and when WhatsApp doesn't say, as for the history. Not part of the protobuf, so stores that
+  keep only the encoded message drop it.
 </ResponseField>
 
 <ResponseField name="isViewOnce" type="boolean">
@@ -101,7 +109,7 @@ type WAMessageKey = proto.IMessageKey & {
   The number of a channel post. Channel methods such as `newsletterReactMessage()` need it.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L85)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L86)</div>
 
 ### WAMessageContent
 
@@ -111,7 +119,7 @@ What a message says: text, an image, a poll and so on. One field is set per kind
 type WAMessageContent = proto.IMessage
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L76)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L77)</div>
 
 ### WAMessageUpdate
 
@@ -125,7 +133,7 @@ A change to a message.
   The message.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L1119)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L1221)</div>
 
 ### MessageUpsertType
 
@@ -138,7 +146,7 @@ Check `key.fromMe` to tell your own messages apart.
 type MessageUpsertType = 'append' | 'notify'
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L1113)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L1215)</div>
 
 ### MessageReceiptType
 
@@ -157,7 +165,7 @@ type MessageReceiptType =
   | undefined
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L193)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L239)</div>
 
 ### MessageUserReceipt
 
@@ -167,7 +175,7 @@ When one person received, read and played a message.
 type MessageUserReceipt = proto.IUserReceipt
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L1116)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L1218)</div>
 
 ### MessageUserReceiptUpdate
 
@@ -181,7 +189,7 @@ News about who received, read or played a message.
   The person, and when they received, read or played it.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L1138)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L1240)</div>
 
 ### WAMessageAddressingMode
 
@@ -192,7 +200,7 @@ Whether a chat uses phone numbers or LIDs.
 | `PN` | `'pn'` | Phone numbers. |
 | `LID` | `'lid'` | LIDs, which hide phone numbers. |
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L138)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L184)</div>
 
 ### WAContextInfo
 
@@ -202,7 +210,7 @@ What a message refers to: a quote, mentions, forwarding, the disappearing timer.
 type WAContextInfo = proto.IContextInfo
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L107)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L115)</div>
 
 ### WATextMessage
 
@@ -212,7 +220,7 @@ Text with formatting, a link preview or a quote.
 type WATextMessage = proto.Message.IExtendedTextMessage
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L105)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L113)</div>
 
 ### WAContactMessage
 
@@ -222,7 +230,7 @@ A shared contact.
 type WAContactMessage = proto.Message.IContactMessage
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L78)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L79)</div>
 
 ### WAContactsArrayMessage
 
@@ -232,7 +240,7 @@ Several shared contacts.
 type WAContactsArrayMessage = proto.Message.IContactsArrayMessage
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L80)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L81)</div>
 
 ### WAGenericMediaMessage
 
@@ -247,7 +255,7 @@ type WAGenericMediaMessage =
   | proto.Message.IStickerMessage
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L111)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L119)</div>
 
 ### MessageType
 
@@ -257,7 +265,7 @@ A kind of message, by its name in [`WAMessageContent`](/api-reference/received-m
 type MessageType = keyof proto.Message
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L135)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L181)</div>
 
 ## Constants
 

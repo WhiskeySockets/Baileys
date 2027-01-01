@@ -15,6 +15,8 @@ Guides: [Migrate from 6.x](/libsignal/migrate)
 | [`projectLegacySessionRecordV1()`](#projectlegacysessionrecordv1) | Converts a session of the core to the older format, or says which part does not fit in it. |
 | [`projectLegacySenderKeyRecordV1()`](#projectlegacysenderkeyrecordv1) | The JS backend stored a sender-key record as UTF-8 JSON. |
 | [`readSessionSkippedKeyLimit()`](#readsessionskippedkeylimit) | The number of skipped message keys a stored session keeps, when it is not the default. |
+| [`_generatePreKeyBatch()`](#_generateprekeybatch) | Generates `count` one-time keys, each a 32-byte private key followed by its raw 32-byte public key. |
+| [`advanceSession()`](#advancesession) | Internal to libsignal. |
 
 </div>
 
@@ -65,6 +67,82 @@ function readSessionSkippedKeyLimit(bytes: Uint8Array): number | undefined
 ```
 
 <div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/legacy_session.rs#L599)</div>
+
+### _generatePreKeyBatch()
+
+Generates `count` one-time keys, each a 32-byte private key followed by its raw 32-byte public key.
+Every private key reads 32 fresh bytes from the platform CSPRNG in chunks of at most 65,536 bytes.
+When `out` is provided with length `count * 64`, keys are written directly into it without allocating
+a new JS `Uint8Array`. The caller must clear the buffer after copying the pairs into its key store.
+
+```ts
+function _generatePreKeyBatch(count: number, out?: Uint8Array | null): Uint8Array
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/key_helper.rs#L204)</div>
+
+### advanceSession()
+
+Internal to libsignal. Advances one session under the caller's lock. The caller checks the peer
+identity, tries the newest session first, and saves the updated row before
+releasing the output.
+
+Keys and counters describe the root, our sending chain and one receiving
+chain. The other receiving ratchets prevent mistaking an earlier chain for
+a new one. Without skipped keys only the next message can succeed.
+
+To send in a session that waits for a pre-key reply, its base key follows the
+keys. Our registration id, the signed pre-key id and the one-time pre-key id
+(-1 without one) follow the counters.
+
+With the receiving chain's skipped keys, the fourth result is the consumed
+counter or the seeds before the opened message, in order. A single string
+describes a failed candidate. Undefined or a throw leaves the original row
+to the complete snapshot operation.
+
+```ts
+function advanceSession(
+  sending: boolean,
+  localIdentity: Uint8Array,
+  peerIdentity: Uint8Array,
+  keys: readonly string[],
+  counters: readonly number[],
+  older: readonly string[],
+  payload: Uint8Array
+):
+  | [
+      output: Uint8Array,
+      keys: [string, string, string, string, string, string],
+      counters: [number, number, number],
+      skipped?: number | string[]
+    ]
+  | undefined
+```
+
+```ts
+function advanceSession(
+  ...args: [
+    sending: boolean,
+    local_identity: Uint8Array,
+    peer_identity: Uint8Array,
+    keys: readonly string[],
+    counters: readonly number[],
+    older: readonly string[],
+    payload: Uint8Array,
+    skipped?: Readonly<Record<string, string>>
+  ]
+):
+  | [
+      output: Uint8Array,
+      keys: [string, string, string, string, string, string],
+      counters: [number, number, number],
+      skipped?: number | string[]
+    ]
+  | [error: string]
+  | undefined
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/ts/snapshot-operations.ts#L77)</div>
 
 ## Types
 

@@ -339,7 +339,7 @@ sock.ev.on('group-participants.update', (event) => {})
 </ResponseField>
 
 <ResponseField name="author" type="string" required>
-  Who made the change.
+  Who made the change. Missing if WhatsApp names nobody. How members joined is in their `reason`.
 </ResponseField>
 
 <ResponseField name="authorPn" type="string">

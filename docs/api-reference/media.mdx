@@ -66,7 +66,7 @@ const stream = await downloadMediaMessage(
 )
 ```
 
-<div className="ref-links">[Download media](/messaging/downloading-media) [Read sticker reactions](/messaging/message-actions#read-sticker-reactions) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L2040)</div>
+<div className="ref-links">[Download media](/messaging/downloading-media) [Read sticker reactions](/messaging/message-actions#read-sticker-reactions) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L2357)</div>
 
 ### downloadContentFromMessage()
 
@@ -149,7 +149,7 @@ function downloadContentFromMessage(
 const stream = await downloadContentFromMessage(theme.wallpaper.media, 'chat-wallpaper-image')
 ```
 
-<div className="ref-links">[Download media](/messaging/downloading-media) [When someone changes it](/messaging/chat-themes#when-someone-changes-it) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1100)</div>
+<div className="ref-links">[Download media](/messaging/downloading-media) [When someone changes it](/messaging/chat-themes#when-someone-changes-it) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1122)</div>
 
 ### readStickerPack()
 
@@ -184,7 +184,7 @@ if (content?.stickerPackMessage) {
 }
 ```
 
-<div className="ref-links">[Read a sticker pack](/messaging/downloading-media#read-a-sticker-pack) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/read-sticker-pack.ts#L213)</div>
+<div className="ref-links">[Read a sticker pack](/messaging/downloading-media#read-a-sticker-pack) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/read-sticker-pack.ts#L218)</div>
 
 ### getVoiceNoteIssues()
 
@@ -229,7 +229,7 @@ function getUrlInfo(
 
 **Returns** the preview, or `undefined` if the page has no title or couldn't be read
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/link-preview.ts#L434)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/link-preview.ts#L418)</div>
 
 ## Types
 
@@ -245,7 +245,7 @@ What [`downloadMediaMessage`](/api-reference/media#downloadmediamessage) needs t
   Gets a message when the file has to be uploaded again.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L2020)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L2337)</div>
 
 ### MediaDownloadOptions
 
@@ -276,7 +276,7 @@ How to download a file.
   don't set this for anything else. `downloadMediaMessage` ignores it and goes by the message's chat.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L998)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1020)</div>
 
 ### DownloadableMessage
 
@@ -298,7 +298,7 @@ What is needed to download a file from WhatsApp. Every media message has it.
   Checked after downloading unencrypted channel media.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L181)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L227)</div>
 
 ### MediaType
 
@@ -308,7 +308,7 @@ A kind of file, for uploads and downloads.
 type MediaType = keyof typeof MEDIA_HKDF_KEY_MAPPING
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Defaults/index.ts#L189)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Defaults/index.ts#L191)</div>
 
 ### ReceivedStickerPack
 
@@ -338,7 +338,7 @@ A sticker pack you received, unpacked.
   The stickers, in the order of the pack.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/read-sticker-pack.ts#L35)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/read-sticker-pack.ts#L40)</div>
 
 ### ReceivedStickerPackSticker
 
@@ -368,7 +368,7 @@ One sticker of a pack you received.
   Whether the sticker is a Lottie animation. Such a sticker can't be sent in a pack of your own.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/read-sticker-pack.ts#L19)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/read-sticker-pack.ts#L24)</div>
 
 ### VoiceNoteIssue
 
@@ -438,7 +438,7 @@ How to make a link preview.
   Gets errors.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/link-preview.ts#L403)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/link-preview.ts#L387)</div>
 
 ### WAMediaUploadFunction
 
@@ -465,7 +465,7 @@ type WAMediaUploadFunction = (
 }>
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L1050)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L1152)</div>
 
 ### MediaConnInfo
 
@@ -497,4 +497,4 @@ Where to upload files, and permission to do so.
   When WhatsApp gave the token.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L205)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L251)</div>

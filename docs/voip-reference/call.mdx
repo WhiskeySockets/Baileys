@@ -147,7 +147,7 @@ sends while video is on (`startVideo()`, an accepted upgrade or a video call).
 .subscribe(player: VideoPlayer): { player: VideoPlayer; unsubscribe(): void }
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L243)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L249)</div>
 
 #### Call.setMuted
 
@@ -157,7 +157,7 @@ Mutes the microphone side and tells the other side, like the mute button in the 
 .setMuted(muted: boolean): Promise<void>
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L279)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L285)</div>
 
 #### Call.startVideo
 
@@ -168,7 +168,7 @@ whose media is video it starts sending. Frames come from the subscribed VideoPla
 .startVideo(options?: VideoOptions): Promise<void>
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L287)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L293)</div>
 
 #### Call.acceptVideo
 
@@ -178,7 +178,7 @@ Accepts the peer's request to upgrade to video (`videoUpgradeRequest`), sending 
 .acceptVideo(options?: VideoOptions): Promise<void>
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L294)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L300)</div>
 
 #### Call.resumeVideo
 
@@ -188,7 +188,7 @@ Turns our video back on after `stopVideo()` in a call that is already video.
 .resumeVideo(options?: VideoOptions): Promise<void>
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L301)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L307)</div>
 
 #### Call.stopVideo
 
@@ -198,7 +198,7 @@ Stops sending video. The other side's video keeps arriving.
 .stopVideo(): Promise<void>
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L318)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L324)</div>
 
 #### Call.reRequestVideoUpgrade
 
@@ -208,7 +208,7 @@ Re-sends a video upgrade request the peer has not answered yet.
 .reRequestVideoUpgrade(): Promise<void>
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L335)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L341)</div>
 
 #### Call.setVideoOrientation
 
@@ -218,7 +218,7 @@ Rotation of our camera in quarter turns clockwise (0 to 3).
 .setVideoOrientation(quarterTurns: 0 | 1 | 2 | 3): Promise<void>
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L340)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L346)</div>
 
 #### Call.requestKeyframe
 
@@ -228,7 +228,7 @@ Asks the other side (every video sender, in a group) for a keyframe. Throttled.
 .requestKeyframe(): void
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L345)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L351)</div>
 
 #### Call.setVideoFec
 
@@ -238,7 +238,7 @@ Forward error correction on our video in a 1:1 call. On by default.
 .setVideoFec(enabled: boolean): void
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L350)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L356)</div>
 
 #### Call.invite
 
@@ -248,7 +248,7 @@ Invites `jid` (a user not in the call yet). A 1:1 call becomes a group call.
 .invite(jid: string): Promise<void>
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L355)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L361)</div>
 
 #### Call.ring
 
@@ -258,7 +258,27 @@ Rings `jid` again, a roster member who is not connected.
 .ring(jid: string): Promise<void>
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L361)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L367)</div>
+
+#### Call.wave
+
+Wave to one member of a voice chat.
+
+```ts
+.wave(jid: string): Promise<void>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L372)</div>
+
+#### Call.waveAll
+
+Wave to the whole group in a voice chat.
+
+```ts
+.waveAll(): Promise<void>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L377)</div>
 
 #### Call.raiseHand
 
@@ -268,7 +288,7 @@ Raises (or lowers) our hand in a group call.
 .raiseHand(raised?: boolean): Promise<void>
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L366)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L382)</div>
 
 #### Call.react
 
@@ -278,7 +298,7 @@ Sends an emoji reaction in a group call; an empty string removes ours.
 .react(emoji: string): void
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L371)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L387)</div>
 
 #### Call.startScreenShare
 
@@ -288,7 +308,7 @@ Marks our video as a screen share, or back as camera with `stopScreenShare()`.
 .startScreenShare(screenShareId?: number): Promise<void>
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L376)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L392)</div>
 
 #### Call.stopScreenShare
 
@@ -296,7 +316,7 @@ Marks our video as a screen share, or back as camera with `stopScreenShare()`.
 .stopScreenShare(): Promise<void>
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L380)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L396)</div>
 
 #### Call.setApprovalRequired
 
@@ -306,7 +326,7 @@ Call links: require (or stop requiring) an admin to admit people.
 .setApprovalRequired(required: boolean): Promise<void>
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L385)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L401)</div>
 
 #### Call.admit
 
@@ -316,7 +336,7 @@ Call links: lets `jid` in from the waiting room.
 .admit(jid: string): Promise<void>
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L390)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L406)</div>
 
 #### Call.deny
 
@@ -326,7 +346,7 @@ Call links: turns `jid` away from the waiting room.
 .deny(jid: string): Promise<void>
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L395)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L411)</div>
 
 #### Call.stats
 
@@ -334,7 +354,7 @@ Call links: turns `jid` away from the waiting room.
 .stats(): CallStats
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L399)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L415)</div>
 
 #### Call.hangup
 
@@ -344,7 +364,7 @@ Hangs up (leaves, in a group call). Safe to call more than once, also concurrent
 .hangup(): Promise<void>
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L409)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L425)</div>
 
 #### Call.destroy
 
@@ -354,7 +374,7 @@ Alias of `hangup()`, for discord.js muscle memory.
 .destroy(): Promise<void>
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L420)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L436)</div>
 
 ## Types
 

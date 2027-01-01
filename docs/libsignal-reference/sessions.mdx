@@ -37,7 +37,7 @@ function processPreKeyBundle(
 await processPreKeyBundle(aliceStore, bob, bobBundle)
 ```
 
-<div className="ref-links">[A first conversation](/libsignal/overview#a-first-conversation) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/session.ts#L243)</div>
+<div className="ref-links">[A first conversation](/libsignal/overview#a-first-conversation) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/session.ts#L321)</div>
 
 ### encrypt()
 
@@ -58,7 +58,7 @@ import { encrypt } from 'libsignal'
 await encrypt(store, bob, plaintext, { sessionFormat: 'native' })
 ```
 
-<div className="ref-links">[Storage format](/libsignal/store#storage-format) [A first conversation](/libsignal/overview#a-first-conversation) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/session.ts#L185)</div>
+<div className="ref-links">[Storage format](/libsignal/store#storage-format) [A first conversation](/libsignal/overview#a-first-conversation) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/session.ts#L266)</div>
 
 ### decrypt()
 
@@ -82,7 +82,7 @@ import pino from 'pino'
 await decrypt(store, sender, encrypted, { logger: pino() })
 ```
 
-<div className="ref-links">[Sessions that disappear](/libsignal/errors#sessions-that-disappear) [Handle errors](/libsignal/errors) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/session.ts#L202)</div>
+<div className="ref-links">[Sessions that disappear](/libsignal/errors#sessions-that-disappear) [Handle errors](/libsignal/errors) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/session.ts#L290)</div>
 
 ### hasSession()
 
@@ -92,7 +92,7 @@ True when the stored row for `address` has a session that can send.
 function hasSession(store: SessionStore, address: SignalAddress): Promise<boolean>
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/session.ts#L264)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/session.ts#L351)</div>
 
 ### deleteSession()
 
@@ -105,7 +105,7 @@ function deleteSession(
 ): Promise<void>
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/session.ts#L268)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/session.ts#L355)</div>
 
 ## Types
 
@@ -121,7 +121,7 @@ An encrypted message and its type. Send both.
   The encrypted bytes
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/session.ts#L26)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/session.ts#L28)</div>
 
 ### MessageType
 
@@ -131,7 +131,7 @@ An encrypted message and its type. Send both.
 type MessageType = 'pkmsg' | 'msg'
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/session.ts#L24)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/session.ts#L26)</div>
 
 ### PreKeyBundle
 
@@ -146,7 +146,7 @@ type PreKeyBundle = {
 }
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/session.ts#L33)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/session.ts#L35)</div>
 
 ### SignalOptions
 
@@ -160,6 +160,16 @@ The last argument of every operation.
 
 <ResponseField name="senderKeyFormat" type="'legacy' | 'native'">
   Same choice for sender-key records. Defaults to `'legacy'`.
+</ResponseField>
+
+<ResponseField name="onSenderKeyReplaced" type="() => void | Promise<void>">
+  Called when our own sender key could not be read and a new one takes its
+  place, before that is saved. The members only have the old key, so forget
+  who has it and send all of them the new distribution message.
+</ResponseField>
+
+<ResponseField name="onSenderKeyCreated" type="() => void | Promise<void>">
+  Called before saving our new sender key when the store returned no record.
 </ResponseField>
 
 <ResponseField name="logger" type="SignalLogger">

@@ -39,7 +39,7 @@ type InteractiveMessageContent = {
   Extra fields for the message's `WAContextInfo`. They are merged with the ones Baileys sets.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L592)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L658)</div>
 
 ### ButtonsMessageContent
 
@@ -85,7 +85,7 @@ await sock.sendMessage(jid, {
 })
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L567)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L633)</div>
 
 ### ListMessageContent
 
@@ -116,7 +116,7 @@ type ListMessageContent = { list: ListOptions } & Mentionable & Contextable
   Extra fields for the message's `WAContextInfo`. They are merged with the ones Baileys sets.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L585)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L651)</div>
 
 ### TemplateMessageContent
 
@@ -149,7 +149,7 @@ type TemplateMessageContent = { template: TemplateOptions } & Mentionable & Cont
   Extra fields for the message's `WAContextInfo`. They are merged with the ones Baileys sets.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L578)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L644)</div>
 
 ### InteractiveResponse
 
@@ -169,6 +169,7 @@ type InteractiveResponse = InteractiveResponseBase &
     | { description?: string; id: string; title: string; type: 'list' }
     | {
         answers?: FormAnswers
+        flowResponse?: FlowResponse
         id?: string
         name: string
         params?: unknown
@@ -220,6 +221,10 @@ type InteractiveResponse = InteractiveResponseBase &
   The answers, if this is the reply to a form.
 </ResponseField>
 
+<ResponseField name="flowResponse" type="FlowResponse">
+  Flattened Flow response, if this is a `galaxy_message` reply with `wa_flow_response_params`.
+</ResponseField>
+
 <ResponseField name="name" type="string">
   The name of the flow.
 </ResponseField>
@@ -236,7 +241,7 @@ type InteractiveResponse = InteractiveResponseBase &
   The version of the flow.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L451)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L520)</div>
 
 ### InteractiveHeader
 
@@ -326,12 +331,12 @@ A group of rows in a `single_select` button.
 A native flow button.
 
 The typed variants build `buttonParamsJson` for you. Use `{ name, buttonParamsJson }` (or
-`{ name, params }`) for any other flow, for example `galaxy_message`.
+`{ name, params }`) for any other flow, for example `booking_confirmation`.
 
 WhatsApp Web shows either quick replies only (up to 10) or call-to-action buttons only (up to 3).
 Mixing the two in one message makes WhatsApp Web refuse it.
 
-```ts
+```ts expandable
 type NativeFlowButton =
   | PaymentButton
   | { id: string; text: string; type: 'quick_reply' }
@@ -344,6 +349,30 @@ type NativeFlowButton =
     }
   | { phoneNumber: string; text: string; type: 'cta_call' }
   | { code: string; text: string; type: 'cta_copy' }
+  | {
+      businessPhoneNumber: string
+      productId?: string
+      text?: string
+      type: 'cta_catalog'
+    }
+  | {
+      businessPhoneNumber: string
+      thumbnailProductRetailerId?: string
+      type: 'catalog_message'
+    }
+  | {
+      flowAction?: 'navigate' | 'data_exchange'
+      flowActionPayload?: Record<string, unknown>
+      flowId: string
+      flowJson?: Record<string, unknown> | string
+      flowMessageVersion?: string
+      flowName?: string
+      flowToken?: string
+      formType?: string
+      mode?: 'draft' | 'published'
+      text: string
+      type: 'galaxy_message'
+    }
   | { sections: NativeFlowListSection[]; title: string; type: 'single_select' }
   | { text?: string; type: 'send_location' }
   | { buttonParamsJson?: string; name: string; params?: Record<string, unknown> }
@@ -375,6 +404,54 @@ type NativeFlowButton =
 
 <ResponseField name="code" type="string">
   The text to copy.
+</ResponseField>
+
+<ResponseField name="businessPhoneNumber" type="string">
+  The business phone number with country code (digits only, optional leading `+`). Must not be a LID.
+</ResponseField>
+
+<ResponseField name="productId" type="string">
+  Product ID to open directly (`catalog_product_id`). Omit to open the full catalog.
+</ResponseField>
+
+<ResponseField name="thumbnailProductRetailerId" type="string">
+  Optional product retailer ID used as the catalog thumbnail (`thumbnail_product_retailer_id`).
+</ResponseField>
+
+<ResponseField name="flowAction" type="'navigate' | 'data_exchange'">
+  Action run when the Flow opens (`flow_action`). Defaults to `'navigate'`.
+</ResponseField>
+
+<ResponseField name="flowActionPayload" type="Record<string, unknown>">
+  Initial screen and payload passed to the Flow (`flow_action_payload`).
+</ResponseField>
+
+<ResponseField name="flowId" type="string">
+  The Flow ID (`flow_id`, decimal digits).
+</ResponseField>
+
+<ResponseField name="flowJson" type="Record<string, unknown> | string">
+  Optional inline Flow JSON (`flow_json`).
+</ResponseField>
+
+<ResponseField name="flowMessageVersion" type="string">
+  Flow message version (`flow_message_version`). WA Web requires `'3'` or higher. Defaults to `'3'`.
+</ResponseField>
+
+<ResponseField name="flowName" type="string">
+  Optional Flow name (`flow_name`).
+</ResponseField>
+
+<ResponseField name="flowToken" type="string">
+  Token tying the Flow reply back to this message (`flow_token`). Defaults to a random UUID.
+</ResponseField>
+
+<ResponseField name="formType" type="string">
+  Optional form type (`form_type`, for example `'template'` on Business app forms).
+</ResponseField>
+
+<ResponseField name="mode" type="'draft' | 'published'">
+  Flow state (`mode`): `'draft'` for unpublished Flows, `'published'` otherwise.
 </ResponseField>
 
 <ResponseField name="sections" type="NativeFlowListSection[]">
@@ -421,7 +498,7 @@ when set, or opens `url` otherwise.
   Optional expiration timestamp in Unix milliseconds (or a `Date`).
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L123)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L162)</div>
 
 ### NativeFlowOptions
 
@@ -482,7 +559,7 @@ The buttons of an interactive message.
   uses the default, because the message does not hold this choice.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L135)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L174)</div>
 
 ### InteractiveCarouselCard
 
@@ -504,7 +581,7 @@ A card of a carousel. The header must carry an image or a video.
   The card's buttons.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L186)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L225)</div>
 
 ### InteractiveCarouselOptions
 
@@ -522,7 +599,7 @@ Cards people can swipe through.
   WhatsApp renders only version 1. Defaults to 1.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L198)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L237)</div>
 
 ### FormChoice
 
@@ -536,7 +613,7 @@ One answer people can pick in a form.
   The text of the answer.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L208)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L247)</div>
 
 ### FormChoiceStep
 
@@ -574,7 +651,7 @@ A question with answers to pick from.
   The text of the button that leaves this step.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L216)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L255)</div>
 
 ### FormFollowUp
 
@@ -590,7 +667,7 @@ type FormFollowUp = Omit<FormChoiceStep, 'type' | 'label' | 'button'> & {
   The question.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L236)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L275)</div>
 
 ### FormPill
 
@@ -604,7 +681,7 @@ type FormPill = FormChoice & { followUps?: FormFollowUp[] }
   Up to 3 questions that show up below once someone picks this pill. Not possible with `multiple`.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L242)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L281)</div>
 
 ### FormPillStep
 
@@ -625,7 +702,7 @@ type FormPillStep = Omit<FormChoiceStep, 'type' | 'options'> & {
   A question with its answers in a row of pills.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L248)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L287)</div>
 
 ### FormTextField
 
@@ -647,7 +724,7 @@ A text field of a form.
   The text it holds at the start, up to 128 characters.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L256)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L295)</div>
 
 ### FormTextStep
 
@@ -669,7 +746,7 @@ A step with text fields to fill in.
   The text of the button that leaves this step.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L268)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L307)</div>
 
 ### FormOptions
 
@@ -683,7 +760,7 @@ A form that opens in the chat. The whole form is in the message, so it needs no 
   The steps, 1 to 3. People see one at a time.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L280)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L319)</div>
 
 ### FormAnswers
 
@@ -695,7 +772,7 @@ an answer of their own. `[answers.topics ?? []].flat()` reads both.
 type FormAnswers = Record<string, string | string[]>
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L292)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L331)</div>
 
 ### InteractiveMessageOptions
 
@@ -740,7 +817,7 @@ await sock.sendMessage(jid, {
 })
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L313)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L352)</div>
 
 ### ButtonsHeader
 
@@ -751,7 +828,7 @@ Header of `replyButtons` or a `templateMessage`: a title or one media item.
 type ButtonsHeader = Omit<InteractiveHeader, 'subtitle' | 'jpegThumbnail'>
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L332)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L371)</div>
 
 ### ReplyButtonsOptions
 
@@ -773,7 +850,7 @@ A message with reply buttons.
   The buttons.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L335)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L374)</div>
 
 ### TemplateOptions
 
@@ -799,7 +876,7 @@ A message built like a WhatsApp Business template.
   The template's ID.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L347)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L386)</div>
 
 ### ListOptions
 
@@ -825,7 +902,7 @@ A message with a button that opens a list.
   Small text under the main text.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L361)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L400)</div>
 
 ### ReplyButton
 
@@ -843,7 +920,7 @@ type ReplyButton = { id: string; text: string } | proto.Message.ButtonsMessage.I
   The text on the button.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L375)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L414)</div>
 
 ### TemplateButton
 
@@ -873,7 +950,7 @@ type TemplateButton =
   The number to call.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L385)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L424)</div>
 
 ### ListRow
 
@@ -897,7 +974,7 @@ type ListRow =
   The text of the row.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L410)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L449)</div>
 
 ### ListSection
 
@@ -911,7 +988,7 @@ A group of rows in a list.
   The rows.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L422)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L461)</div>
 
 ### NativeFlowResponseOptions
 
@@ -937,7 +1014,63 @@ Payload of an `interactiveResponseMessage` you send in reply to a native flow.
   Text shown in the reply bubble.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L430)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L469)</div>
+
+### FlowResponseField
+
+One named component answered in a WhatsApp Flow (`galaxy_message`) response.
+
+<ResponseField name="screenId" type="string" required>
+  ID of the screen holding this field.
+</ResponseField>
+
+<ResponseField name="type" type="string" required>
+  Component type reported by WhatsApp.
+</ResponseField>
+
+<ResponseField name="name" type="string" required>
+  Field name.
+</ResponseField>
+
+<ResponseField name="label" type="string | Record<string, unknown>" required>
+  Field label as text or localized object.
+</ResponseField>
+
+<ResponseField name="value" type="unknown">
+  Value submitted by the user, if any.
+</ResponseField>
+
+<ResponseField name="isSensitive" type="boolean" required>
+  Whether the client marked this field as sensitive (`sensitive` or `isSensitive`).
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L483)</div>
+
+### FlowResponse
+
+Parsed response of a WhatsApp Flow (`galaxy_message`) carrying `wa_flow_response_params`.
+
+<ResponseField name="flowId" type="string" required>
+  Flow ID (`wa_flow_response_params.flow_id`).
+</ResponseField>
+
+<ResponseField name="flowName" type="string" required>
+  Flow name (`wa_flow_response_params.flow_name`).
+</ResponseField>
+
+<ResponseField name="title" type="string" required>
+  Flow response bubble title (`wa_flow_response_params.title`).
+</ResponseField>
+
+<ResponseField name="fields" type="FlowResponseField[]" required>
+  Every answered component across screens, in order.
+</ResponseField>
+
+<ResponseField name="answers" type="Record<string, unknown>" required>
+  Flattened answers keyed by field `name` (duplicate names keep the last value).
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L499)</div>
 
 ## Functions
 
@@ -961,4 +1094,4 @@ function getInteractiveResponse(
 const response = getInteractiveResponse(msg)
 ```
 
-<div className="ref-links">[Read the answers](/messaging/forms#read-the-answers) [Read the reply](/messaging/interactive-messages#read-the-reply) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/interactive-messages.ts#L1182)</div>
+<div className="ref-links">[Read the answers](/messaging/forms#read-the-answers) [Read the reply](/messaging/interactive-messages#read-the-reply) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/interactive-messages.ts#L1385)</div>

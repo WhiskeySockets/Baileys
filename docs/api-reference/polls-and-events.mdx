@@ -57,7 +57,7 @@ A poll.
   Emits `pollCreationMessageV6` (unless `toAnnouncementGroup` is set).
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L280)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L326)</div>
 
 ### PollVoteOptions
 
@@ -76,7 +76,7 @@ Your vote in a poll.
   32 byte poll message secret; looked up from the stored poll when omitted.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L336)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L382)</div>
 
 ### PollAddOptionOptions
 
@@ -94,7 +94,7 @@ An option to add to a poll.
   32 byte poll message secret; looked up from the stored poll when omitted.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L326)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L372)</div>
 
 ### EventMessageOptions
 
@@ -144,7 +144,7 @@ An event people can answer in the chat.
   The 32-byte secret that encrypts the answers. Made for you when missing.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L361)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L407)</div>
 
 ### EventResponseOptions
 
@@ -166,7 +166,7 @@ Your answer to an event invitation.
   32 byte event message secret; looked up from the stored event when omitted.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L349)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L395)</div>
 
 ### EventEditOptions
 
@@ -184,7 +184,7 @@ type EventEditOptions = EventMessageOptions & { joinLink?: string; key: WAMessag
   Key of the event message to edit or cancel.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L387)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L433)</div>
 
 ### ContentProblem
 
@@ -198,7 +198,7 @@ Something in a poll or event that the WhatsApp apps may not accept.
   What is wrong with it.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L318)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L364)</div>
 
 ### SharableEventStatus
 
@@ -539,7 +539,7 @@ function getAggregateVotesInPollMessage(
 const results = getAggregateVotesInPollMessage(poll, sock.user?.id)
 ```
 
-<div className="ref-links">[Count the votes](/messaging/polls-and-events#count-the-votes) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1892)</div>
+<div className="ref-links">[Count the votes](/messaging/polls-and-events#count-the-votes) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L2209)</div>
 
 ### getAggregateResponsesInEventMessage()
 
@@ -566,7 +566,7 @@ function getAggregateResponsesInEventMessage(
 const results = getAggregateResponsesInEventMessage(event, sock.user?.id)
 ```
 
-<div className="ref-links">[Read the answers](/messaging/polls-and-events#read-the-answers) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1970)</div>
+<div className="ref-links">[Read the answers](/messaging/polls-and-events#read-the-answers) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L2287)</div>
 
 ### getPollCreationMessage()
 
@@ -588,7 +588,7 @@ function getPollCreationMessage(
 console.log(getChatId(msg.key), getPollCreationMessage(msg.message)?.name)
 ```
 
-<div className="ref-links">[Skip what isn't a chat message](/messaging/receiving-messages#skip-what-isnt-a-chat-message) [Quiz](/messaging/polls-and-events#quiz) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1785)</div>
+<div className="ref-links">[Skip what isn't a chat message](/messaging/receiving-messages#skip-what-isnt-a-chat-message) [Quiz](/messaging/polls-and-events#quiz) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L2102)</div>
 
 ### updateMessageWithPollUpdate()
 
@@ -613,7 +613,7 @@ function updateMessageWithPollUpdate(
 updateMessageWithPollUpdate(poll, pollUpdate)
 ```
 
-<div className="ref-links">[Count the votes](/messaging/polls-and-events#count-the-votes) [Keep chats and contacts too](/concepts/data-store#keep-chats-and-contacts-too) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1837)</div>
+<div className="ref-links">[Count the votes](/messaging/polls-and-events#count-the-votes) [Keep chats and contacts too](/concepts/data-store#keep-chats-and-contacts-too) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L2154)</div>
 
 ### updateMessageWithPollAddOption()
 
@@ -638,7 +638,7 @@ function updateMessageWithPollAddOption(
 updateMessageWithPollAddOption(poll, update.pollAddOption)
 ```
 
-<div className="ref-links">[Count the votes](/messaging/polls-and-events#count-the-votes) [Keep chats and contacts too](/concepts/data-store#keep-chats-and-contacts-too) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1808)</div>
+<div className="ref-links">[Count the votes](/messaging/polls-and-events#count-the-votes) [Keep chats and contacts too](/concepts/data-store#keep-chats-and-contacts-too) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L2125)</div>
 
 ### updateMessageWithEventResponse()
 
@@ -663,4 +663,4 @@ function updateMessageWithEventResponse(
 updateMessageWithEventResponse(event, response)
 ```
 
-<div className="ref-links">[Read the answers](/messaging/polls-and-events#read-the-answers) [Keep chats and contacts too](/concepts/data-store#keep-chats-and-contacts-too) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1861)</div>
+<div className="ref-links">[Read the answers](/messaging/polls-and-events#read-the-answers) [Keep chats and contacts too](/concepts/data-store#keep-chats-and-contacts-too) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L2178)</div>

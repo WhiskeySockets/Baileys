@@ -23,7 +23,7 @@ call.subscribe(player)
 player.play(createAudioResource('./hello.mp3'))
 ```
 
-<div className="ref-links">[Play audio into a call](/calls/audio#play-audio-into-a-call) [Player controls](/calls/audio#player-controls) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/player.ts#L238)</div>
+<div className="ref-links">[Play audio into a call](/calls/audio#play-audio-into-a-call) [Player controls](/calls/audio#player-controls) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/player.ts#L257)</div>
 
 ### createAudioResource()
 
@@ -43,7 +43,7 @@ function createAudioResource<T = undefined>(
 const song = createAudioResource('./song.mp3')
 ```
 
-<div className="ref-links">[Audio resources](/calls/audio#audio-resources) [Play audio into a call](/calls/audio#play-audio-into-a-call) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/resource.ts#L154)</div>
+<div className="ref-links">[Audio resources](/calls/audio#audio-resources) [Play audio into a call](/calls/audio#play-audio-into-a-call) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/resource.ts#L163)</div>
 
 ## Classes
 
@@ -78,7 +78,7 @@ Starts `resource`, replacing whatever was playing.
 .play<T>(resource: AudioResource<T>): void
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/player.ts#L73)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/player.ts#L75)</div>
 
 #### AudioPlayer.pause
 
@@ -88,7 +88,7 @@ Pauses. Returns `false` when nothing is playing.
 .pause(): boolean
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/player.ts#L86)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/player.ts#L88)</div>
 
 #### AudioPlayer.unpause
 
@@ -98,7 +98,7 @@ Goes on after a pause. Returns `false` when the player is not paused.
 .unpause(): boolean
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/player.ts#L95)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/player.ts#L97)</div>
 
 #### AudioPlayer.stop
 
@@ -108,7 +108,7 @@ Stops and goes idle. Returns false when already idle.
 .stop(): boolean
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/player.ts#L106)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/player.ts#L108)</div>
 
 ### AudioResource
 
