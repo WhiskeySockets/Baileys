@@ -684,29 +684,29 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	}
 
 	// A cache that fails must not stop the retry receipt: the message also says how often it was sent again.
-	const readRetryCount = async (key: string) => {
+	const readRetryCount = async (key: string, msgId: string) => {
 		try {
 			return (await msgRetryCache.get<number>(key)) ?? 0
 		} catch (error) {
-			logger.warn({ error: describeError(error), msgId: key.split(':')[0] }, 'failed to read the retry count')
+			logger.warn({ error: describeError(error), msgId }, 'failed to read the retry count')
 			return 0
 		}
 	}
 
-	const saveRetryCount = async (key: string, count: number) => {
+	const saveRetryCount = async (key: string, count: number, msgId: string) => {
 		try {
 			await msgRetryCache.set(key, count)
 		} catch (error) {
-			logger.warn({ error: describeError(error), msgId: key.split(':')[0] }, 'failed to save the retry count')
+			logger.warn({ error: describeError(error), msgId }, 'failed to save the retry count')
 		}
 	}
 
 	const incrementRetryAndGet = async (msgId: string, participant: string, minCount: number) => {
 		return retryLocks.withLock(retryLockRef(msgId, participant), async () => {
 			const key = `${msgId}:${participant}`
-			const stored = await readRetryCount(key)
+			const stored = await readRetryCount(key, msgId)
 			const next = Math.max(stored, minCount) + 1
-			await saveRetryCount(key, next)
+			await saveRetryCount(key, next, msgId)
 			return { next, isFirst: !stored }
 		})
 	}
@@ -1994,12 +1994,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		if (messageRetryManager) {
 			const attempt = await retryLocks.withLock(retryLockRef(msgId, retryParticipant), async () => {
 				// the durable count outlives the in-memory one, e.g. across a reconnect
-				const stored = await readRetryCount(key)
+				const stored = await readRetryCount(key, msgId)
 				const isFirst = !stored && !messageRetryManager.getRetryCount(key)
 				messageRetryManager.restoreRetryCount(key, Math.max(stored, incomingEncRetryCount))
 				const result = { ...messageRetryManager.tryIncrement(key), isFirst }
 				if (result.proceed) {
-					await saveRetryCount(key, result.count)
+					await saveRetryCount(key, result.count, msgId)
 				}
 
 				return result
@@ -3385,8 +3385,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			}
 
 			if (msg && !(await isAllowedRetryRequester(remoteJid, id, msg, participant))) {
+				const requester = jidDecode(participant)
 				logger.warn(
-					{ msgId: id, server: jidDecode(remoteJid)?.server, device: jidDecode(participant)?.device ?? 0 },
+					{ msgId: id, server: requester?.server, device: requester?.device ?? 0 },
 					'ignoring retry request from a non-recipient'
 				)
 				msg = undefined

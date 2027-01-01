@@ -503,14 +503,20 @@ async function processMessageAddon(
 		// deliver it once the parent is available, instead of losing it
 		if (quiet && result.kind === 'pollAddOption') {
 			logger?.debug(
-				{ key: message.key, reason: result.reason },
+				{ msgId: message.key.id, reason: result.reason },
 				'poll add-option parent not available yet, will retry on redelivery'
 			)
 			return false
 		}
 
 		logger?.[quiet ? 'debug' : 'warn'](
-			{ key: message.key, kind: result.kind, reason: result.reason, targetKey: result.targetKey, err: result.error },
+			{
+				msgId: message.key.id,
+				targetMsgId: result.targetKey?.id,
+				kind: result.kind,
+				reason: result.reason,
+				err: result.error
+			},
 			'could not decrypt message addon'
 		)
 		return
