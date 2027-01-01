@@ -286,6 +286,63 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	 * The stored value is meaningless: presence alone marks the message as seen.
 	 */
 	const processedMessageCache = makeHandledMessageCache(10 * 60)
+	const recoveredImages = new OnDemandLRU<string, string>(1024, { ttl: 10 * 60 * 1000 })
+
+	const groupImageKey = ({ key, message, messageStubType }: WAMessage) => {
+		const { id, remoteJid, participant, fromMe } = key
+		if (
+			!message?.imageMessage ||
+			!id ||
+			!participant ||
+			fromMe !== false ||
+			!remoteJid ||
+			!isJidGroup(remoteJid) ||
+			messageStubType
+		)
+			return
+		const image = message.imageMessage
+		if (
+			image.viewOnce ||
+			!image.directPath ||
+			image.mediaKey?.length !== 32 ||
+			image.fileSha256?.length !== 32 ||
+			image.fileEncSha256?.length !== 32
+		)
+			return
+		if (
+			Object.keys(message).some(
+				field => !['imageMessage', 'messageContextInfo', 'senderKeyDistributionMessage'].includes(field)
+			)
+		)
+			return
+		return JSON.stringify([remoteJid, participant, id])
+	}
+
+	// A phone copy may have a different preview and device list. Keep the full caption,
+	// quoted message, mentions and media credentials in the comparison.
+	const imageDigest = ({ message }: WAMessage) => {
+		const imageMessage = { ...message!.imageMessage }
+		delete imageMessage.jpegThumbnail
+		delete imageMessage.viewOnce
+		const context = { ...message!.messageContextInfo }
+		delete context.deviceListMetadata
+		delete context.deviceListMetadataVersion
+		const messageContextInfo = proto.MessageContextInfo.encode(context).finish().length ? context : undefined
+		const bytes = proto.Message.encode({ imageMessage, messageContextInfo }).finish()
+		return sha256(Buffer.from(bytes)).toString('base64')
+	}
+
+	const rememberPhoneImage = (msg: WAMessage) => {
+		const key = groupImageKey(msg)
+		if (key) recoveredImages.set(key, imageDigest(msg))
+	}
+
+	const isRecoveredImage = (msg: WAMessage) => {
+		if (!recoveredImages.size) return false
+		const key = groupImageKey(msg)
+		const digest = key && recoveredImages.peek(key)
+		return digest && digest === imageDigest(msg)
+	}
 
 	/**
 	 * Secrets of messages we send, receive and sync, kept in the key store so
@@ -2381,7 +2438,10 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		history?: HistoryChunk | false
 	) => {
 		const chunk = history || undefined
-		if (!chunk?.isResumed) ev.emit('messages.upsert', { messages: [msg], type })
+		// Only the notification was delivered by the phone. Still apply the inbound chat updates.
+		if (!chunk?.isResumed && !(claim?.key && type === 'notify' && isRecoveredImage(msg))) {
+			ev.emit('messages.upsert', { messages: [msg], type })
+		}
 
 		if (!!msg.pushName) {
 			let jid = msg.key.fromMe ? authState.creds.me!.id : msg.key.participant || msg.key.remoteJid
@@ -2513,6 +2573,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				shouldProcessHistoryMsg,
 				placeholderResendCache,
 				processedMessageCache,
+				rememberPhoneImage,
 				claimedKey: claim?.key,
 				messageSecretStore,
 				historyChunk: chunk,
@@ -2735,6 +2796,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			processedMessageCache.close()
 		}
 
+		recoveredImages.clear()
 		usernamesEnded = true
 		knownUsernames.clear()
 		explicitUsernameChanges.clear()
