@@ -8,7 +8,8 @@ import type {
 	ChatUpdate,
 	SignalKeyStoreWithTransaction,
 	SignalRepositoryWithLIDStore,
-	WAMessage
+	WAMessage,
+	WAMessageKey
 } from '../../Types'
 import { initAuthCreds } from '../../Utils/auth-utils'
 import processMessage, { cleanMessage, getChatId } from '../../Utils/process-message'
@@ -447,5 +448,121 @@ describe('processMessage — placeholder resend PDO response', () => {
 		expect(upserts[0]!.requestId).toBe('PDO-REQ-99')
 		expect(upserts[0]!.messages[0]!.key.remoteJid).toBe('1073892823124@lid')
 		expect(upserts[0]!.messages[0]!.message?.conversation).toBe('Hello from ad')
+	})
+})
+
+describe('processMessage — namespace-aware JID comparison on revokes', () => {
+	it('does not mark an admin-revoked group message fromMe when a peer LID shares digits with me.id', async () => {
+		const events = new EventEmitter() as unknown as BaileysEventEmitter
+		const forgotten: WAMessageKey[] = []
+		const creds: AuthenticationCreds = {
+			...initAuthCreds(),
+			me: { id: '15550000000:5@s.whatsapp.net', lid: '99999999999999:5@lid' }
+		}
+
+		await processMessage(
+			{
+				key: {
+					remoteJid: '120363000000001@g.us',
+					participant: '15551112222@s.whatsapp.net',
+					fromMe: false,
+					id: 'ADMIN-REVOKE-1'
+				},
+				message: {
+					protocolMessage: {
+						type: proto.Message.ProtocolMessage.Type.REVOKE,
+						key: {
+							remoteJid: '120363000000001@g.us',
+							participant: '15550000000@lid',
+							fromMe: false,
+							id: 'TARGET-MSG-1'
+						}
+					}
+				},
+				messageTimestamp: 1773209920
+			},
+			{
+				shouldProcessHistoryMsg: false,
+				ev: events,
+				creds,
+				keyStore: {} as SignalKeyStoreWithTransaction,
+				signalRepository: {} as SignalRepositoryWithLIDStore,
+				logger: P({ level: 'silent' }),
+				options: {},
+				getMessage: async () => undefined,
+				messageSecretStore: {
+					rememberMessages: () => {},
+					forget: async (keys: WAMessageKey[]) => {
+						forgotten.push(...keys)
+					}
+				} as any
+			}
+		)
+
+		expect(forgotten).toEqual([
+			{
+				remoteJid: '120363000000001@g.us',
+				id: 'TARGET-MSG-1',
+				fromMe: false,
+				participant: '15550000000@lid'
+			}
+		])
+	})
+
+	it('keeps original sender on admin revoke when admin PN and sender LID share digits', async () => {
+		const events = new EventEmitter() as unknown as BaileysEventEmitter
+		const forgotten: WAMessageKey[] = []
+		const creds: AuthenticationCreds = {
+			...initAuthCreds(),
+			me: { id: '15559999999:5@s.whatsapp.net', lid: '15551112222:5@lid' }
+		}
+
+		await processMessage(
+			{
+				key: {
+					remoteJid: '120363000000001@g.us',
+					participant: '15551112222@s.whatsapp.net',
+					fromMe: false,
+					id: 'ADMIN-REVOKE-2'
+				},
+				message: {
+					protocolMessage: {
+						type: proto.Message.ProtocolMessage.Type.REVOKE,
+						key: {
+							remoteJid: '120363000000001@g.us',
+							participant: '15551112222@lid',
+							fromMe: false,
+							id: 'TARGET-MSG-2'
+						}
+					}
+				},
+				messageTimestamp: 1773209921
+			},
+			{
+				shouldProcessHistoryMsg: false,
+				ev: events,
+				creds,
+				keyStore: {} as SignalKeyStoreWithTransaction,
+				signalRepository: {} as SignalRepositoryWithLIDStore,
+				logger: P({ level: 'silent' }),
+				options: {},
+				getMessage: async () => undefined,
+				messageSecretStore: {
+					rememberMessages: () => {},
+					forget: async (keys: WAMessageKey[]) => {
+						forgotten.push(...keys)
+					}
+				} as any
+			}
+		)
+
+		expect(forgotten).toEqual([
+			{
+				remoteJid: '120363000000001@g.us',
+				id: 'TARGET-MSG-2',
+				fromMe: true,
+				participant: '15551112222@lid'
+			}
+		])
 	})
 })
