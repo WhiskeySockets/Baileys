@@ -403,6 +403,32 @@ describe('socket waiters and close lifecycle', () => {
 		}
 	})
 
+	it('keeps the WebSocket close code and reason on the disconnect error', async () => {
+		const { state, clear } = await makeSession()
+		const sock = makeSocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, autoConnect: false, reconnect: false })
+		const ws = sock.ws as unknown as FakeSocketClient
+		try {
+			const closed = new Promise<any>(resolve => {
+				sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
+					if (connection === 'close') resolve(lastDisconnect)
+				})
+			})
+			sock.connect().catch(() => {})
+			await new Promise(resolve => setImmediate(resolve))
+			ws.state = 'closed'
+			ws.emit('close', 1011, Buffer.from('server error'))
+			const lastDisconnect = await raceTimeout(closed)
+			expect(lastDisconnect.error).toMatchObject({
+				message: 'Connection Terminated',
+				output: { statusCode: DisconnectReason.connectionClosed },
+				data: { wsCode: 1011, wsReason: 'server error' }
+			})
+		} finally {
+			await sock.destroy()
+			await clear()
+		}
+	})
+
 	it.each(['disconnect', 'destroy'] as const)('%s() ends a wait while a reconnect is scheduled', async how => {
 		const { state, clear } = await makeSession()
 		const sock = makeSocket({
