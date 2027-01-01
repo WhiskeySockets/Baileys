@@ -529,7 +529,10 @@ if (postgres) {
 			const losing = makeLosingPool(await makePool())
 			const store = track(await openPostgresAuthStore({ pool: losing.pool, logger: silent }))
 			const first = await openPaired(store)
+			let step = 0
 			const lose = async () => {
+				// change a device column so saveCreds runs inside a transaction with a COMMIT to lose
+				first.state.creds.me!.name = `step-${++step}`
 				losing.commitAfterMs = 200
 				await expect(first.saveCreds()).resolves.toBeUndefined()
 				expect(losing.commitAfterMs).toBeUndefined()

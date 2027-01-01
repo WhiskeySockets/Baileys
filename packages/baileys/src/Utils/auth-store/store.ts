@@ -30,6 +30,7 @@ import {
 	encodeCreds,
 	hasDevice,
 	isPaired,
+	sameDevice,
 	type SavedCreds,
 	saveDevice,
 	snapshotCreds
@@ -690,9 +691,11 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 			creds.nextPreKeyId = creds.firstUnuploadedPreKeyId = row.next_pre_key_id
 		}
 
+		let savedCreds: SavedCreds | undefined
 		if (token) {
 			latestCreds = live?.latestCreds
-			await saveAccount(sql, row.id, row.next_pre_key_id, snapshotCreds(creds), token, existingDevice)
+			savedCreds = snapshotCreds(creds)
+			await saveAccount(sql, row.id, row.next_pre_key_id, savedCreds, token, existingDevice)
 			if (jid) {
 				const own = { jid, lid: creds.me!.lid }
 				const canKeep = reads
@@ -712,7 +715,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 				latestCreds: live.latestCreds === latestCreds ? undefined : live.latestCreds,
 				hasIncompleteCreds: live.hasIncompleteCreds
 			}
-		return { account: { id: row.id, order: ++order, creds, jid, owner, layout }, savedSince }
+		return { account: { id: row.id, order: ++order, creds, jid, owner, layout }, savedSince, savedCreds }
 	}
 
 	/** All accounts that are open here learn what one of them saved. */
@@ -939,10 +942,32 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 		const jid = account.device?.jid
 		// the phone links it only once, so a power cut must not lose it
 		const isNewDevice = !!jid && jid !== handle.jid
-		await change(handle, (sql, row) => saveAccount(sql, row.id, row.next_pre_key_id, account), {
-			isDurable: isNewDevice,
-			isLong
-		})
+		const fast = !isNewDevice && !isLong && !handle.nextToken && sameDevice(handle.savedCreds, account)
+		try {
+			const updated =
+				fast &&
+				(await db.autocommit(async sql => {
+					const fn = sql.dialect === 'postgres' ? 'GREATEST' : 'MAX'
+					const q = `UPDATE baileys_sql_accounts SET jid = ?, creds = ?, next_pre_key_id = ${fn}(next_pre_key_id, ?) WHERE id = ? AND owner = ?`
+					const p: SqlValue[] = [jid ?? null, account.text, account.nextPreKeyId, handle.id, handle.token]
+					return sql.runChanges
+						? (await sql.runChanges(q, p)) === 1
+						: (await sql.all(`${q} RETURNING 1`, p)).length === 1
+				}))
+			if (!updated) {
+				await change(handle, (sql, row) => saveAccount(sql, row.id, row.next_pre_key_id, account), {
+					isDurable: isNewDevice,
+					isLong
+				})
+			}
+		} catch (error) {
+			// A fast update whose answer was lost may still run late on Postgres; rotating the owner blocks it,
+			// and clearing savedCreds ensures the next attempt does not skip the full transactional path.
+			if (fast) expectLate(db, handle, error)
+			handle.savedCreds = undefined
+			throw error
+		}
+
 		if (jid !== handle.jid) handle.owner = jid ? ownerOf(jid, handle.creds, handle.layout) : undefined
 		handle.jid = jid
 		handle.savedCreds = account
@@ -1102,8 +1127,10 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 						loaded = result
 					}
 
+					let isCommitted = false
 					try {
 						await (readOnly ? db.snapshot(work, { isLong: true }) : db.transaction(work, { isDurable, isLong: true }))
+						isCommitted = true
 					} catch (error) {
 						// If it was saved, the socket that had the account has lost it, and only this knows that nobody else took it.
 						// Loading it once more would not do, as the row has our token by now.
@@ -1112,9 +1139,10 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 						logger.warn({ err: describeError(error) }, 'opened an account, although the database did not say so')
 					}
 
-					const { account, savedSince } = loaded!
+					const { account, savedSince, savedCreds } = loaded!
 					const handle: Handle = {
 						...account,
+						savedCreds: isCommitted ? savedCreds : undefined,
 						// the old handle can't save it any more, so this one does when it closes
 						...savedSince(),
 						...(sqliteQueue ?? makeQueue(db)),
