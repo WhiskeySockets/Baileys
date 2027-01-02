@@ -46,6 +46,13 @@ describe('Identity Change Handling', () => {
 		}
 	}
 
+	it('keeps the NodeCache API on the public identity change context', () => {
+		const cache: NodeCache<boolean> = createContext().debounceCache
+		const parameter: Parameters<typeof handleIdentityChange>[1]['debounceCache'] = cache
+		expect(cache.set(mockMeId, true)).toBe(true)
+		expect(parameter.del(mockMeId)).toBe(1)
+	})
+
 	beforeEach(() => {
 		jest.clearAllMocks()
 		mockValidateSession = jest.fn()
@@ -85,6 +92,43 @@ describe('Identity Change Handling', () => {
 		it('should skip self-primary identity (LID match)', async () => {
 			const node = createIdentityChangeNode('mylid@lid')
 			const result = await handleIdentityChange(node, createContext())
+
+			expect(mockValidateSession).not.toHaveBeenCalled()
+			expect(result.action).toBe('skipped_self_primary')
+		})
+
+		it('should not treat a contact LID sharing digits with meId as self-primary', async () => {
+			mockMeId = '15551234567:1@s.whatsapp.net'
+			mockMeLid = '99999999999@lid'
+			mockValidateSession.mockResolvedValue({ exists: true })
+			mockAssertSessions.mockResolvedValue(true)
+
+			const node = createIdentityChangeNode('15551234567@lid')
+			const result = await handleIdentityChange(node, createContext())
+
+			expect(mockValidateSession).toHaveBeenCalledWith('15551234567@lid')
+			expect(mockAssertSessions).toHaveBeenCalledWith(['15551234567@lid'], true)
+			expect(result.action).toBe('session_refreshed')
+		})
+
+		it('should not treat a contact PN sharing digits with meLid as self-primary', async () => {
+			mockMeId = '15551234567:1@s.whatsapp.net'
+			mockMeLid = '99999999999:2@lid'
+			mockValidateSession.mockResolvedValue({ exists: true })
+			mockAssertSessions.mockResolvedValue(true)
+
+			const node = createIdentityChangeNode('99999999999@s.whatsapp.net')
+			const result = await handleIdentityChange(node, createContext())
+
+			expect(mockValidateSession).toHaveBeenCalledWith('99999999999@s.whatsapp.net')
+			expect(mockAssertSessions).toHaveBeenCalledWith(['99999999999@s.whatsapp.net'], true)
+			expect(result.action).toBe('session_refreshed')
+		})
+
+		it('should skip self-primary LID even when meId is undefined', async () => {
+			const ctx = { ...createContext(), meId: undefined }
+			const node = createIdentityChangeNode('mylid@lid')
+			const result = await handleIdentityChange(node, ctx)
 
 			expect(mockValidateSession).not.toHaveBeenCalled()
 			expect(result.action).toBe('skipped_self_primary')

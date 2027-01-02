@@ -6,8 +6,9 @@ import type { MessageContentGenerationOptions, StickerPackOptions, WAMediaUpload
 import { isJidNewsletter } from '../WABinary'
 import { sha256 } from './crypto'
 import { unixTimestampSeconds } from './generics'
-import { getImageProcessingLibrary } from './media-image'
+import { getImageProcessingLibrary, turnUpright } from './media-image'
 import { encryptedStream, getStream, isAnimatedWebp } from './messages-media'
+import { addStickerPackSoundExif, canCarryStickerSound, readStickerPackSound } from './sticker-sound'
 
 /** WA Web: WAWebStickerPackLimits.MAX_STICKERS_PER_PACK */
 export const MAX_STICKERS_PER_PACK = 60
@@ -15,6 +16,9 @@ export const MAX_STICKERS_PER_PACK = 60
 export const MAX_STICKER_PACK_EMOJIS = MAX_STICKERS_PER_PACK * 3
 /** largest file WA Web unpacks from the pack's ZIP (WAWebMediaBoundedUnzip.STICKER_PACK_ZIP_LIMITS.maxEntryBytes) */
 export const MAX_STICKER_PACK_ENTRY_BYTES = 1024 * 1024
+/** the limits WA Web unpacks a sticker pack with (WAWebMediaBoundedUnzip.STICKER_PACK_ZIP_LIMITS) */
+export const MAX_STICKER_PACK_ARCHIVE_BYTES = 64 * 1024 * 1024
+export const MAX_STICKER_PACK_UNPACKED_BYTES = 61 * 1024 * 1024
 
 /** largest non-WebP image Baileys reads to convert into a sticker or the tray icon */
 export const MAX_STICKER_PACK_SOURCE_BYTES = 16 * 1024 * 1024
@@ -35,7 +39,7 @@ const STICKER_SIZE = 512
 const PACK_ID_REGEX = /^[A-Za-z0-9._-]{1,128}$/
 const TRANSPARENT = { r: 0, g: 0, b: 0, alpha: 0 }
 
-const isWebp = (buffer: Buffer) =>
+export const isWebp = (buffer: Buffer) =>
 	buffer.length >= 12 && buffer.toString('latin1', 0, 4) === 'RIFF' && buffer.toString('latin1', 8, 12) === 'WEBP'
 
 const isPng = (buffer: Buffer) =>
@@ -193,7 +197,7 @@ const toStickerWebp = async (data: Buffer, index: number, lib: ImageLibrary | un
 	}
 
 	try {
-		return await sharp(data, { animated: true })
+		return await turnUpright(sharp(data, { animated: true }))
 			.resize(STICKER_SIZE, STICKER_SIZE, { fit: 'contain', background: TRANSPARENT })
 			.webp()
 			.toBuffer()
@@ -205,7 +209,7 @@ const toStickerWebp = async (data: Buffer, index: number, lib: ImageLibrary | un
 const toTrayIcon = async (cover: Buffer, lib: ImageLibrary | undefined) => {
 	const sharp = getSharp(lib)
 	if (sharp) {
-		return sharp(cover)
+		return turnUpright(sharp(cover))
 			.resize(TRAY_ICON_SIZE, TRAY_ICON_SIZE, { fit: 'contain', background: TRANSPARENT })
 			.png()
 			.toBuffer()
@@ -305,12 +309,19 @@ export const prepareStickerPackMessage = async (
 	options: MessageContentGenerationOptions
 ): Promise<proto.Message.IStickerPackMessage> => {
 	validate(pack, options.jid)
+	if (pack.stickers?.some(sticker => sticker.audio) && !canCarryStickerSound(options.jid)) {
+		throw new Boom('Sticker packs with audio cannot be sent to channels, statuses or bots', { statusCode: 400 })
+	}
+
 	const { logger } = options
 	const lib = await loadImageLibrary()
 
+	const stickerPackId = pack.packId ?? randomUUID()
 	const coverData = await readMedia('the sticker pack cover', pack.cover, options, MAX_STICKER_PACK_SOURCE_BYTES)
 	// one sticker at a time, so only its source is held while it is converted
 	const webps: Buffer[] = []
+	const sounds: ({ name: string; data: Buffer; audio: proto.Message.StickerPackMessage.Sticker.IAudio } | undefined)[] =
+		[]
 	for (const [index, sticker] of pack.stickers.entries()) {
 		const data = await readMedia(
 			`sticker ${index}`,
@@ -319,7 +330,24 @@ export const prepareStickerPackMessage = async (
 			MAX_STICKER_PACK_SOURCE_BYTES,
 			MAX_STICKER_PACK_ENTRY_BYTES
 		)
-		webps.push(await toStickerWebp(data, index, lib))
+		let webp = await toStickerWebp(data, index, lib)
+		let sound: (typeof sounds)[number]
+		if (sticker.audio) {
+			const { audio, mimetype } = await readStickerPackSound(sticker.audio, options.options)
+			const hash = sha256(audio)
+			const name = `${hash.toString('base64').replace(/\//g, '-')}.${mimetype === 'audio/mp4' ? 'm4a' : 'opus'}`
+			sound = { name, data: audio, audio: { fileName: name, fileSha256: hash, mimetype } }
+			webp = addStickerPackSoundExif(webp, {
+				'sticker-pack-id': stickerPackId,
+				'sticker-pack-name': pack.name,
+				'sticker-pack-publisher': pack.publisher,
+				emojis: sticker.emojis?.length ? sticker.emojis : ['🔊'],
+				'sound-sha256': hash.toString('base64')
+			})
+		}
+
+		webps.push(webp)
+		sounds.push(sound)
 	}
 
 	const fileNames = new Map<string, number>()
@@ -345,21 +373,38 @@ export const prepareStickerPackMessage = async (
 			isAnimated: isAnimatedWebp(webp),
 			emojis: emojis ?? [],
 			...(accessibilityLabel ? { accessibilityLabel } : {}),
-			mimetype: 'image/webp'
+			mimetype: 'image/webp',
+			...(sounds[index] ? { audio: sounds[index].audio } : {})
 		}
 	})
 
-	const stickerPackId = pack.packId ?? randomUUID()
 	const trayIconFileName = `${stickerPackId}.png`
 	const trayIcon = await toTrayIcon(coverData, lib)
 	if (trayIcon.length > MAX_STICKER_PACK_ENTRY_BYTES) {
 		throw new Boom('the sticker pack cover is larger than 1 MB', { statusCode: 400 })
 	}
 
+	// stickers can share one sound file; the ZIP holds it once
+	const soundFiles = new Map(sounds.flatMap(sound => (sound ? [[sound.name, sound.data] as const] : [])))
+	const unpackedBytes =
+		webps.reduce((total, webp) => total + webp.length, trayIcon.length) +
+		[...soundFiles.values()].reduce((total, sound) => total + sound.length, 0)
+	if (unpackedBytes > MAX_STICKER_PACK_UNPACKED_BYTES) {
+		throw new Boom('the sticker pack is larger than 61 MB unpacked, which WhatsApp will not take', {
+			statusCode: 400
+		})
+	}
+
 	const zip = buildStoredZip([
 		...stickers.map((sticker, index) => ({ name: sticker.fileName!, data: webps[index]! })),
+		...[...soundFiles].map(([name, data]) => ({ name, data })),
 		{ name: trayIconFileName, data: trayIcon }
 	])
+	if (zip.length > MAX_STICKER_PACK_ARCHIVE_BYTES) {
+		throw new Boom('the sticker pack archive is larger than 64 MB, which WhatsApp will not take', {
+			statusCode: 400
+		})
+	}
 
 	const preview = await renderPreview(webps, lib).catch(error => {
 		logger?.warn({ err: error }, 'failed to render sticker pack preview')

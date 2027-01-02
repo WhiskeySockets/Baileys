@@ -16,13 +16,16 @@ const groupJid = '120363000000000000@g.us'
 const participant = '1234567890@lid'
 const participantAlt = '1234567890@s.whatsapp.net'
 
-const run = async (memberLabel: proto.Message.IProtocolMessage['memberLabel']) => {
-	const events = new EventEmitter()
+const run = async (
+	memberLabel: proto.Message.IProtocolMessage['memberLabel'],
+	events = new EventEmitter(),
+	id = 'TAG_MSG_1'
+) => {
 	const updates: BaileysEventMap['group.member-tag.update'][] = []
 	events.on('group.member-tag.update', update => updates.push(update))
 
 	const msg: WAMessage = {
-		key: { remoteJid: groupJid, participant, participantAlt, fromMe: false, id: 'TAG_MSG_1' },
+		key: { remoteJid: groupJid, participant, participantAlt, fromMe: false, id },
 		message: {
 			protocolMessage: {
 				type: proto.Message.ProtocolMessage.Type.GROUP_MEMBER_LABEL_CHANGE,
@@ -50,20 +53,54 @@ const run = async (memberLabel: proto.Message.IProtocolMessage['memberLabel']) =
 describe('processMessage: GROUP_MEMBER_LABEL_CHANGE', () => {
 	it('emits group.member-tag.update when a member sets a tag', async () => {
 		expect(await run({ label: 'Moderator', labelTimestamp: 1700000000 })).toEqual([
-			{ groupId: groupJid, label: 'Moderator', participant, participantAlt, messageTimestamp: 1675888000 }
+			{
+				groupId: groupJid,
+				label: 'Moderator',
+				participant,
+				participantAlt,
+				labelTimestamp: 1700000000,
+				messageTimestamp: 1675888000,
+				showAdminBadge: false
+			}
 		])
 	})
 
 	it('emits group.member-tag.update with an empty label when a member removes their tag', async () => {
 		expect(await run({ label: '', labelTimestamp: 1700000000 })).toEqual([
-			{ groupId: groupJid, label: '', participant, participantAlt, messageTimestamp: 1675888000 }
+			{
+				groupId: groupJid,
+				label: '',
+				participant,
+				participantAlt,
+				labelTimestamp: 1700000000,
+				messageTimestamp: 1675888000,
+				showAdminBadge: false
+			}
 		])
 	})
 
 	it('emits group.member-tag.update with an empty label when the label field is absent', async () => {
 		expect(await run({ labelTimestamp: 1700000000 })).toEqual([
-			{ groupId: groupJid, label: '', participant, participantAlt, messageTimestamp: 1675888000 }
+			{
+				groupId: groupJid,
+				label: '',
+				participant,
+				participantAlt,
+				labelTimestamp: 1700000000,
+				messageTimestamp: 1675888000,
+				showAdminBadge: false
+			}
 		])
+	})
+
+	it.each([true, false])('reports showAdminBadge: %s', async showAdminBadge => {
+		const [update] = await run({ label: 'Moderator', labelTimestamp: 1700000000, showAdminBadge })
+		expect(update).toMatchObject({ label: 'Moderator', showAdminBadge })
+	})
+
+	it('reports showAdminBadge as off when the change does not carry it', async () => {
+		const [update] = await run(proto.MemberLabel.create({ label: 'Moderator' }))
+		expect(update!.showAdminBadge).toBe(false)
 	})
 
 	it('does not emit when the protocol message has no memberLabel', async () => {
@@ -72,8 +109,11 @@ describe('processMessage: GROUP_MEMBER_LABEL_CHANGE', () => {
 })
 
 describe('processMessage: member tags recovered from the primary phone', () => {
-	const recover = async (recovered: proto.IWebMessageInfo, cached?: Partial<WAMessage>) => {
-		const events = new EventEmitter()
+	const recover = async (
+		recovered: proto.IWebMessageInfo,
+		cached?: Partial<WAMessage>,
+		events = new EventEmitter()
+	) => {
 		const emitted: [string, unknown][] = []
 		events.on('messages.upsert', event => emitted.push(['messages.upsert', event]))
 		events.on('group.member-tag.update', event => emitted.push(['group.member-tag.update', event]))
@@ -128,6 +168,29 @@ describe('processMessage: member tags recovered from the primary phone', () => {
 		}
 	})
 
+	it.each([
+		[true, ''],
+		[false, ''],
+		[true, 'New'],
+		[false, 'New']
+	] as const)(
+		'does not replay an earlier tag over a same-second edit (phone first: %s, new label: %s)',
+		async (phoneFirst, label) => {
+			const events = new EventEmitter()
+			const labels: string[] = []
+			events.on('group.member-tag.update', update => labels.push(update.label))
+			const original = { label: 'Old', labelTimestamp: 1700000000 }
+			const phone = () => recover(tagChange(original), undefined, events)
+			const direct = () => run(original, events)
+
+			await (phoneFirst ? phone() : direct())
+			await run({ label, labelTimestamp: original.labelTimestamp }, events, 'TAG_MSG_2')
+			await (phoneFirst ? direct() : phone())
+
+			expect(labels).toEqual(['Old', label])
+		}
+	)
+
 	it('emits the tag after the recovered message, with the address the phone left out', async () => {
 		const emitted = await recover(tagChange({ label: 'Moderator' }), {
 			key: { remoteJid: groupJid, participant, participantAlt, fromMe: false, id: 'TAG_MSG_1' }
@@ -137,7 +200,14 @@ describe('processMessage: member tags recovered from the primary phone', () => {
 			['messages.upsert', expect.objectContaining({ requestId: 'PDO_REQUEST' })],
 			[
 				'group.member-tag.update',
-				{ groupId: groupJid, label: 'Moderator', participant, participantAlt, messageTimestamp: 1700000000 }
+				{
+					groupId: groupJid,
+					label: 'Moderator',
+					participant,
+					participantAlt,
+					messageTimestamp: 1700000000,
+					showAdminBadge: false
+				}
 			]
 		])
 	})

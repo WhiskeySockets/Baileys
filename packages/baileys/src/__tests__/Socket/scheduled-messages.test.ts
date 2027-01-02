@@ -261,6 +261,7 @@ describe('scheduled messages', () => {
 			expect(t.upserts).toHaveLength(2)
 			expect(t.upserts[1]!.key).toMatchObject({ id: 'sched-5', fromMe: true, remoteJid: SENDER })
 			expect(t.upserts[1]!.message?.conversation).toBe('from my phone')
+			expect(t.upserts[1]!.key.device).toBe(2)
 			expect(Number(t.upserts[1]!.messageTimestamp)).toBe(SCHEDULED_AT)
 
 			const failed = makeScheduled('never sent', 'rkid-6')

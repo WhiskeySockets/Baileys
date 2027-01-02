@@ -363,6 +363,71 @@ it('records sender-key delivery only after transport succeeds', async () => {
 	}
 })
 
+it.each(['distribution', 'transport'] as const)(
+	'keeps the saved sender-key list unchanged when the %s of a group send fails',
+	async step => {
+		let failDistribution = step === 'distribution'
+		const { rows, sock, transport, encrypt, group } = await groupSendFixture(
+			[['200000000002@lid', '300000000003@lid']],
+			msg => {
+				if (failDistribution && msg.senderKeyDistributionMessage) throw new Error('authored distribution failure')
+				return msg
+			}
+		)
+		const row = `sender-key-memory/${group}`
+		const saved = Object.freeze({ '200000000002:2@lid': true })
+		rows.set(row, saved)
+		const send = (messageId: string) =>
+			sock.relayMessage(
+				group,
+				{ conversation: 'authored group message' },
+				{ messageId, useCachedGroupMetadata: true, useUserDevicesCache: true }
+			)
+		try {
+			transport.rejectNext = step === 'transport'
+			// a message is still sent when a device could not be given the key
+			if (failDistribution) await send('authored-failed')
+			else await expect(send('authored-failed')).rejects.toThrow('authored transport failure')
+			expect(rows.get(row)).toBe(saved)
+			expect(saved).toEqual({ '200000000002:2@lid': true })
+
+			failDistribution = false
+			encrypt.mockClear()
+			await send('authored-sent')
+			expect(encrypt).toHaveBeenCalledTimes(1)
+			expect(rows.get(row)).toEqual({ '200000000002:2@lid': true, '300000000003:2@lid': true })
+		} finally {
+			sock.messageRetryManager?.clear()
+			await sock.end(new Error('authored failed send test complete'))
+		}
+	}
+)
+
+it('gives a new device the key in the second of two simultaneous group sends when the first one fails', async () => {
+	const { rows, sock, transport, encrypt, group } = await groupSendFixture([['200000000002@lid', '300000000003@lid']])
+	rows.set(`sender-key-memory/${group}`, { '200000000002:2@lid': true })
+	try {
+		transport.rejectNext = true
+		const results = await Promise.allSettled(
+			['first', 'second'].map(messageId =>
+				sock.relayMessage(
+					group,
+					{ conversation: 'authored simultaneous send' },
+					{ messageId, useCachedGroupMetadata: true, useUserDevicesCache: true }
+				)
+			)
+		)
+		expect(results.map(({ status }) => status)).toEqual(['rejected', 'fulfilled'])
+		expect(encrypt).toHaveBeenCalledTimes(2)
+		const second = (await sentNodes(transport)).find(node => node.attrs.id === 'second')!
+		const participants = (second.content as BinaryNode[]).find(node => node.tag === 'participants')!
+		expect((participants.content as BinaryNode[]).map(node => node.attrs.jid)).toEqual(['300000000003:2@lid'])
+	} finally {
+		sock.messageRetryManager?.clear()
+		await sock.end(new Error('authored simultaneous send test complete'))
+	}
+})
+
 it('merges delivery markers from concurrent group sends without dropping either device', async () => {
 	const { rows, sock, group } = await groupSendFixture([['200000000002@lid'], ['300000000003@lid']])
 	try {
@@ -468,7 +533,7 @@ it('uses the decryption-time status mode when retrying after the mode changes', 
 	await new Promise<void>(resolve => process.nextTick(resolve))
 	sock.ev.emit('connection.update', { receivedPendingNotifications: true })
 	const id = 'authored-mode-change'
-	sock.messageRetryManager!.incrementRetryCount(id)
+	sock.messageRetryManager!.incrementRetryCount(`${id}:200000000002:2@lid`)
 	try {
 		sock.ws.emit('CB:status', {
 			tag: 'status',
@@ -552,7 +617,7 @@ it('shares retry cooldown across phone and linked aliases while keeping scopes s
 			['authored-alias-lid', lid, true],
 			['authored-alias-chat', pn, false]
 		] as const) {
-			sock.messageRetryManager!.incrementRetryCount(id)
+			sock.messageRetryManager!.incrementRetryCount(`${id}:${participant}`)
 			await sock.sendRetryRequest({
 				tag: scoped ? 'status' : 'message',
 				attrs: {
@@ -649,7 +714,7 @@ it.each([
 	const sock = await retryTestSocket({})
 	const transport = sock.ws as unknown as SyntheticSocket
 	const id = 'authored-missing-sender-key'
-	if (limitReached) while (sock.messageRetryManager!.tryIncrement(id).proceed);
+	if (limitReached) while (sock.messageRetryManager!.tryIncrement(`${id}:200000000002:2@lid`).proceed);
 	const delivered: WAMessage[] = []
 	sock.ev.on('messages.upsert', ({ messages }) => delivered.push(...messages))
 	try {
@@ -796,7 +861,7 @@ it('orders a retry marker reset after an in-flight group relay finishes its mark
 		}
 
 		// the relay marked the requester, then the retry forgot it and left the other device alone
-		expect(rows.get(`sender-key-memory/${group}`)).toEqual({ '400000000004:2@lid': true })
+		expect(rows.get(`sender-key-memory/${group}`)).toEqual({ '400000000004:2@lid': true, '200000000002:2@lid': false })
 		await sock.relayMessage(
 			group,
 			{ conversation: 'authored after reset' },
@@ -850,7 +915,7 @@ it('shares the default retry cooldown across incoming and outgoing retries', asy
 		lid = '300000000003:2@lid'
 	await repository.lidMapping.storeLIDPNMappings([{ pn, lid }])
 	try {
-		sock.messageRetryManager!.incrementRetryCount('authored-incoming-chat')
+		sock.messageRetryManager!.incrementRetryCount(`authored-incoming-chat:${pn}`)
 		await sock.sendRetryRequest({
 			tag: 'message',
 			attrs: { id: 'authored-incoming-chat', from: pn, t: String(Math.floor(Date.now() / 1000)) },

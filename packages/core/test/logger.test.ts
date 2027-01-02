@@ -174,4 +174,22 @@ describe("logger bridge end-to-end (Rust log crate -> JS)", () => {
     expect(calls[0].obj).not.toHaveProperty("file");
     expect(calls[0].obj).not.toHaveProperty("line");
   });
+
+  it.each([
+    ["a method that throws", { level: "info", warn: () => { throw new Error("log"); } }],
+    ["no method", { level: "info" }],
+    ["no level", { warn: () => {} }],
+    ["a level that throws", { get level() { throw new Error("log"); }, warn: () => {} }],
+    ["nothing", undefined],
+  ])("should never throw with %s", (_label, logger) => {
+    setLogger(logger as unknown as ILogger);
+    expect(() => logMessage("warn", "Test message")).not.toThrow();
+  });
+
+  it.each([[30, 1], [50, 0], [undefined, 1]])("should read the level %s", (level, count) => {
+    const warn = jest.fn();
+    setLogger({ level, warn } as unknown as ILogger);
+    logMessage("warn", "Test message");
+    expect(warn).toHaveBeenCalledTimes(count);
+  });
 });

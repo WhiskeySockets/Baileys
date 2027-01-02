@@ -1,8 +1,8 @@
 import { Boom } from '@hapi/boom'
 import { randomBytes } from 'crypto'
 import { proto } from 'protococktail'
-import type { EventEditOptions, EventResponseOptions, PollVoteOptions, WAMessageKey } from '../Types'
-import { type BinaryNodeAttributes, jidNormalizedUser } from '../WABinary'
+import type { CommentOptions, EventEditOptions, EventResponseOptions, PollVoteOptions, WAMessageKey } from '../Types'
+import { type BinaryNodeAttributes, isLidUser, jidNormalizedUser } from '../WABinary'
 import { sha256 } from './crypto'
 import { SECRET_ENC_TYPE } from './message-addon'
 import { type AddonJidPair, type AddonUseCase, messageSecretCrypto } from './message-secret-crypto'
@@ -205,8 +205,50 @@ export const buildEventEditMessage = (
 	}
 }
 
+/** Reactions to a comment use its own secret, which only travels inside the encrypted part */
+const createCommentContent = (text: string): proto.IMessage => ({
+	conversation: text,
+	messageContextInfo: { messageSecret: randomBytes(32) }
+})
+
 /**
- * The `<meta>` attributes of a vote, event, event answer, event edit, poll edit or event invite. Read from the message
+ * Builds an encrypted comment on a post of an announcement group. `sendMessage()` with `comment` does this for you,
+ * and finds the secret and the JIDs.
+ *
+ * @param comment - the post and the text of the comment
+ * @param messageSecret - the post's `messageContextInfo.messageSecret`
+ * @param jids - the LIDs of who wrote the post, and of who comments
+ * @param content - what gets encrypted. By default the text, with a new secret for reactions to the comment
+ * @returns the message content
+ * @throws `Boom` 400 if the comment has no text, or the author of the post has no LID
+ */
+export const buildCommentMessage = (
+	{ key, text }: CommentOptions,
+	messageSecret: Uint8Array,
+	jids: AddonJidPair,
+	content: proto.IMessage = createCommentContent(text)
+): proto.IMessage => {
+	if (typeof content.conversation !== 'string' || !content.conversation.trim()) {
+		throw new Boom('comment requires a text', { statusCode: 400 })
+	}
+
+	// WAWebE2EProtoUtils.extractCommentTargetIdAndSenderLid: a comment names both people by LID
+	if (!isLidUser(jids.originalSender) || !isLidUser(jids.addonSender)) {
+		throw new Boom('comment needs the LID of the author of the post; pass it as key.participant', { statusCode: 400 })
+	}
+
+	const plaintext = proto.Message.encode(content).finish()
+	return {
+		encCommentMessage: {
+			// the author is always named, so the stanza of a resend can name them too
+			targetMessageKey: toWireKey({ ...key, participant: jidNormalizedUser(jids.originalSender) }),
+			...encryptAddon(plaintext, key, messageSecret, jids, 'Enc Comment')
+		}
+	}
+}
+
+/**
+ * The `<meta>` attributes of a vote, comment, event, event answer, event edit, poll edit or event invite. Read from the message
  * itself, so a retry that resends the stored message is marked like the first send.
  *
  * @param message - the message
@@ -225,6 +267,12 @@ export const getAddonMetaAttrs = (message: proto.IMessage | null | undefined): B
 
 	if (content?.encEventResponseMessage) {
 		return { event_type: 'response' }
+	}
+
+	const commentTarget = content?.encCommentMessage?.targetMessageKey
+	if (commentTarget?.id && isLidUser(commentTarget.participant ?? undefined)) {
+		// the thread is only named together with the LID of its author
+		return { thread_msg_id: commentTarget.id, thread_msg_sender_jid: commentTarget.participant! }
 	}
 
 	if (Number(content?.secretEncryptedMessage?.secretEncType) === SECRET_ENC_TYPE.EVENT_EDIT) {

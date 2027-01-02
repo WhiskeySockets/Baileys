@@ -17,7 +17,6 @@ pub fn md5_hash(buffer: &[u8]) -> Uint8Array {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Tsify, Default)]
-#[tsify(from_wasm_abi)]
 #[serde(rename_all = "camelCase", default)]
 pub struct HkdfInfo {
     #[tsify(type = "Uint8Array | undefined")]
@@ -27,6 +26,18 @@ pub struct HkdfInfo {
 }
 
 #[wasm_bindgen(js_name = hkdf)]
+pub fn hkdf_wasm(
+    buffer: &[u8],
+    expanded_length: usize,
+    #[wasm_bindgen(unchecked_param_type = "HkdfInfo")] info: JsValue,
+) -> Result<Uint8Array, JsValue> {
+    hkdf(
+        buffer,
+        expanded_length,
+        crate::js_input::read("info", info)?,
+    )
+}
+
 pub fn hkdf(buffer: &[u8], expanded_length: usize, info: HkdfInfo) -> Result<Uint8Array, JsValue> {
     // HKDF-SHA256 (RFC 5869) can derive at most 255 * HashLen bytes. Reject oversize
     // requests up front so a bogus length can't trigger a huge allocation before

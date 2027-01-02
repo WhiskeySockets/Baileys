@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { Readable } from 'node:stream'
-import { FRAME_BYTES, FRAME_MS, frameLevel, frameToBuffer, SAMPLE_RATE } from './audio.js'
+import { FRAME_BYTES, FRAME_MS, frameToBuffer, isFrameLoud, SAMPLE_RATE } from './audio.js'
 import { VideoReceiver, type VideoSubscribeOptions } from './video-receiver.js'
 
 export type EndBehavior = { behavior: 'manual' } | { behavior: 'afterSilence'; durationMs: number }
@@ -81,7 +81,7 @@ export class CallReceiver {
 		if (this.closed) return
 		const jid = this.peer()
 		const now = performance.now()
-		const loud = frameLevel(frame) >= SPEAKING_LEVEL
+		const loud = isFrameLoud(frame, SPEAKING_LEVEL)
 		if (loud) {
 			if (!this.speaking.users.has(jid)) {
 				this.speaking.users.set(jid, now)
@@ -96,23 +96,36 @@ export class CallReceiver {
 		}
 
 		// The engine hands over 20 ms playout frames, not FRAME_MS ones: count what arrived.
+		const feedSubs = this.streams.get(FEED)
+		const jidSubs = this.streams.get(jid)
+		if (!feedSubs && !jidSubs) return
 		const frameMs = (frame.length * 1000) / SAMPLE_RATE
 		let bytes: Buffer | undefined
-		for (const subscribers of [this.streams.get(FEED), this.streams.get(jid)]) {
-			if (!subscribers) continue
-			for (const entry of subscribers) {
-				entry.silentMs = loud ? 0 : entry.silentMs + frameMs
-				if (entry.end.behavior === 'afterSilence' && entry.silentMs >= entry.end.durationMs) {
-					entry.stream.push(null)
-					subscribers.delete(entry)
-					continue
-				}
+		if (feedSubs) bytes = this.deliver(feedSubs, frame, frameMs, loud, bytes)
+		if (jidSubs) this.deliver(jidSubs, frame, frameMs, loud, bytes)
+	}
 
-				if (entry.stream.readableLength >= MAX_BUFFERED_BYTES) continue
-				bytes ??= frameToBuffer(frame)
-				entry.stream.push(bytes)
+	private deliver(
+		subscribers: Set<AudioSubscription>,
+		frame: Int16Array,
+		frameMs: number,
+		loud: boolean,
+		bytes: Buffer | undefined
+	): Buffer | undefined {
+		for (const entry of subscribers) {
+			entry.silentMs = loud ? 0 : entry.silentMs + frameMs
+			if (entry.end.behavior === 'afterSilence' && entry.silentMs >= entry.end.durationMs) {
+				entry.stream.push(null)
+				subscribers.delete(entry)
+				continue
 			}
+
+			if (entry.stream.readableLength >= MAX_BUFFERED_BYTES) continue
+			bytes ??= frameToBuffer(frame)
+			entry.stream.push(bytes)
 		}
+
+		return bytes
 	}
 
 	/** @internal The call ended. */

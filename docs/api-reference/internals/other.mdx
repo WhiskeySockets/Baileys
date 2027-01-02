@@ -1,0 +1,889 @@
+---
+title: "Other internals"
+description: "Everything else the package exports for its own use."
+boost: 0.3
+---
+
+<Note>
+  Baileys uses these itself. They can change in any release, and most apps never need them.
+</Note>
+
+## Types
+
+### BufferedEventData
+
+Events that are waiting to be sent together.
+
+<ResponseField name="historySets" type="object" required>
+  The history that arrived.
+
+  <Expandable title="fields">
+    <ResponseField name="chats" type="{ [jid: string]: Chat }" required>
+      The chats, by JID.
+    </ResponseField>
+
+    <ResponseField name="chunkOrder" type="number | null">
+      The number of the last chunk.
+    </ResponseField>
+
+    <ResponseField name="contacts" type="{ [jid: string]: Contact }" required>
+      The contacts, by JID.
+    </ResponseField>
+
+    <ResponseField name="empty" type="boolean" required>
+      Whether no history is waiting.
+    </ResponseField>
+
+    <ResponseField name="isLatest" type="boolean" required>
+      Whether one of the chunks was the latest.
+    </ResponseField>
+
+    <ResponseField name="lidPnMappings" type="Map<string, LIDMapping>">
+      Which LIDs and phone numbers belong together.
+    </ResponseField>
+
+    <ResponseField name="messages" type="{ [uqId: string]: WAMessage }" required>
+      The messages, by key.
+    </ResponseField>
+
+    <ResponseField name="pastParticipants" type="proto.IPastParticipants[]">
+      People who left your groups.
+    </ResponseField>
+
+    <ResponseField name="peerDataRequestSessionId" type="string">
+      The request this history answers.
+    </ResponseField>
+
+    <ResponseField name="progress" type="number | null">
+      How far the sync is, from 0 to 100.
+    </ResponseField>
+
+    <ResponseField name="statuses" type="WAMessage[]">
+      Personal statuses from the phone.
+    </ResponseField>
+
+    <ResponseField name="syncType" type="proto.HistorySync.HistorySyncType">
+      The kind of sync.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="chatUpserts" type="{ [jid: string]: Chat }" required>
+  New chats, by JID.
+</ResponseField>
+
+<ResponseField name="chatUpdates" type="object" required>
+  Changes to chats, by JID.
+
+  ```ts
+  {
+    [jid: string]: Partial<
+      proto.IConversation & {
+        groupHistoryToggle?: boolean
+        lastMessageRecvTimestamp?: number
+      } & {
+        conditional: (bufferedData: BufferedEventData) => boolean | undefined
+        timestamp?: number
+      }
+    >
+  }
+  ```
+</ResponseField>
+
+<ResponseField name="chatDeletes" type="Set<string>" required>
+  Deleted chats.
+</ResponseField>
+
+<ResponseField name="contactUpserts" type="{ [jid: string]: Contact }" required>
+  New contacts, by JID.
+</ResponseField>
+
+<ResponseField name="contactUpdates" type="{ [jid: string]: Partial<Contact> }" required>
+  Changes to contacts, by JID.
+</ResponseField>
+
+<ResponseField name="messageUpserts" type="{ [key: string]: { message: WAMessage; type: MessageUpsertType } }" required>
+  New messages, by key.
+</ResponseField>
+
+<ResponseField name="messageUpdates" type="{ [key: string]: WAMessageUpdate }" required>
+  Changes to messages, by key.
+</ResponseField>
+
+<ResponseField name="messageDeletes" type="{ [key: string]: WAMessageKey }" required>
+  Deleted messages, by key.
+</ResponseField>
+
+<ResponseField name="messageReactions" type="{ [key: string]: { key: WAMessageKey; reactions: proto.IReaction[] } }" required>
+  Reactions, by the message they are on.
+</ResponseField>
+
+<ResponseField name="messageReceipts" type="object" required>
+  Receipts, by the message they are about.
+
+  ```ts
+  { [key: string]: { key: WAMessageKey; userReceipt: proto.IUserReceipt[] } }
+  ```
+</ResponseField>
+
+<ResponseField name="groupUpdates" type="{ [jid: string]: Partial<GroupMetadata> }" required>
+  Changes to groups, by JID.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L620)</div>
+
+### CoreEventMap
+
+Events that helpers taking an emitter can rely on. Code written for an earlier release
+may pass an emitter typed without events added in later minor releases.
+
+```ts
+type CoreEventMap = Omit<
+  BaileysEventMap,
+  | keyof BusinessEventMap
+  | 'stickers.favorite'
+  | 'stickers.remove-recent'
+  | 'messaging-history.error'
+  | 'call-log.sync'
+  | 'event.notification'
+  | 'chats.lock-settings'
+  | 'chats.clear'
+  | 'favorites.update'
+  | 'status-mute.update'
+  | 'community.owner.update'
+>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L722)</div>
+
+### CoreEventSink
+
+The part of an emitter that helpers which only send events need.
+
+```ts
+type CoreEventSink = Pick<BaileysEventEmitter<CoreEventMap>, 'emit'>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L738)</div>
+
+### DebouncedTimeout
+
+A timer made by [`debouncedTimeout`](/api-reference/internals/other#debouncedtimeout).
+
+```ts
+type DebouncedTimeout = ReturnType<typeof debouncedTimeout>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L204)</div>
+
+## Functions
+
+<div className="ref-index">
+
+| Function | What it does |
+| --- | --- |
+| [`makeEventBuffer()`](#makeeventbuffer) | Makes an event emitter that can hold back events and merge them, so your app gets fewer, larger ones. |
+| [`isStringNullOrEmpty()`](#isstringnullorempty) | Tells whether a string is missing or empty. |
+| [`writeRandomPadMax16()`](#writerandompadmax16) | Adds 1 to 16 random bytes to a message, as WhatsApp does before encrypting it. |
+| [`unpadRandomMax16()`](#unpadrandommax16) | Removes the padding of a decrypted message. |
+| [`generateParticipantHashV2()`](#generateparticipanthashv2) | Makes the hash of a group's devices, which WhatsApp uses to notice that a sender's list is out of date. |
+| [`encodeWAMessage()`](#encodewamessage) | Encodes a message and adds padding, ready to encrypt. |
+| [`generateRegistrationId()`](#generateregistrationid) | Makes a random Signal registration ID. |
+| [`encodeBigEndian()`](#encodebigendian) | Writes a number as bytes, highest first. |
+| [`debouncedTimeout()`](#debouncedtimeout) | Makes a timer that starts over each time you call `start()`. |
+| [`delayCancellable()`](#delaycancellable) | Waits, and can be stopped early. |
+| [`promiseTimeout()`](#promisetimeout) | Makes a promise that is rejected if it takes too long. |
+| [`generateMessageID()`](#generatemessageid) | Makes a random ID for a message. |
+| [`bindWaitForEvent()`](#bindwaitforevent) | Makes a function that waits until an event passes a check. |
+| [`bindWaitForConnectionUpdate()`](#bindwaitforconnectionupdate) | Makes a function that waits until `connection.update` passes a check. |
+| [`generateMdTagPrefix()`](#generatemdtagprefix) | Makes the start of the stanza IDs of one connection. |
+| [`getStatusFromReceiptType()`](#getstatusfromreceipttype) | Turns the type of a receipt into the status it gives a message. |
+| [`getErrorCodeFromStreamError()`](#geterrorcodefromstreamerror) | Maps a `<stream:error>` node to a Baileys `DisconnectReason`, following WhatsApp Web (`WAWebHandleStreamError`). |
+| [`getCallStatusFromNode()`](#getcallstatusfromnode) | Turns the node inside a `<call>` stanza into what happened to the call. |
+| [`getCodeFromWSError()`](#getcodefromwserror) | Turns an error of the WebSocket into a status code. |
+| [`isWABusinessPlatform()`](#iswabusinessplatform) | Tells whether the phone runs WhatsApp Business. |
+| [`trimUndefined()`](#trimundefined) | Removes the keys of an object that are `undefined`. |
+| [`bytesToCrockford()`](#bytestocrockford) | Writes bytes with the letters and digits of a pairing code. |
+| [`encodeNewsletterMessage()`](#encodenewslettermessage) | Encodes a channel post. |
+| [`runDetached()`](#rundetached) | Schedule an async function on the microtask queue. |
+| [`isUsernameKey()`](#isusernamekey) | Tells whether text looks like a username PIN: four digits, or six capital letters and digits. |
+| [`getMessageKeyUsernames()`](#getmessagekeyusernames) | Reads the usernames in a message key. |
+| [`getGroupMetadataUsernames()`](#getgroupmetadatausernames) | Reads the usernames in a group's metadata: of its members, its creator, and who last changed the name and description. |
+
+</div>
+
+### makeEventBuffer()
+
+Makes an event emitter that can hold back events and merge them, so your app gets fewer, larger ones.
+
+```ts
+function makeEventBuffer(logger: ILogger): BaileysBufferableEventEmitter
+```
+
+<ResponseField name="logger" type="ILogger" required>
+  Gets debug messages
+</ResponseField>
+
+**Returns** the event emitter
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/event-buffer.ts#L187)</div>
+
+### isStringNullOrEmpty()
+
+Tells whether a string is missing or empty.
+
+```ts
+function isStringNullOrEmpty(
+  value: string | undefined | null
+): value is '' | undefined | null
+```
+
+<ResponseField name="value" type="string | undefined | null" required>
+  The string
+</ResponseField>
+
+**Returns** whether it is `null`, `undefined` or `''`
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L81)</div>
+
+### writeRandomPadMax16()
+
+Adds 1 to 16 random bytes to a message, as WhatsApp does before encrypting it.
+
+```ts
+function writeRandomPadMax16(msg: Uint8Array): Buffer<ArrayBuffer>
+```
+
+<ResponseField name="msg" type="Uint8Array" required>
+  The encoded message
+</ResponseField>
+
+**Returns** the message with padding
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L91)</div>
+
+### unpadRandomMax16()
+
+Removes the padding of a decrypted message.
+
+```ts
+function unpadRandomMax16(e: Uint8Array | Buffer<ArrayBufferLike>): Uint8Array
+```
+
+<ResponseField name="e" type="Uint8Array | Buffer<ArrayBufferLike>" required>
+  The message with padding
+</ResponseField>
+
+**Returns** the message without it
+
+**Throws** `Error` if the message is empty or the padding is longer than the message
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L105)</div>
+
+### generateParticipantHashV2()
+
+Makes the hash of a group's devices, which WhatsApp uses to notice that a sender's list is out of date.
+
+```ts
+function generateParticipantHashV2(participants: string[]): string
+```
+
+<ResponseField name="participants" type="string[]" required>
+  The devices' JIDs
+</ResponseField>
+
+**Returns** the hash, starting with `2:`
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L126)</div>
+
+### encodeWAMessage()
+
+Encodes a message and adds padding, ready to encrypt.
+
+```ts
+function encodeWAMessage(message: proto.IMessage): Buffer<ArrayBuffer>
+```
+
+<ResponseField name="message" type="proto.IMessage" required>
+  The message
+</ResponseField>
+
+**Returns** the bytes
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L138)</div>
+
+### generateRegistrationId()
+
+Makes a random Signal registration ID.
+
+```ts
+function generateRegistrationId(): number
+```
+
+**Returns** the ID
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L145)</div>
+
+### encodeBigEndian()
+
+Writes a number as bytes, highest first.
+
+```ts
+function encodeBigEndian(e: number, t?: number): Uint8Array
+```
+
+<ResponseField name="e" type="number" required>
+  The number
+</ResponseField>
+
+<ResponseField name="t" type="number">
+  How many bytes to use
+</ResponseField>
+
+**Returns** the bytes
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L157)</div>
+
+### debouncedTimeout()
+
+Makes a timer that starts over each time you call `start()`.
+
+```ts
+function debouncedTimeout(
+  intervalMs?: number,
+  task?: () => void
+): {
+  cancel: () => void
+  setInterval: (newInterval: number) => number
+  setTask: (newTask: () => void) => () => void
+  start: (newIntervalMs?: number, newTask?: () => void) => void
+}
+```
+
+<ResponseField name="intervalMs" type="number">
+  How long to wait, in milliseconds
+</ResponseField>
+
+<ResponseField name="task" type="() => void">
+  What to run
+</ResponseField>
+
+**Returns** the timer
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L213)</div>
+
+### delayCancellable()
+
+Waits, and can be stopped early.
+
+```ts
+function delayCancellable(ms: number): { cancel: () => void; delay: Promise<void> }
+```
+
+<ResponseField name="ms" type="number" required>
+  How long, in milliseconds
+</ResponseField>
+
+**Returns** the promise in `delay`, and `cancel()`, which rejects it
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L248)</div>
+
+### promiseTimeout()
+
+Makes a promise that is rejected if it takes too long.
+
+```ts
+function promiseTimeout<T>(
+  ms: number | undefined,
+  promise: (resolve: (v: T) => void, reject: (error: any) => void) => void
+): Promise<T>
+```
+
+<ResponseField name="ms" type="number | undefined" required>
+  How long it may take, in milliseconds; no limit when missing
+</ResponseField>
+
+<ResponseField name="promise" type="(resolve: (v: T) => void, reject: (error: any) => void) => void" required>
+  The work, like the function you pass to `new Promise()`
+</ResponseField>
+
+**Returns** the result
+
+**Throws** `Boom` 408 when it takes too long
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L288)</div>
+
+### generateMessageID()
+
+Makes a random ID for a message. Prefer [`generateMessageIDV2`](/api-reference/message-helpers#generatemessageidv2).
+
+```ts
+function generateMessageID(): string
+```
+
+**Returns** the ID, starting with `3EB0`
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L375)</div>
+
+### bindWaitForEvent()
+
+Makes a function that waits until an event passes a check.
+
+```ts
+function bindWaitForEvent<
+  T extends
+    | 'call'
+    | 'connection.update'
+    | 'creds.update'
+    | 'messaging-history.set'
+    | 'messaging-history.status'
+    | 'chats.upsert'
+    | 'chats.update'
+    | 'lid-mapping.update'
+    | 'chats.delete'
+    | 'presence.update'
+    | 'contacts.upsert'
+    | 'contacts.update'
+    | 'contacts.number-change'
+    | 'contacts.lid-change'
+    | 'contacts.sync-request'
+    | 'messages.delete'
+    | 'messages.update'
+    | 'messages.distribution-mismatch'
+    | 'messages.media-update'
+    | 'messages.upsert'
+    | 'messages.reaction'
+    | 'message-receipt.update'
+    | 'groups.upsert'
+    | 'groups.update'
+    | 'groups.delete'
+    | 'community.groups.update'
+    | 'community-participants.update'
+    | 'group.invite-revoked'
+    | 'group.admin-report'
+    | 'groups.dirty'
+    | 'group-participants.update'
+    | 'group.membership-request'
+    | 'group.join-request'
+    | 'group.member-tag.update'
+    | 'chat-theme.update'
+    | 'blocklist.set'
+    | 'blocklist.update'
+    | 'labels.edit'
+    | 'labels.association'
+    | 'newsletter.reaction'
+    | 'newsletter.view'
+    | 'newsletter-participants.update'
+    | 'newsletter-settings.update'
+    | 'account.notice'
+    | 'message-capping.update'
+    | 'chats.lock'
+    | 'settings.update'
+>(
+  ev: Pick<BaileysEventEmitter<CoreEventMap>, 'on' | 'off'>,
+  event: T
+): WaitForUpdate<CoreEventMap[T]>
+```
+
+```ts
+function bindWaitForEvent<
+  T extends
+    | 'call'
+    | keyof AssignmentEventMap
+    | 'connection.update'
+    | 'creds.update'
+    | 'messaging-history.set'
+    | 'messaging-history.status'
+    | 'chats.upsert'
+    | 'chats.update'
+    | 'lid-mapping.update'
+    | 'chats.delete'
+    | 'presence.update'
+    | 'contacts.upsert'
+    | 'contacts.update'
+    | 'contacts.number-change'
+    | 'contacts.lid-change'
+    | 'contacts.sync-request'
+    | 'messages.delete'
+    | 'messages.update'
+    | 'messages.distribution-mismatch'
+    | 'messages.media-update'
+    | 'messages.upsert'
+    | 'messages.reaction'
+    | 'message-receipt.update'
+    | 'groups.upsert'
+    | 'groups.update'
+    | 'groups.delete'
+    | 'community.groups.update'
+    | 'community-participants.update'
+    | 'group.invite-revoked'
+    | 'group.admin-report'
+    | 'groups.dirty'
+    | 'group-participants.update'
+    | 'group.membership-request'
+    | 'group.join-request'
+    | 'group.member-tag.update'
+    | 'chat-theme.update'
+    | 'blocklist.set'
+    | 'blocklist.update'
+    | 'labels.edit'
+    | 'labels.association'
+    | 'newsletter.reaction'
+    | 'newsletter.view'
+    | 'newsletter-participants.update'
+    | 'newsletter-settings.update'
+    | 'account.notice'
+    | 'message-capping.update'
+    | 'chats.lock'
+    | 'settings.update'
+>(
+  ev: Pick<BaileysEventEmitter<CoreEventMap & AssignmentEventMap>, 'on' | 'off'>,
+  event: T
+): WaitForUpdate<(CoreEventMap & AssignmentEventMap)[T]>
+```
+
+```ts
+function bindWaitForEvent<
+  T extends
+    | 'call'
+    | keyof AssignmentEventMap
+    | 'labels.reorder'
+    | 'labels.sublist'
+    | 'chat-notes.update'
+    | 'quick-replies.update'
+    | 'stickers.favorite'
+    | 'stickers.remove-recent'
+    | 'messaging-history.error'
+    | 'call-log.sync'
+    | 'event.notification'
+    | 'chats.lock-settings'
+    | 'chats.clear'
+    | 'favorites.update'
+    | 'status-mute.update'
+    | 'community.owner.update'
+    | 'connection.update'
+    | 'creds.update'
+    | 'messaging-history.set'
+    | 'messaging-history.status'
+    | 'chats.upsert'
+    | 'chats.update'
+    | 'lid-mapping.update'
+    | 'chats.delete'
+    | 'presence.update'
+    | 'contacts.upsert'
+    | 'contacts.update'
+    | 'contacts.number-change'
+    | 'contacts.lid-change'
+    | 'contacts.sync-request'
+    | 'messages.delete'
+    | 'messages.update'
+    | 'messages.distribution-mismatch'
+    | 'messages.media-update'
+    | 'messages.upsert'
+    | 'messages.reaction'
+    | 'message-receipt.update'
+    | 'groups.upsert'
+    | 'groups.update'
+    | 'groups.delete'
+    | 'community.groups.update'
+    | 'community-participants.update'
+    | 'group.invite-revoked'
+    | 'group.admin-report'
+    | 'groups.dirty'
+    | 'group-participants.update'
+    | 'group.membership-request'
+    | 'group.join-request'
+    | 'group.member-tag.update'
+    | 'chat-theme.update'
+    | 'blocklist.set'
+    | 'blocklist.update'
+    | 'labels.edit'
+    | 'labels.association'
+    | 'newsletter.reaction'
+    | 'newsletter.view'
+    | 'newsletter-participants.update'
+    | 'newsletter-settings.update'
+    | 'account.notice'
+    | 'message-capping.update'
+    | 'chats.lock'
+    | 'settings.update'
+>(ev: BaileysEventEmitter, event: T): WaitForUpdate<BaileysEventMap[T]>
+```
+
+<ResponseField name="ev" type="Pick<BaileysEventEmitter<CoreEventMap>, 'on' | 'off'>" required>
+  The event emitter, such as `sock.ev`
+</ResponseField>
+
+<ResponseField name="event" type="T" required>
+  The event's name
+</ResponseField>
+
+**Returns** the function. Give it the check and, if you like, a time limit in milliseconds. It rejects when the
+connection closes
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L387)</div>
+
+### bindWaitForConnectionUpdate()
+
+Makes a function that waits until `connection.update` passes a check.
+
+```ts
+function bindWaitForConnectionUpdate(
+  ev: Pick<BaileysEventEmitter<CoreEventMap>, 'on' | 'off'>
+): WaitForUpdate<Partial<ConnectionState>>
+```
+
+<ResponseField name="ev" type="Pick<BaileysEventEmitter<CoreEventMap>, 'on' | 'off'>" required>
+  The event emitter, such as `sock.ev`
+</ResponseField>
+
+**Returns** the function. Give it the check and, if you like, a time limit in milliseconds
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L440)</div>
+
+### generateMdTagPrefix()
+
+Makes the start of the stanza IDs of one connection.
+
+```ts
+function generateMdTagPrefix(): string
+```
+
+**Returns** the prefix
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L531)</div>
+
+### getStatusFromReceiptType()
+
+Turns the type of a receipt into the status it gives a message.
+
+```ts
+function getStatusFromReceiptType(
+  type: string | undefined
+): proto.WebMessageInfo.Status | undefined
+```
+
+<ResponseField name="type" type="string | undefined" required>
+  The receipt's type; `undefined` for a delivery receipt
+</ResponseField>
+
+**Returns** the status, or `undefined` for a type that doesn't change it
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L550)</div>
+
+### getErrorCodeFromStreamError()
+
+Maps a `<stream:error>` node to a Baileys `DisconnectReason`, following WhatsApp Web
+(`WAWebHandleStreamError`). The checks run in this order:
+1. a `<conflict>` child, wherever it is among the children and whatever the `code` attribute says: `type="replaced"` is 440
+   (`connectionReplaced`), another client took over. Any other type is 401 (`loggedOut`), since WA Web
+   treats every other type as `device_removed`, clears its credentials and logs out.
+2. the `code` attribute: 516 is 401 (`loggedOut`), as WA Web logs out on it. Any other code is passed
+   through (for example 500, 503, 515).
+3. no `code` and any other child (`<ack>`, `<xml-not-well-formed>`, unknown or none): 408 (`connectionLost`).
+   WA Web only closes the socket and reconnects; the credentials are fine.
+
+```ts
+function getErrorCodeFromStreamError(node: BinaryNode): {
+  reason: string
+  statusCode: number
+}
+```
+
+<ResponseField name="node" type="BinaryNode" required>
+  The `<stream:error>` node
+</ResponseField>
+
+**Returns** the `reason` and the `statusCode`
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L576)</div>
+
+### getCallStatusFromNode()
+
+Turns the node inside a `<call>` stanza into what happened to the call.
+
+```ts
+function getCallStatusFromNode(node: BinaryNode): WACallUpdateType
+```
+
+<ResponseField name="node" type="BinaryNode" required>
+  The node
+</ResponseField>
+
+**Returns** what happened
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L611)</div>
+
+### getCodeFromWSError()
+
+Turns an error of the WebSocket into a status code.
+
+```ts
+function getCodeFromWSError(error: Error): number
+```
+
+<ResponseField name="error" type="Error" required>
+  The error
+</ResponseField>
+
+**Returns** the HTTP code in the error, 408 for network problems, or 500 for anything else
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L658)</div>
+
+### isWABusinessPlatform()
+
+Tells whether the phone runs WhatsApp Business.
+
+```ts
+function isWABusinessPlatform(platform: string): platform is 'smba' | 'smbi'
+```
+
+<ResponseField name="platform" type="string" required>
+  `platform` of the credentials
+</ResponseField>
+
+**Returns** whether it is WhatsApp Business on iPhone or Android
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L683)</div>
+
+### trimUndefined()
+
+Removes the keys of an object that are `undefined`. Changes the object itself.
+
+```ts
+function trimUndefined(obj: { [_: string]: any }): { [_: string]: any }
+```
+
+<ResponseField name="obj" type="{ [_: string]: any }" required>
+  The object
+</ResponseField>
+
+**Returns** the same object
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L694)</div>
+
+### bytesToCrockford()
+
+Writes bytes with the letters and digits of a pairing code.
+
+```ts
+function bytesToCrockford(buffer: Buffer): string
+```
+
+<ResponseField name="buffer" type="Buffer" required>
+  The bytes
+</ResponseField>
+
+**Returns** the text
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L712)</div>
+
+### encodeNewsletterMessage()
+
+Encodes a channel post. Channels aren't encrypted, so it gets no padding.
+
+```ts
+function encodeNewsletterMessage(message: proto.IMessage): Uint8Array
+```
+
+<ResponseField name="message" type="proto.IMessage" required>
+  The post
+</ResponseField>
+
+**Returns** the bytes
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L740)</div>
+
+### runDetached()
+
+Schedule an async function on the microtask queue.
+
+Catches synchronous throws and promise rejections from the function.
+When the logger supplies an `error` method, reports failures there with
+the supplied context.
+
+```ts
+function runDetached(
+  work: () => Promise<unknown>,
+  logger: {
+    error?: (obj: unknown, msg?: string) => void
+    warn?: (obj: unknown, msg?: string) => void
+  },
+  context?: Record<string, unknown>
+): void
+```
+
+<ResponseField name="work" type="() => Promise<unknown>" required>
+  The async work to run detached
+</ResponseField>
+
+<ResponseField name="logger" type="object" required>
+  Child logger to use for error reporting
+
+  <Expandable title="fields">
+    <ResponseField name="error" type="(obj: unknown, msg?: string) => void">
+
+    </ResponseField>
+
+    <ResponseField name="warn" type="(obj: unknown, msg?: string) => void">
+
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="context" type="Record<string, unknown>">
+  Structured context attached to the log entry (operation
+                 name, ids, etc.) so operators can correlate the failure
+                 with the call site
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L757)</div>
+
+### isUsernameKey()
+
+Tells whether text looks like a username PIN: four digits, or six capital letters and digits.
+
+```ts
+function isUsernameKey(key: string): boolean
+```
+
+<ResponseField name="key" type="string" required>
+  The text
+</ResponseField>
+
+**Returns** whether it does
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/username.ts#L80)</div>
+
+### getMessageKeyUsernames()
+
+Reads the usernames in a message key.
+
+```ts
+function getMessageKeyUsernames(key: WAMessageKey): UsernameUpdate[]
+```
+
+<ResponseField name="key" type="WAMessageKey" required>
+  The key
+</ResponseField>
+
+**Returns** each username with its LID, or with its phone number JID if the key has no LID
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/username.ts#L99)</div>
+
+### getGroupMetadataUsernames()
+
+Reads the usernames in a group's metadata: of its members, its creator, and who last changed the name and
+description.
+
+```ts
+function getGroupMetadataUsernames(metadata: GroupMetadata): UsernameUpdate[]
+```
+
+<ResponseField name="metadata" type="GroupMetadata" required>
+  The metadata
+</ResponseField>
+
+**Returns** each username with its JID
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/username.ts#L111)</div>

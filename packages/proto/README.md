@@ -1,6 +1,6 @@
 # protococktail
 
-The WhatsApp protobuf schema (`WAProto.proto`) and its generated [protobufjs](https://github.com/protobufjs/protobuf.js) bindings, as used by [Baileys](https://github.com/WhiskeySockets/Baileys). The schema is extracted from the WhatsApp Web client, and each release records which client revision it came from.
+The WhatsApp protobuf schema (`WAProto.proto`) and generated bindings with the API of [protobufjs](https://github.com/protobufjs/protobuf.js), as used by [Baileys](https://github.com/WhiskeySockets/Baileys). The schema is extracted from the WhatsApp Web client, and each release records which client revision it came from.
 
 ```js
 import { proto, revision, waVersion } from 'protococktail'
@@ -16,7 +16,7 @@ The package is ESM only and ships its own types. It contains:
 
 | File | Contents |
 |---|---|
-| `index.js`, `index.d.ts` | The `proto` namespace (static protobufjs code), `revision` and `waVersion` |
+| `index.js`, `index.d.ts` | The `proto` namespace, `revision` and `waVersion` |
 | `data/` | The data sets below, stored as JSON and exposed through typed Node.js modules |
 
 The extracted `WAProto.proto` and `metadata.json` are in `packages/proto` at the matching `protococktail@<version>` Git tag. For runtime revision information, import `revision` and `waVersion` from `protococktail`.
@@ -49,13 +49,25 @@ The types of these exports are the stable API. Their contents follow WhatsApp We
 
 Baileys re-exports `proto` from this package, both from its root and from `baileys/WAProto/index.js`.
 
+## Generated code
+
+`index.js` is `scripts/runtime.js` followed by a compact list of the fields of every message and enum. The runtime has one implementation of `encode`, `decode`, `fromObject`, `toObject` and `toJSON` for all messages, where protobufjs-cli would write a copy for every message. All classes and enums exist from the start, as ordinary properties. Only the tables a message needs for encoding, decoding and converting are built when it is first used.
+
+- **Same behavior as protobufjs-cli's code.** `test/pbjs-parity.test.mjs` generates that code from the schema in the checkout and compares the two for every message: the kind and attributes of every property, classes and defaults, every field, random objects, values of the wrong type, and damaged or hostile bytes. It does the same for a made-up schema with every kind of field, also those WhatsApp does not use yet, so it needs no change for a new revision. `PARITY_SEED=<n> PARITY_ROUNDS=<n>` tries more inputs. `test/runtime.test.mjs` covers the runtime itself.
+- **Do not edit `index.js`.** Change `scripts/runtime.js` or `scripts/codegen.mjs` and run `pnpm --filter protococktail generate`. A test fails when `index.js` is not what the generator writes.
+- **`HOT_TYPES` in `scripts/codegen.mjs`** lists the messages that get encode, decode and conversion code of their own because nearly all traffic goes through them, or because apps often convert them. Adding or removing one changes speed and file size, never results. When a new schema no longer has a name in this list, the tests print a warning (GitHub shows it on the pull request) and pass: remove the name.
+- **The generator stops at a kind of field it has no code for** and names the field: `required` fields, groups, explicit defaults and extensions. None of these can appear in the proto3 schema here. Should that change, add the kind to the runtime and to the made-up schema of the parity test.
+- protobufjs is still a dependency: the runtime uses its `Reader`, `Writer` and utilities, and `index.d.ts` its types.
+- **A `Reader` or `Writer` with methods of its own** (a subclass, or an instance with replaced methods) gets every field through those methods, as with protobufjs-cli's code. That path is slower. Anything else is read and written by the runtime directly.
+- Nested messages are encoded and decoded inside the runtime. Replacing `encode` or `decode` on a class affects calls to that class only, not messages that contain it.
+
 ## Versioning
 
 Versions are `<major>.<revision>.<patch>`:
 
 - `<revision>` is the WhatsApp Web client revision the schema was extracted from (the third number of the WA Web version `2.3000.<revision>`).
-- `<patch>` counts changes to protococktail itself on the same revision, such as a field number corrected by hand or a packaging change. A patch never changes what Baileys or its users see.
-- `<major>` goes up only when Baileys fails against a new schema (type check, build or tests). A major release may drop types and change things drastically.
+- `<patch>` counts changes to protococktail itself on the same revision, such as a field number corrected by hand or a packaging change. A patch keeps the types and the fields it can read. It may correct how a field is written, so that WhatsApp accepts it: `3.1060740457.1` writes `ImageMessage.scanLengths` and seven other number lists unpacked, because WhatsApp Web drops a message where they are packed.
+- `<major>` goes up only when WhatsApp removes, renames or rewrites something and Baileys no longer type-checks against the new schema. Additions never raise it: Baileys must not keep its own copy of a WhatsApp enum that has to list every value. A major release may drop types and change things drastically.
 
 Within a major, nothing is dropped: a top-level message or enum that is missing from a new revision keeps its last known definition, marked `/// Not in WhatsApp Web since revision <n>.`. The live client leaves lazy-loaded modules out, and WhatsApp deletes types that published Baileys releases still decode, so dropping them would break existing users on a caret update. A major bump removes those kept types.
 
@@ -76,8 +88,8 @@ pnpm --filter protococktail run update -- --cellar 1057172481    # a stored cell
 `update` runs, in order:
 
 1. `scripts/extract.mjs` reads the `internalSpec` definitions from the modules in `scripts/modules.json`. `scripts/extract-data.mjs` extracts the five data sets from the same revision and prints which sets changed. Fields WhatsApp marks required are written without a label (proto3 implicit presence), as in every earlier release.
-2. Writes `metadata.json`, regenerates the bindings, and runs `buf breaking` against the previous `WAProto.proto`. A new revision gets `<major>.<revision>.0` and a same-revision schema or data change increments the patch. `buf breaking` findings are printed but do not change the major. The major goes up only when Baileys fails against the new schema (`scripts/gate.sh`), and then `scripts/bump-major.mjs` sets `<major + 1>.<revision>.0`. Baileys keeps depending on `^<major>` until a Baileys patch adapts to the change and moves to the new major; in the monorepo that adaptation goes in the same update PR, because Baileys builds against the workspace copy.
-3. `scripts/generate.mjs`: runs `pbjs`/`pbts` from protobufjs-cli, then `scripts/fix-imports.mjs` (ESM imports, `long` wiring, faster Long conversions), then appends `revision` and `waVersion`.
+2. Writes `metadata.json`, regenerates the bindings, and runs `buf breaking` against the previous `WAProto.proto`. A new revision gets `<major>.<revision>.0` and a same-revision schema or data change increments the patch. `buf breaking` findings are printed but do not change the major. The major goes up only when the Baileys type check in `scripts/gate.sh` fails, and then `scripts/bump-major.mjs` sets `<major + 1>.<revision>.0`. Baileys keeps depending on `^<major>` until a Baileys patch adapts to the change and moves to the new major; in the monorepo that adaptation goes in the same update PR, because Baileys builds against the workspace copy.
+3. `scripts/generate.mjs`: writes `index.js` with `scripts/codegen.mjs` and `index.d.ts` with `pbjs`/`pbts` from protobufjs-cli, then appends `revision` and `waVersion` (see [Generated code](#generated-code)).
 
 The data extractor also runs on its own with `pnpm --filter protococktail extract-data -- --cellar <rev> --only wam,mex`.
 
@@ -92,7 +104,7 @@ packages/proto/scripts/gate.sh                             # from the repo root
 
 Modules in `modules.json` that the bundle does not have are skipped and listed (`missing=` in the output). The live client does not put every protobuf module in its bootstrap script, so a module can be missing only because it is lazy-loaded. Either way its top-level types are kept from the previous schema (`kept=` in the output) until the next major.
 
-Known for the next update: from revision 1044822804 on, WA Web no longer has `LIDMigrationMapping` or `LIDMigrationMappingSyncPayload` (Baileys decodes the latter), and newer revisions rename or remove several other fields. Extracting 1057172481 gives 27 `buf breaking` findings against `1.1029496320.1`. `modules.json` lists `WAWebProtobufsAICommonDeprecated.pb` and `WAWebProtobufsAea.pb`, which newer revisions need; older revisions skip them.
+A field can use a type from a module that is not in `modules.json`, which happens when WhatsApp adds or splits a module. The extraction then fails and names the field and the module. Add the module to `modules.json` and run the update again. When two modules define the same message, list the newer one second: the later definition is used. `WAWebProtobufsCert.pb` follows `WACert.pb` for that reason.
 
 ## Automatic updates
 
@@ -100,9 +112,9 @@ Known for the next update: from revision 1044822804 on, WA Web no longer has `LI
 
 1. `pnpm --filter protococktail run update` against the live client. (`run` matters: without it pnpm runs its own dependency `update`.) If the schema and data come from two revisions during a rollout, it tries again.
 2. `scripts/gate.sh` runs the protococktail tests, the Baileys type check, build and test suite against the new schema.
-3. If the gate passes, the version stays on the current major. If it fails, `scripts/bump-major.mjs` moves to a new major, and the PR lists the failing steps; Baileys has to be adapted in that PR.
+3. If the Baileys type check fails, `scripts/bump-major.mjs` moves to a new major. Otherwise the version stays on the current major, even when a test fails. The PR lists the failing steps, and Baileys has to be adapted in that PR.
 4. Either way the workflow only opens the update PR, with `PERSONAL_TOKEN` so the full CI runs on it. Nothing is published from the PR branch.
-5. Nothing merges on its own: anyone who can push to the update branch could slip a change into an automatically merged PR. A maintainer reviews the diff and merges it once CI passes (the usual required reviews apply). If CI fails, bump the major (`node packages/proto/scripts/bump-major.mjs`) and fix Baileys in the same PR first.
+5. Nothing merges on its own: anyone who can push to the update branch could slip a change into an automatically merged PR. A maintainer reviews the diff and merges it once CI passes (the usual required reviews apply). If CI fails, fix Baileys in the same PR first.
 6. The merge changes `packages/proto/package.json` on `master`, and `.github/workflows/tag-proto.yml` tags `protococktail@<version>` on that commit, which publishes.
 
 Run it by hand from the Actions tab with `dry-run` to see the result without a PR or a release.
@@ -121,4 +133,4 @@ A Baileys release (`publish-release.yml`) refuses to publish unless the `protoco
 
 ## License
 
-MIT
+MIT. Parts of the runtime follow protobuf.js, which is under the BSD 3-Clause license included at the top of `index.js` and `scripts/runtime.js` (and in `LICENSE-protobufjs`).

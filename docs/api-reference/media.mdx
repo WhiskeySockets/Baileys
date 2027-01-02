@@ -1,0 +1,500 @@
+---
+title: "Media helpers"
+sidebarTitle: "Media"
+description: "Download files, read sticker packs, and check a voice note before you send it."
+---
+
+Guides: [Download media](/messaging/downloading-media), [Send media](/messaging/media-messages)
+
+## Functions
+
+<div className="ref-index">
+
+| Function | What it does |
+| --- | --- |
+| [`downloadMediaMessage()`](#downloadmediamessage) | Downloads and decrypts the file of a message. |
+| [`downloadContentFromMessage()`](#downloadcontentfrommessage) | Downloads and decrypts a file from its keys. |
+| [`readStickerPack()`](#readstickerpack) | Unpacks a sticker pack you received. |
+| [`getVoiceNoteIssues()`](#getvoicenoteissues) | Tells how a file differs from the voice notes of WhatsApp's phone apps. |
+| [`getUrlInfo()`](#geturlinfo) | Makes the preview of a link. |
+
+</div>
+
+### downloadMediaMessage()
+
+Downloads and decrypts the file of a message.
+
+```ts
+function downloadMediaMessage<Type extends 'buffer' | 'stream'>(
+  message: WAMessage,
+  type: Type,
+  options: MediaDownloadOptions,
+  ctx?: DownloadMediaMessageContext
+): Promise<Type extends 'buffer' ? Buffer<ArrayBufferLike> : Transform>
+```
+
+<ResponseField name="message" type="WAMessage" required>
+  The message
+</ResponseField>
+
+<ResponseField name="type" type="Type" required>
+  `'buffer'` for all of it at once, `'stream'` for large files
+</ResponseField>
+
+<ResponseField name="options" type="MediaDownloadOptions" required>
+  Which part to download, and how
+</ResponseField>
+
+<ResponseField name="ctx" type="DownloadMediaMessageContext">
+  Lets Baileys ask the phone for a file that is gone from the server
+</ResponseField>
+
+**Returns** the file
+
+**Throws** `Boom` 400 if the message has no content, or 500 if its content has no file
+
+```ts Example
+const stream = await downloadMediaMessage(
+    m,
+    'stream', // can be 'buffer' too
+    { },
+    {
+        logger,
+        // pass this so that Baileys can request a re-upload of expired media
+        reuploadRequest: sock.updateMediaMessage
+    }
+)
+```
+
+<div className="ref-links">[Download media](/messaging/downloading-media) [Read sticker reactions](/messaging/message-actions#read-sticker-reactions) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L2040)</div>
+
+### downloadContentFromMessage()
+
+Downloads and decrypts a file from its keys.
+
+```ts
+function downloadContentFromMessage(
+  content: DownloadableMessage,
+  type:
+    | 'ppic'
+    | 'product'
+    | 'image'
+    | 'video'
+    | 'sticker'
+    | 'thumbnail-document'
+    | 'audio'
+    | 'thumbnail-image'
+    | 'biz-cover-photo'
+    | 'thumbnail-video'
+    | 'thumbnail-link'
+    | 'gif'
+    | 'md-app-state'
+    | 'md-msg-hist'
+    | 'document'
+    | 'ptt'
+    | 'product-catalog-image'
+    | 'payment-bg-image'
+    | 'ptv'
+    | 'group-history'
+    | 'sticker-pack'
+    | 'thumbnail-sticker-pack'
+    | 'chat-wallpaper-image',
+  opts?: MediaDownloadOptions
+): Promise<Transform>
+```
+
+<ResponseField name="content" type="DownloadableMessage" required>
+  The media, for example `imageMessage` of a message
+</ResponseField>
+
+<ResponseField name="type" type="union" required>
+  The kind of media
+
+  ```ts
+  | 'ppic'
+  | 'product'
+  | 'image'
+  | 'video'
+  | 'sticker'
+  | 'thumbnail-document'
+  | 'audio'
+  | 'thumbnail-image'
+  | 'biz-cover-photo'
+  | 'thumbnail-video'
+  | 'thumbnail-link'
+  | 'gif'
+  | 'md-app-state'
+  | 'md-msg-hist'
+  | 'document'
+  | 'ptt'
+  | 'product-catalog-image'
+  | 'payment-bg-image'
+  | 'ptv'
+  | 'group-history'
+  | 'sticker-pack'
+  | 'thumbnail-sticker-pack'
+  | 'chat-wallpaper-image'
+  ```
+</ResponseField>
+
+<ResponseField name="opts" type="MediaDownloadOptions">
+  Which part to download, and how
+</ResponseField>
+
+**Returns** the file as a stream
+
+**Throws** `Boom` if there is no media key or link
+
+```ts Example
+const stream = await downloadContentFromMessage(theme.wallpaper.media, 'chat-wallpaper-image')
+```
+
+<div className="ref-links">[Download media](/messaging/downloading-media) [When someone changes it](/messaging/chat-themes#when-someone-changes-it) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1100)</div>
+
+### readStickerPack()
+
+Unpacks a sticker pack you received. Everything stays in memory, and the limits are those of WhatsApp Web:
+60 stickers of at most 1 MB each.
+
+```ts
+function readStickerPack(
+  archive: Buffer,
+  message: proto.Message.IStickerPackMessage
+): Promise<ReceivedStickerPack>
+```
+
+<ResponseField name="archive" type="Buffer" required>
+  The file of the message, from `downloadMediaMessage()`
+</ResponseField>
+
+<ResponseField name="message" type="proto.Message.IStickerPackMessage" required>
+  The `stickerPackMessage`
+</ResponseField>
+
+**Returns** the pack. To send it as `stickerPack`, it has to meet the rules for a pack of your own
+
+**Throws** `Boom` 400 if the archive can't be unpacked, holds no stickers or is over a limit
+
+```ts Example
+const content = normalizeMessageContent(msg.message)
+if (content?.stickerPackMessage) {
+  const archive = await sock.downloadMediaMessage(msg, 'buffer', {})
+  const pack = await readStickerPack(archive, content.stickerPackMessage)
+  console.log(pack.name, pack.stickers.length)
+}
+```
+
+<div className="ref-links">[Read a sticker pack](/messaging/downloading-media#read-a-sticker-pack) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/read-sticker-pack.ts#L213)</div>
+
+### getVoiceNoteIssues()
+
+Tells how a file differs from the voice notes of WhatsApp's phone apps. Reads it only up to the first audio.
+
+```ts
+function getVoiceNoteIssues(
+  audio: string | Buffer<ArrayBufferLike>
+): Promise<VoiceNoteIssue[]>
+```
+
+<ResponseField name="audio" type="string | Buffer<ArrayBufferLike>" required>
+  The bytes of the file, or its path
+</ResponseField>
+
+**Returns** the differences. Empty if none were found, which doesn't prove that the rest of the file is intact
+
+```ts Example
+const issues = await getVoiceNoteIssues('./hello.mp3') // ['not-ogg-opus']
+```
+
+<div className="ref-links">[Voice note](/messaging/media-messages#voice-note) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/voice-note.ts#L185)</div>
+
+### getUrlInfo()
+
+Makes the preview of a link. Needs `link-preview-js`.
+
+```ts
+function getUrlInfo(
+  text: string,
+  opts?: URLGenerationOptions
+): Promise<WAUrlInfo | undefined>
+```
+
+<ResponseField name="text" type="string" required>
+  The link
+</ResponseField>
+
+<ResponseField name="opts" type="URLGenerationOptions">
+  How to make it
+</ResponseField>
+
+**Returns** the preview, or `undefined` if the page has no title or couldn't be read
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/link-preview.ts#L434)</div>
+
+## Types
+
+### DownloadMediaMessageContext
+
+What [`downloadMediaMessage`](/api-reference/media#downloadmediamessage) needs to recover media that has expired on WhatsApp's servers.
+
+<ResponseField name="reuploadRequest" type="(msg: WAMessage) => Promise<WAMessage>" required>
+  Asks the phone to upload the file again. Pass `sock.updateMediaMessage`.
+</ResponseField>
+
+<ResponseField name="logger" type="ILogger" required>
+  Gets a message when the file has to be uploaded again.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L2020)</div>
+
+### MediaDownloadOptions
+
+How to download a file.
+
+<ResponseField name="startByte" type="number">
+  The first byte to download.
+</ResponseField>
+
+<ResponseField name="endByte" type="number">
+  Where to stop.
+</ResponseField>
+
+<ResponseField name="options" type="RequestInit">
+  Options for the request.
+</ResponseField>
+
+<ResponseField name="agent" type="Agent">
+  Optional Node http/https Agent (e.g. SocksProxyAgent) for downloading media.
+</ResponseField>
+
+<ResponseField name="host" type="string">
+  Optional media host override; falls back to DEF_MEDIA_HOST when not provided.
+</ResponseField>
+
+<ResponseField name="allowUnencrypted" type="boolean">
+  Download media without a `mediaKey` as it is. Only channel media is stored unencrypted, so
+  don't set this for anything else. `downloadMediaMessage` ignores it and goes by the message's chat.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L998)</div>
+
+### DownloadableMessage
+
+What is needed to download a file from WhatsApp. Every media message has it.
+
+<ResponseField name="mediaKey" type="Uint8Array | null">
+  The key that decrypts the file. Channel files have none.
+</ResponseField>
+
+<ResponseField name="directPath" type="string | null">
+  The file's path on WhatsApp's servers.
+</ResponseField>
+
+<ResponseField name="url" type="string | null">
+  The file's full link. It expires, and is only used without `directPath`.
+</ResponseField>
+
+<ResponseField name="fileSha256" type="Uint8Array | null">
+  Checked after downloading unencrypted channel media.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L181)</div>
+
+### MediaType
+
+A kind of file, for uploads and downloads.
+
+```ts
+type MediaType = keyof typeof MEDIA_HKDF_KEY_MAPPING
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Defaults/index.ts#L189)</div>
+
+### ReceivedStickerPack
+
+A sticker pack you received, unpacked.
+
+<ResponseField name="packId" type="string">
+  The ID of the pack.
+</ResponseField>
+
+<ResponseField name="name" type="string" required>
+  The pack's name.
+</ResponseField>
+
+<ResponseField name="publisher" type="string" required>
+  Who made the pack.
+</ResponseField>
+
+<ResponseField name="description" type="string">
+  The pack's description.
+</ResponseField>
+
+<ResponseField name="cover" type="Buffer">
+  The pack's tray icon, if the archive has it.
+</ResponseField>
+
+<ResponseField name="stickers" type="ReceivedStickerPackSticker[]" required>
+  The stickers, in the order of the pack.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/read-sticker-pack.ts#L35)</div>
+
+### ReceivedStickerPackSticker
+
+One sticker of a pack you received.
+
+<ResponseField name="data" type="Buffer" required>
+  The image. WebP, unless `isLottie` is set.
+</ResponseField>
+
+<ResponseField name="mimetype" type="string" required>
+  What kind of file `data` is, for example `'image/webp'`.
+</ResponseField>
+
+<ResponseField name="emojis" type="string[]" required>
+  The emojis the sticker stands for.
+</ResponseField>
+
+<ResponseField name="accessibilityLabel" type="string">
+  What the sticker shows, for screen readers.
+</ResponseField>
+
+<ResponseField name="isAnimated" type="boolean" required>
+  Whether the sticker moves.
+</ResponseField>
+
+<ResponseField name="isLottie" type="boolean" required>
+  Whether the sticker is a Lottie animation. Such a sticker can't be sent in a pack of your own.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/read-sticker-pack.ts#L19)</div>
+
+### VoiceNoteIssue
+
+How a file differs from the voice notes of WhatsApp's phone apps:
+
+- `not-ogg-opus`: it is another kind of audio, such as MP3, M4A or WebM.
+- `not-mono`: it has more than one channel.
+- `not-16khz`: its audio is encoded for a sample rate above 16 kHz. WhatsApp records at 16 kHz.
+- `single-frame-packets`: its first Opus packet holds one frame, as `ffmpeg` and WhatsApp Web write them. The phone
+  apps put several in a packet, and iPhones were reported to refuse files from `ffmpeg` for this.
+- `damaged`: it is Ogg Opus, but no intact audio was found in it.
+
+```ts
+type VoiceNoteIssue =
+  | 'not-ogg-opus'
+  | 'not-mono'
+  | 'not-16khz'
+  | 'single-frame-packets'
+  | 'damaged'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/voice-note.ts#L34)</div>
+
+### URLGenerationOptions
+
+How to make a link preview.
+
+<ResponseField name="thumbnailWidth" type="number" required>
+  The width of the image, in pixels.
+</ResponseField>
+
+<ResponseField name="fetchOpts" type="object" required>
+  How to download the page and its image.
+
+  <Expandable title="fields">
+    <ResponseField name="agent" type="Agent">
+      Node http(s) Agent (for example an HttpsProxyAgent), checked the same way as `dispatcher`.
+    </ResponseField>
+
+    <ResponseField name="dispatcher" type="RequestInit['dispatcher']">
+      An undici dispatcher, for example a `ProxyAgent`. The address is checked before each request, not when the dispatcher connects.
+    </ResponseField>
+
+    <ResponseField name="headers" type="HeadersInit">
+      Headers for the requests. Another website gets only harmless ones.
+    </ResponseField>
+
+    <ResponseField name="maxContentLength" type="number">
+      Refuse thumbnail images larger than this many bytes.
+    </ResponseField>
+
+    <ResponseField name="proxyUrl" type="string">
+      Put in front of the link, for proxies that work that way.
+    </ResponseField>
+
+    <ResponseField name="timeout" type="number" required>
+      Timeout in ms.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="uploadImage" type="WAMediaUploadFunction">
+  Uploads the image, so WhatsApp can show a large preview. Pass `sock.waUploadToServer`.
+</ResponseField>
+
+<ResponseField name="logger" type="ILogger">
+  Gets errors.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/link-preview.ts#L403)</div>
+
+### WAMediaUploadFunction
+
+Uploads an encrypted file to WhatsApp and gives back where it is. `sock.waUploadToServer` is one.
+
+```ts
+type WAMediaUploadFunction = (
+  encFilePath: string,
+  opts: {
+    fileEncSha256B64: string
+    mediaType: MediaType
+    newsletter?: boolean
+    timeoutMs?: number
+  }
+) => Promise<{
+  directPath: string
+  fbid?: number
+  handle?: string
+  mediaUrl: string
+  meta_hmac?: string
+  thumbnailDirectPath?: string
+  thumbnailSha256?: string
+  ts?: number
+}>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L1050)</div>
+
+### MediaConnInfo
+
+Where to upload files, and permission to do so.
+
+<ResponseField name="auth" type="string" required>
+  The token that allows uploads.
+</ResponseField>
+
+<ResponseField name="ttl" type="number" required>
+  How long the token works, in seconds.
+</ResponseField>
+
+<ResponseField name="hosts" type="object[]" required>
+  The servers, best first.
+
+  <Expandable title="fields">
+    <ResponseField name="hostname" type="string" required>
+      The server's name, for example `'mmg.whatsapp.net'`.
+    </ResponseField>
+
+    <ResponseField name="maxContentLengthBytes" type="number" required>
+      The largest file it takes, in bytes.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="fetchDate" type="Date" required>
+  When WhatsApp gave the token.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L205)</div>

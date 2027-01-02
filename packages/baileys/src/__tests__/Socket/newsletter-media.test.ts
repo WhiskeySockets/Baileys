@@ -2,6 +2,7 @@ import { jest } from '@jest/globals'
 import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { setImmediate } from 'node:timers/promises'
+import P from 'pino'
 import { proto } from '../../../WAProto/index.js'
 import {
 	type AnyMessageContent,
@@ -10,6 +11,7 @@ import {
 	type WAMessageKey,
 	WAMessageStatus
 } from '../../Types'
+import { makeEventBuffer } from '../../Utils/event-buffer'
 import { makeKeyedMutex } from '../../Utils/make-mutex'
 import { type BinaryNode, getBinaryNodeChild, getBinaryNodeChildBuffer } from '../../WABinary'
 import { uploadThroughFetch } from '../TestUtils/runtime'
@@ -28,7 +30,7 @@ const mediaConn: MediaConnInfo = {
 jest.unstable_mockModule('../../Socket/newsletter', () => ({
 	makeNewsletterSocket: () => ({
 		authState: { creds: { me: { id: '1234567890@s.whatsapp.net' } }, keys: { get: async () => ({}) } },
-		ev: new EventEmitter(),
+		ev: makeEventBuffer(P({ level: 'silent' })),
 		messageMutex: makeKeyedMutex(),
 		upsertMessage,
 		ws: new EventEmitter(),
@@ -77,6 +79,42 @@ describe('publishing newsletter messages', () => {
 		jest.clearAllMocks()
 		jest.restoreAllMocks()
 		jest.useRealTimers()
+	})
+
+	it('publishes and emits the raw channel upload without carrying the previous encryption keys', async () => {
+		sock = makeMessagesRecvSocket({ ...DEFAULT_CONNECTION_CONFIG, emitOwnEvents: true })
+		const sent = await sock.sendMessage(
+			channel,
+			{
+				raw: { imageMessage: { upload: media, mediaKey: Buffer.alloc(32), fileEncSha256: media, jpegThumbnail: media } }
+			},
+			{
+				patchMessageBeforeSending: msg => ({ ...msg, imageMessage: { ...msg.imageMessage, caption: 'Channel' } }),
+				additionalAttributes: { custom: '1' },
+				additionalNodes: [{ tag: 'meta', attrs: { extra: 'yes' } }],
+				newsletterSubscriberOnly: true
+			}
+		)
+		const node = sendNode.mock.calls[0]![0]
+		expect(node.attrs).toMatchObject({ type: 'media', media_id: 'upload-handle', custom: '1' })
+		expect(getBinaryNodeChild(node, 'meta')?.attrs).toEqual({ is_wamo_sub: 'true', extra: 'yes' })
+		const post = proto.Message.decode(getBinaryNodeChildBuffer(node, 'plaintext')!)
+		expect(post.imageMessage?.caption).toBe('Channel')
+		expect(post.imageMessage?.mediaKey).toBeFalsy()
+		expect(post.imageMessage?.fileEncSha256).toBeFalsy()
+		expect(fetchUpload).toHaveBeenCalledTimes(1)
+		await setImmediate()
+		expect(upsertMessage).toHaveBeenCalledWith(sent, 'append')
+	})
+
+	it('rejects channel mutations and invalid raw messages before uploading', async () => {
+		const raw = { protocolMessage: { type: 'MESSAGE_EDIT', editedMessage: { imageMessage: { upload: media } } } }
+		await expect(sock.sendMessage(channel, { raw })).rejects.toMatchObject({ output: { statusCode: 400 } })
+		await expect(sock.sendMessage(channel, { raw: { messageContextInfo: {} } })).rejects.toMatchObject({
+			output: { statusCode: 400 }
+		})
+		expect(fetchUpload).not.toHaveBeenCalled()
+		expect(sendNode).not.toHaveBeenCalled()
 	})
 
 	it.each<[string, AnyMessageContent, keyof proto.IMessage]>([
@@ -140,6 +178,11 @@ describe('publishing newsletter messages', () => {
 
 	it.each<[string, AnyMessageContent, BinaryNode | undefined]>([
 		['text', { text: 'Channel update' }, undefined],
+		[
+			'poll',
+			{ raw: { pollCreationMessageV6: { name: 'Quiz', pollType: 'QUIZ' } } },
+			{ tag: 'meta', attrs: { polltype: 'quiz_creation', contenttype: 'text' } }
+		],
 		[
 			'poll',
 			{ poll: { name: 'Next update?', values: ['Today', 'Tomorrow'] } },

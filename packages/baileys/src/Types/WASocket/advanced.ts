@@ -15,8 +15,18 @@ import type { SignalRepositoryWithLIDStore } from '../Signal'
 import type { CacheStore, PossiblyExtendedCacheStore } from '../Socket'
 import type { UsernameUpdate } from '../Username'
 
+/** How long a privacy token counts. */
+export type TcTokenLifetime = {
+	/** The length of one period, in seconds. */
+	duration: number
+	/** How many periods a token counts, with the one it was made in. */
+	buckets: number
+}
+
 /** Settings WhatsApp's server sends that change how Baileys behaves. */
 export type ServerProps = {
+	/** Send a fallback token (`cstoken`) to people who gave you no privacy token. */
+	nctTokenSendEnabled?: boolean
 	/** Send a privacy token with messages in one-to-one chats. */
 	privacyTokenOn1to1: boolean
 	/** Send a privacy token when asking for someone's profile picture. */
@@ -27,6 +37,16 @@ export type ServerProps = {
 	placeholderMessageResendMaxDays: number
 	/** Whether usernames are shown and sent. */
 	usernameContactDisplay: boolean
+	/** Send privacy tokens when creating a group. */
+	privacyTokenOnGroupCreate?: boolean
+	/** Send privacy tokens when adding someone to a group. */
+	privacyTokenOnGroupAdd?: boolean
+	/** Send privacy tokens when checking who is on WhatsApp. */
+	privacyTokenOnLookup?: boolean
+	/** How long a token from a contact counts. Missing until the server sent its settings. */
+	tcTokenLifetime?: TcTokenLifetime
+	/** How long a token sent to a contact counts. Missing until the server sent its settings. */
+	tcTokenSentLifetime?: TcTokenLifetime
 }
 
 /** A device of a person, with its full JID. */
@@ -180,13 +200,18 @@ export type WASocketAdvanced = {
 	 */
 	uploadPreKeys: (count?: number) => Promise<void>
 
-	/** Uploads one-time keys if the server is running low. Errors are logged, not thrown. */
+	/**
+	 * Uploads one-time keys if the server is running low. Errors are logged, not thrown. After an upload that got no
+	 * confirmation, it waits ten minutes or more before the next one.
+	 */
 	uploadPreKeysToServerIfRequired: () => Promise<void>
 
 	/**
-	 * Checks this device's keys on the server, and uploads new ones if the server has none.
+	 * Compares the keys the server has for this device with the local ones, and uploads new ones if they differ. It
+	 * waits 6 hours after such an upload before the next one, also after a restart. Baileys calls it after each login, once the connection is
+	 * open. A call during a check waits for that check.
 	 *
-	 * @throws `Error` if the server had no keys, even though new ones were uploaded
+	 * @throws `Boom` with status 502 if the reply is incomplete. Nothing is uploaded then.
 	 */
 	digestKeyBundle: () => Promise<void>
 
@@ -249,6 +274,8 @@ export type WASocketAdvanced = {
 	 * @param statusSessionMode - the status privacy mode to report; from `getStatusSessionMode` in the config by
 	 * default
 	 * @param decodedStatusKind - what kind of status it is, if it is one
+	 * @throws `Boom` 428 if there is no connection when the request is ready to be sent, or if a connection
+	 * ended in the meantime. At the retry limit there is no request to send, so that is not an error then
 	 */
 	sendRetryRequest: (
 		node: BinaryNode,

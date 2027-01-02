@@ -37,6 +37,7 @@ const FUTURE_PROOF_KEYS: ReadonlySet<keyof proto.IMessage> = new Set<keyof proto
 	'viewOnceMessageV2',
 	'viewOnceMessageV2Extension',
 	'documentWithCaptionMessage',
+	'groupMentionedMessage',
 	'limitSharingMessage'
 ])
 

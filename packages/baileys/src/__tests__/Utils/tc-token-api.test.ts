@@ -1,6 +1,6 @@
 import { jest } from '@jest/globals'
 import type { SignalDataTypeMap, SignalKeyStoreWithRecordTransaction } from '../../Types'
-import { issueTcTokenIfNeeded, readTcToken } from '../../Utils'
+import { addTransactionCapability, issueTcTokenIfNeeded, readTcToken } from '../../Utils'
 import type { ILogger } from '../../Utils/logger'
 import { TC_TOKEN_INDEX_KEY } from '../../Utils/tc-token-utils'
 import type { BinaryNode } from '../../WABinary'
@@ -94,6 +94,27 @@ describe('readTcToken', () => {
 })
 
 describe('issueTcTokenIfNeeded', () => {
+	it('keeps the token with its timestamp in a job after a transaction', async () => {
+		const { keys, store } = makeKeys()
+		const tx = addTransactionCapability(keys, makeLogger().logger, { maxCommitRetries: 1, delayBetweenTriesMs: 1 })
+		const sock = makeSocket(tx)
+		const attrs = { type: 'trusted_contact', t: String(nowSeconds()) }
+		sock.issuePrivacyTokens.mockResolvedValue({
+			tag: 'iq',
+			attrs: {},
+			content: [{ tag: 'tokens', attrs: {}, content: [{ tag: 'token', attrs, content: TOKEN }] }]
+		})
+		let start!: () => void
+		const ready = new Promise<void>(resolve => (start = resolve))
+		let pending: Promise<void> | undefined
+		await tx.transaction(async () => {
+			pending = ready.then(() => issueTcTokenIfNeeded(sock, PEER_LID))
+		}, 'app')
+		start()
+		await pending
+		expect(store.get(PEER_LID)).toMatchObject({ token: Buffer.from(TOKEN), senderTimestamp: expect.any(Number) })
+	})
+
 	it('issues a token to a regular user and records when it was sent', async () => {
 		const { keys, store } = makeKeys()
 		const sock = makeSocket(keys, { [PEER_PN]: PEER_LID })

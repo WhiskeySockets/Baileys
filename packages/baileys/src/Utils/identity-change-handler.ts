@@ -1,5 +1,13 @@
-import NodeCache from '@cacheable/node-cache'
-import { areJidsSameUser, type BinaryNode, getBinaryNodeChild, jidDecode } from '../WABinary'
+import type NodeCache from '@cacheable/node-cache'
+import {
+	areJidsSameUser,
+	type BinaryNode,
+	getBinaryNodeChild,
+	isHostedLidUser,
+	isLidUser,
+	jidDecode
+} from '../WABinary'
+import { describeError } from './describe-error'
 import { isStringNullOrEmpty } from './generics'
 import type { ILogger } from './logger'
 
@@ -57,9 +65,17 @@ export type IdentityChangeContext = {
 	onIdentityChange?: (jid: string, info: { lid?: string; offline: boolean }) => Promise<void> | void
 }
 
+// The socket uses a lighter cache. Callers with an IdentityChangeContext still have the full NodeCache API.
+type HandlerContext = Omit<IdentityChangeContext, 'debounceCache'> & {
+	debounceCache: {
+		get(key: string): boolean | undefined
+		set(key: string, value: boolean): unknown
+	}
+}
+
 const inFlightByDebounceCache = new WeakMap<object, Set<string>>()
 
-const inFlightSet = (ctx: IdentityChangeContext): Set<string> => {
+const inFlightSet = (ctx: HandlerContext): Set<string> => {
 	if (ctx.inFlightRefreshes) return ctx.inFlightRefreshes
 	let set = inFlightByDebounceCache.get(ctx.debounceCache)
 	if (!set) {
@@ -78,10 +94,10 @@ const inFlightSet = (ctx: IdentityChangeContext): Set<string> => {
  * @param ctx - your account, and how to make sessions
  * @returns what was done
  */
-export async function handleIdentityChange(
-	node: BinaryNode,
-	ctx: IdentityChangeContext
-): Promise<IdentityChangeResult> {
+export async function handleIdentityChange(node: BinaryNode, ctx: HandlerContext): Promise<IdentityChangeResult>
+// the last signature is the one that `Parameters<typeof handleIdentityChange>` sees
+export async function handleIdentityChange(node: BinaryNode, ctx: IdentityChangeContext): Promise<IdentityChangeResult>
+export async function handleIdentityChange(node: BinaryNode, ctx: HandlerContext): Promise<IdentityChangeResult> {
 	const inFlightRefreshes = inFlightSet(ctx)
 	const from = node.attrs.from
 	if (!from) {
@@ -93,17 +109,22 @@ export async function handleIdentityChange(
 		return { action: 'no_identity_node' }
 	}
 
-	ctx.logger.info({ jid: from }, 'identity changed')
-
 	const decoded = jidDecode(from)
+	ctx.logger.info({ server: decoded?.server, device: decoded?.device ?? 0 }, 'identity changed')
+	ctx.logger.debug({ jid: from }, 'identity change target')
+
 	if (decoded?.device && decoded.device !== 0) {
 		ctx.logger.debug({ jid: from, device: decoded.device }, 'ignoring identity change from companion device')
 		return { action: 'skipped_companion_device', device: decoded.device }
 	}
 
-	const isSelfPrimary = ctx.meId && (areJidsSameUser(from, ctx.meId) || (ctx.meLid && areJidsSameUser(from, ctx.meLid)))
+	// areJidsSameUser compares only the user part, and a phone number can share digits with a LID
+	const isLid = isLidUser(from) || isHostedLidUser(from)
+	const isSelfPrimary = isLid
+		? !!ctx.meLid && areJidsSameUser(from, ctx.meLid)
+		: !!ctx.meId && areJidsSameUser(from, ctx.meId)
 	if (isSelfPrimary) {
-		ctx.logger.info({ jid: from }, 'self primary identity changed')
+		ctx.logger.info({ server: decoded?.server }, 'self primary identity changed')
 		return { action: 'skipped_self_primary' }
 	}
 
@@ -128,7 +149,8 @@ export async function handleIdentityChange(
 		try {
 			await ctx.onIdentityChange(from, { lid: node.attrs.lid, offline: isOfflineNotification })
 		} catch (error) {
-			ctx.logger.warn({ err: error, jid: from }, 'failed to run identity change hook')
+			ctx.logger.warn({ err: describeError(error), server: decoded?.server }, 'failed to run identity change hook')
+			ctx.logger.debug({ jid: from }, 'identity change hook failure target')
 		}
 	}
 
@@ -153,7 +175,11 @@ export async function handleIdentityChange(
 		await ctx.assertSessions([from], true)
 		return { action: 'session_refreshed' }
 	} catch (error) {
-		ctx.logger.warn({ error, jid: from }, 'failed to assert sessions after identity change')
+		ctx.logger.warn(
+			{ error: describeError(error), server: decoded?.server },
+			'failed to assert sessions after identity change'
+		)
+		ctx.logger.debug({ jid: from }, 'identity change session assert failure target')
 		return { action: 'session_refresh_failed', error }
 	} finally {
 		inFlightRefreshes.delete(from)

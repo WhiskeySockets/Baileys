@@ -7,7 +7,7 @@ description: "Scheduled messages, native sticker packs, usernames, interactive m
 
 7.2.4 sends, receives and cancels scheduled messages. It sends sticker packs that open as real packs, and it manages and looks up usernames. Interactive messages now go out one way, the way WhatsApp Web sends them. `useSqliteAuthState` runs on Node's built-in `node:sqlite`, so it works on Termux. The guides now cover most of the socket API. Auth state from 7.2.3 keeps working without a relogin. One behavior changed: Baileys no longer sends `buttonsMessage`. See [Interactive messages](#interactive-messages).
 
-**Baileys Advent, day 7** (2026-12-17). Part of the [Baileys Advent](/status) release run. Baileys maintainers Rajeh Taher and João Lucas co-founded [Polymorfa](https://polymorfa.com), a managed WhatsApp API company that pays for its team's time on these releases and uses [Sentinel](https://sentinel.polymorfa.com), its WhatsApp Web change monitor, to compare Baileys with live WhatsApp Web.
+**Baileys Advent, day 7** (2026-12-17). Part of the [Baileys Advent](/status) release run. Baileys maintainers Rajeh Taher and João Lucas co-founded [Polymorfa](https://polymorfa.com/baileys?utm_source=baileys-wiki&utm_medium=docs&utm_campaign=release-v7-2-4), a managed WhatsApp API company that pays for its team's time on these releases and uses [Sentinel](https://sentinel.polymorfa.com), its WhatsApp Web change monitor, to compare Baileys with live WhatsApp Web.
 
 <CodeGroup>
 ```sh npm
@@ -57,7 +57,7 @@ Waiting messages and early keys live in the new `scheduledMessageCache` option, 
 
 ### Sending and unscheduling
 
-Pass `scheduledTimestamp` to `sendMessage`, as a `Date` or unix seconds. `unscheduleMessage` cancels a message this socket scheduled. See [Sending messages](/messaging/sending-messages). ([#3165](https://github.com/WhiskeySockets/Baileys/pull/3165))
+Pass `scheduledTimestamp` to `sendMessage`, as a `Date` or unix seconds. `unscheduleMessage` cancels a message this socket scheduled. See [Sending messages](/messaging/sending-messages#schedule-a-message). ([#3165](https://github.com/WhiskeySockets/Baileys/pull/3165))
 
 ```ts
 const sent = await sock.sendMessage(
@@ -76,7 +76,7 @@ await sock.unscheduleMessage(jid, sent!.key)
 
 ## Sticker packs
 
-`sendMessage` sends a whole sticker pack with `stickerPack`. Recipients get a pack they can open and save, as if it came from the WhatsApp app. See [Media messages](/messaging/media-messages). ([#3180](https://github.com/WhiskeySockets/Baileys/pull/3180))
+`sendMessage` sends a whole sticker pack with `stickerPack`. Recipients get a pack they can open and save, as if it came from the WhatsApp app. See [Media messages](/messaging/media-messages#sticker-pack). ([#3180](https://github.com/WhiskeySockets/Baileys/pull/3180))
 
 ```ts
 await sock.sendMessage(jid, {

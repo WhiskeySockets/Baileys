@@ -3,7 +3,13 @@ import type { WebSocketClient } from '../../Socket/Client/websocket'
 import type { makeEventBuffer } from '../../Utils/event-buffer'
 import type { AuthenticationCreds, SignalKeyStoreWithRecordTransaction } from '../Auth'
 import type { Contact } from '../Contact'
-import type { ConnectionState, NewChatMessageCapInfo, ReachoutTimelockState, SocketStatus } from '../State'
+import type {
+	ConnectionState,
+	NewChatMessageCapInfo,
+	NewChatThreadCapInfo,
+	ReachoutTimelockState,
+	SocketStatus
+} from '../State'
 
 /**
  * The event emitter on `sock.ev`: the usual `on`, `off` and `emit`, plus batching with `process()`,
@@ -169,6 +175,12 @@ export type WASocketConnection = {
 
 	/**
 	 * Runs a handler every time a connection ends, before `connection: 'close'` is emitted.
+	 * Inside the handler, `end()`, `destroy()` and `disconnect()` can return before the connection has finished closing.
+	 *
+	 * With `autoConnect: false`, work that a finished handler left running, such as a timer, can call them while other
+	 * connection-end handlers still run. These calls wait until the close is done, but for at most 10 seconds, and not if
+	 * the socket is already being destroyed. An end handler can wait for that work, so the close may finish afterwards.
+	 * The 10 seconds also apply to later calls from anything the handler started, such as a new connection.
 	 *
 	 * @param handler - the clean-up to run
 	 */
@@ -188,6 +200,16 @@ export type WASocketConnection = {
 	 * @returns the quota, how much of it is used, and when the cycle ends
 	 */
 	fetchNewChatMessageCap: () => Promise<NewChatMessageCapInfo>
+
+	/**
+	 * Asks WhatsApp how many new chats the account may start in this cycle, the way current versions of WhatsApp Web
+	 * do. Use it to show the limit. WhatsApp doesn't apply this limit to every account, and can refuse the question.
+	 *
+	 * @returns the quota, how much of it is used, when the cycle ends, and the state of a subscription that raises it.
+	 * What WhatsApp leaves empty is missing
+	 * @throws `Boom` 502 if the answer is empty
+	 */
+	fetchNewChatThreadCap: () => Promise<NewChatThreadCapInfo>
 
 	/**
 	 * Logs an error with the place it came from. Baileys calls it for errors nobody is waiting for.

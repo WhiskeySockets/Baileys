@@ -1,0 +1,833 @@
+---
+title: "Channel methods"
+sidebarTitle: "Channels"
+description: "Create, follow and manage channels, which the code calls newsletters."
+---
+
+Guides: [Channels](/features/newsletters)
+
+## Methods
+
+<div className="ref-index">
+
+| Method | What it does |
+| --- | --- |
+| [`newsletterCreate()`](#newslettercreate) | Creates a channel. |
+| [`newsletterMetadata()`](#newslettermetadata) | Fetches a channel's info. |
+| [`newsletterFollow()`](#newsletterfollow) | Follows a channel. |
+| [`newsletterUnfollow()`](#newsletterunfollow) | Stops following a channel. |
+| [`newsletterFetchMessages()`](#newsletterfetchmessages) | Fetches a channel's posts, or the changes to their view and reaction counts. |
+| [`newsletterReactMessage()`](#newsletterreactmessage) | Reacts to a post. |
+| [`newsletterSubscribers()`](#newslettersubscribers) | Counts a channel's followers. |
+| [`newsletterMute()`](#newslettermute) | Mutes a channel's notifications. |
+| [`newsletterUnmute()`](#newsletterunmute) | Turns a channel's notifications back on. |
+| [`newsletterUpdate()`](#newsletterupdate) | Changes a channel's name, description and picture together. |
+| [`newsletterUpdateName()`](#newsletterupdatename) | Renames a channel. |
+| [`newsletterUpdateDescription()`](#newsletterupdatedescription) | Changes a channel's description. |
+| [`newsletterUpdatePicture()`](#newsletterupdatepicture) | Changes a channel's picture. |
+| [`newsletterRemovePicture()`](#newsletterremovepicture) | Removes a channel's picture. |
+| [`subscribeNewsletterUpdates()`](#subscribenewsletterupdates) | Asks for live updates of a channel's reactions and views. |
+| [`newsletterAdminCount()`](#newsletteradmincount) | Counts a channel's admins. |
+| [`newsletterAdminCapabilities()`](#newsletteradmincapabilities) | Lists what you may do as an admin in each of your channels, with one request for all of them. |
+| [`newsletterChangeOwner()`](#newsletterchangeowner) | Gives a channel to another admin. |
+| [`newsletterDemote()`](#newsletterdemote) | Takes away someone's admin role. |
+| [`newsletterDelete()`](#newsletterdelete) | Deletes a channel. |
+
+</div>
+
+### newsletterCreate
+
+Creates a channel. You become its owner.
+
+```ts
+sock.newsletterCreate(
+  name: string,
+  description?: string
+): Promise<NewsletterMetadata>
+```
+
+<ResponseField name="name" type="string" required>
+  The channel's name
+</ResponseField>
+
+<ResponseField name="description" type="string">
+  Its description
+</ResponseField>
+
+**Returns** the new channel
+
+```ts Example
+const channel = await sock.newsletterCreate('Release notes', 'Updates about our app')
+console.log(channel.id) // 1234567890@newsletter
+```
+
+<div className="ref-links">[Create a channel](/features/newsletters#create-a-channel) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/newsletters.ts#L21)</div>
+
+### newsletterMetadata
+
+Fetches a channel's info. You don't have to follow it.
+
+```ts
+sock.newsletterMetadata(
+  type: 'invite' | 'jid',
+  key: string
+): Promise<NewsletterMetadata | null>
+```
+
+<ResponseField name="type" type="'invite' | 'jid'" required>
+  `'jid'` to look it up by JID, `'invite'` by its link
+</ResponseField>
+
+<ResponseField name="key" type="string" required>
+  The JID, the link, or the code at the end of the link
+</ResponseField>
+
+**Returns** the channel, or `null` if there is none
+
+```ts Example
+const channel = await sock.newsletterMetadata('invite', 'https://whatsapp.com/channel/<code>')
+```
+
+<div className="ref-links">[Read channel metadata](/features/newsletters#read-channel-metadata) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/newsletters.ts#L35)</div>
+
+### newsletterFollow
+
+Follows a channel.
+
+```ts
+sock.newsletterFollow(jid: string): Promise<unknown>
+```
+
+<ResponseField name="jid" type="string" required>
+  The channel
+</ResponseField>
+
+**Returns** WhatsApp's raw answer
+
+```ts Example
+await sock.newsletterFollow(channelJid)
+await sock.newsletterUnfollow(channelJid)
+await sock.newsletterMute(channelJid)
+await sock.newsletterUnmute(channelJid)
+```
+
+<div className="ref-links">[Follow, unfollow and mute](/features/newsletters#follow-unfollow-and-mute) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/newsletters.ts#L51)</div>
+
+### newsletterUnfollow
+
+Stops following a channel.
+
+```ts
+sock.newsletterUnfollow(jid: string): Promise<unknown>
+```
+
+<ResponseField name="jid" type="string" required>
+  The channel
+</ResponseField>
+
+**Returns** WhatsApp's raw answer
+
+```ts Example
+await sock.newsletterFollow(channelJid)
+await sock.newsletterUnfollow(channelJid)
+await sock.newsletterMute(channelJid)
+await sock.newsletterUnmute(channelJid)
+```
+
+<div className="ref-links">[Follow, unfollow and mute](/features/newsletters#follow-unfollow-and-mute) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/newsletters.ts#L59)</div>
+
+### newsletterFetchMessages
+
+Fetches a channel's posts, or the changes to their view and reaction counts.
+
+```ts
+sock.newsletterFetchMessages(
+  jid: string,
+  count: number,
+  since?: number,
+  after?: number,
+  before?: number
+): Promise<BinaryNode>
+```
+
+<ResponseField name="jid" type="string" required>
+  The channel
+</ResponseField>
+
+<ResponseField name="count" type="number" required>
+  How many posts
+</ResponseField>
+
+<ResponseField name="since" type="number">
+  A Unix time in seconds. Fetches the counts that changed since then instead of posts;
+  needs `after` or `before`
+</ResponseField>
+
+<ResponseField name="after" type="number">
+  Only posts after this server ID
+</ResponseField>
+
+<ResponseField name="before" type="number">
+  Only posts before this server ID
+</ResponseField>
+
+**Returns** the raw stanza with the posts
+
+**Throws** `Boom` 400 for both `after` and `before`, or for `since` with neither
+
+```ts Example
+const latest = await sock.newsletterFetchMessages(channelJid, 20)
+const older = await sock.newsletterFetchMessages(channelJid, 20, undefined, undefined, oldestServerId)
+```
+
+<div className="ref-links">[Fetch posts](/features/newsletters#fetch-posts) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/newsletters.ts#L142)</div>
+
+### newsletterReactMessage
+
+Reacts to a post.
+
+```ts
+sock.newsletterReactMessage(
+  jid: string,
+  serverId: string,
+  reaction?: string
+): Promise<void>
+```
+
+<ResponseField name="jid" type="string" required>
+  The channel
+</ResponseField>
+
+<ResponseField name="serverId" type="string" required>
+  The post's server ID (`server_id` in its key), not its message ID
+</ResponseField>
+
+<ResponseField name="reaction" type="string">
+  An emoji; leave it out to remove your reaction
+</ResponseField>
+
+```ts Example
+await sock.newsletterReactMessage(channelJid, serverId, '👍')
+// leave out the reaction to remove yours
+await sock.newsletterReactMessage(channelJid, serverId)
+```
+
+<div className="ref-links">[React to a post](/features/newsletters#react-to-a-post) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/newsletters.ts#L128)</div>
+
+### newsletterSubscribers
+
+Counts a channel's followers.
+
+```ts
+sock.newsletterSubscribers(jid: string): Promise<{ subscribers: number }>
+```
+
+<ResponseField name="jid" type="string" required>
+  The channel
+</ResponseField>
+
+**Returns** the number of followers, as `subscribers`
+
+```ts Example
+const { subscribers } = await sock.newsletterSubscribers(channelJid)
+const admins = await sock.newsletterAdminCount(channelJid)
+```
+
+<div className="ref-links">[Read channel metadata](/features/newsletters#read-channel-metadata) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/newsletters.ts#L43)</div>
+
+### newsletterMute
+
+Mutes a channel's notifications.
+
+```ts
+sock.newsletterMute(jid: string): Promise<unknown>
+```
+
+<ResponseField name="jid" type="string" required>
+  The channel
+</ResponseField>
+
+**Returns** WhatsApp's raw answer
+
+```ts Example
+await sock.newsletterFollow(channelJid)
+await sock.newsletterUnfollow(channelJid)
+await sock.newsletterMute(channelJid)
+await sock.newsletterUnmute(channelJid)
+```
+
+<div className="ref-links">[Follow, unfollow and mute](/features/newsletters#follow-unfollow-and-mute) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/newsletters.ts#L67)</div>
+
+### newsletterUnmute
+
+Turns a channel's notifications back on.
+
+```ts
+sock.newsletterUnmute(jid: string): Promise<unknown>
+```
+
+<ResponseField name="jid" type="string" required>
+  The channel
+</ResponseField>
+
+**Returns** WhatsApp's raw answer
+
+```ts Example
+await sock.newsletterFollow(channelJid)
+await sock.newsletterUnfollow(channelJid)
+await sock.newsletterMute(channelJid)
+await sock.newsletterUnmute(channelJid)
+```
+
+<div className="ref-links">[Follow, unfollow and mute](/features/newsletters#follow-unfollow-and-mute) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/newsletters.ts#L75)</div>
+
+### newsletterUpdate
+
+Changes a channel's name, description and picture together.
+
+```ts
+sock.newsletterUpdate(jid: string, updates: NewsletterUpdate): Promise<unknown>
+```
+
+<ResponseField name="jid" type="string" required>
+  The channel
+</ResponseField>
+
+<ResponseField name="updates" type="NewsletterUpdate" required>
+  What to change; `picture` is a base64 JPEG, or an empty string to remove it
+</ResponseField>
+
+**Returns** WhatsApp's raw answer
+
+```ts Example
+await sock.newsletterUpdate(channelJid, { name: 'New name', description: 'New description' })
+```
+
+<div className="ref-links">[Update a channel you own](/features/newsletters#update-a-channel-you-own) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/newsletters.ts#L84)</div>
+
+### newsletterUpdateName
+
+Renames a channel.
+
+```ts
+sock.newsletterUpdateName(jid: string, name: string): Promise<unknown>
+```
+
+<ResponseField name="jid" type="string" required>
+  The channel
+</ResponseField>
+
+<ResponseField name="name" type="string" required>
+  The new name
+</ResponseField>
+
+**Returns** WhatsApp's raw answer
+
+```ts Example
+await sock.newsletterUpdateName(channelJid, 'New name')
+```
+
+<div className="ref-links">[Update a channel you own](/features/newsletters#update-a-channel-you-own) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/newsletters.ts#L93)</div>
+
+### newsletterUpdateDescription
+
+Changes a channel's description.
+
+```ts
+sock.newsletterUpdateDescription(jid: string, description: string): Promise<unknown>
+```
+
+<ResponseField name="jid" type="string" required>
+  The channel
+</ResponseField>
+
+<ResponseField name="description" type="string" required>
+  The new description
+</ResponseField>
+
+**Returns** WhatsApp's raw answer
+
+```ts Example
+await sock.newsletterUpdateDescription(channelJid, 'New description')
+```
+
+<div className="ref-links">[Update a channel you own](/features/newsletters#update-a-channel-you-own) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/newsletters.ts#L102)</div>
+
+### newsletterUpdatePicture
+
+Changes a channel's picture. Needs `sharp` or `jimp` installed.
+
+```ts
+sock.newsletterUpdatePicture(jid: string, content: WAMediaUpload): Promise<unknown>
+```
+
+<ResponseField name="jid" type="string" required>
+  The channel
+</ResponseField>
+
+<ResponseField name="content" type="WAMediaUpload" required>
+  The image
+</ResponseField>
+
+**Returns** WhatsApp's raw answer
+
+```ts Example
+await sock.newsletterUpdatePicture(channelJid, { url: './logo.png' })
+```
+
+<div className="ref-links">[Update a channel you own](/features/newsletters#update-a-channel-you-own) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/newsletters.ts#L111)</div>
+
+### newsletterRemovePicture
+
+Removes a channel's picture.
+
+```ts
+sock.newsletterRemovePicture(jid: string): Promise<unknown>
+```
+
+<ResponseField name="jid" type="string" required>
+  The channel
+</ResponseField>
+
+**Returns** WhatsApp's raw answer
+
+```ts Example
+await sock.newsletterRemovePicture(channelJid)
+```
+
+<div className="ref-links">[Update a channel you own](/features/newsletters#update-a-channel-you-own) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/newsletters.ts#L119)</div>
+
+### subscribeNewsletterUpdates
+
+Asks for live updates of a channel's reactions and views. They stop after a while, so subscribe
+again when `duration` has passed.
+
+```ts
+sock.subscribeNewsletterUpdates(jid: string): Promise<{ duration: string } | null>
+```
+
+<ResponseField name="jid" type="string" required>
+  The channel
+</ResponseField>
+
+**Returns** how long the updates last, in seconds, or `null` if WhatsApp didn't say
+
+```ts Example
+const sub = await sock.subscribeNewsletterUpdates(channelJid)
+console.log('live updates for', sub?.duration)
+```
+
+<div className="ref-links">[Live updates](/features/newsletters#live-updates) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/newsletters.ts#L157)</div>
+
+### newsletterAdminCount
+
+Counts a channel's admins.
+
+```ts
+sock.newsletterAdminCount(jid: string): Promise<number>
+```
+
+<ResponseField name="jid" type="string" required>
+  The channel
+</ResponseField>
+
+**Returns** the number of admins
+
+```ts Example
+const { subscribers } = await sock.newsletterSubscribers(channelJid)
+const admins = await sock.newsletterAdminCount(channelJid)
+```
+
+<div className="ref-links">[Read channel metadata](/features/newsletters#read-channel-metadata) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/newsletters.ts#L165)</div>
+
+### newsletterAdminCapabilities
+
+Lists what you may do as an admin in each of your channels, with one request for all of them.
+
+WhatsApp adds capabilities over time, so expect names you don't know. A channel you don't manage is left out.
+
+```ts
+sock.newsletterAdminCapabilities(): Promise<Record<string, string[]>>
+```
+
+**Returns** the names of the capabilities by channel JID, or an empty object if you manage no channel
+
+```ts Example
+const capabilities = await sock.newsletterAdminCapabilities()
+for (const [jid, names] of Object.entries(capabilities)) {
+  console.log(jid, names)
+}
+```
+
+<div className="ref-links">[Admins and ownership](/features/newsletters#admins-and-ownership) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/newsletters.ts#L182)</div>
+
+### newsletterChangeOwner
+
+Gives a channel to another admin.
+
+```ts
+sock.newsletterChangeOwner(jid: string, newOwnerJid: string): Promise<void>
+```
+
+<ResponseField name="jid" type="string" required>
+  The channel
+</ResponseField>
+
+<ResponseField name="newOwnerJid" type="string" required>
+  The new owner
+</ResponseField>
+
+```ts Example
+await sock.newsletterChangeOwner(channelJid, newOwnerJid)
+await sock.newsletterDemote(channelJid, adminJid)
+await sock.newsletterDelete(channelJid)
+```
+
+<div className="ref-links">[Admins and ownership](/features/newsletters#admins-and-ownership) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/newsletters.ts#L190)</div>
+
+### newsletterDemote
+
+Takes away someone's admin role.
+
+```ts
+sock.newsletterDemote(jid: string, userJid: string): Promise<void>
+```
+
+<ResponseField name="jid" type="string" required>
+  The channel
+</ResponseField>
+
+<ResponseField name="userJid" type="string" required>
+  The admin
+</ResponseField>
+
+```ts Example
+await sock.newsletterChangeOwner(channelJid, newOwnerJid)
+await sock.newsletterDemote(channelJid, adminJid)
+await sock.newsletterDelete(channelJid)
+```
+
+<div className="ref-links">[Admins and ownership](/features/newsletters#admins-and-ownership) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/newsletters.ts#L198)</div>
+
+### newsletterDelete
+
+Deletes a channel. This can't be undone.
+
+```ts
+sock.newsletterDelete(jid: string): Promise<void>
+```
+
+<ResponseField name="jid" type="string" required>
+  The channel
+</ResponseField>
+
+```ts Example
+await sock.newsletterChangeOwner(channelJid, newOwnerJid)
+await sock.newsletterDemote(channelJid, adminJid)
+await sock.newsletterDelete(channelJid)
+```
+
+<div className="ref-links">[Admins and ownership](/features/newsletters#admins-and-ownership) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/newsletters.ts#L205)</div>
+
+## Types
+
+### NewsletterMetadata
+
+Everything about a channel.
+
+<ResponseField name="id" type="string" required>
+  The channel's JID.
+</ResponseField>
+
+<ResponseField name="owner" type="string">
+  The channel's owner, when WhatsApp gives it.
+</ResponseField>
+
+<ResponseField name="name" type="string" required>
+  The channel's name.
+</ResponseField>
+
+<ResponseField name="description" type="string">
+  The channel's description.
+</ResponseField>
+
+<ResponseField name="invite" type="string">
+  The code of the channel's invite link.
+</ResponseField>
+
+<ResponseField name="creation_time" type="number">
+  When the channel was created, in Unix seconds.
+</ResponseField>
+
+<ResponseField name="subscribers" type="number">
+  How many people follow it.
+</ResponseField>
+
+<ResponseField name="picture" type="object">
+  The channel's picture.
+
+  <Expandable title="fields">
+    <ResponseField name="directPath" type="string">
+      Where the picture is on the media server.
+    </ResponseField>
+
+    <ResponseField name="id" type="string">
+      The picture's ID.
+    </ResponseField>
+
+    <ResponseField name="mediaKey" type="string">
+      The key that decrypts it, when it is encrypted.
+    </ResponseField>
+
+    <ResponseField name="url" type="string">
+      A link to the picture.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="verification" type="'VERIFIED' | 'UNVERIFIED'">
+  Whether WhatsApp verified the channel.
+</ResponseField>
+
+<ResponseField name="reaction_codes" type="object[]">
+  The reactions to a post, and how many people used each.
+
+  <Expandable title="fields">
+    <ResponseField name="code" type="string" required>
+      The emoji.
+    </ResponseField>
+
+    <ResponseField name="count" type="number" required>
+      How many people used it.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="mute_state" type="'ON' | 'OFF'">
+  Whether you muted the channel.
+</ResponseField>
+
+<ResponseField name="state" type="object">
+  Whether the channel is active.
+
+  <Expandable title="fields">
+    <ResponseField name="type" type="string" required>
+      The state, for example `'ACTIVE'`.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="thread_metadata" type="object">
+  WhatsApp's raw reply. `name` and `description` arrive as `{ id, text, update_time }` and
+  `creation_time` as a string, so read the top-level fields instead.
+
+  <Expandable title="fields">
+    <ResponseField name="creation_time" type="number">
+      When the channel was created, in Unix seconds.
+    </ResponseField>
+
+    <ResponseField name="description" type="string">
+      The description.
+    </ResponseField>
+
+    <ResponseField name="handle" type="string | null">
+      The channel's handle, if it has one.
+    </ResponseField>
+
+    <ResponseField name="invite" type="string">
+      The code of the invite link.
+    </ResponseField>
+
+    <ResponseField name="name" type="string">
+      The name.
+    </ResponseField>
+
+    <ResponseField name="picture" type="{ direct_path: string; id: string; type: string } | null">
+      The picture in full size.
+    </ResponseField>
+
+    <ResponseField name="preview" type="{ direct_path: string; id: string; type: string } | null">
+      The small picture.
+    </ResponseField>
+
+    <ResponseField name="settings" type="object">
+      The channel's settings.
+
+      <Expandable title="fields">
+        <ResponseField name="reaction_codes" type="object">
+          Which reactions followers can use.
+
+          <Expandable title="fields">
+            <ResponseField name="value" type="string" required>
+              The setting, for example `'ALL'` or `'BASIC'`.
+            </ResponseField>
+          </Expandable>
+        </ResponseField>
+      </Expandable>
+    </ResponseField>
+
+    <ResponseField name="subscribers_count" type="string">
+      How many people follow the channel, as a string.
+    </ResponseField>
+
+    <ResponseField name="verification" type="'VERIFIED' | 'UNVERIFIED'">
+      Whether WhatsApp verified the channel.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="viewer_metadata" type="union">
+  Your role in the channel, and whether you muted it.
+
+  ```ts
+  {
+    mute?: 'ON' | 'OFF'
+    role?: NewsletterViewRole
+    settings?: { type: string; value: string }[]
+  } | null
+  ```
+
+  <Expandable title="fields">
+    <ResponseField name="mute" type="'ON' | 'OFF'">
+      Whether you muted the channel.
+    </ResponseField>
+
+    <ResponseField name="role" type="NewsletterViewRole">
+      Your role in the channel.
+    </ResponseField>
+
+    <ResponseField name="settings" type="object[]">
+      Your settings for the channel.
+
+      <Expandable title="fields">
+        <ResponseField name="type" type="string" required>
+          The name of the setting.
+        </ResponseField>
+
+        <ResponseField name="value" type="string" required>
+          Its value.
+        </ResponseField>
+      </Expandable>
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<div className="ref-links">[Channels](/features/newsletters) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L289)</div>
+
+### NewsletterUpdate
+
+What to change about a channel with `newsletterUpdate()`.
+
+<ResponseField name="name" type="string">
+  The new name.
+</ResponseField>
+
+<ResponseField name="description" type="string">
+  The new description.
+</ResponseField>
+
+<ResponseField name="picture" type="string">
+  The new picture as base64 JPEG. An empty string removes it.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L199)</div>
+
+### NewsletterViewRole
+
+Your role in a channel. `'GUEST'` means you don't follow it.
+
+```ts
+type NewsletterViewRole = 'ADMIN' | 'GUEST' | 'OWNER' | 'SUBSCRIBER'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L283)</div>
+
+### NewsletterCreateResponse
+
+WhatsApp's raw answer to a new channel.
+
+<ResponseField name="id" type="string" required>
+  The channel's JID.
+</ResponseField>
+
+<ResponseField name="state" type="object" required>
+  Whether the channel is active.
+
+  <Expandable title="fields">
+    <ResponseField name="type" type="string" required>
+      The state, for example `'ACTIVE'`.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="thread_metadata" type="object" required>
+  The channel's name, description, picture and invite code.
+
+  <Expandable title="fields">
+    <ResponseField name="creation_time" type="string" required>
+      When the channel was created, in Unix seconds.
+    </ResponseField>
+
+    <ResponseField name="description" type="{ id: string; text: string; update_time: string } | null" required>
+      The description.
+    </ResponseField>
+
+    <ResponseField name="handle" type="string | null" required>
+      The channel's handle, if it has one.
+    </ResponseField>
+
+    <ResponseField name="invite" type="string" required>
+      The code of the invite link.
+    </ResponseField>
+
+    <ResponseField name="name" type="object" required>
+      The name.
+
+      <Expandable title="fields">
+        <ResponseField name="id" type="string" required>
+          The ID of this version of the name.
+        </ResponseField>
+
+        <ResponseField name="text" type="string" required>
+          The text.
+        </ResponseField>
+
+        <ResponseField name="update_time" type="string" required>
+          When it was last changed.
+        </ResponseField>
+      </Expandable>
+    </ResponseField>
+
+    <ResponseField name="picture" type="{ direct_path: string; id: string; type: string } | null" required>
+      The picture in full size.
+    </ResponseField>
+
+    <ResponseField name="preview" type="{ direct_path: string; id: string; type: string } | null" required>
+      The small picture.
+    </ResponseField>
+
+    <ResponseField name="subscribers_count" type="string" required>
+      How many people follow the channel, as a string.
+    </ResponseField>
+
+    <ResponseField name="verification" type="'VERIFIED' | 'UNVERIFIED'" required>
+      Whether WhatsApp verified the channel.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="viewer_metadata" type="object" required>
+  Your role in the channel, and whether you muted it.
+
+  <Expandable title="fields">
+    <ResponseField name="mute" type="'ON' | 'OFF'">
+      Whether you muted the channel.
+    </ResponseField>
+
+    <ResponseField name="role" type="NewsletterViewRole" required>
+      Your role in the channel.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L208)</div>

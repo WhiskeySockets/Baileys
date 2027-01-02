@@ -237,7 +237,7 @@ describe('downloadContentFromMessage media MAC', () => {
 
 			expect(Buffer.concat(chunks)).toEqual(plaintext.subarray(0, 40))
 			expect(capturedHeaders?.get('origin')).toBe('https://web.whatsapp.com')
-			expect(capturedHeaders?.get('range')).toBe('bytes=0-48')
+			expect(capturedHeaders?.get('range')).toBe('bytes=0-58')
 		} finally {
 			fetchSpy.mockRestore()
 		}
@@ -349,10 +349,16 @@ describe('downloadContentFromMessage ranges', () => {
 	const plain = randomBytes(100)
 
 	/** serves the requested range in pieces of `pieceSize` bytes */
-	const downloadRange = async (range: MediaDownloadOptions, pieceSize: number) => {
+	const downloadRange = async (
+		range: MediaDownloadOptions,
+		pieceSize: number,
+		plain: Buffer,
+		damage?: (file: Buffer) => void
+	) => {
 		const { mediaKey, encFilePath } = await encryptedStream(plain, 'image')
 		const file = await fs.readFile(encFilePath)
 		await fs.unlink(encFilePath)
+		damage?.(file)
 		const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async (_, init) => {
 			const [, from, to] = new Headers(init?.headers).get('range')?.match(/bytes=(\d+)-(\d*)/) ?? []
 			const body = file.subarray(Number(from ?? 0), to ? Number(to) + 1 : undefined)
@@ -393,7 +399,47 @@ describe('downloadContentFromMessage ranges', () => {
 		[{ endByte: 30 }, 7]
 	])('returns exactly the bytes of %j in pieces of %i', async (range, pieceSize) => {
 		const { startByte, endByte } = range as MediaDownloadOptions
-		await expect(downloadRange(range, pieceSize)).resolves.toEqual(plain.subarray(startByte, endByte))
+		await expect(downloadRange(range, pieceSize, plain)).resolves.toEqual(plain.subarray(startByte, endByte))
+	})
+
+	// the padding is 1 to 16 bytes long, and a whole block when the size is a multiple of 16
+	it.each([0, 1, 15, 16, 17, 79, 80, 81])('returns no padding at the end of a file of %i bytes', async size => {
+		const file = randomBytes(size)
+		for (const startByte of new Set([0, 1, 16, 40, size - 1, size].filter(start => start >= 0 && start <= size))) {
+			for (const endByte of [size - 1, size, size + 1, size + 15, size + 16, size + 17, size + 1000]) {
+				if (endByte <= startByte) continue
+				for (const pieceSize of [7, 1000]) {
+					const bytes = await downloadRange({ startByte, endByte }, pieceSize, file)
+					expect({ startByte, endByte, bytes }).toEqual({
+						startByte,
+						endByte,
+						bytes: file.subarray(startByte, endByte)
+					})
+				}
+			}
+		}
+	})
+
+	// 100 bytes have 12 bytes of padding. A changed byte changes the same byte of the next block, here one of them.
+	it.each(Array.from({ length: 12 }, (_, i) => i))('rejects a file with byte %i of its padding damaged', async i => {
+		const damage = (file: Buffer) => void (file[84 + i]! ^= 1)
+		for (const range of [{ endByte: 1000 }, { endByte: 100 }, { startByte: 90, endByte: 1000 }]) {
+			await expect(downloadRange(range, 1000, plain, damage)).rejects.toThrow('Media file is truncated or malformed')
+		}
+	})
+
+	it.each([0, 17, 255])('rejects a file with a padding length of %i', async length => {
+		const damage = (file: Buffer) => void (file[95]! ^= 12 ^ length)
+		await expect(downloadRange({ endByte: 1000 }, 1000, plain, damage)).rejects.toThrow(
+			'Media file is truncated or malformed'
+		)
+	})
+
+	it('keeps bytes that look like padding in the middle of a file', async () => {
+		const file = Buffer.alloc(100, 1)
+		for (let endByte = 1; endByte <= 100; endByte++) {
+			await expect(downloadRange({ endByte }, 1000, file)).resolves.toEqual(file.subarray(0, endByte))
+		}
 	})
 })
 

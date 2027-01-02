@@ -1,0 +1,50 @@
+---
+title: "Teste a sua mudança"
+description: "Rode os testes, escreva um sem conta do WhatsApp e confira a API pública e a velocidade."
+---
+
+Quase tudo pode ser testado sem uma conta do WhatsApp, passando a stanza que o WhatsApp enviaria.
+
+```bash
+pnpm test                                                            # everything
+pnpm --filter baileys test --testPathPatterns groups                 # files whose path contains "groups"
+pnpm --filter baileys test --testPathPatterns groups -t subject      # and only tests with this name
+```
+
+## Escreva um teste
+
+Coloque-o em `src/__tests__/` com o mesmo caminho do arquivo de código, e dê a ele o nome do comportamento, em inglês: `it('blocks a LID with its phone number when it is known')`. O [`AGENTS.md`](https://github.com/WhiskeySockets/Baileys/blob/master/AGENTS.md#testing-expectations) diz que tipo de teste uma mudança precisa.
+
+Bons arquivos para começar:
+
+| Você testa | Veja |
+|---|---|
+| O que o `sendMessage` monta | `__tests__/Utils/interactive-messages.test.ts` |
+| O pedido de um método do socket | `__tests__/Socket/block-status.test.ts` |
+| Uma notificação recebida | `__tests__/Socket/group-notification.test.ts` |
+| Conectar e reconectar | `__tests__/Socket/lifecycle.test.ts` |
+| Um store de sessão | `__tests__/Utils/use-sqlite-auth-state.test.ts` |
+
+O teste de uma correção de bug precisa falhar sem a correção. Confira isso uma vez. Use números de telefone e IDs inventados, nunca reais.
+
+Testes que terminam em `.test-e2e.ts` rodam contra um servidor simulado que não é público. O CI os roda depois do merge, então você não precisa deles.
+
+## Preserve a API pública
+
+O API gate monta o pacote e o compara com releases anteriores: arquivos, exports, tipos e os membros do socket. Adições passam. Coisas removidas ou restringidas falham.
+
+```bash
+pnpm --filter baileys api-gate
+```
+
+Se ele falha, procure um jeito que mantém o comportamento antigo, como uma opção nova e opcional. Uma quebra realmente desejada precisa de uma entrada com o motivo em `config.json`. O [guia do gate](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/scripts/api-gate/README.md) explica a saída.
+
+## Mantenha a velocidade
+
+Em código que roda para cada mensagem, dispositivo ou conexão, compare a sua mudança com o `master`. A verificação **Benchmarks** faz isso em cada pull request. Um resultado pior não faz a verificação falhar, mas os revisores olham para ele, então explique se o custo vale a pena.
+
+O [guia dos benchmarks](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/benchmarks/README.md) explica como ler a tabela e como rodar os benchmarks no seu computador.
+
+## Mudanças nas sessões salvas
+
+Sessões gravadas por versões antigas precisam continuar abrindo, e uma versão antiga precisa conseguir abri-las de novo depois de um rollback. A verificação **Migration Matrix** testa os dois casos. Se você muda o que é salvo, adicione um caso em `src/__tests__/Migration`.

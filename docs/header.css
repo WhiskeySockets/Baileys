@@ -1,0 +1,56 @@
+/* The header on wide screens, from left to right: logo, package, version, language | search | tabs, links, theme.
+   The first column ends where the search box starts, so the box is in the center of the page. */
+@media (min-width: 1024px) {
+  div:has(> .topbar-right-container) { --search: clamp(11rem, calc(50vw - 24rem), 20rem); display: grid; grid-template-columns: minmax(max-content, calc(50% - var(--search) / 2)) var(--search) 1fr auto; align-items: center; }
+  div:has(> .topbar-right-container) > nav[aria-label="Main"] { grid-column: 3; grid-row: 1; justify-content: flex-start; padding-inline: 0.5rem; }
+  .topbar-right-container { display: contents; }
+  .topbar-right-container > * { grid-row: 1; }
+  .topbar-right-container > div:has(> #search-bar-entry) { grid-column: 2; }
+  .topbar-right-container > :is(ul, div:not(:has(> #search-bar-entry))) { grid-column: 4; }
+  .topbar-right-container > #theme-preference-menu-trigger { grid-column: 5; }
+}
+
+/* A full search box at every width, not only an icon. */
+.topbar-right-container > div:has(> #search-bar-entry) { width: 100%; min-width: 0; }
+/* The theme sizes the button with !important, so min-width and margins do the work. */
+#search-bar-entry { min-width: 100%; border: 1px solid rgb(127 127 127 / 22%); }
+#search-bar-entry > div:first-child { flex: 1; min-width: 0; }
+#search-bar-entry div.truncate, #search-bar-entry > span { display: block; }
+
+@media (max-width: 1499px) {
+  #search-bar-entry > div:first-child { margin-left: 0.875rem; }
+  #search-bar-entry > span { margin-right: 0.625rem; }
+}
+
+/* The package comes first after the logo, then its version, then the language with a globe. */
+:has(> [data-component-part="products-selector-trigger"]) { column-gap: 0.5rem; }
+:has(> [data-component-part="products-selector-trigger"]) > a { margin-right: 0.5rem; }
+:has(> [data-component-part="products-selector-trigger"]) > [data-component-part="products-selector-trigger"] { order: 1; }
+:has(> [data-component-part="products-selector-trigger"]) > div:has(> #localization-select-trigger) { order: 2; }
+div:has(> .topbar-right-container) #localization-select-trigger::before { content: ''; flex: none; width: 1rem; height: 1rem; background: currentColor; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M3 12h18M12 3c2.5 2.5 3.75 5.500 3.75 9S14.500 18.500 12 21c-2.500-2.500-3.750-5.500-3.750-9S9.500 5.500 12 3z'/%3E%3C/svg%3E") center / contain no-repeat; }
+
+/* The assistant is off. Its buttons stay hidden also while the dashboard still has it on. */
+#assistant-entry, #assistant-entry-mobile, .chat-assistant-floating-input, button[class*="ask-assistant-button"] { display: none !important; }
+
+/* The links show their icons. The name of each stays for screen readers and appears below it on hover and focus. */
+.topbar-right-container > ul { gap: 0.125rem; }
+.topbar-right-container .navbar-link { position: relative; }
+.topbar-right-container .navbar-link a { padding-inline: 0.625rem; }
+.topbar-right-container a[title="WhiskeySockets/Baileys"] { margin-inline: 0.625rem; }
+.topbar-right-container :is(.navbar-link:not(:first-child) a, a[title="WhiskeySockets/Baileys"]) span.truncate { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.topbar-right-container .navbar-link:not(:first-child) a:is(:hover, :focus-visible) span.truncate { top: calc(100% + 0.375rem); left: 50%; width: auto; height: auto; padding: 0.125rem 0.5rem; border-radius: 0.375rem; background: #0a0a0a; color: #fafafa; font-size: 0.75rem; clip-path: none; transform: translateX(-50%); }
+/* The Protocol Browser keeps its name where there is room. */
+@media (max-width: 1899px) {
+  .topbar-right-container .navbar-link:first-child a span.truncate { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .topbar-right-container .navbar-link:first-child a:is(:hover, :focus-visible) span.truncate { top: calc(100% + 0.375rem); left: 50%; width: auto; height: auto; padding: 0.125rem 0.5rem; border-radius: 0.375rem; background: #0a0a0a; color: #fafafa; font-size: 0.75rem; clip-path: none; transform: translateX(-50%); }
+  .topbar-right-container a[title="WhiskeySockets/Baileys"] .shrink-0:has(> span) { display: none; }
+  nav[aria-label="Main"] a.link { padding-inline: 0.625rem; }
+}
+@media (max-width: 1359px) {
+  div:has(> .topbar-right-container) #localization-select-trigger > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+@media (min-width: 1100px) and (max-width: 1279px) {
+  nav[aria-label="Main"] a.link { padding-inline: 0.375rem; }
+  .topbar-right-container .navbar-link a { padding-inline: 0.3125rem; }
+  .topbar-right-container a[title="WhiskeySockets/Baileys"] { margin-inline: 0.3125rem; }
+}

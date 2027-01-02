@@ -13,12 +13,13 @@ const outDir = resolve(root, 'assets/wasm')
 const distWasmDir = resolve(root, 'dist/wasm')
 const cargoFeatures = process.env.BAILEYS_CORE_CARGO_FEATURES?.trim()
 
+// Not --traps-never-happen: a Rust panic is a trap, and ts/guard.ts relies on it
+// being raised to turn it into an error.
 const wasmOptFlags = [
 	'-O4',
 	'--gufa-optimizing',
 	'--inlining-optimizing',
 	'--ignore-implicit-traps',
-	'--traps-never-happen',
 	'--coalesce-locals-learning',
 	'--converge',
 	'--enable-bulk-memory',

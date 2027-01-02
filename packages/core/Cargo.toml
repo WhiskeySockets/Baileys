@@ -12,7 +12,6 @@ wasm-opt = [
     "--gufa-optimizing",
     "--inlining-optimizing",
     "--ignore-implicit-traps",
-    "--traps-never-happen",
     "--coalesce-locals-learning",
     "--converge",
     # Enable modern WASM features for better optimization
@@ -37,20 +36,15 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 default = []
-audio = ["dep:symphonia"]
+audio = ["dep:symphonia", "dep:wasm-bindgen-futures", "dep:web-sys"]
 image = ["dep:image"]
-sticker = ["dep:img-parts"]
+sticker = ["dep:img-parts", "dep:uuid"]
 
 [dependencies]
 async-trait = "0.1.89"
 base64 = { version = "0.22.1", default-features = false, features = ["alloc"] }
 
 bytes = { version = "1.11", default-features = false }
-curve25519-dalek = { version = "4.1.3", default-features = false, features = [
-    "alloc",
-    "digest",
-    "precomputed-tables",
-] }
 # Not used directly: pulled in to turn on the wasm_js backend, which the
 # wasm32 target refuses to build without.
 getrandom = { version = "0.4", features = ["wasm_js"] }
@@ -79,6 +73,7 @@ serde = { version = "1.0.228", default-features = false, features = [
 serde_bytes = "0.11"
 serde_json = { version = "1.0", default-features = false, features = ["alloc"] }
 sha2 = "0.11"
+subtle = { version = "2.6.1", default-features = false }
 symphonia = { version = "0.5.4", default-features = false, features = [
     "mp3",
     "aac",
@@ -86,7 +81,7 @@ symphonia = { version = "0.5.4", default-features = false, features = [
     "ogg",
 ], optional = true }
 tsify = { version = "0.5.6", default-features = false, features = ["js"] }
-uuid = { version = "1.18.1", default-features = false, features = ["v4", "js"] }
+uuid = { version = "1.18.1", default-features = false, features = ["v4", "js"], optional = true }
 
 wacore-appstate = { git = "https://github.com/oxidezap/whatsapp-rust.git", rev = "ec30606e790b56e357213901eab07a3e2ebf18f4", package = "wacore-appstate" }
 wacore-binary = { git = "https://github.com/oxidezap/whatsapp-rust.git", rev = "ec30606e790b56e357213901eab07a3e2ebf18f4", default-features = false, features = [
@@ -98,11 +93,14 @@ wacore-libsignal = { git = "https://github.com/oxidezap/whatsapp-rust.git", rev 
 wacore-noise = { git = "https://github.com/oxidezap/whatsapp-rust.git", rev = "ec30606e790b56e357213901eab07a3e2ebf18f4", package = "wacore-noise" }
 waproto = { git = "https://github.com/oxidezap/whatsapp-rust.git", rev = "ec30606e790b56e357213901eab07a3e2ebf18f4", package = "waproto" }
 wasm-bindgen = "0.2.100"
-wasm-bindgen-futures = "0.4.55"
+# Only for audio. A future wasm-bindgen runs in a later turn cannot report a
+# throw or a panic to anyone, so nothing else may export an async function.
+wasm-bindgen-futures = { version = "0.4.55", optional = true }
 web-sys = { version = "0.3", features = [
     "ReadableStream",
     "ReadableStreamDefaultReader",
-] }
+], optional = true }
+zeroize = { version = "1.9", default-features = false, features = ["alloc"] }
 
 # Run WASM unit tests in Node with `wasm-pack test --node`.
 [dev-dependencies]

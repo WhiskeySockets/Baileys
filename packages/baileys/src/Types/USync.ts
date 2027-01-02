@@ -1,5 +1,5 @@
 import type { BinaryNode } from '../WABinary'
-import { USyncUser } from '../WAUSync'
+import type { USyncUser } from '../WAUSync'
 
 /**
  * Defines the interface for a USyncQuery protocol

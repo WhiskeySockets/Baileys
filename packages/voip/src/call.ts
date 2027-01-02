@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events'
 import type { AudioPlayer, FrameSink } from './player.js'
 import { CallReceiver } from './receiver.js'
-import { VideoPlayer, type VideoFrameSink } from './video-player.js'
+import { type VideoFrameSink, VideoPlayer } from './video-player.js'
 import { VideoReceiver } from './video-receiver.js'
 import type { WasmCall } from './wasm.js'
 import type {
@@ -133,6 +133,7 @@ export class Call extends EventEmitter {
 	 */
 	private videoQueue: Promise<void> = Promise.resolve()
 	private grouped: boolean
+	private unsubscribePcm: (() => void) | undefined
 	/** Connected participants of the last roster, by user jid. */
 	private connected = new Map<string, GroupCallParticipant>()
 	private readonly sink: FrameSink = {
@@ -162,7 +163,12 @@ export class Call extends EventEmitter {
 		this.receiver = new CallReceiver(() => this.peer, this.videoReceiver)
 		this.current = { status: direction === 'outgoing' ? CallStatus.Offering : CallStatus.Connecting }
 		void this.pumpEvents()
-		void this.pumpAudio()
+		if (typeof wasm.onPcm === 'function') {
+			this.unsubscribePcm = wasm.onPcm((frame: Int16Array) => this.receiver.frame(frame)) as () => void
+		} else {
+			void this.pumpAudio()
+		}
+
 		void this.pumpVideo()
 		void this.wasm.waitEnded().then(() => this.refresh())
 	}
@@ -362,6 +368,16 @@ export class Call extends EventEmitter {
 		await this.wasm.ringParticipant(jid)
 	}
 
+	/** @experimental Wave to one member of a voice chat. */
+	async wave(jid: string): Promise<void> {
+		await this.wasm.waveParticipant(jid)
+	}
+
+	/** @experimental Wave to the whole group in a voice chat. */
+	async waveAll(): Promise<void> {
+		await this.wasm.waveAll()
+	}
+
 	/** Raises (or lowers) our hand in a group call. */
 	async raiseHand(raised = true): Promise<void> {
 		await this.wasm.setHandRaised(raised)
@@ -524,6 +540,8 @@ export class Call extends EventEmitter {
 		this.videoPlayer = undefined
 		this.videoSubscription = undefined
 		this.sendingVideo = false
+		this.unsubscribePcm?.()
+		this.unsubscribePcm = undefined
 		this.receiver.close()
 		this.videoReceiver.close()
 		this.emit('stateChange', previous, this.current)

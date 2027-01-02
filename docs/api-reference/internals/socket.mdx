@@ -1,0 +1,749 @@
+---
+title: "Low-level socket"
+description: "Socket methods that send raw nodes, sessions and app state."
+boost: 0.3
+---
+
+<Note>
+  Baileys uses these itself. They can change in any release, and most apps never need them.
+</Note>
+
+Guides: [Extend Baileys](/advanced/custom-functionality), [App state](/concepts/app-state)
+
+## Methods
+
+<div className="ref-index">
+
+| Method | What it does |
+| --- | --- |
+| [`query()`](#query) | Sends a stanza and waits for its answer. |
+| [`sendNode()`](#sendnode) | Sends a stanza without waiting for an answer. |
+| [`sendRawMessage()`](#sendrawmessage) | Encrypts bytes and sends them as one frame. |
+| [`waitForMessage()`](#waitformessage) | Waits for the stanza that answers one you sent. |
+| [`generateMessageTag()`](#generatemessagetag) | Makes a new ID for a stanza. |
+| [`executeUSyncQuery()`](#executeusyncquery) | Runs a USync query, WhatsApp's way of asking several things about several people at once. |
+| [`assertSessions()`](#assertsessions) | Makes sure there is an encryption session with each device, fetching keys for the ones without. |
+| [`getUSyncDevices()`](#getusyncdevices) | Lists every device of some people. |
+| [`createParticipantNodes()`](#createparticipantnodes) | Encrypts a message for each device and builds the stanza nodes that carry it. |
+| [`uploadPreKeys()`](#uploadprekeys) | Uploads one-time keys, which let people start encrypted chats with you. |
+| [`uploadPreKeysToServerIfRequired()`](#uploadprekeystoserverifrequired) | Uploads one-time keys if the server is running low. |
+| [`digestKeyBundle()`](#digestkeybundle) | Compares the keys the server has for this device with the local ones, and uploads new ones if they differ. |
+| [`rotateSignedPreKey()`](#rotatesignedprekey) | Replaces this device's signed key. |
+| [`learnLIDMappings()`](#learnlidmappings) | Saves which phone numbers and LIDs belong together, and moves encryption sessions to the LID. |
+| [`issuePrivacyTokens()`](#issueprivacytokens) | Sends privacy tokens, which let people see your profile and answer you. |
+| [`resetGroupSenderKeyMemory()`](#resetgroupsenderkeymemory) | Forgets who has this device's group key, so the next message in the group sends it to everyone again. |
+| [`forgetGroupSenderKey()`](#forgetgroupsenderkey) | Forgets that one device has this device's group key, so the next message sends it again. |
+| [`sendMessageAck()`](#sendmessageack) | Acknowledges a stanza. |
+| [`sendRetryRequest()`](#sendretryrequest) | Asks the sender to encrypt a message again. |
+| [`sendPeerDataOperationMessage()`](#sendpeerdataoperationmessage) | Sends your phone a request, for example for history or a missing message. |
+| [`upsertMessage()`](#upsertmessage) | Puts a message through Baileys as if it had just arrived, and emits the events it causes. |
+| [`upsertInboundMessage()`](#upsertinboundmessage) | Works like [`upsertMessage()`](/api-reference/internals/socket#upsertmessage), but skips a message this socket handled in the last minutes. |
+| [`appPatch()`](#apppatch) | Sends a change to the account's synced settings. |
+| [`resyncAppState()`](#resyncappstate) | Fetches changes to the account's synced settings. |
+| [`cleanDirtyBits()`](#cleandirtybits) | Tells WhatsApp that changes it warned about were fetched. |
+| [`learnUsernames()`](#learnusernames) | Emits `contacts.update` for usernames that are new to this socket. |
+| [`applySyncedOwnUsername()`](#applysyncedownusername) | Applies a change to your own username made on another device. |
+| [`updateServerTimeOffset()`](#updateservertimeoffset) | Works out the difference between this computer's clock and WhatsApp's. |
+| [`sendUnifiedSession()`](#sendunifiedsession) | Sends the session ID WhatsApp Web sends when it comes online. |
+| [`sendWAMBuffer()`](#sendwambuffer) | Sends usage statistics. |
+
+</div>
+
+### query
+
+Sends a stanza and waits for its answer. Adds an `id` if the stanza has none.
+
+```ts
+sock.query(node: BinaryNode, timeoutMs?: number): Promise<BinaryNode>
+```
+
+<ResponseField name="node" type="BinaryNode" required>
+  The stanza
+</ResponseField>
+
+<ResponseField name="timeoutMs" type="number">
+  How long to wait; `defaultQueryTimeoutMs` from the config by default
+</ResponseField>
+
+**Returns** the answer
+
+**Throws** `Boom` with WhatsApp's error code if the answer is an error, 408 on a timeout, or the error that closed the connection
+
+```ts Example
+const answer = await sock.query({
+  tag: 'iq',
+  attrs: { to: S_WHATSAPP_NET, type: 'get', xmlns: 'blocklist' }
+})
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/advanced.ts#L80)</div>
+
+### sendNode
+
+Sends a stanza without waiting for an answer.
+
+```ts
+sock.sendNode(frame: BinaryNode): Promise<void>
+```
+
+<ResponseField name="frame" type="BinaryNode" required>
+  The stanza
+</ResponseField>
+
+**Throws** `Boom` 428 if the connection isn't open
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/advanced.ts#L88)</div>
+
+### sendRawMessage
+
+Encrypts bytes and sends them as one frame. Use [`sendNode()`](/api-reference/internals/socket#sendnode) for stanzas.
+
+```ts
+sock.sendRawMessage(data: Uint8Array | Buffer): Promise<void>
+```
+
+<ResponseField name="data" type="Uint8Array | Buffer" required>
+  The encoded bytes
+</ResponseField>
+
+**Throws** `Boom` 428 if the connection isn't open
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/advanced.ts#L96)</div>
+
+### waitForMessage
+
+Waits for the stanza that answers one you sent.
+
+```ts
+sock.waitForMessage<T>(msgId: string, timeoutMs?: number): Promise<T>
+```
+
+<ResponseField name="msgId" type="string" required>
+  The `id` of the stanza you sent
+</ResponseField>
+
+<ResponseField name="timeoutMs" type="number">
+  How long to wait; `defaultQueryTimeoutMs` from the config by default
+</ResponseField>
+
+**Returns** the answer
+
+**Throws** `Boom` 408 on a timeout, or the error that closed the connection
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/advanced.ts#L106)</div>
+
+### generateMessageTag
+
+Makes a new ID for a stanza. For message IDs, use `generateMessageIDV2()`.
+
+```ts
+sock.generateMessageTag(): string
+```
+
+**Returns** an ID that is unique on this connection
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/advanced.ts#L113)</div>
+
+### executeUSyncQuery
+
+Runs a USync query, WhatsApp's way of asking several things about several people at once.
+
+```ts
+sock.executeUSyncQuery(
+  usyncQuery: USyncQuery
+): Promise<USyncQueryResult | undefined>
+```
+
+<ResponseField name="usyncQuery" type="USyncQuery" required>
+  Who to ask about, and what
+</ResponseField>
+
+**Returns** the answers, or `undefined` if WhatsApp's answer wasn't a result
+
+**Throws** `Boom` if the query asks for nothing
+
+```ts Example
+const query = new USyncQuery()
+  .withDeviceProtocol()
+  .withUser(new USyncUser().withId(jid))
+const result = await sock.executeUSyncQuery(query)
+```
+
+<div className="ref-links">[Look up users (USync)](/advanced/usync) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/advanced.ts#L131)</div>
+
+### assertSessions
+
+Makes sure there is an encryption session with each device, fetching keys for the ones without.
+
+```ts
+sock.assertSessions(jids: string[], force?: boolean): Promise<boolean>
+```
+
+<ResponseField name="jids" type="string[]" required>
+  The devices
+</ResponseField>
+
+<ResponseField name="force" type="boolean">
+  Fetch keys even for devices that have a session
+</ResponseField>
+
+**Returns** whether any session was fetched
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/advanced.ts#L143)</div>
+
+### getUSyncDevices
+
+Lists every device of some people.
+
+```ts
+sock.getUSyncDevices(
+  jids: string[],
+  useCache: boolean,
+  ignoreZeroDevices: boolean
+): Promise<DeviceWithJid[]>
+```
+
+<ResponseField name="jids" type="string[]" required>
+  The people
+</ResponseField>
+
+<ResponseField name="useCache" type="boolean" required>
+  Use device lists fetched in the last minutes
+</ResponseField>
+
+<ResponseField name="ignoreZeroDevices" type="boolean" required>
+  Leave out the phones, keeping only linked devices
+</ResponseField>
+
+**Returns** the devices
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/advanced.ts#L153)</div>
+
+### createParticipantNodes
+
+Encrypts a message for each device and builds the stanza nodes that carry it.
+
+```ts
+sock.createParticipantNodes(
+  recipientJids: string[],
+  message: proto.IMessage,
+  extraAttrs?: BinaryNode['attrs'],
+  dsmMessage?: proto.IMessage,
+  optional?: boolean,
+  patchInteractive?: boolean
+): Promise<ParticipantNodes>
+```
+
+<ResponseField name="recipientJids" type="string[]" required>
+  The devices
+</ResponseField>
+
+<ResponseField name="message" type="proto.IMessage" required>
+  The message
+</ResponseField>
+
+<ResponseField name="extraAttrs" type="BinaryNode['attrs']">
+  Attributes to add to each `<enc>` node
+</ResponseField>
+
+<ResponseField name="dsmMessage" type="proto.IMessage">
+  What your own other devices get instead
+</ResponseField>
+
+<ResponseField name="optional" type="boolean">
+  Return no nodes, instead of throwing, when it can't be encrypted for anyone
+</ResponseField>
+
+<ResponseField name="patchInteractive" type="boolean">
+  Adapt buttons and lists to each device
+</ResponseField>
+
+**Returns** the nodes, and the devices that failed
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/advanced.ts#L166)</div>
+
+### uploadPreKeys
+
+Uploads one-time keys, which let people start encrypted chats with you. Baileys does this when
+WhatsApp runs low.
+
+```ts
+sock.uploadPreKeys(count?: number): Promise<void>
+```
+
+<ResponseField name="count" type="number">
+  How many keys the upload should hold; WhatsApp Web's batch size by default
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/advanced.ts#L181)</div>
+
+### uploadPreKeysToServerIfRequired
+
+Uploads one-time keys if the server is running low. Errors are logged, not thrown.
+
+```ts
+sock.uploadPreKeysToServerIfRequired(): Promise<void>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/advanced.ts#L184)</div>
+
+### digestKeyBundle
+
+Compares the keys the server has for this device with the local ones, and uploads new ones if they differ. It
+waits 6 hours after such an upload before the next one, also after a restart. Baileys calls it after each login, once the connection is
+open. A call during a check waits for that check.
+
+```ts
+sock.digestKeyBundle(): Promise<void>
+```
+
+**Throws** `Boom` with status 502 if the reply is incomplete. Nothing is uploaded then.
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/advanced.ts#L193)</div>
+
+### rotateSignedPreKey
+
+Replaces this device's signed key. Saves the new one through `creds.update`.
+
+```ts
+sock.rotateSignedPreKey(): Promise<void>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/advanced.ts#L196)</div>
+
+### learnLIDMappings
+
+Saves which phone numbers and LIDs belong together, and moves encryption sessions to the LID.
+
+```ts
+sock.learnLIDMappings(pairs: LIDMapping[]): Promise<void>
+```
+
+<ResponseField name="pairs" type="LIDMapping[]" required>
+  The pairs
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/advanced.ts#L203)</div>
+
+### issuePrivacyTokens
+
+Sends privacy tokens, which let people see your profile and answer you.
+
+```ts
+sock.issuePrivacyTokens(jids: string[], timestamp?: number): Promise<BinaryNode>
+```
+
+<ResponseField name="jids" type="string[]" required>
+  Who to send them to
+</ResponseField>
+
+<ResponseField name="timestamp" type="number">
+  When they were issued, in Unix seconds; now by default
+</ResponseField>
+
+**Returns** WhatsApp's raw answer
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/advanced.ts#L212)</div>
+
+### resetGroupSenderKeyMemory
+
+Forgets who has this device's group key, so the next message in the group sends it to everyone again.
+
+```ts
+sock.resetGroupSenderKeyMemory(jid: string): Promise<void>
+```
+
+<ResponseField name="jid" type="string" required>
+  The group
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/advanced.ts#L219)</div>
+
+### forgetGroupSenderKey
+
+Forgets that one device has this device's group key, so the next message sends it again.
+
+```ts
+sock.forgetGroupSenderKey(groupJid: string, deviceJid: string): Promise<void>
+```
+
+<ResponseField name="groupJid" type="string" required>
+  The group
+</ResponseField>
+
+<ResponseField name="deviceJid" type="string" required>
+  The device
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/advanced.ts#L227)</div>
+
+### sendMessageAck
+
+Acknowledges a stanza. Baileys acknowledges every stanza it handles.
+
+```ts
+sock.sendMessageAck(node: BinaryNode, errorCode?: number): Promise<void>
+```
+
+<ResponseField name="node" type="BinaryNode" required>
+  The stanza
+</ResponseField>
+
+<ResponseField name="errorCode" type="number">
+  Why it couldn't be handled, if it couldn't
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/advanced.ts#L244)</div>
+
+### sendRetryRequest
+
+Asks the sender to encrypt a message again. Baileys does this when a message can't be decrypted.
+
+```ts
+sock.sendRetryRequest(
+  node: BinaryNode,
+  forceIncludeKeys?: boolean,
+  statusSessionMode?: 0 | 1 | 2 | 3,
+  decodedStatusKind?: WAMessage['statusKind']
+): Promise<void>
+```
+
+<ResponseField name="node" type="BinaryNode" required>
+  The stanza of the message
+</ResponseField>
+
+<ResponseField name="forceIncludeKeys" type="boolean">
+  Send new keys along even on the first try
+</ResponseField>
+
+<ResponseField name="statusSessionMode" type="0 | 1 | 2 | 3">
+  The status privacy mode to report; from `getStatusSessionMode` in the config by
+  default
+</ResponseField>
+
+<ResponseField name="decodedStatusKind" type="WAMessage['statusKind']">
+  What kind of status it is, if it is one
+</ResponseField>
+
+**Throws** `Boom` 428 if there is no connection when the request is ready to be sent, or if a connection ended in the meantime. At the retry limit there is no request to send, so that is not an error then
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/advanced.ts#L257)</div>
+
+### sendPeerDataOperationMessage
+
+Sends your phone a request, for example for history or a missing message.
+
+```ts
+sock.sendPeerDataOperationMessage(
+  pdoMessage: proto.Message.IPeerDataOperationRequestMessage
+): Promise<string>
+```
+
+<ResponseField name="pdoMessage" type="proto.Message.IPeerDataOperationRequestMessage" required>
+  The request
+</ResponseField>
+
+**Returns** the ID of the request
+
+**Throws** `Boom` if you aren't logged in
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/advanced.ts#L271)</div>
+
+### upsertMessage
+
+Puts a message through Baileys as if it had just arrived, and emits the events it causes.
+
+```ts
+sock.upsertMessage(msg: WAMessage, type: MessageUpsertType): Promise<void>
+```
+
+<ResponseField name="msg" type="WAMessage" required>
+  The message
+</ResponseField>
+
+<ResponseField name="type" type="MessageUpsertType" required>
+  `'notify'` for a new message, `'append'` for an older one
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/advanced.ts#L279)</div>
+
+### upsertInboundMessage
+
+Works like [`upsertMessage()`](/api-reference/internals/socket#upsertmessage), but skips a message this
+socket handled in the last minutes. If you store messages, check for repeats
+yourself by chat, sender and message ID. A message with the `messageStubType`
+`CIPHERTEXT` couldn't be decrypted fully. When it comes again without it, put the
+new content and stub type on your stored copy and keep the rest, such as its status.
+
+```ts
+sock.upsertInboundMessage(msg: WAMessage, type: MessageUpsertType): Promise<void>
+```
+
+<ResponseField name="msg" type="WAMessage" required>
+  The message
+</ResponseField>
+
+<ResponseField name="type" type="MessageUpsertType" required>
+  `'notify'` for a new message, `'append'` for an older one
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/advanced.ts#L291)</div>
+
+### appPatch
+
+Sends a change to the account's synced settings. Prefer `chatModify()`, which builds the change for you.
+
+```ts
+sock.appPatch(patchCreate: WAPatchCreate): Promise<void>
+```
+
+<ResponseField name="patchCreate" type="WAPatchCreate" required>
+  The change
+</ResponseField>
+
+**Throws** `Boom` 400 if the phone hasn't shared its app state key yet
+
+<div className="ref-links">[App state](/concepts/app-state) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/advanced.ts#L300)</div>
+
+### resyncAppState
+
+Fetches changes to the account's synced settings. Baileys does this on its own.
+
+```ts
+sock.resyncAppState(
+  collections: readonly WAPatchName[],
+  isInitialSync: boolean
+): Promise<void>
+```
+
+<ResponseField name="collections" type="readonly WAPatchName[]" required>
+  Which groups of settings to fetch
+</ResponseField>
+
+<ResponseField name="isInitialSync" type="boolean" required>
+  Pass `false`; `true` applies the changes like a first sync, without touching unread
+  counts or reporting deleted chats
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/advanced.ts#L309)</div>
+
+### cleanDirtyBits
+
+Tells WhatsApp that changes it warned about were fetched.
+
+```ts
+sock.cleanDirtyBits(
+  type: 'account_sync' | 'groups',
+  fromTimestamp?: number | string
+): Promise<void>
+```
+
+<ResponseField name="type" type="'account_sync' | 'groups'" required>
+  What was fetched
+</ResponseField>
+
+<ResponseField name="fromTimestamp" type="number | string">
+  When it changed, from the warning
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/advanced.ts#L317)</div>
+
+### learnUsernames
+
+Emits `contacts.update` for usernames that are new to this socket.
+
+```ts
+sock.learnUsernames(updates: UsernameUpdate[]): void
+```
+
+<ResponseField name="updates" type="UsernameUpdate[]" required>
+  The usernames
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/advanced.ts#L324)</div>
+
+### applySyncedOwnUsername
+
+Applies a change to your own username made on another device.
+
+```ts
+sock.applySyncedOwnUsername(username: string | null): Promise<void>
+```
+
+<ResponseField name="username" type="string | null" required>
+  The username, or `null` if it was removed
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/advanced.ts#L331)</div>
+
+### updateServerTimeOffset
+
+Works out the difference between this computer's clock and WhatsApp's.
+
+```ts
+sock.updateServerTimeOffset(node: BinaryNode): void
+```
+
+<ResponseField name="node" type="BinaryNode" required>
+  A stanza with the server's time in `t`
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/advanced.ts#L338)</div>
+
+### sendUnifiedSession
+
+Sends the session ID WhatsApp Web sends when it comes online. Errors are logged, not thrown.
+
+```ts
+sock.sendUnifiedSession(): Promise<void>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/advanced.ts#L341)</div>
+
+### sendWAMBuffer
+
+Sends usage statistics.
+
+```ts
+sock.sendWAMBuffer(wamBuffer: Buffer): Promise<BinaryNode>
+```
+
+<ResponseField name="wamBuffer" type="Buffer" required>
+  The encoded statistics
+</ResponseField>
+
+**Returns** WhatsApp's raw answer
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/advanced.ts#L352)</div>
+
+## Properties
+
+<ResponseField name="logger" type="ILogger">
+  The logger from the socket's config.
+</ResponseField>
+
+<ResponseField name="signalRepository" type="SignalRepositoryWithLIDStore">
+  Encrypts and decrypts messages, and holds the map between phone numbers and LIDs.
+</ResponseField>
+
+<ResponseField name="groupSenderKeys" type="ReturnType<typeof makeGroupSenderKeys>">
+  Tracks which devices have this device's group keys, and replaces the keys when members leave.
+</ResponseField>
+
+<ResponseField name="messageRetryManager" type="MessageRetryManager | null">
+  Recent messages and retry counts, or `null` when `enableRecentMessageCache` is off.
+</ResponseField>
+
+<ResponseField name="messageSecretStore" type="MessageSecretStore">
+  The secrets of messages, needed to read their poll votes, edits, reactions and comments.
+</ResponseField>
+
+<ResponseField name="wamBuffer" type="BinaryInfo">
+  A buffer for the usage statistics WhatsApp Web sends. Baileys sends none by itself.
+</ResponseField>
+
+<ResponseField name="serverProps" type="ServerProps">
+  Settings the server sent, or WhatsApp Web's defaults until it does.
+</ResponseField>
+
+<ResponseField name="messageMutex" type="KeyedMutex">
+  Handles messages of one chat in order.
+</ResponseField>
+
+<ResponseField name="receiptMutex" type="KeyedMutex">
+  Handles receipts of one chat in order.
+</ResponseField>
+
+<ResponseField name="appStatePatchMutex" type="KeyedMutex">
+  Handles changes to one group of synced settings in order.
+</ResponseField>
+
+<ResponseField name="notificationMutex" type="Mutex">
+  Handles notifications in order.
+</ResponseField>
+
+<ResponseField name="devicesMutex" type="Mutex">
+  Keeps updates of `userDevicesCache` in order.
+</ResponseField>
+
+<ResponseField name="userDevicesCache" type="PossiblyExtendedCacheStore | NodeCache<FullJid[]>">
+  People's device lists: `userDevicesCache` from the config, or a cache of its own.
+</ResponseField>
+
+<ResponseField name="scheduledMessageCache" type="CacheStore">
+  Scheduled messages that weren't posted yet: `scheduledMessageCache` from the config, or a cache of its own.
+</ResponseField>
+
+<ResponseField name="placeholderResendCache" type="CacheStore">
+  Messages asked from the phone: `placeholderResendCache` from the config, or a cache of its own.
+</ResponseField>
+
+## Types
+
+### ServerProps
+
+Settings WhatsApp's server sends that change how Baileys behaves.
+
+<ResponseField name="privacyTokenOn1to1" type="boolean" required>
+  Send a privacy token with messages in one-to-one chats.
+</ResponseField>
+
+<ResponseField name="profilePicPrivacyToken" type="boolean" required>
+  Send a privacy token when asking for someone's profile picture.
+</ResponseField>
+
+<ResponseField name="lidTrustedTokenIssueToLid" type="boolean" required>
+  Issue privacy tokens to the LID instead of the phone number.
+</ResponseField>
+
+<ResponseField name="placeholderMessageResendMaxDays" type="number" required>
+  How many days back the phone is asked to send a message again.
+</ResponseField>
+
+<ResponseField name="usernameContactDisplay" type="boolean" required>
+  Whether usernames are shown and sent.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/advanced.ts#L19)</div>
+
+### DeviceWithJid
+
+A device of a person, with its full JID.
+
+```ts
+type DeviceWithJid = JidWithDevice & { jid: string }
+```
+
+<ResponseField name="jid" type="string" required>
+  The device's JID.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/advanced.ts#L33)</div>
+
+### ParticipantNodes
+
+Stanza nodes with a message encrypted for each device.
+
+<ResponseField name="nodes" type="BinaryNode[]" required>
+  One `<to>` node per device.
+</ResponseField>
+
+<ResponseField name="shouldIncludeDeviceIdentity" type="boolean" required>
+  Whether the stanza needs this device's identity, because a device gets its first message from it.
+</ResponseField>
+
+<ResponseField name="failures" type="object[]">
+  The devices the message couldn't be encrypted for, if any.
+
+  <Expandable title="fields">
+    <ResponseField name="cause" type="unknown" required>
+      The error.
+    </ResponseField>
+
+    <ResponseField name="jid" type="string" required>
+      The device.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/advanced.ts#L39)</div>

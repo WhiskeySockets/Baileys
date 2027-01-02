@@ -15,6 +15,7 @@ import {
 	jidNormalizedUser
 } from '../WABinary'
 import { isBotJid } from './bot-message'
+import { describeError } from './describe-error'
 import { toNumber } from './generics'
 import type { ILogger } from './logger'
 import {
@@ -420,7 +421,7 @@ class JidFormResolver {
 				found = await this.deps.lidMapping?.getLIDForPN(plain)
 			}
 		} catch (err) {
-			this.deps.logger?.debug({ err, jid: plain }, 'addon: LID/PN lookup failed')
+			this.deps.logger?.debug({ err: describeError(err), jid: plain }, 'addon: LID/PN lookup failed')
 		}
 
 		const alt = found ? toPlainUserJid(found) : undefined
@@ -471,7 +472,7 @@ async function lookupParent(
 		try {
 			return await lookup(key)
 		} catch (err) {
-			deps.logger?.warn({ err, key }, 'addon: parent lookup failed')
+			deps.logger?.warn({ err: describeError(err), msgId: key.id }, 'addon: parent lookup failed')
 			return undefined
 		}
 	}

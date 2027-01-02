@@ -25,9 +25,7 @@ describe("StorageAdapter Interop", () => {
     const builder = new GroupSessionBuilder(storage);
     const senderKeyName = new SenderKeyName("cache-test@g.us", aliceAddress);
 
-    await expect(builder.create(senderKeyName)).rejects.toEqual(
-      expect.stringContaining("sender-key persistence failed")
-    );
+    await expect(builder.create(senderKeyName)).rejects.toThrow("sender-key persistence failed");
     expect(storage.senderKeyLoadCount).toBe(1);
 
     storage.failSenderKeyStore = false;

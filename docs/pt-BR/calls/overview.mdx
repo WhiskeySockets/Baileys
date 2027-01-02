@@ -3,7 +3,7 @@ title: "Visão geral das chamadas"
 description: "O que é o baileys-voip, o que ele suporta e como instalar."
 ---
 
-O `baileys-voip` adiciona chamadas de voz e vídeo à Baileys. Ele se conecta a um socket que você já tem: a Baileys continua cuidando da conexão com o WhatsApp e do Signal, e o pacote cuida de tudo que diz respeito à chamada em si.
+O `baileys-voip` adiciona chamadas de voz e vídeo ao Baileys. Ele se conecta a um socket que você já tem: o Baileys continua cuidando da conexão com o WhatsApp e do Signal, e o pacote cuida de tudo que diz respeito à chamada em si.
 
 A pilha de chamadas é a do [whatsapp-rust](https://github.com/oxidezap/whatsapp-rust), compilada para WebAssembly. A sinalização da chamada, a máquina de estados da chamada, os rosters e a rotação de chaves de grupo, SRTP, RTP e RTCP, STUN, os codecs MLow e Opus, o mixer de grupo e a paquetização H.264 rodam todos em Rust. O lado TypeScript te dá players, recursos e um receptor para colocar mídia na chamada e tirar mídia dela.
 
@@ -29,6 +29,7 @@ O vídeo AV1 do WhatsApp não é suportado. O compartilhamento de tela marca o s
 - `baileys` 7.2.0 ou mais recente. É uma peer dependency do pacote `baileys` sem escopo.
 - [`node-datachannel`](https://www.npmjs.com/package/node-datachannel) no Node. Ele abre a conexão com o relay de mídia do WhatsApp (DTLS, SCTP e um data channel WebRTC). É uma peer dependency opcional, mas as chamadas não conseguem transportar mídia sem ele ou outro discador de relay.
 - FFmpeg no `PATH`, ou no caminho definido em `FFMPEG_PATH`, para tocar qualquer coisa que não seja PCM bruto. Vídeo precisa de um FFmpeg compilado com libx264.
+- [`better-sqlite3`](/pt-BR/installation#sessões-em-sqlite) para os exemplos daqui, só em um Node.js sem SQLite embutido (antes do 22.13, e do 23.0 ao 23.3) ou com o `baileys` anterior ao 7.2.4.
 
 No navegador, passe o discador de relay para navegador, que usa `RTCPeerConnection` no lugar do `node-datachannel`. Veja [Por dentro](/pt-BR/calls/under-the-hood#o-discador-de-relay).
 
@@ -56,10 +57,10 @@ Este exemplo atende todas as chamadas, toca um arquivo nelas e salva o que quem 
 
 ```typescript
 import { createWriteStream } from 'node:fs'
-import makeWASocket, { useMultiFileAuthState } from 'baileys'
+import makeWASocket, { useSqliteAuthState } from 'baileys'
 import { CallStatus, createAudioPlayer, createAudioResource, createCallManager, entersState } from 'baileys-voip'
 
-const { state, saveCreds } = await useMultiFileAuthState('auth')
+const { state, saveCreds } = await useSqliteAuthState({ dbPath: './session.db' })
 const sock = makeWASocket({ auth: state })
 sock.ev.on('creds.update', saveCreds)
 
@@ -123,5 +124,11 @@ Os resultados ficam salvos em `results.json`, na pasta de dados. Algumas coisas 
   </Card>
   <Card title="Chamadas em grupo e links" icon="users" href="/pt-BR/calls/group-calls">
     Rosters, links de chamada, a sala de espera e os controles da chamada.
+  </Card>
+  <Card title="Detectar e recusar chamadas" icon="phone-slash" href="/pt-BR/calls/call-events">
+    Receba eventos de chamada só com a Baileys.
+  </Card>
+  <Card title="Referência" icon="book" href="/pt-BR/voip-reference/overview">
+    Todos os métodos, eventos e tipos da baileys-voip.
   </Card>
 </CardGroup>

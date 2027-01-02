@@ -1,4 +1,3 @@
-import { Buffer } from 'node:buffer'
 import {
 	assertMeId,
 	type BinaryNode,
@@ -19,6 +18,7 @@ import {
 	transferDevice,
 	type WASocket
 } from 'baileys'
+import { Buffer } from 'node:buffer'
 import type { DeviceKeyPolicy, HostCallKeys, HostDeviceKey, RelayDialer, VoipHost } from './host.js'
 
 export function createVoipHost(sock: WASocket, dialRelay: RelayDialer): VoipHost {
@@ -151,9 +151,12 @@ export function createVoipHost(sock: WASocket, dialRelay: RelayDialer): VoipHost
 
 		userDevices,
 
-		async groupParticipants(group) {
-			const { participants } = await sock.groupMetadata(group)
-			return [...new Set(participants.map(({ id }) => jidNormalizedUser(id)))]
+		async groupParticipants(group, voiceChat = false) {
+			const { participants, size } = await sock.groupMetadata(group)
+			if (!voiceChat) return [...new Set(participants.map(({ id }) => jidNormalizedUser(id)))]
+			const members = new Set(participants.map(({ id, lid }) => jidNormalizedUser(lid ?? id)))
+			if (size && members.size < size) throw new Error('Incomplete group roster')
+			return [...members]
 		},
 
 		encryptForDevices,
@@ -177,6 +180,7 @@ export function createVoipHost(sock: WASocket, dialRelay: RelayDialer): VoipHost
 					ws.off(event, onResponse)
 					sock.ev.off('connection.update', onConnectionUpdate)
 				}
+
 				const onResponse = (node: BinaryNode) => {
 					if (node.tag !== 'ack' && node.tag !== 'receipt' && node.tag !== 'iq') return
 
@@ -189,13 +193,16 @@ export function createVoipHost(sock: WASocket, dialRelay: RelayDialer): VoipHost
 						reject(err)
 					}
 				}
+
 				const onConnectionUpdate = ({ connection, lastDisconnect }: Partial<ConnectionState>) => {
 					if (connection === 'close') fail(lastDisconnect?.error ?? new Error('Socket disconnected'))
 				}
+
 				fail = error => {
 					cleanup()
 					reject(error)
 				}
+
 				ws.on(event, onResponse)
 				sock.ev.on('connection.update', onConnectionUpdate)
 			})
@@ -249,6 +256,7 @@ export function tapCallStanzas(
 				return { ack: 'baileys' }
 			}
 		}
+
 		hookable.setCallStanzaHandler(handler)
 		installedHandlers.set(sock, handler)
 		return () => {
@@ -266,6 +274,7 @@ export function tapCallStanzas(
 			report(err)
 		}
 	}
+
 	sock.ws.on('CB:call', listener)
 	return () => sock.ws.off('CB:call', listener)
 }

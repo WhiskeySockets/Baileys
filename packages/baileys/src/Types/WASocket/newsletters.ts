@@ -165,6 +165,23 @@ export type WASocketNewsletters = {
 	newsletterAdminCount: (jid: string) => Promise<number>
 
 	/**
+	 * Lists what you may do as an admin in each of your channels, with one request for all of them.
+	 *
+	 * WhatsApp adds capabilities over time, so expect names you don't know. A channel you don't manage is left out.
+	 *
+	 * @returns the names of the capabilities by channel JID, or an empty object if you manage no channel
+	 *
+	 * @example
+	 * ```ts
+	 * const capabilities = await sock.newsletterAdminCapabilities()
+	 * for (const [jid, names] of Object.entries(capabilities)) {
+	 * 	console.log(jid, names)
+	 * }
+	 * ```
+	 */
+	newsletterAdminCapabilities: () => Promise<Record<string, string[]>>
+
+	/**
 	 * Gives a channel to another admin.
 	 *
 	 * @param jid - the channel

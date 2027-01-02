@@ -98,6 +98,13 @@ const setup = (
 		enableRecentMessageCache: retryManager,
 		msgRetryCounterCache: cache,
 		getMessage: async () => ({ conversation: 'hello' }),
+		// retries of group messages are answered only for members
+		cachedGroupMetadata: async id => ({
+			id,
+			owner: undefined,
+			subject: 'Test Group',
+			participants: [{ id: '222222222222222@lid', phoneNumber: '5522222222222@s.whatsapp.net' }]
+		}),
 		auth: { creds, keys },
 		// a session exists for every device; encryption itself is not under test
 		makeSignalRepository: (auth, logger, pnFromLIDUSync) => ({
@@ -223,6 +230,27 @@ describe('retry resend target', () => {
 	})
 })
 
+it.each([
+	['with', true],
+	['without', false]
+])('does not resend a message whose retry count cannot be saved, %s the retry manager', async (_, retryManager) => {
+	const cache: CacheStore = {
+		get: () => undefined,
+		set: async () => {
+			throw new Error('cache outage')
+		},
+		del: () => {},
+		flushAll: () => {}
+	}
+	const client = setup(3, { retryManager, cache })
+	try {
+		for (let i = 0; i < 5; i++) await client.receive(retryReceipt('MSG_A', 1))
+		expect(await client.resent()).toEqual([])
+	} finally {
+		await client.end()
+	}
+})
+
 describe('group sender key after a retry', () => {
 	const GROUP = '120363000000000000@g.us'
 	const PN_DEVICE = '5522222222222:3@s.whatsapp.net'
@@ -260,16 +288,25 @@ describe('group sender key after a retry', () => {
 	}
 
 	it('is forgotten only for the device that asked', async () => {
-		expect(await memoryAfterRetry({ ...OTHERS, [CONTACT_DEVICE]: true }, CONTACT_DEVICE)).toEqual(OTHERS)
+		expect(await memoryAfterRetry({ ...OTHERS, [CONTACT_DEVICE]: true }, CONTACT_DEVICE)).toEqual({
+			...OTHERS,
+			[CONTACT_DEVICE]: false
+		})
 	})
 
 	it('is forgotten when the retry comes in the other addressing', async () => {
-		expect(await memoryAfterRetry({ ...OTHERS, [CONTACT_DEVICE]: true }, PN_DEVICE)).toEqual(OTHERS)
+		expect(await memoryAfterRetry({ ...OTHERS, [CONTACT_DEVICE]: true }, PN_DEVICE)).toEqual({
+			...OTHERS,
+			[CONTACT_DEVICE]: false
+		})
 	})
 
 	it('is kept for a LID that shares its digits with the phone number that asked', async () => {
 		const sameDigits = { '5522222222222:3@lid': true }
-		expect(await memoryAfterRetry({ ...sameDigits, [CONTACT_DEVICE]: true }, PN_DEVICE)).toEqual(sameDigits)
+		expect(await memoryAfterRetry({ ...sameDigits, [CONTACT_DEVICE]: true }, PN_DEVICE)).toEqual({
+			...sameDigits,
+			[CONTACT_DEVICE]: false
+		})
 	})
 
 	it('stays as it is when the device was not in it', async () => {
@@ -277,7 +314,10 @@ describe('group sender key after a retry', () => {
 	})
 
 	it('is forgotten for everyone when the device cannot be matched', async () => {
-		expect(await memoryAfterRetry({ ...OTHERS, [CONTACT_DEVICE]: true }, PN_DEVICE, false)).toBeNull()
+		const everyone = [...Object.keys(OTHERS), CONTACT_DEVICE]
+		expect(await memoryAfterRetry({ ...OTHERS, [CONTACT_DEVICE]: true }, PN_DEVICE, false)).toEqual(
+			Object.fromEntries(everyone.map(jid => [jid, false]))
+		)
 	})
 })
 
@@ -286,7 +326,7 @@ describe('retry receipt resend budget', () => {
 		const client = setup(max)
 		try {
 			for (let count = 1; count <= max + 2; count++) {
-				await client.receive(retryReceipt('MSG_A', count))
+				await client.receive(retryReceipt('MSG_A', 1))
 			}
 
 			expect(await client.resent()).toEqual(Array(max).fill('MSG_A'))
@@ -307,10 +347,10 @@ describe('retry receipt resend budget', () => {
 		}
 	})
 
-	it('refuses a retry receipt with too high a count even on a fresh cache', async () => {
-		const client = setup(3, { hasSession: false })
+	it.each([5, 6])('refuses wire count %i even with a fresh cache and a larger local budget', async count => {
+		const client = setup(10, { hasSession: false })
 		try {
-			await client.receive(retryReceipt('MSG_HIGH', 6))
+			await client.receive(retryReceipt('MSG_HIGH', count))
 			expect(await client.resent()).toEqual([])
 			const acks = (await client.sent('ack')).filter(node => node.attrs.id === 'MSG_HIGH')
 			expect(acks).toHaveLength(1)
@@ -337,7 +377,7 @@ describe('retry receipt resend budget', () => {
 		const client = setup(5)
 		try {
 			await client.receive(retryReceipt('MSG_A', 4, ['MSG_B']))
-			await client.receive(retryReceipt('MSG_C', 6, ['MSG_D']))
+			await client.receive(retryReceipt('MSG_C', 5, ['MSG_D']))
 			const counts = (await client.sent('message')).map(({ attrs, content }) => [
 				attrs.id,
 				(content as BinaryNode[]).find(node => node.tag === 'enc')?.attrs.count

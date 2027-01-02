@@ -1,0 +1,74 @@
+---
+title: "Confira o WhatsApp Web"
+description: "Descubra o que o WhatsApp Web realmente envia e lê antes de mudar o código de protocolo."
+---
+
+O WhatsApp não documenta o protocolo dele. O Baileys segue o que o WhatsApp Web faz, então uma mudança no protocolo precisa de uma prova vinda de lá. Um atributo adivinhado pode parecer certo, e depois mensagens se perdem ou contas são desconectadas.
+
+Use pelo menos uma destas formas, e diga no pull request o que você encontrou e onde.
+
+## Consulte o esquema
+
+[`packages/proto/WAProto.proto`](https://github.com/WhiskeySockets/Baileys/blob/master/packages/proto/WAProto.proto) é o esquema protobuf do próprio WhatsApp, tirado do WhatsApp Web. Os nomes e números dos campos ali são reais. `packages/proto/data` tem as outras tabelas: operações GraphQL, configurações do servidor (AB props), tokens binários, métricas e tipos de chave de mídia.
+
+## Veja quando mudou com o Sentinel
+
+O [Sentinel](https://sentinel.polymorfa.com) acompanha as revisões do WhatsApp Web. O [Navegador de protocolos](https://sentinel.polymorfa.com/protocol/explorer?kind=proto-message) dele mostra as mensagens protobuf e as operações GraphQL de muitas revisões, de graça e sem login. Procure uma mensagem ou um campo para ver a definição e quando ela apareceu ou mudou.
+
+## Pesquise o código com o Cellar
+
+O [Cellar](https://github.com/polymorfa/cellar) baixa uma revisão do WhatsApp Web e salva cada módulo em um arquivo próprio e legível. Você pode pesquisar o código, ler um módulo, ver o que o usa e comparar duas revisões, tudo no seu computador.
+
+Você precisa do Rust 1.95 ou posterior, do [`just`](https://github.com/casey/just) e de cerca de 1,3 GB de espaço em disco para cada revisão:
+
+```bash
+git clone https://github.com/polymorfa/cellar
+cd cellar
+just install
+cellar bundle add --rev latest
+```
+
+O download leva alguns minutos. Depois, pergunte o que você quer saber:
+
+```bash
+# Find modules by name, then read one
+cellar module search --name 'Passkey' --filter protocol
+cellar module show WAWebHandleMsgSendAck
+
+# Find a tag or a field in the code
+cellar grep 'disappearing_mode' --filter protocol -C 1
+
+# See which modules use this one
+cellar graph WAWebHandleMsgSendAck --direction dependents --depth 2
+
+# Compare the two newest revisions you downloaded
+cellar diff --filter protocol --no-hunks
+```
+
+O filtro `protocol` deixa de fora os muitos módulos que nunca falam com os servidores do WhatsApp. A [documentação do Cellar](https://cellar.mintlify.site) tem mais, com [um exemplo real](https://cellar.mintlify.site/walkthrough) que encontrou um recurso antes do anúncio. Ela está em inglês.
+
+O Cellar também tem um servidor MCP, então um agente de programação pode fazer essa pesquisa por você. `just install-agents` o adiciona ao Claude Code e ao Codex.
+
+## Leia o código no navegador
+
+Para uma olhada rápida, você não precisa instalar nada. Abra o [web.whatsapp.com](https://web.whatsapp.com), abra as ferramentas de desenvolvedor do navegador e procure uma tag, um atributo ou o nome de um campo em todos os scripts carregados. O código é minificado, mas os nomes dos módulos e dos campos das stanzas não são.
+
+Comentários no Baileys citam os módulos que eles seguem, como `WAWebHandleMsgSendAck` em `Utils/stanza-ack.ts`. Procure um deles para achar o lugar no WhatsApp Web.
+
+Alguns módulos só carregam quando são necessários. Se você não encontra o código de um recurso, abra-o antes no WhatsApp Web.
+
+## Observe o tráfego real
+
+Rode o [exemplo](/pt-BR/contribute/setup#rode-o-exemplo) com um número de teste e o [logger em `trace`](/pt-BR/troubleshooting#veja-cada-frame). Depois faça a ação no celular ou no WhatsApp Web e leia o que chega. Isso mostra o que os outros enviam. Não mostra o que o próprio WhatsApp Web envia.
+
+Remova números de telefone, conteúdo de mensagens e dados da sessão antes de compartilhar um log.
+
+## Compare os apps
+
+O WhatsApp Web, o Android e o iPhone nem sempre se comportam igual. Quando um tipo de mensagem é aceito, mas aparece diferente ou não aparece, escreva isso na documentação. Diga quais apps você conferiu.
+
+## Registre o que encontrou
+
+- No código, um comentário curto que cita o módulo ou o campo que você seguiu. A próxima pessoa precisa dele quando o WhatsApp mudar.
+- No pull request, o que dispara o comportamento, a revisão do WhatsApp Web que você olhou e o que acontece sem a sua mudança.
+- Em um [teste](/pt-BR/contribute/tests), a stanza como você a viu, com números e IDs inventados.

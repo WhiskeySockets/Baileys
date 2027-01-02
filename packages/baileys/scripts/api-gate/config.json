@@ -1,5 +1,5 @@
 {
-	"baseline": "baileys@7.0.2",
+	"baseline": "baileys@7.3.0",
 	"inputTypes": [
 		"UserFacingSocketConfig",
 		"SocketConfig",
@@ -473,6 +473,41 @@
 			"kind": "value-incompatible",
 			"id": "lib/Utils/business.js:uploadingNecessaryImages",
 			"reason": "7.2.0 minor: group-history media type and MEX property; custom upload functions rarely switch exhaustively"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "lib/Utils/sticker-pack.js:prepareStickerPackMessage",
+			"message": "chat-wallpaper-image",
+			"reason": "chat-wallpaper-image media type for chat themes; custom upload functions rarely switch exhaustively"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "<root>:bindWaitForEvent",
+			"message": "BaileysEventEmitter",
+			"reason": "New chat-theme.update event; only a hand-typed emitter with the exact old event list differs"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "<root>:bindWaitForConnectionUpdate",
+			"message": "BaileysEventEmitter",
+			"reason": "New chat-theme.update event; only a hand-typed emitter with the exact old event list differs"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "<root>:processSyncAction",
+			"message": "CoreEventSink",
+			"reason": "New chat-theme.update event; only a hand-typed emitter with the exact old event list differs"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "lib/Utils/process-message.js:default",
+			"message": "ProcessMessageContext",
+			"reason": "New chat-theme.update event; only a hand-typed emitter with the exact old event list differs"
 		},
 		{
 			"check": "types",
@@ -990,6 +1025,13 @@
 			"id": "lib/Utils/app-state.js:applyAppStatePage",
 			"message": "The types of .syncAction\\.value. are incompatible",
 			"reason": "protococktail 3.x: baileys@7.1.1 resolves protococktail 2.1029496320.0 (the 2.1057… builds are deprecated), so its proto types differ from the 3.x schema (WAUrlInfo, WAMessage and sync action values carry proto types)"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "lib/Utils/noise-session-cleanup.js:CLOSE_NOISE",
+			"message": "CLOSE_NOISE. is not assignable to type .*CLOSE_NOISE",
+			"reason": "A `unique symbol` type never matches the one of another package copy, also when nothing changed"
 		}
 	]
 }

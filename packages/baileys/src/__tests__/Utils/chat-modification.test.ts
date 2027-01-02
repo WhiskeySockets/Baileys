@@ -33,6 +33,29 @@ describe('chatModificationToAppPatch', () => {
 		})
 	})
 
+	describe('message range', () => {
+		const messages = [1700000003, 1700000001, 1700000002].map((messageTimestamp, i) => ({
+			key: { remoteJid: '123456789@g.us', id: `msg-${i}`, fromMe: false, participant: '200000000001:4@lid' },
+			messageTimestamp
+		}))
+
+		it.each([
+			['newest first', messages],
+			['oldest first', [...messages].reverse()]
+		])('has the last time and the time of each message, for messages given %s', (_, list) => {
+			const { syncAction } = chatModificationToAppPatch({ archive: true, lastMessages: list }, '123456789@g.us')
+
+			expect(syncAction.archiveChatAction?.messageRange).toEqual({
+				lastMessageTimestamp: 1700000003,
+				messages: list.map(({ key, messageTimestamp }) => ({
+					key: { ...key, participant: '200000000001@lid' },
+					timestamp: messageTimestamp
+				}))
+			})
+			expect(list[0]!.key.participant).toBe('200000000001:4@lid')
+		})
+	})
+
 	describe('star message', () => {
 		it('targets regular_high collection matching WAWebStarMessageSync', () => {
 			const patch = chatModificationToAppPatch(

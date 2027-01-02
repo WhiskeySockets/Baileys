@@ -32,7 +32,7 @@ jest.unstable_mockModule('../../Socket/newsletter', () => ({
 		},
 		serverProps: {},
 		ev,
-		ws: new EventEmitter(),
+		ws: Object.assign(new EventEmitter(), { isOpen: true }),
 		registerSocketEndHandler,
 		registerConnectionEndHandler: () => {},
 		sendNode,

@@ -285,6 +285,20 @@ test('groupParticipants returns deduplicated member user jids', async () => {
 	assert.deepEqual(calls, ['group 120363@g.us'])
 })
 
+test('ordinary group calls keep the metadata IDs even when the roster is partial', async () => {
+	const { fake, host } = fakeSocket()
+	fake.groupMetadata = async id => ({ id, size: 33, participants: [{ id: '777@s.whatsapp.net', lid: '888@lid' }] })
+	assert.deepEqual(await host.groupParticipants('123@g.us'), ['777@s.whatsapp.net'])
+})
+
+test('voice chats use available LIDs and refuse a partial roster', async () => {
+	const { fake, host } = fakeSocket()
+	fake.groupMetadata = async id => ({ id, size: 1, participants: [{ id: '777@s.whatsapp.net', lid: '888@lid' }] })
+	assert.deepEqual(await host.groupParticipants('123@g.us', true), ['888@lid'])
+	fake.groupMetadata = async id => ({ id, size: 33, participants: [{ id: '888@lid' }] })
+	await assert.rejects(host.groupParticipants('123@g.us', true), /Incomplete group roster/)
+})
+
 test('encryptForDevices keys the given devices without a usync query and attaches the identity for a pkmsg', async () => {
 	const { host, calls } = fakeSocket()
 	const keys = await host.encryptForDevices([companion, peer, companion], plaintext)

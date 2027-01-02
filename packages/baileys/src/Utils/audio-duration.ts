@@ -420,11 +420,12 @@ export const readMp4TrackDuration = async (source: ByteSource, handlerType: 'sou
 
 const OGG_HEADER_SIZE = 27
 /** header + 255 lacing values + 255 segments of 255 bytes */
-const OGG_MAX_PAGE_SIZE = OGG_HEADER_SIZE + 255 + 255 * 255
+export const OGG_MAX_PAGE_SIZE = OGG_HEADER_SIZE + 255 + 255 * 255
 const MAX_OGG_TAIL_CANDIDATES = 64
 
 let oggCrcTable: Uint32Array | undefined
-const oggCrc = (page: Buffer) => {
+/** the checksum of a whole Ogg page, whatever its checksum field holds */
+export const oggCrc = (page: Buffer) => {
 	if (!oggCrcTable) {
 		oggCrcTable = new Uint32Array(256)
 		for (let i = 0; i < 256; i++) {
@@ -447,23 +448,30 @@ const oggCrc = (page: Buffer) => {
 	return crc
 }
 
-type OggPage = { serial: number; granule: number | undefined; payloadStart: number; end: number }
+export type OggPage = {
+	serial: number
+	granule: number | undefined
+	lacingStart: number
+	payloadStart: number
+	end: number
+}
 
 /** parses the page starting at `offset` of `data`, if all of it is within `data` */
-const parseOggPage = (data: Buffer, offset: number, checkCrc: boolean): OggPage | undefined => {
+export const parseOggPage = (data: Buffer, offset: number, checkCrc: boolean): OggPage | undefined => {
 	if (offset + OGG_HEADER_SIZE > data.length || !startsWith(data, 'OggS', offset) || data[offset + 4] !== 0) {
 		return undefined
 	}
 
 	const segmentCount = data[offset + 26]!
-	const payloadStart = offset + OGG_HEADER_SIZE + segmentCount
+	const lacingStart = offset + OGG_HEADER_SIZE
+	const payloadStart = lacingStart + segmentCount
 	if (payloadStart > data.length) {
 		return undefined
 	}
 
 	let end = payloadStart
 	for (let i = 0; i < segmentCount; i++) {
-		end += data[offset + OGG_HEADER_SIZE + i]!
+		end += data[lacingStart + i]!
 	}
 
 	if (end > data.length || (checkCrc && oggCrc(data.subarray(offset, end)) !== data.readUInt32LE(offset + 22))) {
@@ -474,7 +482,7 @@ const parseOggPage = (data: Buffer, offset: number, checkCrc: boolean): OggPage 
 	const high = data.readInt32LE(offset + 10)
 	// -1 means no packet ends on this page; anything past 2^53 can't be a real sample count
 	const granule = high < 0 || high > 0x1fffff ? undefined : high * 0x100000000 + low
-	return { serial: data.readUInt32LE(offset + 14), granule, payloadStart, end }
+	return { serial: data.readUInt32LE(offset + 14), granule, lacingStart, payloadStart, end }
 }
 
 /** the identification header on the first page: how the granule position maps to seconds */

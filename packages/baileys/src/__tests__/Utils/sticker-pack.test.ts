@@ -7,6 +7,7 @@ import type { MessageContentGenerationOptions, StickerPackOptions, WAMediaUpload
 import { downloadMediaMessage, generateWAMessageContent } from '../../Utils/messages'
 import { getMediaKeys } from '../../Utils/messages-media'
 import { buildStoredZip, MAX_STICKER_PACK_ENTRY_BYTES } from '../../Utils/sticker-pack'
+import { oggFile, opusHead } from '../TestUtils/audio'
 
 type Upload = { mediaType: MediaType; fileEncSha256B64: string; enc: Buffer; directPath: string }
 
@@ -186,6 +187,33 @@ describe('sticker pack messages', () => {
 		expect(meta).toMatchObject({ format: 'webp', width: 512, height: 512 })
 	})
 
+	it('turns photos upright as their EXIF orientation says, for a sticker and the cover', async () => {
+		// red above, blue below. Orientation 6 is how a phone stores an upright photo
+		const top = await sharp({ create: { width: 200, height: 200, channels: 3, background: 'red' } })
+			.png()
+			.toBuffer()
+		const upright = await sharp({ create: { width: 200, height: 400, channels: 3, background: 'blue' } })
+			.composite([{ input: top, left: 0, top: 0 }])
+			.png()
+			.toBuffer()
+		const photo = await sharp(upright).rotate(270).withMetadata({ orientation: 6 }).jpeg().toBuffer()
+		const { pack, uploads } = await send({ name: 'P', publisher: 'B', cover: photo, stickers: [{ data: photo }] })
+		const zipUpload = uploads.find(upload => upload.mediaType === 'sticker-pack')!
+		const entries = readZip(await decrypt(zipUpload.enc, pack.mediaKey!, 'sticker-pack'))
+		for (const name of [pack.stickers![0]!.fileName!, pack.trayIconFileName!]) {
+			const { data, info } = await sharp(entries.get(name)!).raw().toBuffer({ resolveWithObject: true })
+			const colorAt = (height: number) => {
+				const at = (Math.floor(info.height * height) * info.width + info.width / 2) * info.channels
+				return [...data.subarray(at, at + 3)].map(value => Math.round(value / 255))
+			}
+
+			expect([colorAt(0.2), colorAt(0.8)]).toEqual([
+				[1, 0, 0],
+				[0, 0, 1]
+			])
+		}
+	})
+
 	it('marks animated stickers', async () => {
 		const animated = await sharp([red, green], { join: { animated: true } })
 			.webp({ loop: 0 })
@@ -270,5 +298,145 @@ describe('buildStoredZip', () => {
 	it('writes the standard CRC-32 of each entry', () => {
 		const zip = buildStoredZip([{ name: 'x', data: Buffer.from('123456789') }])
 		expect(zip.readUInt32LE(14)).toBe(0xcbf43926)
+	})
+})
+
+describe('sticker pack with audio', () => {
+	let red: Buffer, green: Buffer, cover: Buffer
+	const audio = oggFile(opusHead(0), 48000 * 2)
+
+	beforeAll(async () => {
+		;[red, green, cover] = await Promise.all([webp(255, 0, 0), webp(0, 255, 0), png(255, 0, 255)])
+	})
+
+	const sendAudio = async (stickerPack: StickerPackOptions, jid?: string) => {
+		const { options, uploads } = makeOptions(jid)
+		const message = await generateWAMessageContent({ stickerPack }, options)
+		return { message, pack: message.audioStickerPackMessage!.message!.stickerPackMessage!, uploads }
+	}
+
+	it('wraps a pack with audio in audioStickerPackMessage and zips the sound with its sticker', async () => {
+		const { message, pack, uploads } = await sendAudio({
+			name: 'Sounds',
+			publisher: 'Baileys',
+			packId: 'sounds-pack',
+			cover,
+			stickers: [
+				{ data: red, audio, emojis: ['🔴'] },
+				{ data: green, audio }
+			]
+		})
+
+		expect(message.stickerPackMessage).toBeFalsy()
+		expect(message.audioStickerPackMessage?.message?.stickerPackMessage).toBe(pack)
+		const zipUpload = uploads.find(upload => upload.mediaType === 'sticker-pack')!
+		const zip = await decrypt(zipUpload.enc, pack.mediaKey!, 'sticker-pack')
+		const entries = readZip(zip)
+
+		// both stickers share the one sound file
+		const soundName = pack.stickers![0]!.audio!.fileName!
+		expect(soundName).toMatch(/\.opus$/)
+		expect(pack.stickers![1]!.audio!.fileName).toBe(soundName)
+		expect([...entries.keys()].filter(name => name.endsWith('.opus'))).toEqual([soundName])
+		expect(entries.get(soundName)!.equals(audio)).toBe(true)
+		expect(pack.stickers![0]!.audio).toMatchObject({ mimetype: 'audio/ogg; codecs=opus' })
+		expect(pack.stickers![0]!.emojis).toEqual(['🔴'])
+		expect(Buffer.from(pack.stickers![0]!.audio!.fileSha256!).equals(sha256(audio))).toBe(true)
+
+		// the sticker itself carries the link to its sound, and stays a readable WebP
+		const sticker = entries.get(pack.stickers![0]!.fileName!)!
+		expect(sticker.includes(Buffer.from(`"sound-sha256":"${sha256(audio).toString('base64')}"`))).toBe(true)
+		expect(await sharp(sticker).metadata()).toMatchObject({ format: 'webp', width: 512, height: 512 })
+	})
+
+	it('accepts audioStickerPack in the same shape as stickerPack', async () => {
+		const { options } = makeOptions()
+		const message = await generateWAMessageContent(
+			{
+				audioStickerPack: {
+					name: 'Sounds',
+					publisher: 'Baileys',
+					cover,
+					stickers: [{ data: red, audio }, { data: green }]
+				}
+			},
+			options
+		)
+		expect(message.stickerPackMessage).toBeFalsy()
+		expect(
+			message.audioStickerPackMessage?.message?.stickerPackMessage?.stickers?.map(sticker => !!sticker.audio)
+		).toEqual([true, false])
+	})
+
+	it('rejects audioStickerPack without any audio before uploading', async () => {
+		const { options, uploads } = makeOptions()
+		await expect(
+			generateWAMessageContent(
+				{ audioStickerPack: { name: 'Plain', publisher: 'Baileys', cover, stickers: [{ data: red }] } },
+				options
+			)
+		).rejects.toThrow(/at least one sticker with audio/)
+		expect(uploads).toHaveLength(0)
+	})
+
+	it('sends a pack without audio as a plain stickerPackMessage', async () => {
+		const { options } = makeOptions()
+		const message = await generateWAMessageContent(
+			{ stickerPack: { name: 'Plain', publisher: 'Baileys', cover, stickers: [{ data: red }] } },
+			options
+		)
+		expect(message.stickerPackMessage).toBeTruthy()
+		expect(message.audioStickerPackMessage).toBeFalsy()
+	})
+
+	it('keeps stickers without audio in the same pack', async () => {
+		const { pack } = await sendAudio({
+			name: 'Mixed',
+			publisher: 'Baileys',
+			cover,
+			stickers: [{ data: red, audio }, { data: green }]
+		})
+		expect(pack.stickers!.map(sticker => !!sticker.audio)).toEqual([true, false])
+	})
+
+	it.each([
+		[
+			'audio over 10 seconds',
+			() => ({ stickers: [{ data: red, audio: oggFile(opusHead(0), 48000 * 11) }] }),
+			/at most 10 seconds/
+		],
+		[
+			'audio over 256 KB',
+			() => ({ stickers: [{ data: red, audio: Buffer.concat([audio, Buffer.alloc(256 * 1024)]) }] }),
+			/larger than 256 KB/
+		]
+	])('rejects %s before uploading', async (_, pack, error) => {
+		const { options, uploads } = makeOptions()
+		await expect(
+			generateWAMessageContent({ stickerPack: { name: 'N', publisher: 'P', cover, ...pack() } }, options)
+		).rejects.toThrow(error)
+		expect(uploads).toHaveLength(0)
+	})
+
+	it('rejects a pack whose stickers and sounds together pass the unpacked limit', async () => {
+		const stickers = Array.from({ length: 60 }, (_, index) => {
+			const junk = Buffer.alloc(1_048_000 - red.length, index)
+			junk.write('JUNK', 0, 'latin1')
+			junk.writeUInt32LE(junk.length - 8, 4)
+			const data = Buffer.concat([red.subarray(0, 12), junk, red.subarray(12)])
+			data.writeUInt32LE(data.length - 8, 4)
+			return { data, audio: Buffer.concat([audio, Buffer.alloc(20_000, index)]) }
+		})
+		const { options, uploads } = makeOptions()
+		await expect(
+			generateWAMessageContent({ stickerPack: { name: 'Big', publisher: 'Baileys', cover, stickers } }, options)
+		).rejects.toThrow(/61 MB unpacked/)
+		expect(uploads).toHaveLength(0)
+	})
+
+	it.each(['123@newsletter', 'status@broadcast', '123@bot'])('rejects a pack with audio for %s', async jid => {
+		await expect(
+			sendAudio({ name: 'N', publisher: 'P', cover, stickers: [{ data: red, audio }] }, jid)
+		).rejects.toThrow(/cannot be sent/)
 	})
 })
