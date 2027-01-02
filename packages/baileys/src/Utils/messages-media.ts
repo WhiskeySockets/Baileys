@@ -66,6 +66,8 @@ import { chunkToBuffer } from './media-stream'
 
 const getTmpFilesDirectory = () => tmpdir()
 
+const isKnownMediaType = (type: MediaType) => Object.prototype.hasOwnProperty.call(MEDIA_HKDF_KEY_MAPPING, type)
+
 /**
  * Gives the text WhatsApp uses to make a file's keys.
  *
@@ -73,12 +75,14 @@ const getTmpFilesDirectory = () => tmpdir()
  * @returns the text, for example `'WhatsApp Image Keys'`
  */
 export const hkdfInfoKey = (type: MediaType) => {
-	const override = MEDIA_HKDF_INFO_OVERRIDES[type]
+	const override = Object.prototype.hasOwnProperty.call(MEDIA_HKDF_INFO_OVERRIDES, type)
+		? MEDIA_HKDF_INFO_OVERRIDES[type]
+		: undefined
 	if (override) {
 		return override
 	}
 
-	const hkdfInfo = MEDIA_HKDF_KEY_MAPPING[type]
+	const hkdfInfo = isKnownMediaType(type) ? MEDIA_HKDF_KEY_MAPPING[type] : undefined
 	if (!hkdfInfo) {
 		throw new Boom(`Media type "${type}" is not encrypted, so it has no HKDF info`, { statusCode: 400 })
 	}
@@ -1131,6 +1135,8 @@ export const downloadContentFromMessage = async (
 ) => {
 	if (mediaKey?.length || !opts.allowUnencrypted) {
 		hkdfInfoKey(type)
+	} else if (!isKnownMediaType(type)) {
+		throw new Boom(`Unknown media type "${type}"`, { statusCode: 400 })
 	}
 
 	// Host: explicit opt > WhatsApp media host parsed from `url` > DEF_MEDIA_HOST.

@@ -53,6 +53,42 @@ describe('MMS upload paths', () => {
 		).toEqual(['video'])
 	})
 
+	it('does not reuse a cached plain upload for a gif or voice note, or the other way round', async () => {
+		const videoUrl = 'data:video/mp4;base64,' + Buffer.from('not a real video').toString('base64')
+		const audioUrl = 'data:audio/ogg;base64,' + Buffer.from('not real audio').toString('base64')
+		const video = { video: { url: videoUrl }, jpegThumbnail: 'AAAA', seconds: 1, width: 1, height: 1 }
+		const audio = {
+			audio: { url: audioUrl },
+			mimetype: 'audio/ogg; codecs=opus',
+			seconds: 1,
+			waveform: new Uint8Array(64)
+		}
+		const pairs = [
+			[video, { ...video, gifPlayback: true }, ['video', 'gif']],
+			[{ ...video, gifPlayback: true }, video, ['gif', 'video']],
+			[audio, { ...audio, ptt: true }, ['audio', 'ptt']],
+			[{ ...audio, ptt: true }, audio, ['ptt', 'audio']]
+		] as const
+		for (const [first, second, expected] of pairs) {
+			const store = new Map<string, unknown>()
+			const mediaCache = {
+				get: (key: string) => store.get(key),
+				set: (key: string, value: unknown) => void store.set(key, value)
+			}
+			const uploaded: string[] = []
+			const options = {
+				mediaCache,
+				upload: async (_file: unknown, opts: { mediaType: string }) => {
+					uploaded.push(opts.mediaType)
+					return { mediaUrl: 'https://mmg.whatsapp.net/test', directPath: '/test' }
+				}
+			}
+			await prepareWAMessageMedia(first as never, options as never)
+			await prepareWAMessageMedia(second as never, options as never)
+			expect(uploaded).toEqual(expected)
+		}
+	})
+
 	it('does not add gif or ptt to the public media keys', () => {
 		expect(MEDIA_KEYS).not.toContain('gif')
 		expect(MEDIA_KEYS).not.toContain('ptt')
@@ -155,6 +191,10 @@ describe('hkdfInfoKey guard', () => {
 		expect(() => hkdfInfoKey('nope' as MediaType)).toThrow()
 	})
 
+	it.each(['toString', 'constructor', 'hasOwnProperty'])('throws for the inherited property %s', type => {
+		expect(() => hkdfInfoKey(type as MediaType)).toThrow()
+	})
+
 	it('keeps the gif, ptt and sticker keys unchanged', () => {
 		expect(hkdfInfoKey('gif')).toBe('WhatsApp Video Keys')
 		expect(hkdfInfoKey('ptt')).toBe('WhatsApp Audio Keys')
@@ -170,4 +210,15 @@ describe('hkdfInfoKey guard', () => {
 			downloadContentFromMessage({ directPath: '/v/test.enc', mediaKey: Buffer.alloc(32) }, 'nope' as MediaType)
 		).rejects.toThrow(/not encrypted/)
 	})
+
+	it.each(['nope', 'toString'])(
+		'throws for the unknown unencrypted download type %s before downloading',
+		async type => {
+			await expect(
+				downloadContentFromMessage({ directPath: '/v/test.enc' }, type as MediaType, {
+					allowUnencrypted: true
+				})
+			).rejects.toThrow(/Unknown media type/)
+		}
+	)
 })
