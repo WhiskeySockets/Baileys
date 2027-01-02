@@ -17,6 +17,7 @@ import {
 } from '../WABinary'
 import { getKeyAuthor, toNumber, unixTimestampSeconds } from './generics'
 import { isGroupStatusAddon } from './group-status'
+import { mergeLIDCountryCodes } from './history-country-codes'
 import type { ILogger } from './logger.js'
 import { getContentType, normalizeMessageContent, updateMessageWithEventResponse } from './messages'
 import { downloadContentFromMessage } from './messages-media'
@@ -213,6 +214,7 @@ export const processHistoryMessage = (item: proto.IHistorySync, logger?: ILogger
 	const contacts: Contact[] = []
 	const chats: Chat[] = []
 	const lidPnMappings: LIDMapping[] = []
+	const lidCountryCodes = mergeLIDCountryCodes(item.accounts ?? [])
 	let statuses: WAMessage[] | undefined
 
 	logger?.trace({ progress: item.progress }, 'processing history of type ' + item.syncType?.toString())
@@ -304,6 +306,7 @@ export const processHistoryMessage = (item: proto.IHistorySync, logger?: ILogger
 		messages,
 		...(statuses?.length ? { statuses } : {}),
 		lidPnMappings,
+		...(lidCountryCodes && { lidCountryCodes: [...lidCountryCodes.values()] }),
 		pastParticipants: item.pastParticipants,
 		syncType: item.syncType,
 		progress: item.progress

@@ -19,6 +19,7 @@ import { NO_MESSAGE_FOUND_ERROR_TEXT } from './decode-wa-message'
 import { registerDueEvents } from './due-events'
 import { flushEvents } from './flush-events'
 import { getKeyAuthor, toNumber, trimUndefined, unixTimestampSeconds } from './generics'
+import { mergeLIDCountryCodes } from './history-country-codes'
 import type { ILogger } from './logger'
 import { hasContent } from './message-fields'
 import {
@@ -901,6 +902,13 @@ function append<E extends BufferableEvent>(
 				mergePastParticipants(data.historySets, eventData.pastParticipants)
 			}
 
+			if (eventData.lidCountryCodes?.length) {
+				data.historySets.lidCountryCodes = mergeLIDCountryCodes(
+					eventData.lidCountryCodes,
+					data.historySets.lidCountryCodes
+				)
+			}
+
 			if (eventData.lidPnMappings?.length) {
 				const merged = (data.historySets.lidPnMappings ??= new Map())
 				for (const mapping of eventData.lidPnMappings) {
@@ -1330,6 +1338,7 @@ function consolidateEvents(
 					}
 				: {}),
 			...(data.historySets.lidPnMappings ? { lidPnMappings: [...data.historySets.lidPnMappings.values()] } : {}),
+			...(data.historySets.lidCountryCodes && { lidCountryCodes: [...data.historySets.lidCountryCodes.values()] }),
 			pastParticipants: data.historySets.pastParticipants,
 			syncType: data.historySets.syncType,
 			progress: data.historySets.progress,

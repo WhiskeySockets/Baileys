@@ -22,6 +22,7 @@ Merge each chunk into your [store](/concepts/data-store). The same chat or messa
 | `chats`, `contacts`, `messages` | The data of this chunk. The messages are not in a guaranteed order, so sort them by `messageTimestamp` if you need one. |
 | `syncType` | A `proto.HistorySync.HistorySyncType`, such as `INITIAL_BOOTSTRAP`, `RECENT`, `FULL` or `ON_DEMAND` |
 | `lidPnMappings` | Phone numbers and their [LIDs](/concepts/jids#convert-between-lid-and-phone-number). These pairs don't fire `lid-mapping.update`. |
+| `lidCountryCodes` | A list of `{ lid, countryCode }` pairs from the accounts in this batch. The phone can supply a code without a phone number. |
 | `pastParticipants` | People who left your groups |
 | `statuses` | Personal Status updates that haven't expired. See [Statuses from before you linked](/features/broadcasts-stories#statuses-from-before-you-linked). |
 | `progress` | 0 to 100 |
@@ -30,6 +31,8 @@ Merge each chunk into your [store](/concepts/data-store). The same chat or messa
 | `peerDataRequestSessionId` | The request this chunk answers. See [Ask for older messages](#ask-for-older-messages). |
 
 Every field after `messages` can be missing. History you asked for and imported group history can leave out `isLatest` and `progress`.
+
+Baileys keeps the last nonblank country code it receives for each exact LID in a batch. It preserves both strings as supplied. The code does not verify identity or location. A new message can arrive without this information.
 
 ## Get the full history
 

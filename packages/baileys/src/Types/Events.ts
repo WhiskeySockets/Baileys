@@ -1,5 +1,6 @@
 import type { Boom } from '@hapi/boom'
 import type { proto } from 'protococktail'
+import type { LIDCountryCode } from '../Utils/history-country-codes'
 import type { AccountNotice } from './AccountNotice'
 import type { AuthenticationCreds, LIDMapping } from './Auth'
 import type { BusinessAgentUpdate, ChatAssignmentUpdate } from './BusinessAgent'
@@ -134,6 +135,9 @@ export type BaileysEventMap = BusinessEventMap & {
 
 		/** Which LIDs and phone numbers belong together. */
 		lidPnMappings?: LIDMapping[]
+
+		/** WhatsApp account country codes in this batch. They do not verify identity or location. */
+		lidCountryCodes?: LIDCountryCode[]
 
 		/** `true` for the first chunk with chats that was processed, normally the one with the newest chats. */
 		isLatest?: boolean
@@ -634,6 +638,9 @@ export type BufferedEventData = {
 
 		/** Which LIDs and phone numbers belong together. */
 		lidPnMappings?: Map<string, LIDMapping>
+
+		/** WhatsApp account country codes by LID for the current batch. */
+		lidCountryCodes?: Map<string, LIDCountryCode>
 
 		/** Whether no history is waiting. */
 		empty: boolean

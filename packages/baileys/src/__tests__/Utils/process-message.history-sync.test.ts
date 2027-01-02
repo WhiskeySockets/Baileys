@@ -98,6 +98,18 @@ describe('processMessage history sync isLatest (#2005)', () => {
 		return { ctx, creds, historyEvents }
 	}
 
+	it('emits country codes from a history notification without phone numbers or chats', async () => {
+		const { ctx, historyEvents } = makeCtx()
+		const syncType = proto.HistorySync.HistorySyncType.NON_BLOCKING_DATA
+		const accounts = [{ lid: '111@lid', countryCode: 'MY' }]
+		const payload = deflateSync(proto.HistorySync.encode({ syncType, accounts }).finish())
+
+		await processMessage(makeHistoryNotificationMsg('h1', syncType, payload), ctx)
+
+		expect(historyEvents).toHaveLength(1)
+		expect(historyEvents[0]).toMatchObject({ lidCountryCodes: accounts, lidPnMappings: [], contacts: [] })
+	})
+
 	it('keeps the salt out of history events and retains it across chunks without one', async () => {
 		const { ctx, creds, historyEvents } = makeCtx()
 		const syncType = proto.HistorySync.HistorySyncType.INITIAL_BOOTSTRAP
