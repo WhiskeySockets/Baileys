@@ -1477,8 +1477,11 @@ function concatChats<C extends Partial<Chat>>(a: C, b: Partial<Chat>) {
 
 	if (typeof a.unreadCount === 'number' && typeof b.unreadCount === 'number') {
 		b = { ...b }
-		if (b.unreadCount! >= 0) {
-			b.unreadCount = Math.max(b.unreadCount!, 0) + Math.max(a.unreadCount, 0)
+		// A positive count says how many unread messages arrived, so it adds to the buffered one.
+		// Zero is a reset -- the chat was read on this or on another device -- and replaces it,
+		// while messages that arrive after the read still count. A negative count stays as it is.
+		if (b.unreadCount! > 0) {
+			b.unreadCount = b.unreadCount! + Math.max(a.unreadCount, 0)
 		}
 	}
 
