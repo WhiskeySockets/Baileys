@@ -265,31 +265,43 @@ describe('phone requests for messages with the same ID', () => {
 		jest.useRealTimers()
 	})
 
-	it.each([true, false])('keeps the phone ciphertext stub and cached group sender (flushed: %s)', async flushed => {
-		const client = start()
-		try {
-			await client.handleMessage(missing(ANNA, { notify: 'Anna' }))
-			await client.wait(2_500)
-			if (flushed) client.sock.ev.flush()
-			const replies: WAMessage[] = []
-			client.sock.ev.on('messages.upsert', ({ messages, requestId }) => {
-				if (requestId === 'request') replies.push(...messages)
-			})
-			await client.answer(keyOf(ANNA), null)
-			expect(replies).toMatchObject([
-				{
-					key: keyOf(ANNA),
-					pushName: 'Anna',
-					messageStubType: proto.WebMessageInfo.StubType.CIPHERTEXT,
-					messageStubParameters: flushed ? ['unavailable'] : [NO_MESSAGE_FOUND_ERROR_TEXT, expect.any(String)]
+	it.each([true, false])(
+		'keeps the phone ciphertext stub and cached group sender (pending update: %s)',
+		async pending => {
+			const client = start()
+			try {
+				await client.handleMessage(missing(ANNA, { notify: 'Anna' }))
+				await client.wait(2_500)
+				// Start from an empty buffer regardless of when the automatic flush timer ran.
+				client.sock.ev.flush()
+				if (pending) {
+					client.sock.ev.buffer()
+					client.sock.ev.emit('messages.update', [
+						{ key: keyOf(ANNA), update: { messageStubParameters: [NO_MESSAGE_FOUND_ERROR_TEXT, 'request'] } }
+					])
 				}
-			])
-			expect(replies[0]?.message).toBeFalsy()
-			expect(client.placeholderData.size).toBe(0)
-		} finally {
-			await client.end()
+
+				expect(client.sock.ev.isBuffering()).toBe(pending)
+				const replies: WAMessage[] = []
+				client.sock.ev.on('messages.upsert', ({ messages, requestId }) => {
+					if (requestId === 'request') replies.push(...messages)
+				})
+				await client.answer(keyOf(ANNA), null)
+				expect(replies).toMatchObject([
+					{
+						key: keyOf(ANNA),
+						pushName: 'Anna',
+						messageStubType: proto.WebMessageInfo.StubType.CIPHERTEXT,
+						messageStubParameters: pending ? [NO_MESSAGE_FOUND_ERROR_TEXT, 'request'] : ['unavailable']
+					}
+				])
+				expect(replies[0]?.message).toBeFalsy()
+				expect(client.placeholderData.size).toBe(0)
+			} finally {
+				await client.end()
+			}
 		}
-	})
+	)
 
 	it('asks for the message of each sender and keeps the answers apart', async () => {
 		const client = start()
