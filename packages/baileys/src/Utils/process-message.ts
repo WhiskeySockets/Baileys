@@ -1089,6 +1089,15 @@ const processMessage = async (
 									// Apply decoded message content onto cached metadata (preserves LID etc.)
 									cachedData.message = webMessageInfo.message
 									//eslint-disable-next-line max-depth
+									if (
+										!webMessageInfo.message &&
+										webMessageInfo.messageStubType === proto.WebMessageInfo.StubType.CIPHERTEXT
+									) {
+										cachedData.messageStubType = webMessageInfo.messageStubType
+										cachedData.messageStubParameters = webMessageInfo.messageStubParameters ?? []
+									}
+
+									//eslint-disable-next-line max-depth
 									if (webMessageInfo.messageTimestamp) {
 										cachedData.messageTimestamp = webMessageInfo.messageTimestamp
 									}
