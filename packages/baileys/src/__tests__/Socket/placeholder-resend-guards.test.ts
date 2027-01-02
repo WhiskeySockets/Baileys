@@ -3,6 +3,7 @@ import { jest } from '@jest/globals'
 import P from 'pino'
 import { AbstractSocketClient } from '../../Socket/Client/types'
 import type { CacheStore, WAMessage, WAMessageKey } from '../../Types'
+import { NO_MESSAGE_FOUND_ERROR_TEXT } from '../../Utils/decode-wa-message.js'
 import type { BinaryNode } from '../../WABinary'
 
 class FakeSocketClient extends AbstractSocketClient {
@@ -213,7 +214,7 @@ describe('phone requests for messages with the same ID', () => {
 			wait: (ms: number) => jest.advanceTimersByTimeAsync(ms),
 			answer: async (
 				key: WAMessageKey,
-				conversation: string,
+				conversation: string | null,
 				{ cache = client.sock.placeholderResendCache, requestId = 'request' } = {}
 			) => {
 				await processMessage(
@@ -227,7 +228,15 @@ describe('phone requests for messages with the same ID', () => {
 									peerDataOperationResult: [
 										{
 											placeholderMessageResendResponse: {
-												webMessageInfoBytes: proto.WebMessageInfo.encode({ key, message: { conversation } }).finish()
+												webMessageInfoBytes: proto.WebMessageInfo.encode(
+													conversation === null
+														? {
+																key,
+																messageStubType: proto.WebMessageInfo.StubType.CIPHERTEXT,
+																messageStubParameters: ['unavailable']
+															}
+														: { key, message: { conversation } }
+												).finish()
 											}
 										}
 									]
@@ -254,6 +263,32 @@ describe('phone requests for messages with the same ID', () => {
 
 	afterEach(() => {
 		jest.useRealTimers()
+	})
+
+	it.each([true, false])('keeps the phone ciphertext stub and cached group sender (flushed: %s)', async flushed => {
+		const client = start()
+		try {
+			await client.handleMessage(missing(ANNA, { notify: 'Anna' }))
+			await client.wait(2_500)
+			if (flushed) client.sock.ev.flush()
+			const replies: WAMessage[] = []
+			client.sock.ev.on('messages.upsert', ({ messages, requestId }) => {
+				if (requestId === 'request') replies.push(...messages)
+			})
+			await client.answer(keyOf(ANNA), null)
+			expect(replies).toMatchObject([
+				{
+					key: keyOf(ANNA),
+					pushName: 'Anna',
+					messageStubType: proto.WebMessageInfo.StubType.CIPHERTEXT,
+					messageStubParameters: flushed ? ['unavailable'] : [NO_MESSAGE_FOUND_ERROR_TEXT, expect.any(String)]
+				}
+			])
+			expect(replies[0]?.message).toBeFalsy()
+			expect(client.placeholderData.size).toBe(0)
+		} finally {
+			await client.end()
+		}
 	})
 
 	it('asks for the message of each sender and keeps the answers apart', async () => {
