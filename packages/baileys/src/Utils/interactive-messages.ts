@@ -110,7 +110,7 @@ const requireNonEmptyText = (value: string | undefined, field: string): string =
 export type InteractiveMediaPreparer = (
 	media:
 		| { image: WAMediaUpload }
-		| { video: WAMediaUpload }
+		| { video: WAMediaUpload; gifPlayback?: boolean }
 		| { document: WAMediaUpload; mimetype: string; fileName?: string }
 ) => Promise<WAMessageContent>
 
@@ -384,7 +384,9 @@ const buildInteractiveHeader = async (
 	if (header.image) {
 		result.imageMessage = (await prepareMedia({ image: header.image })).imageMessage
 	} else if (header.video) {
-		result.videoMessage = (await prepareMedia({ video: header.video })).videoMessage
+		result.videoMessage = (
+			await prepareMedia({ video: header.video, gifPlayback: header.gifPlayback })
+		).videoMessage
 	} else if (header.document) {
 		if (!header.mimetype) {
 			throw new Boom('A document header needs a mimetype', { statusCode: 400 })

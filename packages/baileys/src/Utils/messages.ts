@@ -680,8 +680,19 @@ export const prepareWAMessageMedia = async (
 			? Buffer.from(uploadData.media as Buffer)
 			: undefined
 	const encryptionMediaType = options.mediaTypeOverride || mediaType
-	// some overrides, like `ptt`, only change the encryption keys and have no upload path of their own
-	const uploadMediaType = MEDIA_PATH_MAP[encryptionMediaType] ? encryptionMediaType : mediaType
+	// WA Web uploads a gif or voice note under its own path, while its keys stay the video or audio keys.
+	// An explicit override wins over the flags; a PTV keeps the video path, as no chat PTV path is proven.
+	const flagUploadMediaType =
+		mediaType === 'video' && uploadData.gifPlayback && !uploadData.ptv
+			? 'gif'
+			: mediaType === 'audio' && uploadData.ptt
+				? 'ptt'
+				: undefined
+	const uploadMediaType = options.mediaTypeOverride
+		? MEDIA_PATH_MAP[encryptionMediaType] || encryptionMediaType === 'gif' || encryptionMediaType === 'ptt'
+			? encryptionMediaType
+			: mediaType
+		: (flagUploadMediaType ?? mediaType)
 
 	let finishUpload: ((sent?: SentUpload<MediaDetails>) => void) | undefined
 	/** The upload of the same file for an earlier message. If there is none, this one is announced as such. */

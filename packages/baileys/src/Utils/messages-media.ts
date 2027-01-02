@@ -79,6 +79,10 @@ export const hkdfInfoKey = (type: MediaType) => {
 	}
 
 	const hkdfInfo = MEDIA_HKDF_KEY_MAPPING[type]
+	if (!hkdfInfo) {
+		throw new Boom(`Media type "${type}" is not encrypted, so it has no HKDF info`, { statusCode: 400 })
+	}
+
 	return `WhatsApp ${hkdfInfo} Keys`
 }
 
@@ -844,6 +848,7 @@ export const encryptedStream = async (
 		fileSha256: knownSha256
 	}: EncryptedStreamOptions = {}
 ) => {
+	hkdfInfoKey(mediaType)
 	const { stream, type } = await getStream(media, opts)
 
 	logger?.debug('fetched media stream')
@@ -1124,6 +1129,10 @@ export const downloadContentFromMessage = async (
 	type: MediaType,
 	opts: MediaDownloadOptions = {}
 ) => {
+	if (mediaKey?.length || !opts.allowUnencrypted) {
+		hkdfInfoKey(type)
+	}
+
 	// Host: explicit opt > WhatsApp media host parsed from `url` > DEF_MEDIA_HOST.
 	// `url` and `directPath` come from the sender, so neither may pick an arbitrary host.
 	// a host the caller passed explicitly (for example its own upload host) is trusted too
@@ -1649,6 +1658,13 @@ const NEWSLETTER_MEDIA_PATHS: Partial<Record<MediaType, string>> = {
 	video: '/newsletter/newsletter-video'
 }
 
+// Chat gif and voice-note uploads have their own WA Web paths (WAWebMmsMediaTypes). They stay out of
+// MEDIA_PATH_MAP so MEDIA_KEYS does not capture { gif } or { ptt } as message content types.
+const CHAT_MEDIA_PATHS: Partial<Record<MediaType, string>> = {
+	gif: '/mms/gif',
+	ptt: '/mms/ptt'
+}
+
 // WA Web only asks the server to generate thumbnails for channel images and videos
 // (WAWebMediaGatingUtils.isThumbnailGenerationOnServerEnabledForMediaType), not for gifs or PTVs.
 const NEWSLETTER_SERVER_THUMB_MEDIA_TYPES: ReadonlySet<MediaType> = new Set(['image', 'video'])
@@ -1685,7 +1701,8 @@ export const getWAUploadToServer = (
 
 		let urls: Awaited<ReturnType<WAMediaUploadFunction>> | undefined
 		const hosts = [...customUploadHosts, ...uploadInfo.hosts]
-		const mediaPath = (newsletter ? NEWSLETTER_MEDIA_PATHS[mediaType] : undefined) ?? MEDIA_PATH_MAP[mediaType]
+		const mediaPath =
+			(newsletter ? NEWSLETTER_MEDIA_PATHS[mediaType] : CHAT_MEDIA_PATHS[mediaType]) ?? MEDIA_PATH_MAP[mediaType]
 
 		fileEncSha256B64 = encodeBase64EncodedStringForUpload(fileEncSha256B64)
 

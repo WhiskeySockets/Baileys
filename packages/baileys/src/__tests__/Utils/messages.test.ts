@@ -143,8 +143,7 @@ describe('prepareWAMessageMedia', () => {
 
 	it.each([
 		['thumbnail-link', 'thumbnail-link'],
-		// has its own keys but no upload path
-		['ptt', 'audio']
+		['ptt', 'ptt']
 	] as const)('uploads audio with the %s override as %s', async (mediaTypeOverride, expected) => {
 		const uploaded: string[] = []
 		await prepareWAMessageMedia(

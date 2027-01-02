@@ -132,12 +132,12 @@ export const MEDIA_PATH_MAP: { [T in MediaType]?: string } = {
 	video: '/mms/video',
 	document: '/mms/document',
 	audio: '/mms/audio',
-	sticker: '/mms/image',
+	sticker: '/mms/sticker',
 	// WA Web: WAWebMmsClientFormatHashUrl
 	'thumbnail-link': '/mms/thumbnail-link',
 	'product-catalog-image': '/product/image',
-	'md-app-state': '',
-	'md-msg-hist': '/mms/md-app-state',
+	'md-app-state': '/mms/md-app-state',
+	'md-msg-hist': '/mms/md-msg-hist',
 	'biz-cover-photo': '/pps/biz-cover-photo',
 	'group-history': '/mms/group-history',
 	// WA Web: WAWebMmsClientFormatHashUrl

@@ -17,6 +17,8 @@ export type InteractiveHeader = {
 	image?: WAMediaUpload
 	/** A video. */
 	video?: WAMediaUpload
+	/** Play the header `video` as a GIF, uploading it through the GIF media path. */
+	gifPlayback?: boolean
 	/** A file. Set `mimetype` too. */
 	document?: WAMediaUpload
 	/** MIME type of `document`. Required with `document`: sending fails with a 400 error without it. */
@@ -388,8 +390,8 @@ export type TemplateOptions = {
 	body: string
 	/** Small text under the main text. */
 	footer?: string
-	/** A title, or an image, video, file or location above the text. */
-	header?: ButtonsHeader
+	/** A title, or an image, video, file or location above the text. Template headers cannot play as a GIF. */
+	header?: Omit<ButtonsHeader, 'gifPlayback'>
 	/** The buttons. */
 	buttons: TemplateButton[]
 	/** The template's ID. */
