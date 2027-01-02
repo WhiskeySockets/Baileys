@@ -302,6 +302,20 @@ export const prepareWAMessageMedia = async (
 	delete uploadRecord.firstScanSidecar
 	delete uploadRecord.firstScanLength
 	const isNewsletter = !!options.jid && isJidNewsletter(options.jid)
+	const encryptionMediaType = options.mediaTypeOverride || mediaType
+	// WA Web uploads a gif or voice note under its own path, while its keys stay the video or audio keys.
+	// An explicit override wins over the flags; a PTV keeps the video path, as no chat PTV path is proven.
+	const flagUploadMediaType =
+		mediaType === 'video' && uploadData.gifPlayback && !uploadData.ptv
+			? 'gif'
+			: mediaType === 'audio' && uploadData.ptt
+				? 'ptt'
+				: undefined
+	const uploadMediaType = options.mediaTypeOverride
+		? MEDIA_PATH_MAP[encryptionMediaType] || encryptionMediaType === 'gif' || encryptionMediaType === 'ptt'
+			? encryptionMediaType
+			: mediaType
+		: (flagUploadMediaType ?? mediaType)
 	const isVoiceNote = mediaType === 'audio' && uploadData.ptt === true
 	const convertsVoiceNote = isVoiceNote && convertAudio === true
 	if (convertsVoiceNote) {
@@ -326,13 +340,16 @@ export const prepareWAMessageMedia = async (
 				? Buffer.from(previewImage)
 				: previewImage
 			: undefined
-	const cacheKind = requiresAudioMimetype
-		? 'audio-detected'
-		: convertsVoiceNote
-			? 'audio-converted'
-			: documentPreview
-				? 'document-preview'
-				: mediaType
+	const cacheKind =
+		(requiresAudioMimetype
+			? 'audio-detected'
+			: convertsVoiceNote
+				? 'audio-converted'
+				: documentPreview
+					? 'document-preview'
+					: mediaType) +
+		// a gif or voice note uploads under its own path, so it cannot reuse a plain video or audio upload
+		(uploadMediaType !== mediaType ? `-${uploadMediaType}` : '')
 	// a stream can't be told apart from another one before it is read
 	const isCacheable = !(documentPreview && 'stream' in documentPreview)
 	// The protobuf cache holds encrypted chat media and cannot carry a newsletter upload handle.
@@ -679,10 +696,6 @@ export const prepareWAMessageMedia = async (
 		mediaIsBuffer && !needsOriginalFileOnDisk && (requiresOriginalForSomeProcessing || hashesFirst)
 			? Buffer.from(uploadData.media as Buffer)
 			: undefined
-	const encryptionMediaType = options.mediaTypeOverride || mediaType
-	// some overrides, like `ptt`, only change the encryption keys and have no upload path of their own
-	const uploadMediaType = MEDIA_PATH_MAP[encryptionMediaType] ? encryptionMediaType : mediaType
-
 	let finishUpload: ((sent?: SentUpload<MediaDetails>) => void) | undefined
 	/** The upload of the same file for an earlier message. If there is none, this one is announced as such. */
 	const findSentUpload = async (hash: Buffer) => {
